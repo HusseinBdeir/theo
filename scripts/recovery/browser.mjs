@@ -4,10 +4,24 @@ import {readFile,readdir} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
+import {createCheck} from './cloud-check.mjs';
+import {writeFile} from 'node:fs/promises';
 import worker from '../../cloudflare/worker.js';
 const {chromium}=createRequire(import.meta.url)('playwright-core');
+const live=process.argv.includes('--live');
+const objects=new Map();
+const check=live ? (process.env.THEO_CHECK_ID && {id:process.env.THEO_CHECK_ID,code:process.env.THEO_CHECK_CODE})
+  : await createCheck(async(op,name,path)=>{
+    if(op==='put') objects.set(name,await readFile(path));
+    else if(objects.has(name)) await writeFile(path,objects.get(name));
+    else throw Object.assign(Error('missing'),{code:'ENOENT'});
+  });
 const server=createServer(async(req,res)=>{
-  const response=await worker.fetch(new Request('http://localhost'+req.url),{ASSETS:{async fetch(r) {
+  const response=await worker.fetch(new Request('http://localhost'+req.url,{headers:req.headers}),{
+    RECOVERY:{async get(name){
+      const body=objects.get(name);
+      return body && {body,size:body.length,text:async()=>body.toString()};
+    }},ASSETS:{async fetch(r) {
     const file=new URL(r.url).pathname;
     const mime={html:'text/html',css:'text/css',js:'text/javascript'}[file.split('.').pop()];
     return new Response(await readFile('.'+file),{headers:{'content-type':mime||'application/octet-stream'}});
@@ -15,7 +29,6 @@ const server=createServer(async(req,res)=>{
   res.writeHead(response.status,Object.fromEntries(response.headers));
   res.end(Buffer.from(await response.arrayBuffer()));
 });
-const live=process.argv.includes('--live');
 if (!live) await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const base=live?'https://theo.husseinbdeir.workers.dev':'http://127.0.0.1:'+server.address().port;
 const browser=await chromium.launch({channel:'chrome',headless:true});
@@ -92,6 +105,21 @@ try {
       assert.equal(reads,live?3:0);
       await page.click('#close');
       assert.equal(await page.textContent('#content'),'');
+    }
+    if(check) {
+      await page.goto('about:blank');
+      await page.goto(base+'/recovery/#check='+check.id);
+      await page.getByText('Sample archive and attachment verified. Check code '+check.code,{exact:true}).waitFor();
+      assert.equal(await page.inputValue('#scope'),'archived');
+      const saved=page.waitForEvent('download');
+      await page.click('#content .files button');
+      assert.equal(await readFile(await (await saved).path(),'utf8'),check.code);
+      await page.click('#close');
+      assert.equal(await page.textContent('#content'),'');
+      await page.goto('about:blank');
+      await page.goto(base+'/recovery/#check='+'f'.repeat(64));
+      await page.getByText(/Cloud check unavailable/).waitFor();
+      assert.equal(await page.isVisible('#reader'),false);
     }
     assert.deepEqual(errors,[]);
     await page.close();

@@ -2,6 +2,14 @@
 
 Open Settings & Usage → Recovery or visit /recovery/ on a clean browser. Try the synthetic example. The optional hourly publisher runs only when explicitly started. The normal relay, archive and deletion behavior are unchanged.
 
+## Check another device with sample data
+
+Run `node scripts/recovery/cloud-check.mjs create` with the same Wrangler access used for publishing. It uploads only a generated archived chat and check.txt. Anyone with the link can read the sample. The link contains the encrypted index checksum. The test uses a public demo key and a separate public grant derived from that checksum. Never substitute personal data.
+
+Open the printed link in a fresh tab on the other laptop. Compare the displayed code and the contents of the downloaded check.txt with the code printed on the publishing computer. The browser checks both volume hashes and decrypts both volumes without contacting the original Hub. This tests browser recovery only. It does not identify the device, prove a personal backup exists or restore a running session.
+
+Run `node scripts/recovery/cloud-check.mjs revoke <check-id>` with the 64 characters after #check= to retire the link. Reload to confirm access fails. Synthetic encrypted volumes remain in R2.
+
 ## Before selecting data
 
 The person publishing a backup runs Node 22 and Git in a trusted checkout. Use a separate private directory outside all repositories and sync folders. Keep the recovery key in a password manager available on another device. The encrypted file is an independent recovery copy. The grant lets one recipient fetch that file from R2. Losing the key makes the file unreadable. Revocation blocks future downloads with that grant. It cannot erase copies.

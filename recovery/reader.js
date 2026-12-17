@@ -122,7 +122,12 @@ async function fetchVault(signal, accessToken, digest) {
   }
 }
 
-async function unlock(demo) {
+async function sha256(bytes) {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function unlock(demo, checkId = "") {
   if (pending || vault) return;
   const error = byId("error");
   error.textContent = "";
@@ -152,7 +157,7 @@ async function unlock(demo) {
   const { signal } = controller;
   pending = controller;
   const recoveryKey = demo ? "0".repeat(64) : key.value.trim();
-  const accessToken = !demo && remote ? token.value.trim() : "";
+  let accessToken = !demo && remote ? token.value.trim() : "";
   key.value = token.value = "";
   busy(true);
   let failure = "Could not read this file. Choose the file again.";
@@ -160,7 +165,12 @@ async function unlock(demo) {
     let buffer;
     if (demo || remote) {
       failure = demo ? "The demo vault is unavailable." : "Could not fetch this vault. Check your connection and access token.";
+      if (checkId) {
+        failure = "Cloud check unavailable. The link may be retired or the connection interrupted.";
+        accessToken = await sha256(new TextEncoder().encode("theo-public-check-v1:" + checkId));
+      }
       buffer = await fetchVault(signal, accessToken);
+      if (checkId && await sha256(buffer) !== checkId) throw Error();
     } else {
       if (selected.size > limit) {
         error.textContent = "Select a recovery file up to 64 MiB.";
@@ -173,22 +183,30 @@ async function unlock(demo) {
     const result = await openVault(new Uint8Array(buffer), recoveryKey);
     // Decryption can finish after Lock or after a new attempt has started.
     if (signal.aborted) return;
+    if (checkId) {
+      failure = "Cloud check failed. The sample archive could not be verified.";
+      const sessions = result.library?.sessions;
+      if (sessions?.length !== 1 || sessions[0].id !== "cloud-check" || !sessions[0].archived) throw Error();
+    }
     vault = result;
     if (vault.library) {
-      librarySource = { recoveryKey, accessToken, parts: new Map(local.map(part => [part.name.toLowerCase(), part])) };
+      librarySource = { checkId, recoveryKey, accessToken, parts: new Map(local.map(part => [part.name.toLowerCase(), part])) };
       query.placeholder = "Search session titles";
       query.setAttribute("aria-label", query.placeholder);
       byId("files").hidden = false;
       byId("files").textContent = "Files (" + vault.library.files.length + ")";
     }
     clearInputs();
-    byId("mode").textContent = demo ? "Synthetic demo" : "Read only";
+    byId("mode").textContent = checkId ? "Cloud check" : demo ? "Synthetic demo" : "Read only";
     byId("created").textContent = (vault.library ? "Library · " : "Backup · ") + new Date(vault.createdAt).toLocaleString();
     byId("drafts").textContent = "Drafts (" + vault.drafts.length + ")";
     byId("welcome").hidden = true;
     reader.hidden = false;
+    if (checkId) scope.value = "archived";
     filter();
-    scope.focus();
+    if (checkId) {
+      show(vault.library.sessions[0]);
+    } else scope.focus();
   } catch {
     if (signal.aborted) return;
     if (vault) lock();
@@ -341,15 +359,22 @@ async function loadSession(item) {
     if (signal.aborted) return;
     failure = "Session integrity check failed. Check your backup.";
     if (buffer.byteLength > limit) throw Error();
-    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", buffer));
+    const actual = await sha256(buffer);
     if (signal.aborted) return;
-    if (Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("") !== digest) throw Error();
+    if (actual !== digest) throw Error();
     failure = "Could not open this session. Check your backup.";
     const doc = await openVault(new Uint8Array(buffer), librarySource.recoveryKey);
     if (signal.aborted) return;
     const session = doc.sessions[0];
     if (session?.id !== item.id) throw Error();
-    status.remove();
+    if (librarySource.checkId) {
+      failure = "Cloud check failed. The archived message or attachment did not match.";
+      if (!session.archived || session.messages[0]?.text !== "Recover the sample attachment." ||
+          session.files.length !== 1 || session.files[0].name !== "check.txt") throw Error();
+      const code = atob(session.files[0].data);
+      if (!/^[0-9A-F]{8}$/.test(code)) throw Error();
+      status.textContent = "Sample archive and attachment verified. Check code " + code;
+    } else status.remove();
     conversation(session);
   } catch {
     if (!signal.aborted) status.textContent = failure;
@@ -426,3 +451,7 @@ byId("back").onclick = () => {
   if (partLoad) show(null, false);
   target.focus();
 };
+
+// Only synthetic checks use a public index checksum. Never read credentials from URLs.
+const check = /^#check=([0-9a-f]{64})$/.exec(location.hash);
+if (check) unlock(true, check[1]);
