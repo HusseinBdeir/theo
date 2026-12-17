@@ -18,7 +18,14 @@ function git(cwd, args, input, allowed = [0]) {
       '-c', 'core.protectNTFS=true', '-c', 'core.protectHFS=true', ...args],
     { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
     const chunks = [];
-    child.stdout.on('data', chunk => chunks.push(chunk));
+    let size = 0;
+    child.stdout.on('data', chunk => {
+      size += chunk.length;
+      if (size > 48 * 1024 * 1024) {
+        child.kill();
+        reject(new Error('Git output exceeds the recovery pilot size limit'));
+      } else chunks.push(chunk);
+    });
     child.on('error', reject);
     child.stdin.on('error', error => { if (error.code !== 'EPIPE') reject(error); });
     child.stdin.end(input);

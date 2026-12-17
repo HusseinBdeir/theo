@@ -607,6 +607,7 @@ self.addEventListener('fetch', (event) => {
   const lowPath = url.pathname.toLowerCase();
   // Never cache live API calls, SSE streams, binary installers/shortcuts, or cross-origin Worker APIs
   if (
+    lowPath === '/recovery' || lowPath.startsWith('/recovery/') ||
     url.pathname.startsWith('/api/') ||
     url.hostname.includes('powerplatform.com') ||
     url.hostname.includes('logic.azure.com') ||

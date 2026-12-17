@@ -1,6 +1,11 @@
 const PUBLIC_EXACT = new Set([
   '/index.html',
   '/reset.html',
+  '/recovery/reader.js',
+  '/recovery/reader.css',
+  '/recovery/index.html',
+  '/recovery/vault.mjs',
+  '/recovery/demo.theovault',
   '/sw.js',
   '/manifest.json',
   '/favicon.ico',
@@ -49,6 +54,12 @@ function applySecurityHeaders(headers, pathname) {
     headers.set('Content-Type', 'application/octet-stream');
     headers.set('Content-Disposition', `attachment; filename="${fname}"`);
   }
+  if (pathname.startsWith('/recovery/')) {
+    headers.set('Cache-Control', 'private, no-store');
+    headers.set('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
+    headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+    if (pathname.endsWith('.mjs')) headers.set('Content-Type', 'text/javascript');
+  }
   if (pathname === '/install.ps1') {
     headers.set('Content-Type', 'text/plain; charset=utf-8');
   }
@@ -57,19 +68,43 @@ function applySecurityHeaders(headers, pathname) {
   }
 }
 
+// A random per-device grant authorizes one immutable snapshot. No listing or
+// writes on this endpoint. The decryption key never reaches the worker.
+async function readSnapshot(request, bucket) {
+  const headers = {
+    'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+    'Cross-Origin-Resource-Policy': 'same-origin', 'Content-Type': 'application/octet-stream'
+  };
+  const denied = () => new Response(null, {status: 404, headers});
+  const token = /^Bearer ([a-f0-9]{64})$/i.exec(request.headers.get('Authorization') || '');
+  if (!token || request.method !== 'GET' || !bucket || new URL(request.url).search) return denied();
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token[1].toLowerCase()));
+  const id = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('');
+  const grant = await bucket.get('grants/' + id);
+  if (!grant || grant.size !== 64) return denied();
+  const digest = await grant.text();
+  if (!/^[a-f0-9]{64}$/.test(digest)) return denied();
+  const snapshot = await bucket.get('snapshots/' + digest);
+  if (!snapshot || snapshot.size > 64 * 1024 * 1024) return denied();
+  headers['Content-Length'] = String(snapshot.size);
+  return new Response(snapshot.body, {headers});
+}
+
 export default {
   async fetch(request, env) {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return new Response('Method Not Allowed', { status: 405 });
     }
     const url = new URL(request.url);
+    if (url.pathname === '/api/recovery') return readSnapshot(request, env.RECOVERY);
+    if (url.pathname === '/recovery') return Response.redirect(url.origin + '/recovery/', 302);
     let rawPath;
     try {
       rawPath = decodeURIComponent(url.pathname);
     } catch {
       return new Response('Bad Request', { status: 400, headers: { 'X-Content-Type-Options': 'nosniff' } });
     }
-    let pathname = rawPath;
+    let pathname = rawPath === '/recovery/' ? '/recovery/index.html' : rawPath;
     if (pathname === '/') pathname = '/index.html';
     else if (pathname === '/command' || pathname === '/command/') pathname = '/command/index.html';
     else if (pathname === '/planner' || pathname === '/planner/') pathname = '/planner/index.html';

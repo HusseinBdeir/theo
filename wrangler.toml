@@ -8,3 +8,7 @@ directory = ".cf-dist"
 binding = "ASSETS"
 html_handling = "none"
 run_worker_first = true
+
+[[r2_buckets]]
+binding = "RECOVERY"
+bucket_name = "theo-portability-v1"

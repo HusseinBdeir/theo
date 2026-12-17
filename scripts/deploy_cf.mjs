@@ -57,6 +57,11 @@ const EXPECTED_JS_ORDER = [
 const EXACT_FILES = [
   'index.html',
   'reset.html',
+  'recovery/reader.js',
+  'recovery/reader.css',
+  'recovery/index.html',
+  'recovery/vault.mjs',
+  'recovery/demo.theovault',
   'sw.js',
   'manifest.json',
   'favicon.ico',

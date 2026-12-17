@@ -54,7 +54,7 @@ function busy(active) {
   byId("controls").disabled = active;
   byId("demo").disabled = active;
   byId("close").hidden = !active && !vault;
-  byId("status").textContent = active ? "Opening vault…" : idleStatus;
+  byId("status").textContent = active ? "Opening vaultâ€¦" : idleStatus;
 }
 
 function clearInputs() {
@@ -131,6 +131,10 @@ async function unlock(demo) {
       }
       buffer = await response.arrayBuffer();
     } else {
+      if (selected.size > 64 * 1024 * 1024) {
+        error.textContent = "Select a recovery file up to 64 MiB.";
+        return;
+      }
       buffer = await selected.arrayBuffer();
     }
     if (signal.aborted) return;
@@ -141,7 +145,7 @@ async function unlock(demo) {
     vault = result;
     clearInputs();
     byId("mode").textContent = demo ? "Synthetic demo" : "Read only";
-    byId("created").textContent = "Backup · " + new Date(vault.createdAt).toLocaleString();
+    byId("created").textContent = "Backup Â· " + new Date(vault.createdAt).toLocaleString();
     byId("drafts").textContent = "Drafts (" + vault.drafts.length + ")";
     byId("welcome").hidden = true;
     reader.hidden = false;
@@ -169,7 +173,7 @@ source(false);
 const title = session => session.title || "Untitled session";
 const metadata = session => [
   session.pinned && "Pinned", session.archived && "Archived", session.provider, session.group
-].filter(Boolean).join(" · ");
+].filter(Boolean).join(" Â· ");
 
 function highlight(node, text, term) {
   const index = term ? text.toLowerCase().indexOf(term) : -1;
@@ -203,7 +207,7 @@ function filter() {
     if (message) {
       const start = Math.max(0, message.text.toLowerCase().indexOf(term) - 22);
       const preview = element("span");
-      highlight(preview, (start ? "…" : "") + message.text.slice(start, start + 140), term);
+      highlight(preview, (start ? "â€¦" : "") + message.text.slice(start, start + 140), term);
       item.append(preview);
     }
     list.append(item);
@@ -235,16 +239,16 @@ function conversation(session) {
   const term = query.value.trim().toLowerCase();
   content.append(element("small", metadata(session)), element("h2", title(session)));
   const parent = session.parentId && vault.sessions.find(item => item.id === session.parentId);
-  if (parent) content.append(button("↑ Parent · " + title(parent), () => show(parent), "relation"));
+  if (parent) content.append(button("â†‘ Parent Â· " + title(parent), () => show(parent), "relation"));
   for (const child of vault.sessions.filter(item => item.parentId === session.id)) {
-    content.append(button("↳ " + title(child), () => show(child), "relation"));
+    content.append(button("â†³ " + title(child), () => show(child), "relation"));
   }
   if (session.files.length) {
     const files = element("div", null, "files");
     const status = element("small");
     status.setAttribute("role", "status");
     for (const attachment of session.files) {
-      files.append(button("↓ Download " + attachment.name, () => download(attachment, status)));
+      files.append(button("â†“ Download " + attachment.name, () => download(attachment, status)));
     }
     content.append(files, status);
   }

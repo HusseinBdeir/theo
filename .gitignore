@@ -21,3 +21,11 @@ node_modules/
 .wrangler/
 .DS_Store
 Thumbs.db
+
+!scripts/recovery/
+scripts/recovery/*
+!scripts/recovery/*.mjs
+*.theovault
+!recovery/demo.theovault
+*.theokey
+*.theogrant
