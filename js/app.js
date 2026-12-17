@@ -6560,10 +6560,16 @@
           provider: targetRow?.provider || 'antigravity',
           value: val
         });
-        if (action === 'archive') {
-          showToast(val ? 'Moved to history' : 'Moved to recent', null, { undo: () => {
+        if (action === 'archive' || (action === 'unread' && S.isPhoneHome())) {
+          const label = action === 'archive' ? (val ? 'Moved to history' : 'Moved to recent') :
+            (val ? 'Marked unread' : 'Marked read');
+          showToast(label, null, { undo: () => {
+            if (action === 'unread') {
+              const row = appState?.rows?.find(r => r.id === id);
+              if (!row || Boolean(row.unread) !== val) return;
+            }
             const button = document.createElement('button');
-            Object.assign(button.dataset, { sessAct:'archive', id, val:String(!val) });
+            Object.assign(button.dataset, { sessAct:action, id, val:String(!val) });
             document.body.appendChild(button);
             button.click();
             button.remove();
@@ -8380,7 +8386,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.116.0', { updateViaCache: 'none' })
+        .register('sw.js?v=155.117.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8636,6 +8642,9 @@
     });
     window.addEventListener('online', () => {
       S.updateConnectionBanner();
+      if (S.isPhoneHome() && !isShellNavigationBlocked() && S.hasAnyPairingCredentials()) {
+        S.syncData({ force:true }).catch(() => {});
+      }
       if (prefs.activeTab === 'chat') S.renderChatView(false);
     });
 

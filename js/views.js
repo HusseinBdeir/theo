@@ -4746,7 +4746,40 @@
   const phoneMedia = matchMedia('(max-width: 699px), (max-width: 1024px) and (max-height: 540px) and (orientation: landscape)');
   S.isPhoneHome = () => phoneMedia.matches;
   let phoneAnchor;
+  function bindPhoneSwipes(list) {
+    let start;
+    list.addEventListener('touchstart', e => {
+      start = null;
+      if (!phoneMedia.matches || sessSelectMode || e.touches.length !== 1 ||
+          S.isShellNavigationBlocked() || e.target.closest('button, input, a, [contenteditable]')) return;
+      const card = e.target.closest('.session-card[data-session-id]');
+      const t = e.touches[0];
+      if (!card?.querySelector('[data-sess-ctx-menu]') || t.clientX < 30 || t.clientX > innerWidth - 30) return;
+      start = {card, x:t.clientX, y:t.clientY, top:S.$('view-container').scrollTop, time:Date.now()};
+    }, {passive:true});
+    list.addEventListener('touchmove', e => {
+      if (start && (e.touches.length !== 1 || Math.abs(e.touches[0].clientY - start.y) > 26)) start = null;
+    }, {passive:true});
+    list.addEventListener('touchcancel', () => { start = null; });
+    list.addEventListener('touchend', e => {
+      const from = start;
+      start = null;
+      if (!from || !from.card.isConnected || !phoneMedia.matches || sessSelectMode ||
+          S.prefs.activeTab !== 'sessions' || S.isShellNavigationBlocked() || Date.now() - from.time > 700 ||
+          Math.abs(S.$('view-container').scrollTop - from.top) > 3 || e.touches.length) return;
+      const t = e.changedTouches[0];
+      if (!t || from.x - t.clientX < 60 || Math.abs(t.clientY - from.y) > 26) return;
+      if (e.cancelable) e.preventDefault();
+      S.haptic(8);
+      S.openSessionContextMenu(from.card.dataset.sessionId, t.clientX, t.clientY, true);
+    }, {passive:false});
+  }
+
   function bindPhoneHome() {
+    bindPhoneSwipes(S.$('sessions-full-list'));
+    S.$('phone-delivery').onclick = () => {
+      if (!S.isShellNavigationBlocked()) S.syncData({force:true, toast:true}).catch(() => {});
+    };
     const filters = S.$('phone-filters');
     const menu = S.$('phone-menu');
     const switcher = S.$('phone-switcher');
@@ -4856,8 +4889,27 @@
       S.renderAll();
     });
     S.$('phone-project').onchange = () => {
+      const p = S.prefs;
+      const name = S.$('phone-project').value;
+      const previous = p.phoneProject || '';
+      const saved = Array.isArray(p.phoneScopes) ? p.phoneScopes.filter(x => x?.name !== previous) : [];
+      if (previous) saved.unshift({name:previous, provider:p.sessProvider, host:p.selectedDeviceFilter,
+        status:p.sessStatus, drafts:p.sessDraftsOnly, active:p.sessActiveOnly});
+      p.phoneScopes = saved.filter(x => x.name !== name).slice(0, 25);
+      p.phoneProject = name;
+      const scope = saved.find(x => x.name === name);
+      if (scope || previous) {
+        p.sessProvider = scope?.provider || 'all';
+        p.selectedDeviceFilter = scope?.host || 'all';
+        p.sessStatus = scope?.status || 'all';
+        p.sessDraftsOnly = Boolean(scope?.drafts);
+        p.sessActiveOnly = Boolean(scope?.active);
+      }
+      S.saveJson(S.STORAGE_KEYS.PREFS, p);
       S.$('view-container').scrollTop = 0;
       S.renderSessionsView();
+      const query = S.$('sess-search-input').value;
+      if (query.trim().length >= 3) S.scheduleTranscriptSearch(query, {immediate:true, provider:p.sessProvider});
     };
     for (const sheet of [menu, filters, switcher, index, review]) {
       sheet.addEventListener('click', e => {
@@ -4943,7 +4995,7 @@
         if (btn.id === 'phone-clear') {
           S.prefs.sessProvider = 'all';
           S.prefs.selectedDeviceFilter = 'all';
-          S.$('phone-project').value = '';
+          S.prefs.phoneProject = '';
         }
         S.prefs.sessStatus = status;
         S.prefs.sessActiveOnly = S.prefs.sessDraftsOnly = false;
@@ -4998,7 +5050,7 @@
 
   function routePhoneInbox(isInboxNav, threadId) {
     if (!phoneMedia.matches || !isInboxNav || threadId) return false;
-    S.$('phone-project').value = '';
+    S.prefs.phoneProject = '';
     S.$('sess-search-input').value = '';
     Object.assign(S.prefs, {sessStatus:'needs_input', sessProvider:'all', selectedDeviceFilter:'all', sessDraftsOnly:false, sessActiveOnly:false});
     S.switchTab('sessions');
@@ -5210,7 +5262,7 @@
         : S.timeAgo(S.getRowLastWorkedMs(r));
     const request = S.isPhoneHome() && phoneRequests.get(r.id);
     const activity = S.isPhoneHome() && !request && r.status === 'working' && !isRowHostOffline(r) &&
-      !S.isSurfaceOffline() && !/^(running|working|streaming[ ⚡]*)$/i.test(String(r.statusLabel || '').trim()) &&
+      !S.isSurfaceOffline() && /^(?:running |browser |retry|reading |editing |writing |searching |testing |building |deploying )/i.test(String(r.statusLabel || '').trim()) &&
       String(r.statusLabel || '').trim().slice(0, 120);
     const state = S.isPhoneHome() && phoneState(r, phoneRequests, sessBgRunning > 0 || S.isSessionActivelyRunning?.(r.id));
     const metaItems = [
@@ -5488,13 +5540,13 @@
     const available = S.historySource(true, historyQuery).filter(r => r.id && (!hideDesktop || !S.isClaudeDesktopRow(r)));
     if (phone) {
       const folders = Array.from(new Set(available.map(r => r.folder).filter(Boolean))).sort();
-      const selected = project.value;
+      const selected = S.prefs.phoneProject || '';
       if (selected && !folders.includes(selected)) folders.unshift(selected);
       if (project.dataset.folders !== JSON.stringify(folders)) {
         project.dataset.folders = JSON.stringify(folders);
         project.replaceChildren(new Option('All projects',''), ...folders.map(name => new Option(name,name)));
-        project.value = selected;
       }
+      if (project.value !== selected) project.value = selected;
     }
     const dates = S.recentSections(available);
     const historyMode = S.prefs.sessStatus === 'archived';
@@ -7458,7 +7510,7 @@
       return true;
     }
     if (e.target.closest('#btn-reset-sess-filters')) {
-      S.$('phone-project').value = '';
+      S.prefs.phoneProject = '';
       S.prefs.sessProvider = 'all';
       S.prefs.sessStatus = 'all';
       S.prefs.sessActiveOnly = false;

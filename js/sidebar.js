@@ -3784,7 +3784,7 @@
     S.showToast?.(`Closed ${victims.length} read tab${victims.length === 1 ? '' : 's'}`);
   }
 
-  function openSessionContextMenu(sessionId, clientX, clientY) {
+  function openSessionContextMenu(sessionId, clientX, clientY, quick = false) {
     if (S.isPinLocked() || !sessionId) return;
     useHistoryRow(sessionId);
     const menuEl = S.$('ide-context-menu');
@@ -3918,6 +3918,17 @@
     menuEl.setAttribute('aria-label', 'Session actions');
     const previousFocus = document.activeElement;
     let page = menuEl.querySelector('#session-main');
+    if (quick && S.isPhoneHome()) {
+      // Reuse the actual actions, including the family choice for a parent with linked chats.
+      const shortcuts = document.createElement('div');
+      shortcuts.className = 'session-actions phone-shortcuts';
+      for (const selector of ['[data-sess-act="pin"]', '[data-sess-act="unread"]',
+          '#session-main [data-sess-act="archive"], #session-main [data-menu-page="archive"]']) {
+        const action = menuEl.querySelector(selector);
+        if (action) shortcuts.append(action);
+      }
+      page.prepend(shortcuts);
+    }
     const position = (anchorY) => {
       if (isPhoneSheet) return;
       const rect = menuEl.getBoundingClientRect();
@@ -9460,7 +9471,10 @@
       updatedAt: ts,
       targetDeviceId: targetRow.deviceId || undefined
     });
-    S.showToast(val ? 'Pinned chat' : 'Unpinned chat');
+    S.showToast(val ? 'Pinned chat' : 'Unpinned chat', null, S.isPhoneHome() ? {undo: () => {
+      const row = S.appState?.rows?.find(r => r.id === id);
+      if (row && S.isRowPinned(row) === val) toggleSessionPin(id, !val);
+    }} : null);
   }
 
   function sortGroupsByOrder(groups, orderIds) {

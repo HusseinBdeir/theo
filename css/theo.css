@@ -27393,3 +27393,18 @@ html:not(.phone-home) .phone-only,
 .phone-home #phone-review .approval-detail {
   white-space:pre-wrap; overflow-wrap:anywhere; max-height:none; font-size:var(--fs-md);
 }
+
+.phone-home #phone-delivery {
+  flex:none; min-height:44px; width:100%; border:0; border-bottom:1px solid var(--border-subtle);
+  background:var(--bg-elevated); color:var(--brass); font:inherit; font-size:var(--fs-md);
+}
+.phone-home #phone-delivery[hidden], .phone-home #outbox-indicator { display:none; }
+.phone-home #sessions-full-list .session-card { touch-action:pan-y pinch-zoom; }
+.phone-home #phone-filters > small { color:var(--text-secondary); font-size:var(--fs-sm); }
+.phone-home .phone-shortcuts .ctx-menu-item { min-height:46px; font-weight:600; }
+.phone-home .session-actions:empty { display:none; }
+@media (prefers-reduced-motion:reduce) {
+  .phone-home :is(.session-card,.phone-sheet,.phone-sheet button) { transition:none; animation:none; }
+}
+
+.phone-home #sess-search-input::-webkit-search-cancel-button { display:none; }

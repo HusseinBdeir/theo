@@ -3718,7 +3718,13 @@ async function runExperienceGate(opts = {}) {
           for (let i = 0; i < 30 && !shown('#view-sessions'); i++) await new Promise(r => setTimeout(r, 50));
           const back = shown('#view-sessions') && shown('[data-phone-status="needs_input"][aria-pressed="true"]');
           click('[data-phone-status="working"]');
-          const tasks = shown('#phone-jobs') && Number(document.getElementById('phone-running').textContent) ===
+          const project = document.querySelector('#phone-project');
+          const choose = name => { project.value = name; project.dispatchEvent(new Event('change')); };
+          choose('theo');
+          choose('isabi-app');
+          choose('theo');
+          const restored = project.value === 'theo' && shown('[data-phone-status="working"][aria-pressed="true"]');
+          const tasks = restored && shown('#phone-jobs') && Number(document.getElementById('phone-running').textContent) ===
             document.querySelectorAll(list + ' .session-card').length;
           click('.mobile-topbar .phone-menu-trigger');
           click('[data-phone-go="pulse"]');

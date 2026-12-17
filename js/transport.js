@@ -7149,7 +7149,19 @@
     renderOutboxBadge();
   }
 
+  function syncPhoneDelivery() {
+    const bar = S.$('phone-delivery');
+    if (!bar) return;
+    const offline = navigator.onLine === false || (S.isSurfaceOffline?.() && hasAnyPairingCredentials());
+    const queued = S.outbox?.length || 0;
+    bar.hidden = !offline && !queued;
+    const text = [offline && 'Offline', queued && (queued + ' queued on this device'), offline ? 'Retry' : 'Sync now']
+      .filter(Boolean).join(' · ');
+    if (bar.textContent !== text) bar.textContent = text;
+  }
+
   function renderOutboxBadge() {
+    syncPhoneDelivery();
     const ind = S.$('outbox-indicator');
     if (!ind) return;
     if (S.outbox.length > 0) {
@@ -7161,6 +7173,7 @@
   }
 
   function updateConnectionBanner(overrideState = '') {
+    syncPhoneDelivery();
     const railBtn = S.$('rail-conn-btn');
     const dotRail = S.$('rail-conn-dot');
     const titleRail = S.$('rail-conn-title');
