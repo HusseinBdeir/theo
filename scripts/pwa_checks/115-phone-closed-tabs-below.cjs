@@ -147,8 +147,8 @@ module.exports = {
       assert.deepStrictEqual(lit115(boot115), [4, 5, 7, 8, 11], `#115 cards marked Open Tab: the four tabs and the VS Code one: ${JSON.stringify(boot115)}`);
       assert.deepStrictEqual(
         boot115.order,
-        [3, 11, 10, 1, 2, 4, 5, 6, 7, 8, 9],
-        `#115 Pinned, project, then last family activity: ${JSON.stringify(boot115)}`
+        [3, 11, 10, 4, 5, 8, 1, 2, 6, 7, 9],
+        `#115 Pinned, project, then open roots before closed families: ${JSON.stringify(boot115)}`
       );
 
       // 2. Dots: open idle cards gray, closed ones none (place kept), an unread closed card keeps its unread dot.
@@ -194,14 +194,14 @@ module.exports = {
       for (const n of [4, 5]) {
         assert.ok(noDot115(x115.cards[n]) && !x115.cards[n].openPill, `#115 card ${n} shows no dot and no Open Tab at once: ${JSON.stringify(x115.cards[n])}`);
       }
-      const wantMoved115 = [3, 11, 10, 1, 2, 4, 5, 6, 7, 8, 9];
+      const wantMoved115 = [3, 11, 10, 8, 1, 2, 4, 5, 6, 7, 9];
       let moved115 = null;
       for (const until = Date.now() + 5000; Date.now() < until; ) {
         await sleep(150);
         moved115 = await look115();
         if (JSON.stringify(moved115.order) === JSON.stringify(wantMoved115)) break;
       }
-      assert.deepStrictEqual(moved115.order, wantMoved115, `#115 closing tabs preserves chronology: ${JSON.stringify(moved115)}`);
+      assert.deepStrictEqual(moved115.order, wantMoved115, `#115 closed cards drop below open roots: ${JSON.stringify(moved115)}`);
 
       // 4. Tapping closed card 9 opens it; Back to the list finds it in the open band (after 8, by age), gray.
       const tap9 = await evalJs(`(() => {
@@ -217,10 +217,10 @@ module.exports = {
       const o9115 = await look115();
       assert.strictEqual(o9115.view, 'sessions', `#115 Back shows the Sessions list: ${JSON.stringify(o9115)}`);
       assert.ok(o9115.tabs.includes(9), `#115 tapping card 9 opened its tab: ${JSON.stringify(o9115)}`);
-      assert.deepStrictEqual(o9115.order, [3, 11, 10, 1, 2, 4, 5, 6, 7, 8, 9], `#115 opening a card preserves chronology: ${JSON.stringify(o9115)}`);
+      assert.deepStrictEqual(o9115.order, [3, 11, 10, 8, 9, 1, 2, 4, 5, 6, 7], `#115 opened card rises above closed families: ${JSON.stringify(o9115)}`);
       assert.ok(grayDot115(o9115.cards[9], o9115), `#115 the card opened shows the gray dot: ${JSON.stringify(o9115.cards[9])}`);
 
-      console.log('[PASS] Adversarial #115: pins and projects precede recent families, tab state changes leave dates stable');
+      console.log('[PASS] Adversarial #115: open roots precede closed families within dates, even with an open child');
     } finally {
       await evalJs(`(() => {
         window.__THEO_TEST_QUARANTINE_RES = null;

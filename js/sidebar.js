@@ -1449,7 +1449,7 @@
     return result;
   }
 
-  function dateGroups(rows, dates, draft, filtered) {
+  function dateGroups(rows, dates, draft, filtered, openIds) {
     const groups = [];
     for (const [key,name] of [['recent:pinned','Pinned'],['recent:attention','Needs attention'],
         ['ungrouped','Today'],['recent:yesterday','Yesterday'],['recent:week','Previous 7 days'],['recent:matches','Matches']]) {
@@ -1457,10 +1457,24 @@
       const linked = draft && (items.some(r => r.id === draft.parentId) ||
         (!rows.some(r => r.id === draft.parentId) && key === (filtered ? 'recent:matches' : 'ungrouped'))) ? draft : null;
       if (!items.length && !linked) continue;
-      const newest = new Map();
-      const root = r => r.parentId || r.id;
-      for (const r of items) newest.set(root(r), Math.max(newest.get(root(r)) || 0, getRowLastWorkedMs(r), r.restoredAt || 0));
-      if (!filtered && !isIdeTreeFrozen()) items.sort((a,b) => newest.get(root(b)) - newest.get(root(a)) || String(root(a)).localeCompare(String(root(b))));
+      if (!filtered && !isIdeTreeFrozen()) {
+        // Only the visible root's tab sets the family's rank. Keep family activity order within each band.
+        const byId = buildAllRowsMap(items);
+        const roots = new Map();
+        const newest = new Map();
+        for (const r of items) {
+          const parent = resolveRowCanonicalParentId(r, byId);
+          const root = byId.has(parent) ? parent : r.id;
+          roots.set(r.id, root);
+          newest.set(root, Math.max(newest.get(root) || 0, getRowLastWorkedMs(r), r.restoredAt || 0));
+        }
+        items.sort((a, b) => {
+          const left = roots.get(a.id);
+          const right = roots.get(b.id);
+          return Number(openIds.has(right)) - Number(openIds.has(left)) ||
+            newest.get(right) - newest.get(left) || String(left).localeCompare(String(right));
+        });
+      }
       const collapsed = !linked && !filtered && S.isSessionGroupCollapsed(key, key === 'recent:week');
       groups.push({key,name,items,linked,collapsed});
     }
@@ -8449,7 +8463,8 @@
     const rowBaseWeight = (r) =>
       (r.status === 'working' ? 500 : r.status === 'waiting' ? 400 : 0) +
       Math.max(0, 299 - Math.min(299, Math.floor(Math.max(0, nowRankMs - getRowLastWorkedMs(r)) / 3600000)));
-    const compareOpenTabsFirst = q ? null : makeOpenTabsFirstComparator(getOpenTabSortIds());
+    const openSortIds = q ? null : getOpenTabSortIds();
+    const compareOpenTabsFirst = q ? null : makeOpenTabsFirstComparator(openSortIds);
     const sortRowsChrono = (list) =>
       q
         ? S.rankSearchMatchesWithPinnedFirst(list, q, rowBaseWeight)
@@ -8627,7 +8642,7 @@
       }
       const free = filtered.filter(r => !r.group || !groupIds.has(r.group));
       const activeFilter = S.prefs.sidebarFilter !== 'all';
-      for (const section of dateGroups(free, dates, linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null, activeFilter)) {
+      for (const section of dateGroups(free, dates, linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null, activeFilter, openSortIds)) {
         const { key, name, linked, collapsed } = section;
         const items = applyFrozenIdeOrder(key, section.items, false);
         const org = organizeSectionRowsOneLevel(items, {

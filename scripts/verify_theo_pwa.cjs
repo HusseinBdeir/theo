@@ -37166,7 +37166,7 @@ async function main() {
         deviceId: 'pc90',
         ...extra
       });
-      // 3 is pinned and closed; 4, 5, 7 and 11 have tabs; 7 is linked under the closed 6; 8 is open in VS Code only;
+      // 3 is pinned and closed; 4, 5, 6, 7 and 11 have tabs; 7 is linked under 6; 8 is open in VS Code only;
       // 10 and 11 are in a custom group.
       const rows90 = [
         row90(1),
@@ -37200,7 +37200,7 @@ async function main() {
           messages: [{ id: `${r.id}-a`, role: 'assistant', createdAt: new Date(r.lastWorkedAt).toISOString(), text: 'Done.' }]
         };
       }
-      const tabs90 = [4, 5, 7, 11].map(id90);
+      const tabs90 = [4, 5, 6, 7, 11].map(id90);
       try {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
         await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
@@ -37251,12 +37251,16 @@ async function main() {
           evalJs(`(() => { const b = document.querySelector('#ide-editor-tabs [data-close-editor-tab="${id90(n)}"]'); if (!b) return 'no x'; b.click(); return 'ok'; })()`);
         const settle90 = () => new Promise((r) => setTimeout(r, 160));
 
+        const beforeClose90 = await look90();
+        assert.deepStrictEqual(beforeClose90.order, [3, 11, 10, 6, 7, 4, 5, 8, 1, 2, 9], '#90 newest open family first');
+        assert.strictEqual(await tabX90(6), 'ok', '#90 close parent while newest child remains open');
+        await settle90();
         const boot90 = await look90();
         assert.deepStrictEqual(boot90.lit, [4, 5, 7, 8, 11], `#90 rows lit as open: the four tabs and the VS Code one: ${JSON.stringify(boot90)}`);
         assert.deepStrictEqual(
           boot90.order,
-          [3, 11, 10, 6, 7, 1, 2, 4, 5, 8, 9],
-          `#90 Pinned, project, then last family activity: ${JSON.stringify(boot90)}`
+          [3, 11, 10, 4, 5, 8, 6, 7, 1, 2, 9],
+          `#90 Pinned, project, then open roots before closed families: ${JSON.stringify(boot90)}`
         );
 
         // Closing 5's tab drops its row among the closed ones by its age (after 2, before 9).
@@ -37264,7 +37268,7 @@ async function main() {
         await settle90();
         const x590 = await look90();
         assert.ok(!x590.tabs.includes(5), `#90 tab 5 closed: ${JSON.stringify(x590)}`);
-        assert.deepStrictEqual(x590.order, [3, 11, 10, 6, 7, 1, 2, 4, 5, 8, 9], `#90 closing a tab preserves chronology: ${JSON.stringify(x590)}`);
+        assert.deepStrictEqual(x590.order, [3, 11, 10, 4, 8, 6, 7, 1, 2, 5, 9], `#90 closed tab drops below open roots: ${JSON.stringify(x590)}`);
 
         // Opening 9 from its sidebar row lifts it into the open band (after 8, by age).
         const open990 = await evalJs(`(() => {
@@ -37277,7 +37281,7 @@ async function main() {
         await settle90();
         const o990 = await look90();
         assert.ok(o990.tabs.includes(9), `#90 row 9 opened a tab: ${JSON.stringify(o990)}`);
-        assert.deepStrictEqual(o990.order, [3, 11, 10, 6, 7, 1, 2, 4, 5, 8, 9], `#90 opening a tab preserves chronology: ${JSON.stringify(o990)}`);
+        assert.deepStrictEqual(o990.order, [3, 11, 10, 4, 8, 9, 6, 7, 1, 2, 5], `#90 opened tab rises above closed families: ${JSON.stringify(o990)}`);
 
         // With the pointer in the tree the order holds when a tab closes; it moves once the pointer leaves.
         await evalJs(`document.getElementById('ide-sidebar-tree')?.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }))`);
@@ -37289,8 +37293,8 @@ async function main() {
         await evalJs(`document.getElementById('ide-sidebar-tree')?.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }))`);
         await settle90();
         const left90 = await look90(false);
-        assert.deepStrictEqual(left90.order, [3, 11, 10, 6, 7, 1, 2, 4, 5, 8, 9], `#90 the held move lands when the pointer leaves: ${JSON.stringify(left90)}`);
-        console.log('[PASS] Adversarial #90: pins and projects precede recent families, tab state changes leave dates stable');
+        assert.deepStrictEqual(left90.order, [3, 11, 10, 8, 9, 6, 7, 1, 2, 4, 5], `#90 the held move lands when the pointer leaves: ${JSON.stringify(left90)}`);
+        console.log('[PASS] Adversarial #90: open roots precede closed families within dates, even with an open child');
       } finally {
         await evalJs(`(() => {
           window.__THEO_TEST_QUARANTINE_RES = null;

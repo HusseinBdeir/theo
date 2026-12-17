@@ -5859,7 +5859,7 @@
       });
 
       const free = filtered.filter(r => !r.group || !groupIds.has(r.group));
-      for (const section of S.dateGroups(free, dates, linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null, sessFilterActive)) {
+      for (const section of S.dateGroups(free, dates, linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null, sessFilterActive, openSortIds)) {
         const { key, name, items, linked, collapsed } = section;
         const html = renderSessionGroupSectionHtml({
           id: key, name, items, color:'brass', isCollapsed:collapsed,
