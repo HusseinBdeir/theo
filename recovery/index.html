@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f6f1">
+  <title>THEO · Recovery reader</title>
+  <link rel="stylesheet" href="./reader.css">
+  <script type="module" src="./reader.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M14 2H5v20h14V7zM14 2v6h5M9 13h6m-6 4h4"/></symbol>
+    <symbol id="cloud" viewBox="0 0 24 24"><path d="M6 19a5 5 0 0 1-.8-9.94 7 7 0 0 1 13.6 1.1A4.5 4.5 0 0 1 18 19z"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+  </svg>
+  <header class="bar">
+    <div class="brand"><span class="logo" aria-hidden="true">T</span>THEO</div>
+    <span class="mode" id="mode">Read only</span>
+    <button id="close" hidden><svg aria-hidden="true"><use href="#lock"/></svg>Lock</button>
+  </header>
+
+  <main id="welcome">
+    <section class="intro">
+      <svg class="drawing" aria-hidden="true" viewBox="0 0 300 172" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+        <g stroke="#b5b8b7" stroke-width="1">
+          <path d="M1 150h288M20 159h201M0 132h35m202 0h50M60 10v152M207 2v161" stroke-dasharray="4 4"/>
+          <circle cx="134" cy="96" r="88" stroke-dasharray="2 6"/>
+        </g>
+        <g fill="#d9a54a" stroke="none">
+          <path d="m241 20 3 11 11 3-11 3-3 11-3-11-11-3 11-3ZM32 65l2 8 8 2-8 2-2 8-2-8-8-2 8-2Z"/>
+          <circle cx="264" cy="93" r="3"/><circle cx="51" cy="37" r="2"/>
+        </g>
+        <rect x="75" y="135" width="20" height="15" rx="2" fill="currentColor"/>
+        <rect x="181" y="135" width="20" height="15" rx="2" fill="currentColor"/>
+        <rect x="74" y="26" width="144" height="114" rx="10" fill="#243854"/>
+        <rect x="60" y="26" width="144" height="114" rx="10" fill="#fffef9" stroke-width="2"/>
+        <rect x="70" y="36" width="124" height="94" rx="5" fill="#ecebe4"/>
+        <path d="M76 124V42h112" stroke="#bbbebc"/>
+        <path d="M188 50h11v17h-11zM188 99h11v17h-11z" fill="#fffef9"/>
+        <path d="M88 68v30" stroke-width="7" stroke-linecap="round"/>
+        <circle cx="135" cy="85" r="32" fill="currentColor"/>
+        <circle cx="132" cy="82" r="32" fill="#fffef9"/>
+        <circle cx="132" cy="82" r="26" stroke-dasharray="1.5 3.035" stroke-width="5"/>
+        <circle cx="132" cy="82" r="18" fill="#d9a54a"/>
+        <path d="m132 82 9-11" stroke-width="4" stroke-linecap="round"/>
+      </svg>
+      <h1>Recovery reader</h1>
+      <p>Read conversations, retrieve files and revisit drafts from a THEO backup. Your recovery key stays in this tab.</p>
+      <button id="demo" class="text-button">Try a synthetic demo <svg aria-hidden="true"><use href="#arrow"/></svg></button>
+    </section>
+    <form id="unlock" autocomplete="off" novalidate>
+      <h2>Open a vault</h2>
+      <fieldset id="controls">
+        <legend class="sr-only">Vault source and credentials</legend>
+        <div class="switch">
+          <button type="button" id="local" aria-pressed="true"><svg aria-hidden="true"><use href="#file"/></svg>Local file</button>
+          <button type="button" id="remote" aria-pressed="false"><svg aria-hidden="true"><use href="#cloud"/></svg>Remote</button>
+        </div>
+        <label id="picker">
+          <input type="file" id="vault" accept=".theovault" aria-label="Choose .theovault file">
+          <svg aria-hidden="true"><use href="#file"/></svg>
+          <strong id="filename">Choose a .theovault file</strong>
+          <small>Open from this device</small>
+        </label>
+        <label id="access" hidden>Access token
+          <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters">
+          <small>Only the token is sent to this server to fetch your vault.</small>
+        </label>
+        <label>Recovery key
+          <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters">
+        </label>
+        <button class="primary" type="submit">Open vault <svg aria-hidden="true"><use href="#arrow"/></svg></button>
+      </fieldset>
+      <p role="alert" id="error"></p>
+      <p class="note" role="status"><svg aria-hidden="true"><use href="#lock"/></svg><span id="status">Decrypted on this device</span></p>
+      <noscript>Enable JavaScript to open a vault.</noscript>
+    </form>
+  </main>
+
+  <main id="reader" hidden>
+    <aside>
+      <div class="tools">
+        <small id="created"></small>
+        <div class="section-title">
+          <h1>Sessions</h1>
+          <select id="scope" aria-label="Archive filter">
+            <option value="all">All sessions</option>
+            <option value="active">Active</option>
+            <option value="archived">Archived</option>
+          </select>
+        </div>
+        <label class="search">
+          <svg aria-hidden="true"><use href="#search"/></svg>
+          <input id="query" type="search" placeholder="Search titles and messages" aria-label="Search titles and messages" autocomplete="off" spellcheck="false">
+        </label>
+        <small id="count" role="status"></small>
+      </div>
+      <nav id="list" aria-label="Sessions"></nav>
+      <div class="extras"><button id="drafts">Drafts</button><button id="preferences">Preferences</button></div>
+    </aside>
+    <section id="detail" aria-label="Vault contents">
+      <button id="back" class="text-button"><svg aria-hidden="true"><use href="#arrow"/></svg>Sessions</button>
+      <article id="content" tabindex="-1"></article>
+    </section>
+  </main>
+</body>
+</html>
