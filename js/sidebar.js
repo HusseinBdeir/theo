@@ -6427,7 +6427,8 @@
     // Release Lanes Phase 5 (views.js buildReleaseTiersView): its block ends the popover. With nothing in line the item
     // still shows, but only while the tiers have news for the owner (a tier ready, a miss, a drill no phone took).
     const tv = q && typeof S.buildReleaseTiersView === 'function' ? S.buildReleaseTiersView(q) : null;
-    const lineEmpty = !q || (!q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length && !apps.length);
+    const progress = S.buildReleaseProgressView(q);
+    const lineEmpty = !q || (!progress && !q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length && !apps.length);
     const tiersOnly = lineEmpty && Boolean(tv && tv.news > 0);
     if (lineEmpty && !tiersOnly) {
       if (!secEl.hidden) secEl.hidden = true;
@@ -6448,6 +6449,7 @@
     const isabiShown = Boolean(q.lock || releasing.length || waiting.length || stale.length || leftOut.length);
     const relCount = releasing.length + appsReleasing;
     const countWords = [];
+    if (progress && !isabiShown) countWords.push(progress.summary);
     if (relCount) countWords.push(`${relCount} releasing`);
     if (isabiShown) countWords.push(`${waitingTotal} waiting`);
     if (appsSlow) countWords.push(`${appsSlow} slow`);
@@ -6460,13 +6462,13 @@
     if (countEl && countEl.textContent !== countTxt) countEl.textContent = countTxt;
     if (statusBtn) {
       if (statusBtn.hidden) statusBtn.hidden = false;
-      const n = tiersOnly ? tv.news : releasing.length + waitingTotal + stale.length + leftOut.length + apps.length;
+      const n = tiersOnly ? tv.news : releasing.length + waitingTotal + stale.length + leftOut.length + apps.length || progress?.count || 0;
       const cntEl = statusBtn.querySelector('.ide-status-cnt');
       if (cntEl && cntEl.textContent !== String(n)) cntEl.textContent = String(n);
       statusBtn.classList.toggle('is-releasing', relCount > 0 || Boolean(q.lock && !q.lock.expired && !q.lock.stuck));
       statusBtn.classList.toggle(
         'is-attention',
-        leftOut.length > 0 || stale.length > 0 || appsLeftOut > 0 || appsSlow > 0 || (tiersOnly && tv.tone === 'is-partial')
+        progress?.attention || leftOut.length > 0 || stale.length > 0 || appsLeftOut > 0 || appsSlow > 0 || (tiersOnly && tv.tone === 'is-partial')
       );
       statusBtn.classList.toggle('is-ready', tiersOnly && tv.tone === 'is-ready');
       const tip = tiersOnly
@@ -6528,6 +6530,7 @@
       );
     }
     const holdCaptions = renderReleaseHoldCaptionsHtml(q);
+    if (progress) parts.push(progress.html);
     if (holdCaptions) parts.push(holdCaptions);
     if (q.lock) {
       const l = q.lock;
@@ -10632,6 +10635,7 @@
     runReleaseEntryTicket,
     handleReleaseLineClick,
     releaseQueueWithShipNext,
+    renderIdeReleaseLine,
     countCollapsedGroupNeedsInput,
     countCollapsedGroupUnread,
     countCollapsedGroupWorking,

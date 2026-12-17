@@ -1710,6 +1710,80 @@
     return { mainRed, gatesAside: Array.from(aside.values()).slice(0, 9) };
   }
 
+  const progressPhases = new Set([
+    'RECEIVED', 'WAITING', 'TESTING', 'READY', 'REBUILDING', 'PUBLISHING', 'RECONCILING', 'INTERVENTION', 'VERIFIED'
+  ]);
+  const progressNumber = (n) => Number.isSafeInteger(n) && n >= 0;
+  const progressId = (s) => typeof s === 'string' && /^[A-Za-z0-9._-]{1,120}$/.test(s);
+
+  // Boot cache and live peers both pass through this reader. Keep only the room's public display fields.
+  function readReleaseProgress(q) {
+    if (q?.reservationV !== 1 || !progressNumber(q.progressRev) || !Array.isArray(q.progress) || q.progress.length > 200) return null;
+    const latest = new Map();
+    for (const e of q.progress) {
+      if (!progressId(e?.submissionId) || !progressPhases.has(e.phase) ||
+          !progressNumber(e.revision) || !e.revision || e.revision > q.progressRev ||
+          !progressNumber(e.submittedAt) || !progressNumber(e.updatedAt) || e.updatedAt < e.submittedAt ||
+          e.updatedAt > Date.now() + 60000 || latest.get(e.submissionId)?.revision >= e.revision) continue;
+      const { submissionId, revision, phase, submittedAt, updatedAt } = e;
+      const row = { submissionId, revision, phase, submittedAt, updatedAt };
+      if (Array.isArray(e.entryIds)) row.entryIds = e.entryIds.slice(0, 20).filter(progressId);
+      if (typeof e.shadow === 'boolean') row.shadow = e.shadow;
+      if (typeof e.candidateVersion === 'string' && e.candidateVersion.length <= 24 && /^\d+(?:\.\d+)+$/.test(e.candidateVersion)) {
+        row.candidateVersion = e.candidateVersion;
+      }
+      for (const key of ['stage', 'activeCheck', 'reason']) {
+        const s = e[key];
+        if (typeof s === 'string' && s.length <= (key === 'reason' ? 240 : 120) && /^[A-Za-z0-9 .,:_()+-]+$/.test(s) &&
+            !/\.\.|--|[A-Za-z0-9_-]{32,}|(?:error|exception):|\b(?:authorization|bearer|password|secret|token|traceback|git|python3?|node|powershell|cmd|curl|npm)\b/i.test(s)) {
+          row[key] = s.trim();
+        }
+      }
+      if (progressNumber(e.total)) row.total = e.total;
+      if (progressNumber(e.passed) && (row.total === undefined || e.passed <= row.total)) row.passed = e.passed;
+      if (progressNumber(e.testStartedAt) && e.testStartedAt >= submittedAt && e.testStartedAt <= updatedAt) {
+        row.testStartedAt = e.testStartedAt;
+      }
+      if (progressNumber(e.testElapsedMs) && e.testElapsedMs <= updatedAt - submittedAt) row.testElapsedMs = e.testElapsedMs;
+      if ((phase === 'INTERVENTION' || phase === 'VERIFIED') && progressId(e.outcomeId)) row.outcomeId = e.outcomeId;
+      latest.set(submissionId, row);
+    }
+    if (q.progress.length && !latest.size) return null;
+    const progress = [...latest.values()].sort((a, b) => b.revision - a.revision).slice(0, 24);
+    return { reservationV: 1, progressRev: q.progressRev, progress };
+  }
+
+  // A single room publishes complete snapshots. Remember the newest across a reconnect, even when
+  // the same PC replaces its entire host snapshot. Never union expired receipts back into a newer list.
+  let lastReleaseProgress = null;
+  function pickFleetReleaseProgress(entries) {
+    let best = null;
+    for (const [id, snap] of entries) {
+      if (fleetDevicesMap.get(id)?.online === false) continue;
+      const q = snap?.releaseQueue;
+      const view = readReleaseProgress(q);
+      if (!view || (best && (view.progressRev < best.progressRev ||
+          (view.progressRev === best.progressRev && !best.progressOffline)))) continue;
+      best = { ...view, progressOffline: Boolean(q.offline) };
+    }
+    lastReleaseProgress ??= readReleaseProgress(S.appState?.releaseQueue);
+    if (lastReleaseProgress && (!best || lastReleaseProgress.progressRev > best.progressRev)) {
+      return { ...lastReleaseProgress, progressOffline: Boolean(best?.progressOffline), progressDelayed: true };
+    }
+    if (best && best.progressRev === lastReleaseProgress?.progressRev) {
+      return { ...lastReleaseProgress, progressOffline: best.progressOffline };
+    }
+    if (best) {
+      const held = new Map(lastReleaseProgress?.progress.map((e) => [e.submissionId, e]));
+      best.progress = best.progress.map((e) => {
+        const prior = held.get(e.submissionId);
+        return prior && prior.revision >= e.revision ? prior : e;
+      }).sort((a, b) => b.revision - a.revision);
+      lastReleaseProgress = best;
+    }
+    return best;
+  }
+
   function pickFleetReleaseStopwatch(entries, isOnline) {
     const rankOf = (sw) => {
       if (!sw || typeof sw !== 'object') return -1;
@@ -1957,6 +2031,7 @@
     // its files, so it may sit on another host's copy than the one chosen below: gathered from every online host.
     const fleetHolds = pickFleetReleaseHolds(entries, (devId) => fleetDevicesMap.get(devId)?.online !== false, Date.now());
     const fleetStopwatch = pickFleetReleaseStopwatch(entries, (devId) => fleetDevicesMap.get(devId)?.online !== false);
+    const fleetProgress = pickFleetReleaseProgress(entries);
     const fleetTiers = pickFleetReleaseTiers(entries, (devId) => fleetDevicesMap.get(devId)?.online !== false);
     const releaseQueueRank = (rq) =>
       rq && typeof rq === 'object' ? (rq.offline ? 0 : 1e15) + Number(rq.changedAt || 0) : -1;
@@ -2224,6 +2299,11 @@
     // fleet fields, and one that did is not believed).
     const {
       stopwatch: _bestStopwatch,
+      reservationV: _reservationV,
+      progress: _progress,
+      progressRev: _progressRev,
+      progressOffline: _progressOffline,
+      progressDelayed: _progressDelayed,
       tiers: _bestTiers,
       tiersOthers: _bestTiersOthers,
       tiersDeviceId: _bestTiersDev,
@@ -2233,6 +2313,7 @@
     const mergedReleaseQueue = bestReleaseQueue
       ? {
           ...bestQueueOnly,
+          ...fleetProgress,
           ...(fleetHolds.mainRed ? { mainRed: fleetHolds.mainRed } : {}),
           ...(fleetHolds.gatesAside.length ? { gatesAside: fleetHolds.gatesAside } : {}),
           ...(fleetStopwatch ? { stopwatch: fleetStopwatch } : {}),
@@ -9565,6 +9646,7 @@
     hasLiveAttachmentTransport,
     historicalThreadWindowById,
     hostSnapshotsByDevice,
+    readReleaseProgress,
     ingestQuietHostsDoc,
     callGroupingStartsStore,
     initialNoSse,

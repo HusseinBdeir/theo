@@ -11335,6 +11335,56 @@ html[data-theme="light"] .sb-q-btn.primary {
   font-weight: 600;
 }
 
+.rl-progress {
+  min-width: 0;
+  padding: 7px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.rl-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 8px;
+}
+
+.rl-progress-head span,
+.rl-progress-times {
+  color: var(--text-secondary);
+}
+
+.rl-progress.is-quiet .rl-progress-head,
+.rl-progress.is-quiet .rl-progress-head span {
+  color: var(--amber);
+}
+
+.rl-progress.is-failed strong {
+  color: var(--crimson);
+}
+
+.rl-progress.is-verified strong {
+  color: var(--emerald);
+}
+
+.pulse-release-card .rl-progress {
+  padding-inline: 0;
+  font-size: var(--fs-md);
+}
+
+#ide-release-count {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pulse-release-card .meta-timestamp {
+  overflow-wrap: anywhere;
+}
+
 .ide-rl-caption > .ide-rl-when {
   flex: none;
 }

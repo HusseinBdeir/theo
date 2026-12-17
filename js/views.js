@@ -855,6 +855,83 @@
     `;
   }
 
+  const releasePhases = {
+    RECEIVED: 'Received', WAITING: 'Waiting for tests', TESTING: 'Testing', READY: 'Preflight passed',
+    REBUILDING: 'Rebuilding', PUBLISHING: 'Publishing', RECONCILING: 'Checking publication',
+    INTERVENTION: 'Needs attention', VERIFIED: 'Verified live'
+  };
+
+  function releaseDuration(ms) {
+    const seconds = Math.floor(ms / 1000);
+    return seconds < 60 ? `${seconds}s` : formatSilentGap(seconds);
+  }
+
+  function buildReleaseProgressView(q) {
+    const rows = S.readReleaseProgress(q)?.progress;
+    if (!rows?.length) return null;
+    const now = Date.now();
+    const minute = 60000;
+    const offline = q.progressOffline ?? q.offline;
+    const seen = new Set();
+    const active = [];
+    let outcome = null;
+    let quiet = null;
+    for (const e of rows) {
+      // A locked batch may supersede several individual preflights under a new submission id.
+      const keys = [...(e.entryIds || [])];
+      if (e.outcomeId) keys.push(`outcome:${e.outcomeId}`);
+      if (keys.some((k) => seen.has(k))) continue;
+      keys.forEach((k) => seen.add(k));
+      const age = Math.max(0, now - e.updatedAt);
+      if (e.phase === 'VERIFIED' || e.phase === 'INTERVENTION') {
+        if (age < (e.phase === 'VERIFIED' ? 10 : 60) * minute) outcome ??= e;
+      } else if (age < 15 * minute) active.push(e);
+      else if (age < 120 * minute) quiet ??= e;
+    }
+    // Show work in flight first. Leave room for a recent failure without replaying the room's history.
+    const failure = outcome?.phase === 'INTERVENTION';
+    const shown = active.slice(0, failure ? 1 : 2);
+    if (failure) shown.push(outcome);
+    if (!shown.length) {
+      const latest = (quiet?.revision || 0) > (outcome?.revision || 0) ? quiet : outcome;
+      if (!latest) return null;
+      shown.push(latest);
+    }
+    let attention = false;
+    let summary = '';
+    const html = shown.map((e) => {
+      const { phase, submittedAt, updatedAt, testStartedAt, testElapsedMs, passed, total } = e;
+      const age = Math.max(0, now - updatedAt);
+      const stale = e === quiet;
+      const failed = phase === 'INTERVENTION';
+      const warn = stale || offline || q.progressDelayed || phase === 'RECONCILING';
+      const title = releasePhases[phase] + (e.candidateVersion ? ` v${e.candidateVersion}` : '');
+      const status = offline ? 'Offline' : stale ? 'Stale' : q.progressDelayed ? 'Last known' : '';
+      attention ||= failed || warn;
+      if (!summary) summary = [status, title].filter(Boolean).join(' · ');
+      const details = [e.stage, e.activeCheck, e.reason].filter((s) => s && s !== releasePhases[phase]);
+      if (passed !== undefined) details.push(total ? `${passed} of ${total} passed` : `${passed} passed`);
+
+      // Only the initial wait and accumulated testing are measured. Time after testing may include
+      // handoff, upload and verification. Do not let a quiet or disconnected runner advance the clocks.
+      const tick = status ? 0 : age;
+      const times = [];
+      if (testStartedAt !== undefined) times.push(`Waited ${releaseDuration(testStartedAt - submittedAt)}`);
+      else if (phase === 'WAITING') times.push(`Waiting ${releaseDuration(updatedAt - submittedAt + tick)}`);
+      if (testElapsedMs !== undefined) {
+        times.push(`Tests ${releaseDuration(testElapsedMs + (phase === 'TESTING' ? tick : 0))}`);
+      }
+      const ageText = updatedAt > now ? 'Clock mismatch' : age < 1000 ? 'Updated now' : `Updated ${releaseDuration(age)} ago`;
+      const tone = failed ? 'is-failed' : warn ? 'is-quiet' : phase === 'VERIFIED' ? 'is-verified' : '';
+      return `<div class="rl-progress ${tone}" data-dp-key="progress:${e.revision}">
+        <div class="rl-progress-head"><strong>${S.esc(title)}</strong><span class="tabular">${status ? status + ' · ' : ''}${ageText}</span></div>
+        ${details.length ? `<div>${S.esc([...new Set(details)].join(' · '))}</div>` : ''}
+        ${times.length ? `<div class="rl-progress-times tabular">${status ? 'At last update · ' : ''}${times.join(' · ')}</div>` : ''}
+      </div>`;
+    }).join('');
+    return { html, summary, attention, count: shown.length };
+  }
+
   function renderPulseReleaseLineCardHtml() {
     const q = typeof S.releaseQueueWithShipNext === 'function' ? S.releaseQueueWithShipNext(S.appState?.releaseQueue) : S.appState?.releaseQueue;
     const list = (k) => (Array.isArray(q?.[k]) ? q[k] : []);
@@ -864,7 +941,8 @@
     const leftOut = list('leftOut');
     // App releases (owner 2026-12-09): THEO, Planner and the other PWAs, drawn by the sidebar's reader (sidebar.js).
     const apps = typeof S.getAppReleaseRows === 'function' ? S.getAppReleaseRows(q) : [];
-    if (!q || (!q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length && !apps.length)) {
+    const progress = buildReleaseProgressView(q);
+    if (!q || (!progress && !q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length && !apps.length)) {
       return '';
     }
     // v155.26.0: what a row says beyond its place (a hold, an auto-wake waiting for the owner, the batch a left-out
@@ -883,14 +961,14 @@
     const appsSlow = apps.filter((e) => e.speed === 'slower').length;
     const appsChecking = apps.filter((e) => e.speed === 'waiting' || e.speed === 'running').length;
     const tone =
-      attentionCount > 0 || mainRed || noTicketCount > 0 || appsSlow > 0
+      progress?.attention || attentionCount > 0 || mainRed || noTicketCount > 0 || appsSlow > 0
         ? 'is-partial'
         : releasing.length || appsReleasing
           ? 'is-ready'
           : '';
     const open =
       S.pulseReleaseCardOpen === null
-        ? Boolean(attentionCount > 0 || leftOut.length || releasing.length || mainRed || noTicketCount > 0 || appsReleasing || appsLeftOut || appsSlow)
+        ? Boolean(progress || attentionCount > 0 || leftOut.length || releasing.length || mainRed || noTicketCount > 0 || appsReleasing || appsLeftOut || appsSlow)
         : Boolean(S.pulseReleaseCardOpen);
     const waitingTotal = Math.max(waiting.length, Number(q.waitingTotal) || 0);
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
@@ -941,6 +1019,7 @@
         `<div class="ide-rl-caption is-offline"><span>Cloudflare not reached${q.lastOkAt ? `: ${S.esc(S.timeAgo(q.lastOkAt))}` : ''}</span></div>`
       );
     }
+    if (progress) parts.push(progress.html);
     if (holdCaptions) parts.push(holdCaptions);
     for (const e of releasing) {
       pushRow(e, 'is-releasing', 'Releasing', q.lock?.version ? `v${q.lock.version}` : 'in batch', 'relShip');
@@ -972,6 +1051,10 @@
     }
     if (apps.length && typeof S.renderAppReleaseRowsHtml === 'function') parts.push(S.renderAppReleaseRowsHtml(q));
     const subParts = [];
+    if (progress && !open) subParts.push(progress.summary);
+    else if (progress && !waitingTotal && !releasing.length) {
+      subParts.push(progress.count === 1 ? 'ISABI' : `ISABI · ${progress.count} submissions`);
+    }
     if (mainRed) subParts.push('main fails a check');
     if (releasing.length + appsReleasing) subParts.push(`${releasing.length + appsReleasing} releasing`);
     if (waitingTotal) subParts.push(`${waitingTotal} waiting`);
@@ -1762,7 +1845,7 @@
     if (!q || typeof q !== 'object') return false;
     const list = (k) => (Array.isArray(q[k]) ? q[k] : []);
     return Boolean(
-      q.lock ||
+      q.lock || buildReleaseProgressView(q) ||
       list('releasing').length ||
       list('waiting').length ||
       list('stale').length ||
@@ -2427,6 +2510,18 @@
 
   function refreshSilentTaskAges() {
     if (typeof document === 'undefined') return;
+    // Reuse the visible-page age tick when no new host frames arrive.
+    if (document.querySelector('.rl-progress')) {
+      S.renderIdeReleaseLine();
+      const card = S.$('pulse-release-line-card');
+      if (S.prefs.activeTab === 'pulse' && card) {
+        S.domPatch.runWhenPointerFree(card, 'release-progress', () => {
+          const html = renderPulseReleaseLineCardHtml();
+          if (html) S.domPatch.setOuterHtml(card, html);
+          else card.remove();
+        });
+      }
+    }
     const now = Date.now();
     document.querySelectorAll('[data-silent-since]').forEach((el) => {
       const age = formatSilentAge(Number(el.dataset.silentSince || 0), now);
@@ -7923,6 +8018,7 @@
     positionSessFilterPopover,
     renderAnalyticsView, renderTelemetry,
     buildReleaseTiersView,
+    buildReleaseProgressView,
     buildTierYesPrompt,
     startTierYesSession,
     runTierDrill,
