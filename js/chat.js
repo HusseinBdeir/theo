@@ -3280,6 +3280,13 @@
     if (modPop && typeof MutationObserver === 'function') {
       new MutationObserver(syncPhoneToolsExpanded).observe(modPop, { attributes: true, attributeFilter: ['hidden', 'class'] });
     }
+    // The phone field is a pill on one line (42 px) and squares its corners once the text wraps (css/theo.css).
+    // Read from the field's own height, so typing, dictation, a restored draft and a cleared box all agree.
+    const inp = S.$('composer-input');
+    const fieldRow = inp?.closest('.composer-input-row');
+    if (inp && fieldRow && typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => fieldRow.classList.toggle('is-multiline', inp.offsetHeight > 50)).observe(inp);
+    }
   }
 
   function bindComposerKeyboard() {
@@ -10388,15 +10395,11 @@
   function resizeComposerInput(inp) {
     if (!inp) return;
     inp.style.height = 'auto';
-    const fieldRow = inp.closest('.composer-input-row');
     if (!inp.value) {
       delete inp.dataset.draftResizePending;
-      fieldRow?.classList.remove('is-multiline');
       return;
     }
     if (inp.scrollHeight > 0) {
-      // The phone field is a pill on one line (42 px) and squares its corners once the text wraps (css/theo.css)
-      fieldRow?.classList.toggle('is-multiline', inp.scrollHeight > 50);
       inp.style.height = `${Math.min(140, inp.scrollHeight)}px`;
       delete inp.dataset.draftResizePending;
     } else {
