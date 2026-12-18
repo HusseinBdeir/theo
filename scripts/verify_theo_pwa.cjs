@@ -37314,7 +37314,12 @@ async function main() {
 
         const beforeClose90 = await look90();
         assert.deepStrictEqual(beforeClose90.order, [3, 11, 10, 6, 7, 4, 5, 8, 1, 2, 9], '#90 newest open family first');
-        assert.strictEqual(await tabX90(6), 'ok', '#90 close parent while newest child remains open');
+        assert.strictEqual(await tabX90(6), 'ok', '#90 close linked tabs with parent');
+        await settle90();
+        const familyClosed90 = await look90();
+        assert.ok(!familyClosed90.tabs.includes(6) && !familyClosed90.tabs.includes(7), '#90 parent and child closed together');
+        // Reopen just the child to test the sort order for a closed parent with an open child.
+        await evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-open-session="${id90(7)}"]').click()`);
         await settle90();
         const boot90 = await look90();
         assert.deepStrictEqual(boot90.lit, [4, 5, 7, 8, 11], `#90 rows lit as open: the four tabs and the VS Code one: ${JSON.stringify(boot90)}`);
@@ -39756,6 +39761,10 @@ async function main() {
     // 12..378 px. A tier name or gate path is text, never markup. Phase 5 over (every tier live with its live batches):
     // nothing drawn. The fleet pick takes the PC whose log holds the most evidence, then batches, then the newest log.
     {
+      // The empty release line still opens PWA Speed. A zero count means no tier news.
+      const idleLine98 = `!document.getElementById('ide-status-release').hidden &&
+        document.querySelector('#ide-status-release .ide-status-cnt')?.textContent === '0' &&
+        Boolean(document.querySelector('#ide-pwa-speed [data-open-pwa-speed]'))`;
       const prevState98 = srv.mockStatePayload;
       const now98 = Date.now();
       const bar98 = { batches: 15, tierBatches: 10, liveExitBatches: 10 };
@@ -39978,7 +39987,7 @@ async function main() {
           misses: [{ at: now98 - 9 * 24 * 3600 * 1000, version: '19.6.560', tier: 'propagation', gate: 'isabi-app/build/verify_z.mjs' }],
           switchSetting: undefined
         })));
-        await waitCond98(`document.getElementById('ide-status-release')?.hidden === true`, 'an old miss is no news');
+        await waitCond98(`${idleLine98}`, 'an old miss is no news');
 
         // 2d. Owner 2026-12-11 ("Build #1 and #2"): a count not every PC is in says why. The host stripped `ready` and
         //     sent the report's first reason (`held`) and the tiers its rows call ready (`heldReady`): such a tier reads
@@ -40020,7 +40029,7 @@ async function main() {
         assert.ok(fl98.attention && !fl98.ready && fl98.cnt === '1' && /Cosmetic waits for every PC/.test(fl98.tip), `#98 held item: ${JSON.stringify(fl98)}`);
         assert.strictEqual(fl98.injected, false, `#98 a PC name is text: ${JSON.stringify(fl98)}`);
         await sync98(state98({ ...quiet98, held: { kind: 'room' } }));
-        await waitCond98(`document.getElementById('ide-status-release')?.hidden === true`, 'a count not checked with nothing near ready is no news');
+        await waitCond98(`${idleLine98}`, 'a count not checked with nothing near ready is no news');
 
         // 2e. Red-team round 1: a PC whose newest drill no phone took, while another PC's drill counts, gets its own
         //     amber row and is news; a tier held for the fleet count that also has a miss on another PC stays red
@@ -40067,11 +40076,11 @@ async function main() {
         await ingest98('pc-a98', null);
         await ingest98('pc-b98', null);
         await sync98(state98({ ...quiet98, held: { kind: 'room' } }));
-        await waitCond98(`document.getElementById('ide-status-release')?.hidden === true`, 'back to no news');
+        await waitCond98(`${idleLine98}`, 'back to no news');
 
         // 3. No news (today's evidence) and nothing in line: no item. A change in line: its own words plus the block.
         await sync98(state98(quiet98));
-        await waitCond98(`document.getElementById('ide-status-release')?.hidden === true`, 'no tier news, no item');
+        await waitCond98(`${idleLine98}`, 'no tier news, zero count');
         await sync98(state98(quiet98, [{ id: '20261210T180000Z-aaaa0098', holder: 'claude-0cb1c9c9 (tier-card)', label: 'tier-card', summary: 'Release tiers card', branch: 'wt/tier-card', queuedAt: now98 - 12 * 60000, pos: 1 }]));
         await waitCond98(`!document.getElementById('ide-status-release')?.hidden`, 'busy line item');
         await evalJs(`(() => { const s = document.getElementById('ide-sec-release'); if (s.hidden) document.getElementById('ide-status-release').click(); return true; })()`);
@@ -40136,7 +40145,7 @@ async function main() {
         await waitCond98(`!document.getElementById('pulse-release-tiers-card')`, 'Phase 5 over: no card');
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
         await evalJs(`(() => { window.dispatchEvent(new Event('resize')); document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
-        await waitCond98(`document.getElementById('ide-status-release')?.hidden === true && !document.querySelector('#ide-sidebar-release .ide-rl-tiers-head')`, 'Phase 5 over: no item, no block');
+        await waitCond98(`${idleLine98} && !document.querySelector('#ide-sidebar-release .ide-rl-tiers-head')`, 'Phase 5 over: zero count, no block');
         console.log('[PASS] Adversarial #98: release tiers (desktop item only for tier news, emerald when a tier is ready, amber for a recent miss or an unreceived drill; popover block with the green ready row and the owner\'s-yes caption; a miss on another PC holds a ready tier back and its drill shows; an old miss is no news; a busy line keeps its words; names and gates as text; fleet pick online first, then evidence, batches, newest log, PC id; phone card open on news, collapsed otherwise, inside 12..378 px; nothing once Phase 5 is over)');
       } finally {
         srv.mockStatePayload = prevState98;
