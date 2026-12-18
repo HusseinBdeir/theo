@@ -4255,7 +4255,10 @@
     const configured = String(S.prefs.composerTargetDevice || 'auto').trim();
     const explicit = configured === 'auto' ? '' : configured;
     const hosts = devices.filter(d => d?.id && d.id !== 'all' && d.id !== 'auto');
-    const deviceId = parent?.deviceId || explicit || (hosts.length === 1 ? hosts[0].id : '');
+    const available = hosts.filter(d => d.online !== false);
+    // Keep the destination shown for this draft even if the fleet changes before Send.
+    const retained = S.prefs.phoneAutoDraft && !parentId && S.prefs.phoneDraftDeviceId;
+    const deviceId = parent?.deviceId || explicit || retained || (available.length === 1 ? available[0].id : '');
     const host = hosts.find(d => d.id === deviceId);
     const workspace = String(S.prefs.composerRepoPrefix || '').trim();
     const folders = (S.appState?.workspaces || []).filter(w => w &&
@@ -4314,6 +4317,11 @@
     const fleetDevices = S.getUnifiedFleetDevices();
     const destination = isNewDraft && S.isPhoneHome() ? phoneDraftDestination(fleetDevices) : null;
 
+    if (destination?.deviceId && !destination.problem && !destination.linked && S.prefs.phoneAutoDraft &&
+        !S.prefs.phoneDraftDeviceId && (!S.prefs.composerTargetDevice || S.prefs.composerTargetDevice === 'auto')) {
+      S.prefs.phoneDraftDeviceId = destination.deviceId;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    }
     if (devSel && document.activeElement !== devSel) {
       const wantDev = (destination?.linked && destination.deviceId) || (!isNewDraft && activeRow?.deviceId
         ? activeRow.deviceId
@@ -17922,6 +17930,7 @@
     const choice = phoneTarget && phoneDraftChoice(phoneTarget, rawText);
     if (choice?.problem) {
       blockPhoneSend(choice.problem, choice.stale);
+      if (!isPhoneSettingsSheetOpen()) openPhoneSettingsSheet('auto');
       return;
     }
     const newProvPre = choice?.provider || S.newSessionProviderOfMode(S.prefs.composerMode);
@@ -20241,9 +20250,16 @@
         S.$('composer-repo-select')?.focus?.({ preventScroll: true });
       }
     });
+    // Send and the microphone share a position. Ignore the second touch of a double tap
+    // after the first touch clears the field, without delaying keyboard or AT activation.
+    let lastPhoneSendTap = -Infinity;
+    S.$('composer-send-btn')?.addEventListener('click', e => {
+      if (S.isPhoneHome() && e.detail > 0) lastPhoneSendTap = performance.now();
+    }, true);
     S.$('btn-composer-voice')?.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (e.detail > 0 && performance.now() - lastPhoneSendTap < 450) return;
       toggleVoiceDictation();
     });
 
@@ -20274,6 +20290,7 @@
       if (S.isPinLocked?.()) return;
       const val = e.target.value || 'auto';
       S.prefs.composerTargetDevice = val;
+      S.prefs.phoneDraftDeviceId = '';
       if (val !== 'auto') S.recordFreqUsage('devices', val);
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       const dev = S.fleetDevicesMap.get(val);

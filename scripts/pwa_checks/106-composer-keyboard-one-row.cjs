@@ -286,11 +286,18 @@ module.exports = {
           return {ok:true, mode:'local_ws', out:{ok:true,threadId:'confirmed-106'}};
         };
         const send = document.getElementById('composer-send-btn');
+        window.__106voice = 0;
+        window.__THEO_MOCK_SPEECH_REC = class { constructor() { window.__106voice++; } start() {} };
+        const tap = () => new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+        send.dispatchEvent(tap());
         send.click();
-        send.click();
+        // The second physical tap may hit the newly revealed voice control at the same coordinates.
+        setTimeout(() => document.getElementById('btn-composer-voice').dispatchEvent(tap()), 80);
       })()`);
       await waitCond106("window.__106commands.length > 0", 'mock dispatch');
       await new Promise(r => setTimeout(r, 150));
+      assert.strictEqual(await evalJs('window.__106voice'), 0, 'second tap must not start dictation');
+      await evalJs('delete window.__THEO_MOCK_SPEECH_REC');
       const sent = await evalJs('window.__106commands');
       assert.deepStrictEqual(sent.map(c => [c.type, c.prompt, c.newSession, c.targetDeviceId]),
         [['send', 'Keep my draft', true, 'pc106']], 'double tap must never interrupt the new session');

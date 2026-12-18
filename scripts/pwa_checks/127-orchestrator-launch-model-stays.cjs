@@ -212,6 +212,17 @@ module.exports = {
       evalJs(`(() => {
         const el = document.querySelector('#view-sessions .session-card[data-session-id="${id}"]');
         if (!el) return null;
+        if (el.closest('.phone-home')) {
+          el.querySelector('[data-sess-ctx-menu]').click();
+          const sheet = document.querySelector('#ide-context-menu.is-phone-sheet:not([hidden])');
+          const text = sheet.querySelector('.ctx-sheet-meta').textContent;
+          const parts = text.split(' · ');
+          const rightEdge = Math.max(sheet.getBoundingClientRect().right, el.getBoundingClientRect().right);
+          sheet.querySelector('[data-ctx-sheet-close]').click();
+          return { text, rightEdge, neonPill: Boolean(el.querySelector('.session-neon-pill')),
+            ranPill: parts.find(x => x.startsWith('Ran on:')) || '',
+            nextPill: parts.find(x => x.startsWith('Next:')) || '' };
+        }
         return {
           text: el.textContent.replace(/\\s+/g, ' ').trim(),
           neonPill: Boolean(el.querySelector('.session-neon-pill')),

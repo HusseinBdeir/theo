@@ -8909,6 +8909,7 @@
     if (!opts.inPlace && (opts.phoneAutoDraft !== undefined || opts.parentId || opts.prefillPrompt ||
         (!wasNewMode && !S.getSavedNewDraftLinkMeta?.()?.hasContent))) {
       S.prefs.phoneAutoDraft = Boolean(opts.phoneAutoDraft);
+      S.prefs.phoneDraftDeviceId = '';
     }
     const hasGroups = Array.isArray(S.appState?.groups);
     const validGroupIds = hasGroups
