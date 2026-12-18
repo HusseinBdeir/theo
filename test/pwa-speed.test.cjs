@@ -29,7 +29,7 @@ function fixture() {
     lastRun: { date: '2026-12-18', completed: 1, total: 2, unchecked: [{ app: 'Planner', reason: '<img src=x> deployment' }] }
   };
   audit.apps[1].investigation = { status: 'sent', threadId: 'thread-1' };
-  const snapshot = () => ({ device, rows: [], generatedAt: Date.now(), pwaAudit: audit });
+  const snapshot = () => ({ device, rows: [], generatedAt: Date.now(), pwaAudit: window.omitSpeed ? undefined : audit });
   window.calls = [];
   window.WebSocket = class extends EventTarget {
     constructor() {
@@ -97,13 +97,13 @@ async function exercise(cdp, phone) {
     if (phone) await send('Emulation.setTouchEmulationEnabled', { enabled: true });
     await send('Page.navigate', { url: pathToFileURL(path.resolve(__dirname, '../index.html')).href });
     for (let i = 0; i < 100 && !(await js('!!window.__theoTestWs')); i++) await new Promise(r => setTimeout(r, 50));
-    await js(`__theoTestWs.connectLocalWs('http://fixture.invalid')`);
+    await js(`window.omitSpeed = ${!phone}; __theoTestWs.connectLocalWs('http://fixture.invalid')`);
     if (phone) await js(`$q('[data-phone-go="pulse"]').click()`);
     await js('__theoTestWs.renderAll()');
     assert.deepEqual(await js('__theoTestWs.getBoundaryErrors()'), {});
     const trigger = (phone ? '#pulse-release-line-card' : '#ide-pwa-speed') + ' .speed-button';
     if (!phone) await js(`$q('#ide-status-release').click()`);
-    assert.equal(await js(`$q('${trigger}')?.textContent`), 'PWA Speed - Choose time');
+    assert.equal(await js(`$q('${trigger}')?.textContent`), phone ? 'PWA Speed - Choose time' : 'PWA Speed - Connect');
     const point = await js(`(() => { const b = $q('${trigger}'); b.scrollIntoView({block:'center'});
       const r = b.getBoundingClientRect(); return { x: r.x+r.width/2, y: r.y+r.height/2, w: r.width }; })()`);
     assert.ok(point.w > 0, JSON.stringify(point));
@@ -121,6 +121,20 @@ async function exercise(cdp, phone) {
       await js(`JSON.stringify({errors:failures, focus:document.activeElement.outerHTML.slice(0,150),
         open:$q('#pwa-speed').open, message:$q('#speed-feedback').innerText})`));
     assert.equal(await js(`$q('#speed-time').value`), '');
+    assert.ok(await js(`$q('[data-scope="apps"]').offsetWidth > 0`));
+    await js('window.omitSpeed=false');
+    await js("act('close')");
+    if (phone) {
+      await js(`$q('.mobile-topbar .phone-menu-trigger').click(); $q('#phone-menu[open] [data-phone-speed]').click()`);
+      assert.equal(await js(`$q('#phone-menu').open`), false);
+    } else {
+      await js(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'k', ctrlKey:true, bubbles:true}));
+        change('#cmd-input','PWA Speed')`);
+      for (let i=0; i<30 && !(await js(`!!$q('[data-cmd-act="pwa-speed"]')`)); i++) await new Promise(r=>setTimeout(r,30));
+      await js(`$q('[data-cmd-act="pwa-speed"]').click()`);
+    }
+    assert.equal(await js(`$q('#pwa-speed').open`), true);
+    assert.deepEqual(await js('calls.map(f=>f.cmd.command.action)'), ['state','state']);
     assert.equal(await js(`$q('#speed-body img')`), null);
     await js(`change('#speed-time','21:30')`);
     assert.match(await js(`$q('.speed-edit').textContent`), /19 Dec 2026.*21:30/);
@@ -138,6 +152,7 @@ async function exercise(cdp, phone) {
     await js(`audit.rev++; audit.status.text='Scanning 1 of 2';
       audit.run={current:'THEO', remaining:['Planner'], total:2, done:0}; pushAudit()`);
     assert.match(await js(`$q('[data-dp-key="progress"]').innerText`), /Scanning 1 of 2.*THEO[\s\S]*Planner/);
+    assert.equal(await js(`$q('#pwa-speed progress').max`), 2);
     assert.equal(await js(`$q('[data-speed="start"]')`), null);
     await js(`audit.rev++; audit.status.text='1 app slow'; audit.run=null;
       audit.apps[1].problems=[{label:'First open', profile:'phone', ms:3100, usualMs:900, lostMs:2200}]; pushAudit()`);
@@ -148,13 +163,13 @@ async function exercise(cdp, phone) {
     assert.equal(await js('audit.apps[1].mode'), 'monthly');
     assert.match(await js(`$q('[data-dp-key="app-Planner"]').innerText`), /2026-12-15.*healthy/);
     assert.match(await js(`$q('#speed-body').innerText`), /Fixed 2.1 s → 850 ms/);
-    await js(`change('#speed-scope','all')`);
+    await js(`$q('[data-scope="all"]').click()`);
     const manual = await js(`$q('[data-dp-key="run"]').innerText`);
     assert.match(manual, /THEO, Planner, Fitness/);
     assert.doesNotMatch(manual, /Vault/);
     await js(`act('start')`);
     assert.equal(await js('calls.at(-1).cmd.command.scope'), 'all');
-    await js(`change('#speed-scope','apps'); $q('[data-choose="Fitness"]').click(); act('start')`);
+    await js(`$q('[data-scope="apps"]').click(); $q('[data-choose="Fitness"]').click(); act('start')`);
     assert.deepEqual(await js('calls.at(-1).cmd.command.apps'), ['Fitness']);
     await js(`act('unchecked')`);
     assert.equal(await js('calls.at(-1).cmd.command.scope'), 'unchecked');

@@ -14562,7 +14562,16 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 }
 .speed-head { justify-content: space-between; padding: 6px 12px; }
 .speed-head > .pwa-ready-head { width: auto; flex: 1 1 155px; padding: 5px 0; min-width: 0; }
-#ide-pwa-speed:not(:empty) { padding: 6px 10px; }
+#ide-pwa-speed:not(:empty) { padding: 6px 10px; flex: none; }
+#ide-pwa-speed .speed-button { width: 100%; }
+#pwa-speed #speed-scope button { flex: 1 1 auto; }
+#pwa-speed #speed-scope [aria-pressed="true"] {
+  background: var(--brass-glow);
+  color: var(--brass);
+  border-color: var(--brass);
+  font-weight: 600;
+}
+#pwa-speed progress { display: block; width: 100%; margin-block: 6px; accent-color: var(--brass); }
 .speed-button,
 #pwa-speed :is(input:not([type="checkbox"]), textarea, select, button) {
   min-width: 0;

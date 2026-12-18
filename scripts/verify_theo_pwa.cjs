@@ -32100,7 +32100,7 @@ async function main() {
         })()`);
         assert.deepStrictEqual(open73, { selected: 's73-wait', paneHidden: true, tabKept: true, sessionTabActive: true }, `Open session from the Inbox (got ${JSON.stringify(open73)})`);
 
-        // 5. The Inbox tab closes for good; the status bar shows no task or release count when there is none
+        // 5. The Inbox tab closes for good; the task item hides but PWA Speed stays reachable with an empty line
         const close73 = await evalJs(`(async () => {
           document.querySelector('#ide-editor-tabs [data-editor-tab-id="__inbox__"] .ide-tab-close').click();
           await new Promise((r) => setTimeout(r, 60));
@@ -32109,10 +32109,12 @@ async function main() {
             tabGone: !document.querySelector('#ide-editor-tabs [data-editor-tab-id="__inbox__"]'),
             inboxOpen: Boolean(p.inboxOpen),
             tasksHidden: document.getElementById('ide-status-bgtasks').hidden,
-            releaseHidden: document.getElementById('ide-status-release').hidden
+            speedReachable: !document.getElementById('ide-status-release').hidden &&
+              Boolean(document.querySelector('#ide-pwa-speed [data-open-pwa-speed]')),
+            releaseCount: document.querySelector('#ide-status-release .ide-status-cnt').textContent
           };
         })()`);
-        assert.deepStrictEqual(close73, { tabGone: true, inboxOpen: false, tasksHidden: true, releaseHidden: true }, `Close Inbox tab (got ${JSON.stringify(close73)})`);
+        assert.deepStrictEqual(close73, { tabGone: true, inboxOpen: false, tasksHidden: true, speedReachable: true, releaseCount: '0' }, `Close Inbox tab (got ${JSON.stringify(close73)})`);
 
         // 6. Hostile persisted prefs: an Inbox marked active over another session comes back as a tab only; a polluted
         // sideAcctExpanded map is inert; an Inbox active over this session is restored as the shown tab

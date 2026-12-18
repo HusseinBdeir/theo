@@ -7183,6 +7183,8 @@
           window.open('https://memory.husseinbdeir.workers.dev/', '_blank', 'noopener');
         } else if (act === 'new-agy' || act === 'new-claude' || act === 'new-codex') {
           S.enterNewSessionMode(S.newSessionProviderOfMode(act) || 'antigravity');
+        } else if (act === 'pwa-speed') {
+          S.pwaAudit.open();
         } else if (act === 'recommend') {
           switchTab('chat');
           S.openComposerRecommendCard?.({ source: 'cmd', fromMetaPrompt: false });

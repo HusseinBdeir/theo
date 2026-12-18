@@ -959,8 +959,7 @@
 
     function button() {
       const state = audit || S.appState?.pwaAudit;
-      if (!state?.deviceId) return '';
-      const status = pending || draft ? 'Pending' : state.error ? 'Unavailable' : state.status?.text || 'Choose time';
+      const status = !state?.deviceId ? 'Connect' : pending || draft ? 'Pending' : state.error ? 'Unavailable' : state.status?.text || 'Choose time';
       return `<button type="button" class="speed-button" data-open-pwa-speed aria-haspopup="dialog" aria-controls="pwa-speed">PWA Speed - ${esc(status)}</button>`;
     }
 
@@ -1071,16 +1070,20 @@
       return `<section data-dp-key="manual">
         ${run ? `<div data-dp-key="progress"><strong>${esc(audit.status.text)}</strong>
           ${run.current ? ' · ' + esc(label(run.current)) : ''}
+          <progress aria-label="Apps scanned" max="${esc(run.total)}" value="${esc(run.done)}"></progress>
+          ${run.waiting ? '<div>' + esc(run.waiting) + '</div>' : ''}
           <div>Remaining · ${names(run.remaining) || 'Finishing'}</div>${btn('cancel', 'Cancel scan')}</div>` :
-          `<details data-dp-key="run"><summary>Run now</summary>
-            <select id="speed-scope" aria-label="Scan scope">${options(['due', 'apps', 'all'], scope,
-              k => ({ due: 'Due now', apps: 'Choose apps', all: 'Scan all' })[k])}</select>
+          `<div data-dp-key="run"><strong>Run now</strong>
+            <div class="speed-line" id="speed-scope" role="group" aria-label="Scan scope">
+              ${[['due', 'Due now'], ['apps', 'Choose apps'], ['all', 'Scan all']].map(([key, text]) =>
+                `<button type="button" data-speed="scope" data-scope="${key}" aria-pressed="${scope === key}">${text}</button>`).join('')}
+            </div>
             ${scope === 'apps' ? eligible.map(r =>
               `<label class="speed-choice"><input type="checkbox" data-choose="${esc(r.app)}" ${chosen.has(r.app) ? 'checked' : ''}>${esc(r.label)}</label>`).join('') : ''}
             <div>${scope === 'all' ? 'Includes disabled and inactive apps. ' : ''}Archived apps stay excluded. Schedules stay unchanged.</div>
             <div>${scope === 'due' ? 'The Hub checks which apps are due today.' : names(selected.map(r => r.app)) || 'No apps selected'}</div>
             ${scope === 'due' ? btn('start', 'Scan due apps') : btn('start', 'Start scan (' + selected.length + ')', '', !selected.length)}
-          </details>`}
+          </div>`}
         ${reportApp ? `<details data-dp-key="report"><summary>It felt slow</summary>
           <div class="speed-line"><select id="speed-app" aria-label="App">${options(reportIds, reportApp, label)}</select>
           <select id="speed-symptom" aria-label="What felt slow">${options(symptoms, symptom)}</select></div>
@@ -1098,7 +1101,9 @@
       S.domPatch.setHtml(status, esc(message) + (pending && !busy ?
         `<div class="speed-line">${btn('retry', 'Retry request')}${btn('dismiss', 'Dismiss request')}</div>` : ''));
       if (!audit?.schedule) {
-        S.domPatch.setHtml(body, esc(audit?.error || 'PWA Speed unavailable. Reconnect to the Hub and refresh.'));
+        const hint = reading ? 'Looking for the PC that runs PWA Speed...' :
+          audit?.error || 'Connect the PC that runs PWA Speed, then select Refresh.';
+        S.domPatch.setHtml(body, '<section>' + esc(hint) + '</section>');
         return;
       }
       const groups = [['due', 'due next'], ['later', 'due later'], ['excluded', 'excluded']];
@@ -1108,7 +1113,7 @@
       }).join('');
       const last = audit.lastRun;
       S.domPatch.setHtml(body, `<fieldset ${pending || busy ? 'disabled' : ''}>
-        ${issues()}${scheduleSection()}${manualSection()}
+        ${scheduleSection()}${manualSection()}${issues()}
         <section data-dp-key="groups">
           ${last ? `<div>Last scan · ${esc(last.date)} · ${esc(last.completed)} of ${esc(last.total)} measured</div>` : ''}
           ${list}
@@ -1170,20 +1175,23 @@
 
     async function refresh() {
       if (reading || busy) return;
-      const host = audit.deviceId;
+      const host = audit?.deviceId;
       reading = true;
       if (!pending) error = notice = '';
       render();
       try {
-        const reply = await S.requestPwaAudit(host, { action: 'state' });
-        if (host !== audit?.deviceId || busy) return;
+        // Older standalone snapshots omitted the audit. Only probe with reads.
+        // requestPwaAudit checks the responding device against the requested id.
+        const hosts = host ? [host] : S.getUnifiedFleetDevices().filter(d => d?.id && d.online !== false).map(d => d.id);
+        const reply = await Promise.any(hosts.map(id => S.requestPwaAudit(id, { action: 'state' })));
+        if (host !== audit?.deviceId || busy || !dialog.open || S.isPinLocked()) return;
         if (reply.ok && !reply.pwaAudit.error) {
-          if (!audit.schedule || reply.pwaAudit.rev >= audit.rev) audit = reply.pwaAudit;
+          if (!audit?.schedule || reply.pwaAudit.rev >= audit.rev) audit = reply.pwaAudit;
           if (draft && !pending) checkPreview();
           updateDashboard();
         } else error = reply.error || reply.pwaAudit.error || 'Could not refresh PWA Speed.';
       } catch {
-        if (host === audit?.deviceId && !busy && !pending) error = 'Showing the last known settings. Reconnect and refresh.';
+        if (host && host === audit?.deviceId && !busy && !pending) error = 'Showing the last known settings. Reconnect and refresh.';
       } finally {
         reading = false;
         render();
@@ -1243,7 +1251,6 @@
         checkPreview();
         return;
       }
-      if (id === 'speed-scope') scope = value;
       if (id === 'speed-app') reportApp = value;
       if (id === 'speed-symptom') symptom = value;
       if (dataset.choose) checked ? chosen.add(dataset.choose) : chosen.delete(dataset.choose);
@@ -1260,6 +1267,10 @@
       switch (action) {
         case 'close': return dialog.close();
         case 'refresh': return refresh();
+        case 'scope':
+          scope = target.dataset.scope;
+          render();
+          return;
         case 'preview': return checkPreview();
         case 'discard':
           draft = null;
@@ -1291,7 +1302,6 @@
     function open() {
       if (S.isPinLocked()) return;
       sync();
-      if (!audit) return;
       S.closeStatusPopovers();
       dialog.showModal();
       render();
@@ -5329,6 +5339,9 @@
         filters.showModal();
       } else if (btn.hasAttribute('data-phone-close')) {
         sheet.close();
+      } else if (btn.hasAttribute('data-phone-speed')) {
+        menu.close();
+        S.pwaAudit.open();
       } else if (btn.dataset.phoneAction) {
         sheet?.close();
         S.closeFloatingUiMenus();
@@ -7627,6 +7640,7 @@
       { title: 'Opus 5.5: Propagate Across 5 Verticals', sub: 'Opus Pool Route', act: 'opus-propagate' },
       { title: 'Opus 5.5: Trilingual Copy & Executive Docs', sub: 'Opus Pool Route', act: 'opus-prose' },
       { title: S.isPhoneHome() ? 'Accounts & usage' : 'Open Pulse Overview (Approvals, Accounts & Quotas)', sub: 'View', act: 'tab-pulse' },
+      { title: 'PWA Speed', sub: 'Releases · Scan apps and set the daily time', act: 'pwa-speed' },
       { title: 'Open All Sessions (Filter, Search & History)', sub: 'View', act: 'tab-sessions' },
       { title: 'Open Repos & Git Inspector', sub: 'View', act: 'tab-workspaces' },
       { title: 'Open Settings & Fleet Pairing', sub: 'View', act: 'tab-analytics' },
