@@ -5815,6 +5815,7 @@
       ctxCompactBtn.innerHTML = isCompacting ? 'Compacting…' : 'Run <code>/compact</code>';
     }
 
+    S.renderComposerAccount?.(provKey, modelCfg, isNewDraft, activeRow, threadDetail);
     const resolvedModelLabel = modelCfg.displayLabel;
     const compModelEl = S.$('composer-model-label');
     if (compModelEl) {
@@ -17213,6 +17214,8 @@
       S.pendingNewSessionBinds.set(id, {
         draftThreadId: id, provider: thread.provider, targetDeviceId: saved.deviceId || saved.targetDeviceId || '',
         cmdId: saved.cmdId, groupId: saved.groupId || '', parentId: saved.parentId || '', knownIds: new Set(),
+        accountChoice: S.accountStartChoice?.(thread.provider, saved.modelOverride?.accountId || '',
+          saved.modelOverride, saved.rawText, saved.parentId),
         createdAt: saved.started
       });
     }
@@ -17840,6 +17843,7 @@
         provider,
         targetDeviceId: boundDev,
         promptText: rawText || text,
+        accountChoice: S.accountStartChoice?.(provider, stagedAccountId, prevNewDraftModelOverride, rawText || text, targetParentId),
         groupId: targetGroupId,
         parentId: targetParentId,
         knownIds,
@@ -18071,6 +18075,7 @@
       effort: modelCfg.effort,
       displayModel: modelCfg.displayLabel,
       ...(explicitNewAgyNeonPick ? { allowNeon: true } : {}),
+      ...(isNew && stagedAccountId && !prevNewDraftModelOverride?.autoPrestaged ? { pinSessionAccount: true } : {}),
       ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
       ...(expectOwnFolder ? { expectOwnFolder: true } : {}),
       ...(newCodexAccess ? { codexAccess: newCodexAccess } : {}),

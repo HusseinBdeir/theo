@@ -3161,6 +3161,85 @@
     return viewProv;
   }
 
+  // Remember intent separately from execution. Only a run or the host's session
+  // mark can confirm an account. In particular the active login is not evidence.
+  const choiceKey = 'theo.sessionAccountChoices.v1';
+  function startChoices() {
+    try { return JSON.parse(localStorage.getItem(choiceKey)) || {}; } catch { return {}; }
+  }
+  S.rememberAccountChoice = (id, choice) => {
+    try {
+      const saved = startChoices();
+      const entries = Object.entries(saved).filter(([key]) => key !== id).slice(-299);
+      localStorage.setItem(choiceKey, JSON.stringify(Object.fromEntries([...entries, [id, choice]])));
+    } catch { /* Storage may be disabled. */ }
+  };
+  S.accountStartChoice = (provider, id, ov, text, parent) => {
+    const pinned = Boolean(id && !ov?.autoPrestaged);
+    const source = parent && pinned && String(text).match(/\]\(conversation:\/\/([^)]+)\)/)?.[1];
+    const previous = source && S.appState?.rows?.find(r => r.id === source && r.provider === provider)?.accountMark;
+    return { provider, pinned, id, at: Date.now(),
+      ...(previous?.exact && previous.accountId !== id && { from: previous.accountId }) };
+  };
+
+  S.renderComposerAccount = (provider, cfg, draft, row, detail) => {
+    const btn = S.$('composer-account-btn'), events = S.$('session-account-events');
+    if (!btn || !events) return;
+    const tid = draft ? '' : row?.id || detail?.id || '';
+    const context = getContextualProviders({ surface: 'composer', deviceId: row?.deviceId || '' });
+    const opts = { deviceId: context.deviceId };
+    const accounts = /*parity:provider_account_vault*/ provider === 'codex'
+      ? getSignedInCodexPreviewAccounts(opts) : getSignedInProviderAccounts(provider, opts);
+    const label = id => accounts.find(a => a.id === id)?.displayName || '';
+    const mark = !draft && (row?.accountMark || detail?.accountMark);
+    const run = tid && S.appState?.activeDirectRuns?.find?.(r => (r.threadId === tid || r.draftId === tid) && r.provider === provider &&
+      r.status === 'working' && r.runAccountId && (!row?.deviceId || !r.deviceId || r.deviceId === row.deviceId));
+    const choice = tid && startChoices()[tid];
+    const actual = run?.runAccountId || (mark?.exact && mark.accountId);
+    let name = '', mode = '', tip = '';
+    if (draft || (!tid && isDraftOrHomeComposer())) {
+      const pin = /*parity:start_on_chosen_account*/ provider === 'codex'
+        ? S.codexDraftAccountId() : resolveDraftPinnedAccountId(provider);
+      const staged = S.newDraftModelOverride?.provider === provider && S.newDraftModelOverride?.autoPrestaged
+        ? S.newDraftModelOverride.accountId : '';
+      const hints = context.providers?.[provider]?.accountPreviews;
+      const preview = !context.snapshotStale && Array.isArray(hints) && hints.find(h =>
+        Array.isArray(h) && [cfg.cliModel, cfg.modelId].includes(h[0]) && h[1] === (cfg.effort || ''))?.[2];
+      name = label(pin || staged || preview);
+      mode = pin ? (name ? 'Pinned' : 'Pin unavailable') : name ? 'Auto preview' : 'Auto · On send';
+      tip = pin ? 'Pinned for this draft. Choose Auto to clear.' :
+        'The host checks account eligibility and quota again when you send.';
+    } else {
+      name = label(actual) || (mark && (!actual || mark.accountId === actual) && mark.label) || '';
+      const selection = mark?.selection || (choice?.provider === provider &&
+        (!choice.id || choice.id === actual) && (choice.pinned ? 'pinned' : 'auto'));
+      const changing = run && mark?.exact && mark.accountId && mark.accountId !== actual;
+      mode = changing ? 'Switching…' : !name ? (tid.startsWith('draft-') ? 'Selecting…' : 'Account unconfirmed') :
+        !actual ? 'At start' : selection === 'pinned' ? 'Pinned' : selection === 'auto' ? 'Auto' : 'Session';
+      tip = actual ? 'Session account. Open to see quota and continuation options.' :
+        name ? 'Last known starting account. Current account unconfirmed.' : 'Waiting for the host to confirm the account.';
+    }
+    const title = name ? name + ' · ' + mode : mode;
+    btn.hidden = false;
+    btn.dataset.microTip = title + '. ' + tip;
+    btn.setAttribute('aria-label', 'Account: ' + title + '. ' + tip);
+    const span = btn.querySelector('span');
+    if (span.textContent !== title) span.textContent = title;
+    const changes = Array.isArray(mark?.switches) ? [...mark.switches] : [];
+    if (choice?.from && choice.provider === provider && choice.id === (changes[0]?.from || actual)) {
+      changes.unshift({ ...choice, to: choice.id, manual: true });
+    }
+    events.hidden = !changes.length;
+    if (events.dataset.thread !== tid) { events.open = false; events.dataset.thread = tid; }
+    const lines = changes.reverse().map(e => {
+      const when = new Date(e.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+      return (e.manual ? 'Linked manually' : 'Auto · quota switch') + ' · ' +
+        (label(e.from) || 'Previous account') + ' → ' + (label(e.to) || 'Other account') + ' · ' + when;
+    });
+    events.querySelector('summary').textContent = lines[0] || '';
+    events.querySelector('div').textContent = lines.slice(1).join('\n') || (lines.length ? 'No earlier changes recorded.' : '');
+  };
+
   function renderAutoAccountButton(provider, pinnedId, accounts) {
     const tip = accounts.some(a => a.hasRenewalWindow)
       ? 'Keep this model and choose an eligible account by remaining quota and time to reset, when known.'
@@ -3355,8 +3434,21 @@
     if (titleEl) {
       titleEl.textContent = /*parity:model_picker_catalog*/ /*codex:none*/ cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
     }
-    const sameProvAccts = getSignedInProviderAccounts(cleanProv);
-    const curAcct = resolvePickerSelectedAccount(cleanProv, false, activeRow);
+    const continueButton = activeRow?.id && !activeRow.archived
+      ? '<button type="button" class="vs-model-acct-newchat-btn" data-account-continue>Choose an account in a linked chat</button>' : '';
+    const selected = resolveBoundRowAccountId(activeRow, cleanProv);
+    if (/*parity:provider_account_vault*/ cleanProv === 'codex') {
+      const accounts = getSignedInCodexPreviewAccounts({ deviceId: activeRow?.deviceId });
+      const items = accounts.map(a => {
+        const quota = a.remainingPct == null ? 'Quota unknown' : a.remainingPct + '% left';
+        return `<span class="vs-model-acct-pill is-readonly${a.id === selected ? ' active' : ''}">${S.esc(a.displayName)} · ${quota}</span>`;
+      });
+      acctEl.hidden = !items.length && !continueButton;
+      setPickerHtml(acctEl, '<div class="vs-model-acct-pills">' + items.join('') + '</div>' + continueButton);
+      return;
+    }
+    const sameProvAccts = getSignedInProviderAccounts(cleanProv, { deviceId: activeRow?.deviceId });
+    const curAcct = sameProvAccts.find(a => a.id === selected) || null;
     const subKey = resolveModelSubPoolKey(
       cleanProv,
       modelCfg?.modelEntry || { id: modelCfg?.modelId || '', label: modelCfg?.displayLabel || '' }
@@ -3386,7 +3478,7 @@
         (crossWin.provider !== cleanProv || (curAcct && crossWin.accountId !== curAcct.id))
     );
 
-    if (!curAcct && !otherWins) {
+    if (!curAcct && !otherWins && !continueButton) {
       acctEl.hidden = true;
       setPickerHtml(acctEl, '');
       return;
@@ -3414,7 +3506,7 @@
     }
 
     acctEl.hidden = false;
-    setPickerHtml(acctEl, parts.join(''));
+    setPickerHtml(acctEl, parts.join('') + continueButton);
   }
 
   function pickerCatalogStatus(provider) {
@@ -3608,17 +3700,9 @@
     );
     lastPickerRenderMeta = { provKey: cleanProv, modelCfg };
     if (isCodexPicker) {
-      // The account row and the recommendation card above the list are the other two providers' (which account, which
-      // of their models): a Codex session runs on its own Codex account, so neither is shown for it.
-      for (const id of ['model-picker-accounts', 'model-picker-rec']) {
-        const el = S.$(id);
-        if (el) {
-          el.hidden = true;
-          setPickerHtml(el, '');
-        }
-      }
-      // (A new Codex draft: the signed-in Codex accounts, the active one marked, as the tab of another draft shows.)
-      if (isNewDraft) renderModelPickerAccounts(cleanProv, modelCfg);
+      const recEl = S.$('model-picker-rec');
+      if (recEl) { recEl.hidden = true; setPickerHtml(recEl, ''); }
+      renderModelPickerAccounts(cleanProv, modelCfg);
       return;
     }
     renderModelPickerRecommendation(cleanProv);
@@ -4103,6 +4187,25 @@
   }
 
   function handleModelRecGlobalClick(e, modPop) {
+    if (e?.target?.closest?.('[data-account-continue]')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const id = S.prefs.selectedThreadId;
+      const row = S.appState?.rows?.find(r => r.id === id);
+      if (!row || row.archived || S.isPinLocked?.()) return true;
+      if (S.getSavedNewDraftLinkMeta?.()?.hasContent &&
+          !window.confirm('Keep your unsent draft and add a link to this session?')) return true;
+      const cfg = getEffectiveSessionModelConfig(row, row.provider, false);
+      if (!S.continueInProvider?.(id, row.provider)) return true;
+      setSessionModelConfig({ provider: row.provider, modelId: cfg.modelId, effort: cfg.effort,
+        persistProviderDefault: false, clearAccountPin: true });
+      if (modPop) {
+        modPop.hidden = false;
+        positionModelPickerPopover(S.$('composer-account-btn'));
+      }
+      S.showToast?.('Pick an account for the linked chat. The original keeps its account.');
+      return true;
+    }
     const provTabBtn = e?.target?.closest?.('[data-picker-provider]');
     if (provTabBtn) {
       if (S.isPinLocked?.()) return true;

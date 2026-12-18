@@ -3336,6 +3336,8 @@ html[data-theme="dark"] .tools-details {
 }
 
 #view-chat .composer-orchestration-actions {
+  gap: 6px;
+  align-items: center;
   display: flex;
   width: 100%;
   margin-inline: auto;
@@ -27344,7 +27346,37 @@ html:not(.phone-home) .phone-only,
 .phone-sheet #history-phone { position:static; background:transparent; flex-wrap:wrap; }
 
 .phone-home #view-analytics > .section-head:first-child,
-.phone-home #view-chat .composer-orchestration-actions { display:none; }
+.phone-home #view-chat .composer-orchestration-actions #btn-composer-orchestrate { display:none; }
+#composer-account-btn:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-ink);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  min-height: 32px;
+  min-width: 0;
+  padding: 4px 10px;
+  cursor: pointer;
+  order: 1;
+  margin-inline-start: auto;
+}
+#composer-account-btn:hover { border-color: var(--brass); }
+#composer-account-btn .ui-icon { width: 15px; height: 15px; flex: none; }
+#composer-account-btn span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#session-account-events {
+  width: min(100%, 760px);
+  margin-inline: auto;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+#session-account-events summary { cursor: pointer; }
+#session-account-events > div { max-height: 8em; overflow: auto; white-space: pre-line; }
+.phone-home #composer-account-btn:not([hidden]) { min-height: 44px; }
 .phone-home #settings-appearance { display:flex !important; }
 .phone-home #phone-route:not([hidden]) {
   background:var(--bg-plate); color:var(--text-secondary); border:1px solid var(--border-subtle);

@@ -403,6 +403,32 @@ module.exports = {
       assert.strictEqual(phone129.popClamped, true, 'Phone Model Selector popover must fit inside 390px viewport');
       assert.strictEqual(phone129.titleCount, 0);
 
+      const [main, standby] = snap129.providers.claude.accounts;
+      snap129.providers.claude.accountPreviews = [['claude-opus-5-5', 'xhigh', standby.id]];
+      await boot129({ width: 1440, height: 900, mobile: false, composerMode: 'new-claude' });
+      const status = () => evalJs("document.querySelector('#composer-account-btn').textContent.trim()");
+      assert.match(await status(), /standby.*Auto preview/i);
+      await evalJs("document.querySelector('#composer-account-btn').click()");
+      await sleep(90);
+      await evalJs("document.querySelector('#model-picker-accounts [data-picker-select-account]').click()");
+      await sleep(90);
+      assert.match(await status(), /Pinned/);
+      await evalJs("document.querySelector('#model-picker-accounts [data-picker-clear-account]').click()");
+      await sleep(90);
+      assert.match(await status(), /Auto preview/);
+      snap129.rows[1].accountMark = { accountId: standby.id, label: 'Standby129', exact: true,
+        switches: [{ from: main.id, to: standby.id, at: now129 }] };
+      await boot129({ width: 390, height: 844, mobile: true, selectedThreadId: 'sess-129-existing', composerMode: 'reply' });
+      assert.match(await status(), /standby.*Session/i);
+      assert.ok(await evalJs("document.querySelector('#composer-account-btn').getBoundingClientRect().width > 0"));
+      assert.match(await evalJs("document.querySelector('#session-account-events summary').textContent"), /quota switch.*→/);
+      await evalJs("document.querySelector('#composer-account-btn').click()");
+      await sleep(100);
+      await evalJs("document.querySelector('[data-account-continue]').click()");
+      await sleep(100);
+      assert.match(await status(), /Auto/);
+      assert.ok(await evalJs("document.querySelector('#composer-input').value.includes('conversation://sess-129-existing')"));
+
       console.log('[PASS] Adversarial #129: unified + New Session launcher, launchpad pill-row removal, and 3-provider Model Selector (ChatGPT | Claude | Gemini -> Account pills -> Models + thinking) verified across desktop and phone');
     } finally {
       srv.mockStatePayload = prevState129;

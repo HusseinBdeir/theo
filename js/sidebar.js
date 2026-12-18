@@ -9101,6 +9101,7 @@
     if (draftId && ((earlierBound && earlierBound !== cleanReal && !opts.certain) ||
         (draftAliasByRealId.has(cleanReal) && draftAliasByRealId.get(cleanReal) !== draftId))) return false;
     if (opts.certain && draftId) S.sendTimings?.bind(draftId, cleanReal);
+    if (pendingNewSessionBind?.accountChoice) S.rememberAccountChoice?.(cleanReal, pendingNewSessionBind.accountChoice);
     // A grouping button's draft (v155.19.0): a certain id records its start before the draft goes.
     if (draftId && draftId !== cleanReal) {
       S.noteGroupingDraftBound?.(draftId, cleanReal, provider, { certain: Boolean(opts && opts.certain) });

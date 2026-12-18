@@ -4853,7 +4853,7 @@
         modPop &&
         !modPop.hidden &&
         !e.target?.closest?.('#model-picker-popover') &&
-        !e.target?.closest?.('#composer-model-btn')
+        !e.target?.closest?.('#composer-model-btn, #composer-account-btn')
       ) {
         modPop.hidden = true;
         S.modelPickerAdjustEffortOpen = false;
@@ -4875,7 +4875,7 @@
         return;
       }
 
-      const modTriggerBtn = e.target.closest('#composer-model-btn');
+      const modTriggerBtn = e.target.closest('#composer-model-btn, #composer-account-btn');
       if (modTriggerBtn) {
         e.preventDefault();
         e.stopPropagation();
@@ -8377,7 +8377,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.119.1', { updateViaCache: 'none' })
+        .register('sw.js?v=155.120.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
