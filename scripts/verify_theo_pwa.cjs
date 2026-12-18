@@ -5743,7 +5743,15 @@ async function main() {
     const ctxCardsProbe = await evalJs(`(() => {
       const readCard = (id) => {
         const el = document.querySelector('#view-sessions .session-card[data-session-id="' + id + '"]');
-        return el ? el.textContent.replace(/\\s+/g, ' ').trim() : '';
+        if (!el) return '';
+        if (!el.closest('.phone-home'))
+          return el.textContent.replace(/\\s+/g, ' ').trim();
+        // On phones the model and token counts live in the row's actions sheet.
+        el.querySelector('[data-sess-ctx-menu]').click();
+        const sheet = document.querySelector('#ide-context-menu.is-phone-sheet:not([hidden])');
+        const details = sheet.querySelector('.ctx-sheet-meta').textContent;
+        sheet.querySelector('[data-ctx-sheet-close]').click();
+        return details.replace(/\\s+/g, ' ').trim();
       };
       return {
         claude: readCard('sess-ctx-claude840'),
@@ -7086,7 +7094,15 @@ async function main() {
     const legacyCardProbe = await evalJs(`(() => {
       const readCard = (id) => {
         const el = document.querySelector('#view-sessions .session-card[data-session-id="' + id + '"]');
-        return el ? el.textContent.replace(/\\s+/g, ' ').trim() : '';
+        if (!el) return '';
+        if (!el.closest('.phone-home'))
+          return el.textContent.replace(/\\s+/g, ' ').trim();
+        // On phones the model and token counts live in the row's actions sheet.
+        el.querySelector('[data-sess-ctx-menu]').click();
+        const sheet = document.querySelector('#ide-context-menu.is-phone-sheet:not([hidden])');
+        const details = sheet.querySelector('.ctx-sheet-meta').textContent;
+        sheet.querySelector('[data-ctx-sheet-close]').click();
+        return details.replace(/\\s+/g, ' ').trim();
       };
       return {
         legacyM667: readCard('sess-ctx-legacy-m667'),

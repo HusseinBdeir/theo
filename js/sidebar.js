@@ -9079,7 +9079,7 @@
     setTimeout(() => S.$('composer-input')?.focus(), 30);
   }
 
-  function openQuickNewSession(rawProv = '') {
+  function openQuickNewSession(rawProv = '', groupId) {
     S.flushComposerDraftSave?.();
     const cleanRaw = String(rawProv || '').trim();
     const linkedParent = (isNewSessionMode() && S.prefs.newSessionParentId) ||
@@ -9089,7 +9089,7 @@
       : cleanRaw;
     if (linkedParent) {
       const parked = S.parkLinkedDraft(linkedParent);
-      enterNewSessionMode(targetProv, { clearParent: true, groupId: '', repoPrefix: '', phoneAutoDraft: S.isPhoneHome() && cleanRaw === 'auto' });
+      enterNewSessionMode(targetProv, { clearParent: true, groupId: groupId || '', repoPrefix: '', phoneAutoDraft: S.isPhoneHome() && cleanRaw === 'auto' });
       if (parked) S.showToast('Draft saved. Use New linked session on its parent to reopen it.');
       return;
     }
@@ -9100,7 +9100,10 @@
         (peek && (String(peek.text || '').trim() || Number(peek.atts) > 0))
     );
     const freshPhoneDraft = !hasKeptDraft && S.isPhoneHome() && cleanRaw === 'auto';
-    enterNewSessionMode(targetProv, hasKeptDraft ? {} : { repoPrefix: '', clearParent: freshPhoneDraft, phoneAutoDraft: freshPhoneDraft });
+    enterNewSessionMode(targetProv, hasKeptDraft ? { groupId } : {
+      groupId: freshPhoneDraft ? groupId || '' : groupId, repoPrefix: '',
+      clearParent: freshPhoneDraft, phoneAutoDraft: freshPhoneDraft
+    });
   }
 
   // No session tab left to show (the last tab closed, or the session shown archived or gone; owner 2026-12-12: "you can

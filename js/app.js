@@ -6170,6 +6170,7 @@
           return;
         }
         if (act === 'new-in-group') {
+          if (S.isPhoneHome()) return S.openQuickNewSession('auto', gId);
           S.enterNewSessionMode(
             /*parity:open_session_and_draft*/ /*codex:none*/ S.hasSignedInProviderRemote('antigravity') ? 'antigravity' : 'claude',
             { groupId: gId }
