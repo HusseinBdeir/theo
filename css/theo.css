@@ -22777,19 +22777,20 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
     z-index: 1;
     height: 9px;
     margin: -5px 0 -4px;
-    cursor: row-resize;
+    /* Keep the vertical arrow clear of the grip on both light and dark backgrounds. */
+    cursor: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2222%22%20height%3D%2222%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M11%203v16M7%207l4-4%204%204M7%2015l4%204%204-4%22%20stroke%3D%22black%22%20stroke-width%3D%223.6%22%2F%3E%3Cpath%20d%3D%22M11%203v16M7%207l4-4%204%204M7%2015l4%204%204-4%22%20stroke%3D%22white%22%20stroke-width%3D%221.6%22%2F%3E%3C%2Fsvg%3E") 11 11, ns-resize;
     touch-action: none;
     user-select: none;
   }
   #ide-accounts-resizer::before {
     content: "";
-    width: 32px;
-    height: 3px;
+    width: 28px;
+    height: 2px;
     border-radius: var(--r-md);
     background: var(--text-muted);
   }
   #ide-accounts-resizer:is(:hover, :focus-visible, :active)::before {
-    width: 100%;
+    width: 40px;
     background: var(--steel);
   }
   #ide-sec-accounts[open].has-height:has(~ #ide-sec-sessions[open]) {
