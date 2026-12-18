@@ -62,7 +62,7 @@ module.exports = {
     ];
     const signedIn117 = {
       antigravity: { available: true, email: 'agy117@example.com', accounts: [] },
-      claude: { available: true, email: 'claude117@example.com', accounts: [] }
+      claude: { available: true, email: 'claude117@example.com', accounts: [{ email: 'claude117@example.com', active: true, available: true }] }
     };
     const claudeDraft117 = {
       text: 'claude draft 117',
@@ -174,7 +174,7 @@ module.exports = {
           closed: (prefs.closedEditorTabIds || []).map(num),
           strip: [...document.querySelectorAll('#ide-editor-tabs > .ide-editor-tab[data-editor-tab-id]')].map((t) => num(t.dataset.editorTabId)),
           litCards: [...document.querySelectorAll('#sessions-full-list .session-card[data-session-id^="' + pre + '"]')]
-            .filter((c) => c.dataset.openTab === '1' && c.querySelector('[data-close-editor-tab]'))
+            .filter((c) => c.dataset.openTab === '1' && c.querySelector('[data-sess-ctx-menu]'))
             .map((c) => num(c.dataset.sessionId))
             .sort((a, b) => a - b),
           litRows: [...document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session^="' + pre + '"]')]
@@ -236,7 +236,11 @@ module.exports = {
     };
     const sessionTabs117 = (s) => s.tabs.filter((t) => typeof t === 'number');
     const sessionStrip117 = (s) => s.strip.filter((t) => typeof t === 'number');
-    const cardClose117 = (n) => `#sessions-full-list .session-card[data-session-id="${id117(n)}"] [data-close-editor-tab]`;
+    const cardClose117 = async (n) => {
+      const opened = await press117(`#sessions-full-list .session-card[data-session-id="${id117(n)}"] [data-sess-ctx-menu]`);
+      if (opened !== 'ok') return opened;
+      return press117(`#ide-context-menu:not([hidden]) [data-ctx-menu-act="close-tab"][data-id="${id117(n)}"]`);
+    };
     const stripClose117 = (id) => `#ide-editor-tabs .ide-editor-tab[data-editor-tab-id="${id}"] [data-close-editor-tab]`;
     try {
       // A child closes independently. The parent closes the remaining open family,
@@ -247,9 +251,9 @@ module.exports = {
         row117(6, { parentId: id117(1), unread: true })
       ];
       await boot117({ phone: true, activeTab: 'sessions', tabs: [1, 2, 3, 5].map(id117), selected: id117(3), rows: family });
-      assert.strictEqual(await press117(cardClose117(2)), 'ok');
+      assert.strictEqual(await cardClose117(2), 'ok');
       assert.deepStrictEqual((await look117()).litCards, [1, 3, 4, 5], '#117 closing a child leaves siblings and parent open');
-      assert.strictEqual(await press117(cardClose117(1)), 'ok');
+      assert.strictEqual(await cardClose117(1), 'ok');
       const afterParent = await look117();
       assert.deepStrictEqual(afterParent.litCards, [5], '#117 only the unrelated session stays open');
       assert.strictEqual(afterParent.selected, 5, '#117 skip linked tabs when advancing');
@@ -266,8 +270,8 @@ module.exports = {
       await boot117({ phone: true, activeTab: 'sessions', tabs: [id117(1), id117(2)], selected: id117(1), rows: baseRows117 });
       const b1 = await look117();
       assert.deepStrictEqual(b1.litCards, [1, 2], `#117 phone boot: cards 1 and 2 read Open Tab: ${JSON.stringify(b1)}`);
-      assert.strictEqual(await press117(cardClose117(2)), 'ok', '#117 card 2 has Close Tab');
-      assert.strictEqual(await press117(cardClose117(1)), 'ok', '#117 card 1 has Close Tab');
+      assert.strictEqual(await cardClose117(2), 'ok', '#117 card 2 has Close Tab');
+      assert.strictEqual(await cardClose117(1), 'ok', '#117 card 1 has Close Tab');
       const c1 = await look117();
       assert.strictEqual(c1.selected, '__home__', `#117 closing the last tab shows Home: ${JSON.stringify(c1)}`);
       assert.strictEqual(c1.composerMode, 'reply', `#117 not new-session mode: ${JSON.stringify(c1)}`);
@@ -347,7 +351,7 @@ module.exports = {
       assert.deepStrictEqual(b5.strip, [1, '__new__'], `#117 kept draft: the strip shows tab 1 and the kept new-session tab: ${JSON.stringify(b5)}`);
       assert.strictEqual(await press117('.dock-btn[data-tab="sessions"]'), 'ok', '#117 kept draft: the phone dock has Sessions');
       await sleep(250);
-      assert.strictEqual(await press117(cardClose117(1)), 'ok', '#117 kept draft: card 1 has Close Tab');
+      assert.strictEqual(await cardClose117(1), 'ok', '#117 kept draft: card 1 has Close Tab');
       const d5 = await look117();
       assert.strictEqual(d5.selected, '__new__', `#117 kept draft: the kept new-session tab is shown next: ${JSON.stringify(d5)}`);
       assert.strictEqual(d5.composerMode, 'new-claude', `#117 kept draft: as Claude, though Antigravity is signed in: ${JSON.stringify(d5)}`);
@@ -375,7 +379,7 @@ module.exports = {
         drafts: { __new__: claudeDraft117 },
         prefsExtra: { newDraftTabProv: 'claude', newDraftTabClosed: true }
       });
-      assert.strictEqual(await press117(cardClose117(1)), 'ok', '#117 hidden draft: card 1 has Close Tab');
+      assert.strictEqual(await cardClose117(1), 'ok', '#117 hidden draft: card 1 has Close Tab');
       const d6 = await look117();
       assert.strictEqual(d6.selected, '__home__', `#117 hidden draft: Home, the draft stays hidden as a tab: ${JSON.stringify(d6)}`);
       assert.strictEqual(d6.savedDraft, 'claude draft 117', `#117 hidden draft: its text is kept: ${JSON.stringify(d6)}`);

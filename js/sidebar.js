@@ -9101,7 +9101,7 @@
     );
     const freshPhoneDraft = !hasKeptDraft && S.isPhoneHome() && cleanRaw === 'auto';
     enterNewSessionMode(targetProv, hasKeptDraft ? { groupId } : {
-      groupId: freshPhoneDraft ? groupId || '' : groupId, repoPrefix: '',
+      groupId, repoPrefix: '',
       clearParent: freshPhoneDraft, phoneAutoDraft: freshPhoneDraft
     });
   }

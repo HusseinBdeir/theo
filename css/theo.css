@@ -12624,7 +12624,7 @@ html[data-theme="light"] .q-dock-btn.primary {
   border-left: none;
   border-right: none;
   border-bottom: none;
-  padding: 8px 10px max(14px, env(safe-area-inset-bottom, 14px));
+  padding: 8px 12px max(14px, env(safe-area-inset-bottom, 14px));
   gap: 2px;
   z-index: 140;
 }

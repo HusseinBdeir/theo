@@ -8379,7 +8379,8 @@ async function main() {
         // Unarchiving a previously pinned session must NOT resurrect its old pin even if a stale snapshot arrives
         const unarchiveRes = await evalJs(`(() => {
           document.querySelector('#history-phone [data-history-toggle]')?.click();
-          document.querySelector('#view-sessions .session-card[data-session-id="pin-ug-pinned-closed"] [data-sess-act="archive"]')?.click();
+          document.querySelector('#view-sessions .session-card[data-session-id="pin-ug-pinned-closed"] [data-sess-ctx-menu]').click();
+          document.querySelector('#ide-context-menu:not([hidden]) [data-sess-act="archive"][data-val="false"]').click();
           document.querySelector('#sess-status-chips [data-status-filter="all"]')?.click();
           const row = (window.__theoTestWs.getState()?.rows || []).find((r) => r.id === 'pin-ug-pinned-closed');
           return { archived: Boolean(row?.archived), pinned: Boolean(row?.pinned) };
@@ -27044,18 +27045,20 @@ async function main() {
         })()`);
         assert.ok(mob64.cardLimit && mob64.dotLimit && mob64.text === 'Limit', JSON.stringify(mob64));
         assert.ok(mob64.left >= 12 && mob64.right <= 378 && !mob64.overflow, `phone pill bounds: ${JSON.stringify(mob64)}`);
-        // The phone card of a paused session has Stop too; a plain finished one does not.
+        // Only a paused session offers Stop Automatic Resume in the phone sheet.
         const mobStop64 = await evalJs(`(() => {
-          const btn = document.querySelector('.session-card[data-session-id="l64-noclock"] [data-sess-act="stop"]');
-          const r = btn ? btn.getBoundingClientRect() : null;
-          return {
-            text: (btn?.textContent || '').trim(),
-            right: r ? r.right : -1,
-            plainStop: Boolean(document.querySelector('.session-card[data-session-id="l64-plain"] [data-sess-act="stop"]'))
-          };
+          function stopFor(id) {
+            document.querySelector('.session-card[data-session-id="' + id + '"] [data-sess-ctx-menu]').click();
+            const menu = document.querySelector('#ide-context-menu.is-phone-sheet:not([hidden])');
+            const btn = menu.querySelector('[data-sess-act="stop"]');
+            const result = btn && { text: btn.textContent.trim(), right: btn.getBoundingClientRect().right };
+            menu.querySelector('[data-ctx-sheet-close]').click();
+            return result;
+          }
+          return { paused: stopFor('l64-noclock'), plain: stopFor('l64-plain') };
         })()`);
-        assert.ok(mobStop64.text === '■ Stop' && mobStop64.right <= 378, JSON.stringify(mobStop64));
-        assert.ok(!mobStop64.plainStop, JSON.stringify(mobStop64));
+        assert.ok(mobStop64.paused?.text.includes('Stop Automatic Resume') && mobStop64.paused.right <= 378, JSON.stringify(mobStop64));
+        assert.ok(!mobStop64.plain, JSON.stringify(mobStop64));
         if (process.env.THEO_LIMIT_PILL_SHOT_DIR) {
           const shotMob = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
           fs.writeFileSync(path.join(process.env.THEO_LIMIT_PILL_SHOT_DIR, 'limit-pill-mobile.png'), Buffer.from(shotMob.data, 'base64'));
@@ -36519,17 +36522,24 @@ async function main() {
         assert.ok(rest86.title > hover86.title && rest86.title === back86.title && back86.right === rest86.right);
         assert.ok(rest86.overflow <= 1 && hover86.overflow <= 1);
 
-        // Phone card: the pill shows and the page does not overflow.
+        // Phone account labels live in the row sheet. Exercise the actual opening and escaping path.
         await seed86({ snap: snap86(true), tab: 'sessions', width: 390, height: 844 });
         const card86 = await evalJs(`(() => {
-          const pills = [...document.querySelectorAll('.session-card .acct-pill')];
-          const rights = pills.map((p) => Math.round(p.getBoundingClientRect().right));
-          return { count: pills.length, rights, scrollW: document.documentElement.scrollWidth, text: pills[0] ? pills[0].textContent : '' };
+          const details = [1, 4, 3, 2].map(n => {
+            document.querySelector('.session-card[data-session-id="86000000-0000-4000-8000-00000000000' + n + '"] [data-sess-ctx-menu]').click();
+            const sheet = document.querySelector('#ide-context-menu.is-phone-sheet:not([hidden])');
+            const meta = sheet.querySelector('.ctx-sheet-meta');
+            const result = { text: meta.textContent, right: meta.getBoundingClientRect().right,
+              injected: !!meta.querySelector('img, b'), scrollW: document.documentElement.scrollWidth };
+            sheet.querySelector('[data-ctx-sheet-close]').click();
+            return result;
+          });
+          return { details, inline: document.querySelectorAll('.session-card .acct-pill').length };
         })()`);
-        assert.strictEqual(card86.count, 3, `#87 all account pills on the phone cards: ${JSON.stringify(card86)}`);
-        assert.strictEqual(card86.text, evil86);
-        assert.ok(card86.rights.every((r) => r <= 378), `#87 the pill stays inside the card on a phone: ${JSON.stringify(card86)}`);
-        assert.ok(card86.scrollW <= 390, `#87 no horizontal overflow: ${card86.scrollW}`);
+        assert.strictEqual(card86.inline, 0, '#87 account details belong in the actions sheet');
+        for (const [i, label] of [evil86, 'DefaultUser98', 'Never drawn'].entries())
+          assert.ok(card86.details[i].text.includes(label), JSON.stringify(card86.details[i]));
+        assert.ok(card86.details.every(d => !d.injected && d.right <= 378 && d.scrollW <= 390), JSON.stringify(card86));
 
         // A new Claude chat: the picker stages a ready standby with no switch, even with a Claude chat running.
         const pick86 = async () =>
@@ -40104,7 +40114,7 @@ async function main() {
         await sync98(state98(quiet98));
         await waitCond98(`${idleLine98}`, 'no tier news, zero count');
         await sync98(state98(quiet98, [{ id: '20261210T180000Z-aaaa0098', holder: 'claude-0cb1c9c9 (tier-card)', label: 'tier-card', summary: 'Release tiers card', branch: 'wt/tier-card', queuedAt: now98 - 12 * 60000, pos: 1 }]));
-        await waitCond98(`!document.getElementById('ide-status-release')?.hidden`, 'busy line item');
+        await waitCond98(`!document.getElementById('ide-status-release')?.hidden && document.getElementById('ide-release-count')?.textContent.trim() === '1 waiting'`, 'busy line item');
         await evalJs(`(() => { const s = document.getElementById('ide-sec-release'); if (s.hidden) document.getElementById('ide-status-release').click(); return true; })()`);
         await waitCond98(`Boolean(document.querySelector('#ide-sidebar-release .ide-rl-tiers-head'))`, 'block under a busy line');
         const busy98 = await evalJs(`(() => {
