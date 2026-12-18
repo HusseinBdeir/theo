@@ -4321,9 +4321,11 @@
   function phoneDraftChoice(destination, promptText) {
     const provider = S.newSessionProviderOfMode(S.prefs.composerMode);
     const manual = isPhoneDraftManual();
+    // Preserve an existing standalone provider preference with its own access level.
+    const saved = provider && !S.LIVE_PROVIDERS.includes(provider) && S.prefs.lastNewSessionProvider === provider;
     return S.resolvePhoneDraftChoice({
       deviceId: destination.deviceId,
-      provider: manual || !S.prefs.phoneAutoDraft ? provider : '',
+      provider: manual || saved || !S.prefs.phoneAutoDraft ? provider : '',
       promptText, attachments: composerAttachments, manual, preserveModel: manual || !S.prefs.phoneAutoDraft
     });
   }
