@@ -2920,8 +2920,181 @@
   function toggleComposerKeyboardExtras() {
     const root = document.documentElement;
     if (!root.classList.contains('composer-kb-open')) return;
+    // A phone has its tools row above the field whether or not the keyboard is up: there is no second row to bring back
+    if (S.isPhoneHome?.()) return;
     keepChatStreamEndWhile(() => root.classList.toggle('composer-kb-extras'));
     syncComposerKeyboardMoreBtn();
+  }
+
+  // Phone message box (html.phone-home; mobile typing wave 1, docs/mobile-typing.md). New and Reply share one layout,
+  // keyboard up or down: a tools row (#phone-tools: Auto or the chosen model, the destination of a new draft, @, /,
+  // More) above one row with +, the rounded field and the voice or Send button (css/theo.css). Nothing of THEO's sits
+  // under that row. Every tool presses the control that already does the work, so there is one set of handlers:
+  // #phone-auto presses #composer-model-btn (the settings sheet), #phone-route opens the same sheet, where the Host
+  // and Repo selects themselves are moved while the screen is a phone (an expanded-route preference saved on a wider
+  // screen opens no second pair here, and is left as it was), @ and / press the + menu's own buttons.
+  let phoneRouteSlot = null; // where the Host and Repo selects sit on a wider screen
+  let phoneSheetFrom = ''; // which tool opened the settings sheet: 'auto' or 'route'
+
+  function isPhoneSettingsSheetOpen() {
+    const modPop = S.$('model-picker-popover');
+    return Boolean(modPop && !modPop.hidden && !modPop.classList.contains('accounts-only'));
+  }
+
+  function syncPhoneToolsExpanded() {
+    const open = isPhoneSettingsSheetOpen();
+    S.$('phone-auto')?.setAttribute('aria-expanded', String(open && phoneSheetFrom !== 'route'));
+    S.$('phone-route')?.setAttribute('aria-expanded', String(open && phoneSheetFrom === 'route'));
+  }
+
+  function syncPhoneComposerLayout() {
+    if (typeof document === 'undefined') return;
+    const phone = Boolean(S.isPhoneHome?.());
+    // One answer to "is this a new draft with a destination to choose": the destination button itself
+    const phoneRoute = S.$('phone-route');
+    const isNewDraft = Boolean(phoneRoute && !phoneRoute.hidden);
+    const routingRow = S.$('composer-routing-row');
+    const setup = S.$('phone-setup');
+    if (routingRow && setup) {
+      if (phone && routingRow.parentElement !== setup) {
+        if (!phoneRouteSlot) phoneRouteSlot = document.createComment('composer-routing-row');
+        routingRow.before(phoneRouteSlot);
+        setup.append(routingRow);
+      } else if (!phone && routingRow.parentElement === setup && phoneRouteSlot?.parentNode) {
+        phoneRouteSlot.after(routingRow);
+      }
+      const wantRoute = phone && isNewDraft ? '1' : '0';
+      if (setup.dataset.route !== wantRoute) setup.dataset.route = wantRoute;
+    }
+    const auto = S.$('phone-auto');
+    if (auto) {
+      const label = String(S.$('composer-model-label')?.textContent || '').trim() || 'Auto';
+      const lbl = S.$('phone-auto-label');
+      if (lbl && lbl.textContent !== label) lbl.textContent = label;
+      const name = 'Model and settings: ' + label;
+      if (auto.getAttribute('aria-label') !== name) auto.setAttribute('aria-label', name);
+    }
+    const acct = S.$('composer-account-btn');
+    const moreAcct = S.$('phone-more-account');
+    if (moreAcct) {
+      const acctText = acct && !acct.hidden ? String(acct.textContent || '').replace(/\s+/g, ' ').trim() : '';
+      moreAcct.hidden = !acctText;
+      const want = acctText ? 'Account · ' + acctText : '';
+      if (moreAcct.textContent !== want) moreAcct.textContent = want;
+    }
+    syncPhoneToolsExpanded();
+    if (!phone) closePhoneToolsMenu();
+  }
+
+  function closePhoneToolsMenu(restoreFocus = false) {
+    const menu = S.$('phone-tools-menu');
+    if (!menu || menu.hidden) return;
+    const heldFocus = menu.contains(document.activeElement);
+    menu.hidden = true;
+    const more = S.$('phone-tools-more');
+    more?.setAttribute('aria-expanded', 'false');
+    // Focus goes back to the button only when the menu itself held it. A press on a tool never takes focus from the
+    // text, so the selection is kept and a keyboard the owner dismissed is not brought back.
+    if (restoreFocus && heldFocus) {
+      try {
+        more?.focus({ preventScroll: true });
+      } catch {}
+    }
+  }
+
+  function togglePhoneToolsMenu() {
+    const menu = S.$('phone-tools-menu');
+    if (!menu || S.isPinLocked?.()) return;
+    if (!menu.hidden) {
+      closePhoneToolsMenu(true);
+      return;
+    }
+    S.closeFloatingUiMenus?.();
+    closeSlashPopover();
+    menu.hidden = false;
+    S.$('phone-tools-more')?.setAttribute('aria-expanded', 'true');
+  }
+
+  // The settings sheet needs the room the keyboard holds, so the keyboard goes first; closing the sheet leaves it down.
+  function releaseComposerKeyboardForSheet() {
+    const inp = S.$('composer-input');
+    if (inp && document.activeElement === inp) inp.blur();
+    followComposerKeyboardViewport(false);
+    dropComposerKeyboard();
+  }
+
+  function openPhoneSettingsSheet(from) {
+    if (S.isPinLocked?.() || S.isShellNavigationBlocked?.()) return;
+    const modPop = S.$('model-picker-popover');
+    const trigger = S.$('composer-model-btn');
+    if (!modPop || !trigger) return;
+    const wasOpen = isPhoneSettingsSheetOpen();
+    closePhoneToolsMenu();
+    closeComposerPlusMenu();
+    closeSlashPopover();
+    if (wasOpen && phoneSheetFrom === from) {
+      trigger.click(); // the same tool again closes it
+      syncPhoneToolsExpanded();
+      return;
+    }
+    releaseComposerKeyboardForSheet();
+    phoneSheetFrom = from;
+    if (!wasOpen) trigger.click();
+    const scroller = modPop.querySelector('.vs-model-scroll');
+    if (scroller) scroller.scrollTop = 0; // the Host and Repo selects lead the sheet
+    syncPhoneToolsExpanded();
+  }
+
+  function bindPhoneTools() {
+    const tools = S.$('phone-tools');
+    if (!tools || tools.dataset.bound === '1') return;
+    tools.dataset.bound = '1';
+    const keepFocus = (ev) => {
+      if (document.activeElement === S.$('composer-input')) ev.preventDefault();
+    };
+    tools.addEventListener('pointerdown', keepFocus);
+    tools.addEventListener('mousedown', keepFocus);
+    tools.addEventListener('click', (ev) => {
+      const btn = ev.target?.closest?.('button');
+      if (!btn || !tools.contains(btn)) return;
+      // The press is answered here: the page's own "pressed outside" handling would shut the sheet it just opened
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (btn.id === 'phone-auto' || btn.id === 'phone-route') {
+        openPhoneSettingsSheet(btn.id === 'phone-route' ? 'route' : 'auto');
+        return;
+      }
+      if (btn.id === 'phone-tools-more') {
+        togglePhoneToolsMenu();
+        return;
+      }
+      const inMenu = Boolean(btn.closest('#phone-tools-menu'));
+      if (btn.id === 'phone-more-access') {
+        closePhoneToolsMenu(true); // its own onclick (syncComposerGitAndModeControls) has already run
+        return;
+      }
+      const target = btn.dataset.phoneTool ? S.$(btn.dataset.phoneTool) : null;
+      if (!target || target.disabled || S.isPinLocked?.()) return;
+      if (inMenu) closePhoneToolsMenu(btn.dataset.phoneToolSheet === '1');
+      else S.closeFloatingUiMenus?.();
+      if (btn.dataset.phoneToolSheet === '1') releaseComposerKeyboardForSheet();
+      target.click();
+    });
+    tools.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape') return;
+      const menu = S.$('phone-tools-menu');
+      if (!menu || menu.hidden) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      closePhoneToolsMenu(true);
+    });
+    document.addEventListener('click', (ev) => {
+      if (!tools.contains(ev.target)) closePhoneToolsMenu();
+    });
+    const modPop = S.$('model-picker-popover');
+    if (modPop && typeof MutationObserver === 'function') {
+      new MutationObserver(syncPhoneToolsExpanded).observe(modPop, { attributes: true, attributeFilter: ['hidden', 'class'] });
+    }
   }
 
   function bindComposerKeyboard() {
@@ -2934,6 +3107,18 @@
     });
     // Focus moving between the box's own controls settles before the next frame reads it
     box.addEventListener('focusout', () => scheduleComposerKeyboardSync());
+    // Back, a turn of the phone and the app coming back to the front are read the same way as a keyboard moving: one
+    // measured update, never a guess from focus (a box that kept focus while the keyboard went lets the app go).
+    const resync = () => {
+      if (composerKbFollowing || composerKbFitH >= 0) scheduleComposerKeyboardSync();
+    };
+    window.addEventListener('orientationchange', resync);
+    window.addEventListener('pageshow', resync);
+    window.addEventListener('popstate', resync);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) resync();
+    });
+    bindPhoneTools();
     const orchestrate = S.$('btn-composer-orchestrate');
     if (orchestrate) {
       const keepEntryInPlace = (ev) => {
@@ -3877,12 +4062,22 @@
       repoSel.innerHTML = repoOpts.join('');
     }
 
+    // The phone shows the destination once, on the tools row (#phone-route). A chosen host leads; the automatic host
+    // is left to the workspace name so "Auto" is not said twice beside the model. The full words are the button's name.
     const phoneRoute = S.$('phone-route');
-    phoneRoute.hidden = !isNewDraft;
-    if (isNewDraft) {
-      const host = devSel?.selectedOptions[0]?.textContent || 'Choose host';
-      const workspace = repoSel?.selectedOptions[0]?.textContent || 'Choose workspace';
-      phoneRoute.textContent = host + ' \u00b7 ' + workspace + ' \u2304';
+    if (phoneRoute) {
+      phoneRoute.hidden = !isNewDraft;
+      if (isNewDraft) {
+        const host = String(devSel?.selectedOptions[0]?.textContent || 'Choose host').trim();
+        const workspace = String(repoSel?.selectedOptions[0]?.textContent || 'Choose workspace').trim();
+        const autoHost = !devSel || devSel.value === 'auto';
+        const hostShort = host.replace(/^[\u25cf\u25d0]\s*/, '').replace(/\s*\([^)]*\)\s*$/, '');
+        const shortLabel = autoHost ? workspace : hostShort + ' \u00b7 ' + workspace.replace(/\s+Workspace$/i, '');
+        const lbl = S.$('phone-route-label') || phoneRoute;
+        if (lbl.textContent !== shortLabel) lbl.textContent = shortLabel;
+        phoneRoute.dataset.routeFull = host + ' \u00b7 ' + workspace;
+        phoneRoute.setAttribute('aria-label', 'Destination: ' + host + ', ' + workspace);
+      }
     }
     const routeLblEl = S.$('composer-route-pill-label');
     const routeToggleBtn = S.$('btn-toggle-composer-route');
@@ -4027,10 +4222,20 @@
           control.click();
         };
       }
+      // The sheet holds the Host and Repo selects themselves on a phone (syncPhoneComposerLayout), so its old
+      // "Workspace" button, which opened a second pair in the box, stays hidden.
       const route = S.$('phone-setup-route');
-      route.hidden = !isNewDraft;
-      route.textContent = 'Workspace · ' + S.$('phone-route').textContent;
+      if (route) route.hidden = true;
+      const moreAccess = S.$('phone-more-access');
+      if (moreAccess) {
+        moreAccess.hidden = !control;
+        if (control) {
+          moreAccess.textContent = access.textContent;
+          moreAccess.onclick = access.onclick;
+        }
+      }
     }
+    syncPhoneComposerLayout();
 
     const gitStripEl = S.$('composer-git-strip');
     if (!gitStripEl) return;
@@ -9998,11 +10203,15 @@
   function resizeComposerInput(inp) {
     if (!inp) return;
     inp.style.height = 'auto';
+    const fieldRow = inp.closest('.composer-input-row');
     if (!inp.value) {
       delete inp.dataset.draftResizePending;
+      fieldRow?.classList.remove('is-multiline');
       return;
     }
     if (inp.scrollHeight > 0) {
+      // The phone field is a pill on one line (42 px) and squares its corners once the text wraps (css/theo.css)
+      fieldRow?.classList.toggle('is-multiline', inp.scrollHeight > 50);
       inp.style.height = `${Math.min(140, inp.scrollHeight)}px`;
       delete inp.dataset.draftResizePending;
     } else {
@@ -16138,7 +16347,10 @@
     const hasDraft = Boolean((inp && inp.value.trim().length > 0) || composerAttachments.length > 0);
     const isReplyMode = !S.prefs.composerMode || S.prefs.composerMode === 'reply';
     const sending = S.threadsCache[S.prefs.selectedThreadId]?.cloudSend;
-    const shouldShowStop = isReplyMode && !hasDraft && (running || ['sending', 'waiting', 'checking'].includes(sending?.state));
+    // On a phone the action slot is only ever Send or voice: Stop stays on the top bar, never where Send is pressed.
+    const phoneBox = Boolean(S.isPhoneHome?.());
+    const wantsStop = isReplyMode && !hasDraft && (running || ['sending', 'waiting', 'checking'].includes(sending?.state));
+    const shouldShowStop = wantsStop && !phoneBox;
     const curSelId = String(S.prefs.selectedThreadId || '').trim();
     const canQueueSession = Boolean(curSelId && curSelId !== '__new__' && curSelId !== '__home__' && !curSelId.startsWith('draft-'));
     const shouldShowQueue = isReplyMode && canQueueSession && hasDraft && running;
@@ -16152,7 +16364,7 @@
       compBox.classList.toggle('is-reply-compact', isReplyMode && !S.isNewSessionMode());
       compBox.classList.toggle('is-route-open', routeExpanded);
     }
-    S.$('phone-route').setAttribute('aria-expanded', String(routeExpanded));
+    syncPhoneComposerLayout();
     if (routingRow) {
       routingRow.hidden = !routeExpanded;
     }
@@ -16171,7 +16383,7 @@
 
     const stopHdrBtn = S.$('btn-chat-stop');
     if (stopHdrBtn) {
-      stopHdrBtn.hidden = !(running && !shouldShowStop);
+      stopHdrBtn.hidden = !((running && !shouldShowStop) || (phoneBox && wantsStop));
     }
     const voiceBtn = S.$('btn-composer-voice');
     const voiceActive = Boolean(
@@ -19924,6 +20136,15 @@
         return;
       }
       if (handleComposerSuggestKeydown(e)) return;
+      // An Enter that ends a composition (multilingual input) belongs to the keyboard, on every screen
+      if (e.key === 'Enter' && (e.isComposing || e.keyCode === 229)) return;
+      // On a phone Return is a new line and Send is the button; Ctrl/Cmd+Enter on a paired keyboard still sends
+      if (
+        e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey &&
+        S.isPhoneHome?.() && window.matchMedia?.('(pointer: coarse)')?.matches
+      ) {
+        return;
+      }
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         // Ctrl/Cmd+Enter steers a running turn that can take it; plain Enter queues, as before.

@@ -23003,14 +23003,20 @@ async function main() {
                 return !b.hidden && cs.display !== 'none' && b.getBoundingClientRect().width > 0;
               });
               const tops = btns.map((b) => Math.round(b.getBoundingClientRect().top));
+              const tools = document.getElementById('phone-tools')?.getBoundingClientRect();
+              const field = inp?.getBoundingClientRect();
+              const visible = id => document.getElementById(id)?.getBoundingClientRect().width > 0;
               const streamR = stream?.getBoundingClientRect();
               const lpR = lp?.getBoundingClientRect();
               return {
+                toolsAbove: Boolean(tools?.height && tools.bottom <= field.top + 1 &&
+                  visible('phone-auto') && visible('phone-tools-more') && visible('btn-composer-attach') &&
+                  visible('btn-composer-voice') && (visible('phone-route') === (${JSON.stringify(scenario)} === 'new-session'))),
                 boxH: box ? Math.round(box.getBoundingClientRect().height) : 999,
                 flexWrap: bar ? getComputedStyle(bar).flexWrap : '',
                 btnCount: btns.length,
                 topDelta: tops.length ? Math.max(...tops) - Math.min(...tops) : 99,
-                routingHidden: Boolean(routing && (routing.hidden || getComputedStyle(routing).display === 'none')),
+                routingHidden: Boolean(routing && (routing.hidden || routing.getClientRects().length === 0)),
                 inpFontSize: inp ? getComputedStyle(inp).fontSize : '',
                 placeholder: inp ? inp.placeholder : '',
                 overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
@@ -23020,9 +23026,15 @@ async function main() {
                 titleCount: document.querySelectorAll('[title]').length
               };
             })()`);
-            assert.strictEqual(m53.flexWrap, 'nowrap', `${vp.name} (${scenario}): .composer-footer-bar must be nowrap`);
-            assert.ok(m53.btnCount >= 5 && m53.topDelta <= 2, `${vp.name} (${scenario}): composer footer must stay on 1 row (topDelta=${m53.topDelta}, btns=${m53.btnCount})`);
-            assert.ok(m53.boxH > 0 && m53.boxH <= 78, `${vp.name} (${scenario}): idle #composer-box height must be <=78px (got ${m53.boxH})`);
+            const phone = vp.width <= 699 || (vp.width <= 1024 && vp.height <= 540 && vp.width > vp.height);
+            if (phone) {
+              assert.ok(m53.toolsAbove && m53.boxH > 0 && m53.boxH <= 112,
+                `${vp.name} (${scenario}): compact tools above phone input: ${JSON.stringify(m53)}`);
+            } else {
+              assert.strictEqual(m53.flexWrap, 'nowrap', `${vp.name} (${scenario}): .composer-footer-bar must be nowrap`);
+              assert.ok(m53.btnCount >= 5 && m53.topDelta <= 2, `${vp.name} (${scenario}): composer footer must stay on 1 row (topDelta=${m53.topDelta}, btns=${m53.btnCount})`);
+              assert.ok(m53.boxH > 0 && m53.boxH <= 78, `${vp.name} (${scenario}): idle #composer-box height must be <=78px (got ${m53.boxH})`);
+            }
             assert.strictEqual(m53.routingHidden, true, `${vp.name} (${scenario}): #composer-routing-row must stay collapsed by default`);
             assert.strictEqual(m53.overflowX, 0, `${vp.name} (${scenario}): 0px horizontal overflow required (got ${m53.overflowX})`);
             assert.strictEqual(m53.titleCount, 0, `${vp.name} (${scenario}): 0 native [title] attributes allowed`);

@@ -3,15 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 
-// Adversarial #106: the message box on a phone keyboard, set beside WhatsApp (owner 2026-12-11: "look at the
-// difference between the keyboard and text box setup for the PWAs and the one of whatsapp. the PWA needs an upgrade
-// in this"; picked one row while typing). A phone keyboard shrinks only window.visualViewport, so iOS slid the whole
-// app up to show the box: the top bar went off the screen and a slice of the bottom tabs sat between the box and the
-// keyboard. Headless Chromium draws no keyboard, so a stand-in visualViewport is moved the way one moves it. While the
-// box has focus and a keyboard covers the screen, the app fits what still shows (top bar at its top), the bottom tabs
-// go, the box sits on the keyboard on one row (+, text, buttons), and the chat keeps what sat just above the box. The
-// chevron brings mode and model back without taking focus; focus alone, a small cover, a pinch zoom, a wide window
-// or the keyboard going down leave the app as it was.
+// Adversarial #106: the last phone row contains only attachment, text and action.
+// Simulate both visual viewport pan and resize. The full layout viewport stays put.
 module.exports = {
   async run({ assert, evalJs, cdp, sessionId, srv, baseUrl }) {
     const prevState106 = srv.mockStatePayload;
@@ -19,9 +12,12 @@ module.exports = {
     const now106 = Date.now();
     srv.mockStatePayload = {
       ok: true,
+      generatedAt: now106,
+      device: { id: 'pc106', name: 'Theo', role: 'host' },
+      devices: [{ id: 'pc106', name: 'Theo', online: true, local: true, lastSeen: now106 }],
       groups: [],
       rows: [
-        { id: 'kb106', title: 'Message box on the keyboard', provider: 'claude', folder: 'bhfirms/theo', model: 'Claude Opus 5.5', status: 'idle', dot: 'idle', open: true, unread: false, at: now106 - 5000 }
+        { id: 'kb106', deviceId: 'pc106', title: 'Message box on the keyboard', provider: 'claude', folder: 'bhfirms/theo', model: 'Claude Opus 5.5', status: 'idle', dot: 'idle', open: true, unread: false, at: now106 - 5000 }
       ],
       approvals: [],
       providers: {
@@ -29,6 +25,11 @@ module.exports = {
         claude: { signedIn: true, account: { email: 'test@example.com' }, models: ['Claude Opus 5.5'] }
       }
     };
+    for (const [provider, entry] of Object.entries(srv.mockStatePayload.providers)) {
+      const account = { ...entry.account, available: true };
+      entry.accounts = [{ id: provider + ':test@example.com', provider, active: true, available: true,
+        account, usage: { at: now106, limits: [{ key: 'weekly', label: 'Weekly', pct: 10 }] } }];
+    }
     const msgs106 = [];
     for (let i = 0; i < 12; i += 1) {
       msgs106.push({ id: `u106-${i}`, role: 'user', text: `Question ${i + 1} about the message box`, toolCalls: [] });
@@ -49,7 +50,7 @@ module.exports = {
       const r = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); const cs = getComputedStyle(el); return { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right), height: Math.round(b.height), shown: cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && b.height > 0 }; };
       const root = document.documentElement;
       const stream = document.getElementById('chat-stream');
-      const more = document.getElementById('btn-composer-kb-more');
+      const more = document.getElementById('phone-tools-more');
       return {
         open: root.classList.contains('composer-kb-open'),
         extras: root.classList.contains('composer-kb-extras'),
@@ -61,7 +62,12 @@ module.exports = {
         plus: r(document.getElementById('btn-composer-attach')),
         input: r(document.getElementById('composer-input')),
         action: r(document.getElementById('composer-action-slot')),
-        model: r(document.getElementById('composer-model-btn')),
+        model: r(document.getElementById('phone-auto')),
+        send: r(document.getElementById('composer-send-btn')),
+        steer: r(document.getElementById('composer-steer-btn')),
+        route: r(document.getElementById('phone-route')),
+        selects: r(document.getElementById('composer-routing-row')),
+        text: document.getElementById('composer-input').value,
         more: r(more),
         moreExpanded: more ? more.getAttribute('aria-expanded') : '',
         dist: stream ? Math.round(stream.scrollHeight - stream.scrollTop - stream.clientHeight) : -1,
@@ -88,6 +94,7 @@ module.exports = {
         localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
           activeTab: 'chat',
           composerMode: 'reply',
+          composerRouteExpanded: true,
           selectedThreadId: 'kb106',
           openEditorTabs: ['kb106'],
           theme: 'dark',
@@ -122,14 +129,11 @@ module.exports = {
       assert.strictEqual(await evalJs(`window.visualViewport === window.__k106RealVV`), false, '#106 the stand-in visualViewport is in place');
       await waitCond106(settled106, 'chat view settled');
 
-      // 1. At rest: two rows (model on the second), bottom tabs under the box, no chevron. Focus alone fits nothing.
+      // 1. At rest and with a software keyboard, tools stay above the input.
       const rest106 = await evalJs(`(async () => { const s = document.getElementById('chat-stream'); s.scrollTop = s.scrollHeight; await ${frames106}; return window.__k106Probe(); })()`);
       assert.ok(rest106.overflow > 300, `#106 fixture: the chat scrolls: ${JSON.stringify(rest106)}`);
-      assert.deepStrictEqual(
-        { open: rest106.open, dock: rest106.dock.shown, model: rest106.model.shown, more: rest106.more.shown, twoRows: rest106.model.top > rest106.input.bottom - 2, boxFits: rest106.box.bottom <= 844 },
-        { open: false, dock: false, model: true, more: false, twoRows: true, boxFits: true },
-        `#106 at rest: ${JSON.stringify(rest106)}`
-      );
+      assert.ok(!rest106.open && !rest106.dock.shown && rest106.model.shown &&
+        rest106.model.bottom <= rest106.input.top + 1 && rest106.box.bottom <= 844, JSON.stringify(rest106));
       const focus106 = await evalJs(`(async () => { document.getElementById('composer-input').focus(); await ${frames106}; return window.__k106Probe(); })()`);
       assert.deepStrictEqual([focus106.open, focus106.typing, focus106.props], [false, true, []], `#106 focus alone fits nothing: ${JSON.stringify(focus106)}`);
 
@@ -144,17 +148,15 @@ module.exports = {
         shellFits: p.shell.top === band.top && p.shell.bottom === band.bottom,
         topbarShows: p.topbar.top === band.top,
         noTabs: !p.dock.shown,
-        onKeyboard: p.box.bottom <= band.bottom && p.box.bottom >= band.bottom - 12,
-        oneRow: p.plus.shown && p.action.shown && p.more.shown && [p.plus, p.input, p.action, p.more].every((e) => e.top < p.input.bottom && e.bottom > p.input.top),
-        order: p.plus.right <= p.input.left + 1 && p.input.right <= p.more.left + 1 && p.more.right <= p.action.left + 1,
-        modelGone: !p.model.shown,
-        chevronShut: p.moreExpanded === 'false',
+        onKeyboard: band.bottom - p.action.bottom >= 0 && band.bottom - p.action.bottom <= 8,
+        oneRow: [p.plus, p.input, p.action].every((e) => e.shown && e.top < p.input.bottom && e.bottom > p.input.top),
+        order: p.plus.right <= p.input.left + 1 && p.input.right <= p.action.left + 1,
+        toolsAbove: p.model.shown && p.model.bottom <= p.input.top + 1,
         endKept: p.dist <= 2,
         typing: p.typing
       });
-      const oneRowOk106 = { open: true, extras: false, shellFits: true, topbarShows: true, noTabs: true, onKeyboard: true, oneRow: true, order: true, modelGone: true, chevronShut: true, endKept: true, typing: true };
-      assert.deepStrictEqual(oneRow106(up106, band106), oneRowOk106, `#106 keyboard up: ${JSON.stringify({ rest: rest106, up: up106 })}`);
-      assert.ok(up106.box.height < rest106.box.height - 20, `#106 one row is shorter than two: ${JSON.stringify({ rest: rest106.box, up: up106.box })}`);
+      const oneRowOk106 = { open: true, extras: false, shellFits: true, topbarShows: true, noTabs: true, onKeyboard: true, oneRow: true, order: true, toolsAbove: true, endKept: true, typing: true };
+      assert.deepStrictEqual(oneRow106(up106, band106), oneRowOk106, JSON.stringify(up106));
 
       if (process.env.THEO_PWA_SHOT_DIR) {
         // A picture with a drawn keyboard where the real one would be (the band starts at 0 for the shot)
@@ -182,26 +184,19 @@ module.exports = {
       const pan106 = await kb106(844 - 386, 150);
       assert.deepStrictEqual(oneRow106(pan106, { top: 150, bottom: 150 + 844 - 386 }), oneRowOk106, `#106 pan: ${JSON.stringify(pan106)}`);
 
-      // 4. The chevron: a press takes no focus (the keyboard stays), mode and model come back as a second row, the chat
-      //    keeps its end; pressed again, one row
-      const more106 = await evalJs(`(async () => {
-        const b = document.getElementById('btn-composer-kb-more');
-        const pd = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch' });
-        const md = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
-        b.dispatchEvent(pd);
-        b.dispatchEvent(md);
-        b.click();
+      // 4. A previously expanded desktop preference cannot put selectors below the phone field.
+      assert.ok(!pan106.selects.shown);
+      const tools = await evalJs(`(async () => {
+        const more = document.getElementById('phone-tools-more');
+        more.click();
         await ${frames106};
-        return { pd: pd.defaultPrevented, md: md.defaultPrevented, p: window.__k106Probe() };
+        const probe = window.__k106Probe();
+        const menu = document.getElementById('phone-tools-menu').getBoundingClientRect();
+        more.click();
+        await ${frames106};
+        return [probe.moreExpanded, menu.height > 0 && menu.bottom <= 608, window.__k106Probe().typing];
       })()`);
-      assert.deepStrictEqual(
-        { pd: more106.pd, md: more106.md, extras: more106.p.extras, model: more106.p.model.shown, twoRows: more106.p.model.top > more106.p.input.bottom - 2, expanded: more106.p.moreExpanded, typing: more106.p.typing, endKept: more106.p.dist <= 2, onKeyboard: more106.p.box.bottom <= 150 + 844 - 386 },
-        { pd: true, md: true, extras: true, model: true, twoRows: true, expanded: 'true', typing: true, endKept: true, onKeyboard: true },
-        `#106 chevron opens mode and model: ${JSON.stringify(more106)}`
-      );
-      const less106 = await evalJs(`(async () => { document.getElementById('btn-composer-kb-more').click(); await ${frames106}; return window.__k106Probe(); })()`);
-      assert.deepStrictEqual(oneRow106(less106, { top: 150, bottom: 150 + 844 - 386 }), oneRowOk106, `#106 chevron again: ${JSON.stringify(less106)}`);
-
+      assert.deepStrictEqual(tools, ['true', true, true], 'More stays above the keyboard and retains the caret');
       // 5. A chat read part-way up keeps the same reply just above the box when the keyboard comes and goes
       const mid106 = await evalJs(`(async () => {
         window.__k106Kb(844, 0, 1);
@@ -227,13 +222,9 @@ module.exports = {
 
       // 7. Keyboard down: every number and class cleared, the tabs and both rows back where they were
       await kb106(844 - 386, 300);
-      await evalJs(`(async () => { document.getElementById('btn-composer-kb-more').click(); await ${frames106}; return true; })()`);
       const down106 = await kb106(844, 0);
-      assert.deepStrictEqual(
-        { open: down106.open, extras: down106.extras, props: down106.props, dock: down106.dock.shown, model: down106.model.shown, box: [down106.box.top, down106.box.bottom], shell: [down106.shell.top, down106.shell.bottom], expanded: down106.moreExpanded },
-        { open: false, extras: false, props: [], dock: false, model: true, box: [rest106.box.top, rest106.box.bottom], shell: [0, 844], expanded: 'false' },
-        `#106 keyboard down: ${JSON.stringify({ rest: rest106, down: down106 })}`
-      );
+      assert.deepStrictEqual([down106.open, down106.extras, down106.props, down106.box.top, down106.box.bottom,
+        down106.shell.top, down106.shell.bottom], [false, false, [], rest106.box.top, rest106.box.bottom, 0, 844], JSON.stringify(down106));
 
       // 8. Focus leaving the box with the keyboard still reported up (iOS's Done) lets go at once
       await kb106(844 - 386, 300);
@@ -253,7 +244,59 @@ module.exports = {
       assert.deepStrictEqual({ ...landFit106, endKept: true }, oneRowOk106, `#106 landscape: ${JSON.stringify(land106)}`);
       await kb106(390, 0);
 
-      // 10. A desktop-wide window (over 1024 px) is never fitted, whatever the viewport reports
+      // 10. A running conversation must keep Queue and Steer distinct.
+      await loadPhone106(390, 844);
+      await kb106(844, 0);
+      Object.assign(srv.mockStatePayload.rows[0], { status: 'working', dot: 'running', steerable: true, at: Date.now() });
+      await evalJs(`document.getElementById('mobile-sync-btn').click()`);
+      const enterText = async (value) => evalJs(`(() => {
+        const el = document.getElementById('composer-input');
+        el.focus();
+        el.value = ${JSON.stringify(value)};
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await enterText('Test follow-up');
+      await waitCond106('!document.getElementById("composer-steer-btn").hidden', 'steerable reply');
+      const running = await kb106(458, 0);
+      assert.ok(running.send.shown && running.steer.shown && running.send.bottom <= 458 &&
+        running.steer.bottom <= 458 && running.send.right <= 390, JSON.stringify(running));
+      await enterText('');
+      await kb106(844, 0);
+
+      // 11. New, with the route preference expanded and automatic account UI available.
+      await evalJs(`document.getElementById('btn-sess-new-session').click()`);
+      await waitCond106('window.__k106Probe().route.shown && window.__k106Probe().typing', 'new draft ready to type');
+      await enterText('Keep my draft');
+      for (let i = 0; i < 10; ++i) {
+        const top = i % 2 ? 150 : 0;
+        const draft = await kb106(458, top);
+        const gap = top + 458 - draft.send.bottom;
+        assert.ok(draft.route.shown && draft.route.bottom <= draft.input.top + 1 &&
+          !draft.selects.shown && draft.send.shown && draft.send.right <= 390 &&
+          gap >= 0 && gap <= 8 && draft.send.bottom - draft.route.top <= 112 &&
+          draft.typing && draft.text === 'Keep my draft', JSON.stringify(draft));
+        const closed = await kb106(844, 0);
+        assert.deepStrictEqual([closed.open, closed.shell.top, closed.shell.bottom, closed.text],
+          [false, 0, 844, 'Keep my draft']);
+      }
+      await evalJs(`(() => {
+        window.__106commands = [];
+        window.__THEO_TEST_QUARANTINE_RES = async cmd => {
+          window.__106commands.push(cmd);
+          return {ok:true, mode:'local_ws', out:{ok:true,threadId:'confirmed-106'}};
+        };
+        const send = document.getElementById('composer-send-btn');
+        send.click();
+        send.click();
+      })()`);
+      await waitCond106("window.__106commands.length > 0", 'mock dispatch');
+      await new Promise(r => setTimeout(r, 150));
+      const sent = await evalJs('window.__106commands');
+      assert.deepStrictEqual(sent.map(c => [c.type, c.prompt, c.newSession, c.targetDeviceId]),
+        [['send', 'Keep my draft', true, 'pc106']], 'double tap must never interrupt the new session');
+      assert.ok(!sent[0].pinSessionAccount && sent[0].model && sent[0].provider, 'automatic choice stays unpinned');
+
+      // 12. A desktop-wide window is never fitted.
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
       await waitCond106(`window.innerWidth === 1440`, 'desktop width');
       const wide106 = await evalJs(`(async () => {
@@ -265,7 +308,7 @@ module.exports = {
       assert.deepStrictEqual([wide106.open, wide106.props], [false, []], `#106 a wide window fits nothing: ${JSON.stringify(wide106)}`);
       await kb106(900, 0);
 
-      console.log('[PASS] Adversarial #106: message box on a phone keyboard (while the box has focus and a keyboard covers the screen, the app fits what shows with its top bar at the top, the bottom tabs go, the box sits on the keyboard on one row: +, text, chevron, send; a pan follows; the chevron brings mode and model back without taking focus; the chat keeps what sat above the box; focus alone, a pinch zoom, a 90 px bar, a blur, the keyboard going down or a wide window leave it as it was; landscape fits)');
+      console.log('[PASS] Adversarial #106: phone tools above text, running reply and New, ten keyboard cycles, pan, landscape, scroll anchoring and desktop');
     } finally {
       srv.mockStatePayload = prevState106;
       srv.mockThreadHandler = prevThreadHandler106;
@@ -273,6 +316,8 @@ module.exports = {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
       await evalJs(`(() => {
         document.getElementById('composer-input')?.blur();
+        window.__THEO_TEST_QUARANTINE_RES = null;
+        delete window.__106commands;
         if (window.__k106RealVV !== undefined) Object.defineProperty(window, 'visualViewport', { configurable: true, enumerable: true, writable: true, value: window.__k106RealVV });
         document.documentElement.classList.remove('composer-kb-open', 'composer-kb-extras');
         ['--kb-vv-h', '--kb-vv-top'].forEach((p) => document.documentElement.style.removeProperty(p));

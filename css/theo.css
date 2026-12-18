@@ -27421,10 +27421,6 @@ html:not(.phone-home) .phone-only,
 #session-account-events > div { max-height: 8em; overflow: auto; white-space: pre-line; }
 .phone-home #composer-account-btn:not([hidden]) { min-height: 44px; }
 .phone-home #settings-appearance { display:flex !important; }
-.phone-home #phone-route:not([hidden]) {
-  background:var(--bg-plate); color:var(--text-secondary); border:1px solid var(--border-subtle);
-  border-radius:var(--r-lg); min-height:44px; padding:6px 12px; text-align:left; overflow-wrap:anywhere;
-}
 .phone-home #view-chat .phone-back, .phone-home .mobile-topbar .phone-back { font-size:var(--fs-2xl); }
 .phone-home #view-pulse #telemetry-prov-seg { width:100%; flex-wrap:wrap; }
 .phone-home #view-pulse #telemetry-prov-seg button { min-height:44px; }
@@ -27439,7 +27435,6 @@ html:not(.phone-home) .phone-only,
 .phone-home #view-chat:has(#phone-route:not([hidden])) #btn-toggle-composer-route { display:none; }
 
 .phone-home:not(.composer-kb-open) #view-chat #chat-composer-form { padding-bottom:max(6px,env(safe-area-inset-bottom)); }
-.phone-home.composer-kb-open:not(.composer-kb-extras) #view-chat #phone-route { display:none; }
 .phone-home #ide-workbench-topbar { padding-left:env(safe-area-inset-left); padding-right:max(6px,env(safe-area-inset-right)); }
 .phone-home .mobile-topbar { padding-left:max(10px,env(safe-area-inset-left)); padding-right:max(10px,env(safe-area-inset-right)); }
 
@@ -27578,4 +27573,322 @@ html:not(.phone-home) .phone-only,
 #model-picker-popover.accounts-only .vs-model-acct-name.is-long {
   max-width: none;
   font-size: inherit;
+}
+
+/* Phone message box (html.phone-home; mobile typing wave 1, docs/mobile-typing.md). New and Reply share one layout,
+   keyboard up or down: a tools row (#phone-tools) above one row with +, the rounded field and the voice or Send
+   button. Nothing of THEO's sits under that row, so with a keyboard up the field rests on it. The box itself is only
+   the frame here; the field carries the border. The two-id selectors outrank the tablet one-row rules above
+   (html.composer-kb-open ... .composer-box), which still serve screens that are not a phone. */
+html.phone-home #view-chat #chat-composer-form {
+  position: relative;
+  gap: 4px;
+  padding-top: 4px;
+}
+html.phone-home.composer-kb-open #view-chat #chat-composer-form {
+  padding-bottom: 6px;
+}
+html.phone-home #view-chat #composer-box,
+html.phone-home #view-chat #composer-box:focus-within,
+html.phone-home #view-chat #composer-box.is-dragover {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: flex-end;
+  gap: 4px 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+html.phone-home #view-chat #composer-box > * {
+  flex: 1 0 100%;
+  order: 1;
+  min-width: 0;
+}
+html.phone-home #view-chat #composer-box .composer-footer-bar,
+html.phone-home #view-chat #composer-box .composer-footer-left {
+  display: contents;
+}
+/* Mode, model and context are not drawn on a phone (the tools row and the sheet stand for them), but each keeps a
+   place at the box's top corner, so a menu or sheet that opens from one still opens just above the message box. */
+html.phone-home #view-chat #composer-box .composer-footer-left > :not(#btn-composer-attach):not([hidden]) {
+  display: block !important;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+html.phone-home #view-chat #chat-composer-form > .composer-orchestration-actions {
+  position: absolute;
+  left: 8px;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+html.phone-home #view-chat #btn-composer-kb-more,
+html.phone-home #view-chat #btn-composer-plus-route {
+  display: none !important;
+}
+
+/* Above the tools: a queued message, files, and the strips over the box. Each is bounded and scrolls in itself. */
+html.phone-home #view-chat #composer-box > :is(#composer-queued-strip, #composer-attachments):not([hidden]) {
+  max-height: 96px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+html.phone-home #view-chat #chat-composer-form > :is(.composer-readonly-note, .composer-plan-strip, .composer-git-strip, .composer-standby-strip, .composer-recommend-card, .composer-mismatch-strip, .composer-suggest-strip, #outcome-receipts, #session-account-events):not([hidden]) {
+  max-height: 30dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+html.phone-home.composer-kb-open #view-chat #chat-composer-form > :is(.composer-readonly-note, .composer-plan-strip, .composer-git-strip, .composer-standby-strip, .composer-recommend-card, .composer-mismatch-strip, .composer-suggest-strip, #outcome-receipts, #session-account-events):not([hidden]) {
+  max-height: 96px;
+}
+
+/* The tools row: Auto or the chosen model, the destination of a new draft, then @, / and More on the right */
+html.phone-home #view-chat #composer-box > #phone-tools {
+  order: 2;
+  position: relative;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  height: 44px;
+}
+html.phone-home #phone-tools [hidden] {
+  display: none !important;
+}
+html.phone-home #phone-tools > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-lg);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-lg);
+  font-weight: 550;
+  line-height: 1.2;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+html.phone-home #phone-tools > :is(#phone-auto, #phone-route) {
+  flex: 0 1 auto;
+  min-width: 44px;
+  max-width: 46%;
+  justify-content: flex-start;
+}
+html.phone-home #phone-tools > #phone-auto {
+  color: var(--text-primary);
+}
+html.phone-home #phone-tools > :is(#phone-auto, #phone-route) > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html.phone-home #phone-tools .ui-chev {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+html.phone-home #phone-tools-gap {
+  flex: 1 1 0;
+  min-width: 0;
+}
+html.phone-home #phone-tools > .phone-tool-key {
+  flex: 0 0 44px;
+  padding: 0;
+  font-size: var(--fs-xl);
+}
+html.phone-home #phone-tools > .phone-tool-key .ui-icon {
+  width: 18px;
+  height: 18px;
+}
+html.phone-home #phone-tools > button:active,
+html.phone-home #phone-tools > button[aria-expanded="true"] {
+  background: var(--tint-1);
+  color: var(--text-heading);
+}
+html.phone-home #phone-tools button:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: -2px;
+}
+html.phone-home #phone-tools-menu:not([hidden]) {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 224px;
+  max-width: 100%;
+  max-height: min(280px, 40dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  background: var(--bg-plate);
+  box-shadow: var(--shadow-lg);
+}
+html.phone-home #phone-tools-menu > button {
+  flex: none;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-lg);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+html.phone-home #phone-tools-menu > button:active {
+  background: var(--tint-1);
+}
+/* @ and / sit on the row while there is room; on a narrow phone they move into More before anything wraps */
+html.phone-home #phone-tools-menu > :is(#phone-more-mention, #phone-more-slash) {
+  display: none;
+}
+@media (max-width: 359px) {
+  html.phone-home #phone-tools > :is(#phone-mention, #phone-slash) {
+    display: none;
+  }
+  html.phone-home #phone-tools-menu > :is(#phone-more-mention, #phone-more-slash) {
+    display: block;
+  }
+}
+
+/* The field row: +, the rounded field, then a slot of one width that holds voice or Send */
+html.phone-home #view-chat #composer-box #btn-composer-attach {
+  order: 3;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-pill);
+  color: var(--text-secondary);
+}
+html.phone-home #view-chat #composer-box #btn-composer-attach svg {
+  width: 20px;
+  height: 20px;
+}
+html.phone-home #view-chat #composer-box .composer-input-row {
+  order: 4;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  align-items: center;
+  padding: 0 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-pill);
+  background: var(--bg-ink);
+  transition: border-color 0.15s ease;
+}
+/* More than one line: square the corners off so the first and last characters stay clear of the curve */
+html.phone-home #view-chat #composer-box .composer-input-row.is-multiline {
+  border-radius: var(--r-lg);
+}
+html.phone-home #view-chat #composer-box .composer-input-row:focus-within {
+  border-color: var(--border-strong);
+}
+/* 16 px keeps iOS from zooming the page on focus. One line is 42 px inside the border; the field grows upward to
+   four lines (two in a short landscape), then scrolls in itself. */
+html.phone-home #view-chat #composer-box #composer-input {
+  font-size: var(--fs-xl);
+  line-height: 22px;
+  min-height: 42px;
+  max-height: 108px;
+  padding: 10px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  html.phone-home #view-chat #composer-box #composer-input {
+    max-height: 64px;
+  }
+}
+html.phone-home #view-chat #composer-box .composer-footer-right {
+  order: 5;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  margin-left: 0;
+}
+html.phone-home #view-chat #composer-box #composer-steer-btn:not([hidden]) {
+  min-height: 44px;
+  padding-inline: 12px;
+}
+html.phone-home #view-chat #composer-box #composer-action-slot {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  justify-content: center;
+  gap: 0;
+}
+html.phone-home #view-chat #composer-box #composer-action-slot > button {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-pill);
+}
+html.phone-home #view-chat #composer-box #composer-action-slot > button::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+}
+html.phone-home #view-chat #composer-box #composer-action-slot > button svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* The Host and Repo selects live in the settings sheet on a phone (js/chat.js syncPhoneComposerLayout moves the row
+   itself), shown for a new draft whatever the wide-screen "route open" preference says. */
+html.phone-home #phone-setup > #composer-routing-row {
+  display: none !important;
+}
+html.phone-home #phone-setup[data-route="1"] > #composer-routing-row {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  order: -1;
+}
+html.phone-home #phone-setup > #composer-routing-row > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: auto;
+  min-height: 44px;
+  max-width: none;
+  padding: 0 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  background: var(--bg-elevated);
+}
+html.phone-home #phone-setup > #composer-routing-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  font-size: var(--fs-xl);
 }
