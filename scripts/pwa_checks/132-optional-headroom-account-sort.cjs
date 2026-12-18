@@ -227,11 +227,17 @@ module.exports = {
       const options = await evalJs(`(() => {
         const button = document.getElementById('acct-options-btn');
         button.click();
-        const ids = Array.from(document.querySelectorAll('#acct-options button')).filter(b => b.offsetWidth).map(b => b.id);
+        const actions = Array.from(document.querySelectorAll('#acct-options button')).filter(b => b.offsetWidth);
+        const aligned = actions.every(b => {
+          const icon = b.querySelector('svg')?.getBoundingClientRect();
+          const box = b.getBoundingClientRect();
+          return icon && Math.abs(icon.y + icon.height / 2 - box.y - box.height / 2) < 1 && b.scrollWidth <= b.clientWidth;
+        });
         button.click();
-        return ids;
+        return { ids: actions.map(b => b.id), aligned };
       })()`);
-      assert.deepStrictEqual(options, ['ide-acct-details-btn', 'ide-acct-sort-btn', 'ide-toggle-3p-pill', 'ide-quiet-host-btn']);
+      assert.ok(options.aligned, '#132 account option icons must center alongside their labels without overflow');
+      assert.deepStrictEqual(options.ids, ['ide-acct-details-btn', 'ide-acct-sort-btn', 'ide-toggle-3p-pill', 'ide-quiet-host-btn']);
       // 2b. Minimum-width narrow sidebar (240px / html.sidebar-narrow) with primary header controls visible.
       const narrowCheck = await evalJs(`(() => {
         document.documentElement.style.setProperty('--ide-sidebar-w', '240px');

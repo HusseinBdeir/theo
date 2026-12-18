@@ -7936,7 +7936,7 @@
       if (side3pPill) {
         side3pPill.hidden = !((has3pSide || hide3pSide) && !anyAgyExpanded);
         side3pPill.setAttribute('data-toggle-3p-quota', hide3pSide ? 'show' : 'hide');
-        side3pPill.textContent = hide3pSide ? '+ 3P' : 'Hide 3P';
+        side3pPill.querySelector('span').textContent = hide3pSide ? '+ 3P' : 'Hide 3P';
         side3pPill.setAttribute('aria-pressed', hide3pSide ? 'true' : 'false');
       }
       if (acctsCountEl) {
@@ -8274,7 +8274,7 @@
       if (side3pPill) {
         side3pPill.hidden = !(has3pSide || hide3pSide);
         side3pPill.setAttribute('data-toggle-3p-quota', hide3pSide ? 'show' : 'hide');
-        side3pPill.textContent = hide3pSide ? '+ 3P' : 'Hide 3P';
+        side3pPill.querySelector('span').textContent = hide3pSide ? '+ 3P' : 'Hide 3P';
         side3pPill.setAttribute('aria-pressed', hide3pSide ? 'true' : 'false');
       }
     }
