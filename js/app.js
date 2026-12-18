@@ -8361,20 +8361,174 @@
     return false;
   }
 
+  // shell-proof:start
+  // When a new service worker takes control, the page used to reload every time. A page opened after a deploy is
+  // already the new build (HTML, JS and CSS are network-first), so that reload replaced a complete, current shell
+  // with itself: a second full start for nothing. The reload is now skipped on proof only: the worker in control
+  // says which build its cache is and that every shell file is in it, and this document is seen to run exactly
+  // that shell (same build in this file, every same-origin script and stylesheet tag one of the worker's shell
+  // files, each one loaded). Anything short of that (no answer, an older worker, a mixed or half-loaded page, a
+  // cache with a hole, the controller changing again meanwhile) reloads once, as before.
+  // The stamp below moves with every other ?v= (pwa-version.py), so this file knows the build it shipped in.
+  const THEO_SHELL_STAMP = 'js/app.js?v=155.121.1';
+  const SHELL_PROOF_TIMEOUT_MS = 2000;
+  const SHELL_LOAD_WAIT_MS = 4000;
+
+  function shellBuildOfStamp(stamp) {
+    const m = /\?v=(\d+(?:\.\d+)*)$/.exec(String(stamp || ''));
+    return m ? m[1] : '';
+  }
+
+  // One question to one worker, answered on a private port within the time given, or null.
+  function askShellProof(worker, timeoutMs, Channel) {
+    return new Promise((resolve) => {
+      let done = false;
+      let timer = null;
+      let channel = null;
+      const finish = (value) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try {
+          channel.port1.onmessage = null;
+          channel.port1.close();
+        } catch {}
+        resolve(value);
+      };
+      try {
+        channel = new (Channel || MessageChannel)();
+        channel.port1.onmessage = (e) => finish(e && e.data && e.data.type === 'theo-shell-proof' ? e.data : null);
+        timer = setTimeout(() => finish(null), timeoutMs);
+        worker.postMessage({ type: 'theo-shell-proof' }, [channel.port2]);
+      } catch {
+        finish(null);
+      }
+    });
+  }
+
+  // What this document is running: whether it finished loading, and each same-origin script and stylesheet tag as
+  // the worker names its files ('./js/app.js?v=N'), with whether it really loaded.
+  function readShellFacts(doc, loc, perf) {
+    const base = new URL('.', loc.href).href;
+    const fetched = (abs) => {
+      try {
+        return perf.getEntriesByName(abs).some((e) => {
+          const status = typeof e.responseStatus === 'number' ? e.responseStatus : 0;
+          if (status !== 0 && (status < 200 || status >= 300)) return false;
+          return e.decodedBodySize > 0 || e.encodedBodySize > 0 || e.transferSize > 0;
+        });
+      } catch {
+        return false;
+      }
+    };
+    const assets = [];
+    const add = (el, raw, kind) => {
+      let abs = '';
+      try {
+        abs = new URL(raw, loc.href).href;
+      } catch {
+        return;
+      }
+      if (new URL(abs).origin !== loc.origin) return;
+      assets.push({
+        kind,
+        rel: abs.startsWith(base) ? `./${abs.slice(base.length)}` : abs,
+        loaded: kind === 'style' ? Boolean(el.sheet) : fetched(abs)
+      });
+    };
+    for (const el of doc.querySelectorAll('script[src]')) add(el, el.getAttribute('src'), 'script');
+    for (const el of doc.querySelectorAll('link[rel~="stylesheet"][href]')) add(el, el.getAttribute('href'), 'style');
+    return { ready: doc.readyState === 'complete', assets };
+  }
+
+  // '' when the page and the worker are proven to be one complete build, else why not (the page then reloads).
+  function shellProofVerdict(build, facts, proof) {
+    if (!build) return 'this page has no build stamp';
+    if (!proof || proof.type !== 'theo-shell-proof') return 'the worker gave no answer';
+    if (proof.cache !== `theo-remote-v${build}`) return 'the worker is another build';
+    if (proof.complete !== true) return 'the worker cache is not complete';
+    if (!Array.isArray(proof.core) || !proof.core.length) return 'the worker named no shell files';
+    if (!facts || facts.ready !== true) return 'the page has not finished loading';
+    const stamped = (rel) => typeof rel === 'string' && rel.endsWith(`?v=${build}`);
+    const isCode = (rel) => /\.(?:js|css)\?v=[\d.]+$/.test(String(rel));
+    const want = proof.core.filter(isCode);
+    const have = Array.isArray(facts.assets) ? facts.assets : [];
+    if (!want.length || !want.every(stamped)) return 'the worker shell is not one build';
+    if (!want.includes(`./${THEO_SHELL_STAMP}`)) return 'this file is not in the worker shell';
+    for (const a of have) {
+      if (!stamped(a.rel)) return 'a page file is from another build';
+      if (!want.includes(a.rel)) return 'a page file is not in the worker shell';
+      if (a.loaded !== true) return 'a page file did not load';
+    }
+    for (const rel of want) {
+      if (!have.some((a) => a.rel === rel)) return 'a shell file is missing from the page';
+    }
+    return '';
+  }
+
+  async function shellMatchesWorker(worker) {
+    const build = shellBuildOfStamp(THEO_SHELL_STAMP);
+    if (!build || !worker) return false;
+    if (document.readyState !== 'complete') {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, SHELL_LOAD_WAIT_MS);
+        window.addEventListener('load', () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+      });
+    }
+    const proof = await askShellProof(worker, SHELL_PROOF_TIMEOUT_MS);
+    return shellProofVerdict(build, readShellFacts(document, location, performance), proof) === '';
+  }
+
+  // The controllerchange handler. At most one reload ever comes from it, and the latest change of controller is
+  // the one that decides: an answer about a worker that is no longer in control is dropped.
+  function createShellReloadGuard({ hadController, controllerOf, prove, reload }) {
+    let reloading = false;
+    let seq = 0;
+    const reloadOnce = () => {
+      if (reloading) return;
+      reloading = true;
+      reload();
+    };
+    return () => {
+      if (!hadController || reloading) return;
+      const mine = ++seq;
+      const worker = controllerOf();
+      Promise.resolve()
+        .then(() => prove(worker))
+        .then(
+          (same) => {
+            if (mine !== seq || reloading) return;
+            if (same === true && worker && controllerOf() === worker) return;
+            reloadOnce();
+          },
+          () => {
+            if (mine === seq) reloadOnce();
+          }
+        );
+    };
+  }
+  // shell-proof:end
+
   // Register Service Worker & Push Navigation Listener
   function registerServiceWorker() {
     if (S.initialNoSse || location.search.includes('nosse=1')) return;
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      let refreshingSw = false;
       const hadController = Boolean(navigator.serviceWorker.controller);
-      navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (!hadController || refreshingSw) return;
-        refreshingSw = true;
-        location.reload();
-      });
+      navigator.serviceWorker.addEventListener(
+        'controllerchange',
+        createShellReloadGuard({
+          hadController,
+          controllerOf: () => navigator.serviceWorker.controller,
+          prove: shellMatchesWorker,
+          reload: () => location.reload()
+        })
+      );
 
       navigator.serviceWorker
-        .register('sw.js?v=155.121.0', { updateViaCache: 'none' })
+        .register('sw.js?v=155.121.1', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

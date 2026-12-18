@@ -1,7 +1,7 @@
-/* THEO PWA Service Worker, v155.121.0 (2026-12-06).
+/* THEO PWA Service Worker, v155.121.1 (2026-12-06).
    App shell: network-first (cache: no-cache) for HTML/JS/CSS, cache-first for static assets.
    Web Push: RFC 8291 aes128gcm push listener + synchronous in-memory & serialized push deduplication + W3C Badging API (navigator.setAppBadge) + durable Cache Storage & postMessage notificationclick handoff. */
-const CACHE_NAME = 'theo-remote-v155.121.0';
+const CACHE_NAME = 'theo-remote-v155.121.1';
 const NAV_CACHE = 'theo-nav-handoff-v1';
 const PENDING_NAV_URL = './__theo_pending_nav.json';
 const LAST_PUSH_NAV_URL = './__theo_last_push_nav.json';
@@ -50,33 +50,33 @@ function checkAndMarkInMemoryNotif(tag, title) {
 const CORE_SHELL = [
   './',
   './index.html',
-  './css/theo.css?v=155.121.0',
-  './css/orchestration-panel.css?v=155.121.0',
-  './css/orchestration-controls.css?v=155.121.0',
-  './css/orchestration-fleet.css?v=155.121.0',
-  './js/endpoints.js?v=155.121.0',
-  './js/models.js?v=155.121.0',
-  './js/dom-patch.js?v=155.121.0',
-  './js/highlight.js?v=155.121.0',
-  './js/transport.js?v=155.121.0',
-  './js/sidebar.js?v=155.121.0',
-  './js/inspector.js?v=155.121.0',
-  './js/outline.js?v=155.121.0',
-  './js/chat.js?v=155.121.0',
-  './js/views.js?v=155.121.0',
-  './js/orchestration-panel.js?v=155.121.0',
-  './js/orchestration-controls.js?v=155.121.0',
-  './js/orchestration-outcome.js?v=155.121.0',
-  './js/orchestration-fleet.js?v=155.121.0',
-  './js/app.js?v=155.121.0',
-  './manifest.json?v=155.121.0'
+  './css/theo.css?v=155.121.1',
+  './css/orchestration-panel.css?v=155.121.1',
+  './css/orchestration-controls.css?v=155.121.1',
+  './css/orchestration-fleet.css?v=155.121.1',
+  './js/endpoints.js?v=155.121.1',
+  './js/models.js?v=155.121.1',
+  './js/dom-patch.js?v=155.121.1',
+  './js/highlight.js?v=155.121.1',
+  './js/transport.js?v=155.121.1',
+  './js/sidebar.js?v=155.121.1',
+  './js/inspector.js?v=155.121.1',
+  './js/outline.js?v=155.121.1',
+  './js/chat.js?v=155.121.1',
+  './js/views.js?v=155.121.1',
+  './js/orchestration-panel.js?v=155.121.1',
+  './js/orchestration-controls.js?v=155.121.1',
+  './js/orchestration-outcome.js?v=155.121.1',
+  './js/orchestration-fleet.js?v=155.121.1',
+  './js/app.js?v=155.121.1',
+  './manifest.json?v=155.121.1'
 ];
 
 const OPTIONAL_SHELL = [
-  './icon.svg?v=155.121.0',
-  './icon-180.png?v=155.121.0',
-  './icon-192.png?v=155.121.0',
-  './icon-512.png?v=155.121.0',
+  './icon.svg?v=155.121.1',
+  './icon-180.png?v=155.121.1',
+  './icon-192.png?v=155.121.1',
+  './icon-512.png?v=155.121.1',
   './brand/theo-wordmark-dark.svg',
   './brand/theo-wordmark-light.svg',
   './brand/theo-mark-on-dark.svg'
@@ -445,6 +445,28 @@ self.addEventListener('message', (event) => {
   if (!m) return;
   if (m.type === 'SKIP_WAITING') {
     self.skipWaiting();
+    return;
+  }
+  if (m.type === 'theo-shell-proof') {
+    // A page that just came under this worker asks what it is, to decide whether it must reload (js/app.js,
+    // shell-proof). The answer is this worker's own cache name, its shell list, and whether every file of that list
+    // is in the cache right now, so a page never skips a reload on a worker whose cache has a hole.
+    const port = event.ports && event.ports[0];
+    if (!port) return;
+    event.waitUntil(
+      caches
+        .open(CACHE_NAME)
+        .then((cache) => Promise.all(CORE_SHELL.map((u) => cache.match(u))))
+        .then(
+          (hits) => hits.every(Boolean),
+          () => false
+        )
+        .then((complete) => {
+          try {
+            port.postMessage({ type: 'theo-shell-proof', cache: CACHE_NAME, core: CORE_SHELL, complete });
+          } catch {}
+        })
+    );
     return;
   }
   if (m.type === 'clear-pending-nav') {
