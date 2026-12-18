@@ -8062,11 +8062,10 @@
         .filter((r) => !r.archived && S.isSessionOpenTab(r))
         .map((r) => r.id);
       if (!openIds.length) return true;
-      S.markClosedTabSessionsRead?.(openIds);
-      S.removeEditorTabIds(openIds, true);
+      const count = S.closeSessionTabs(openIds);
       setSessionSelectMode(false, { skipRender: true });
       S.renderAll?.();
-      S.showToast(`Closed ${openIds.length} ${openIds.length === 1 ? 'tab' : 'tabs'}`);
+      S.showToast(`Closed ${count} ${count === 1 ? 'tab' : 'tabs'}`);
       return true;
     }
     if (bulkAct === 'group') {

@@ -346,6 +346,25 @@
     if (id && shownSessionForRead.id === String(id)) shownSessionForRead.keepUnread = Boolean(keep);
   }
 
+  // Expand explicit closes before choosing the next tab. Filters and collapsed groups
+  // can hide open children, so resolve links against the whole session list.
+  function closeSessionTabs(ids) {
+    const requested = new Set(ids);
+    const rows = S.appState?.rows || [];
+    const byId = buildAllRowsMap(rows);
+    const linked = [];
+    for (const row of byId.values()) {
+      if (!requested.has(row.id) && requested.has(resolveRowCanonicalParentId(row, byId)) && isSessionOpenTab(row)) {
+        linked.push(row.id);
+      }
+    }
+    // Keep the explicitly closed tab last in Reopen Closed Tab history.
+    const closing = [...linked, ...requested];
+    markClosedTabSessionsRead(closing);
+    removeEditorTabIds(closing, true);
+    return closing.length;
+  }
+
   function closeEditorTab(tid) {
     const clean = String(tid || '').trim();
     if (!clean || clean === '__home__') return;
@@ -375,8 +394,7 @@
       S.renderSessionsView();
       return;
     }
-    markClosedTabSessionsRead([clean]);
-    removeEditorTabIds([clean], true);
+    closeSessionTabs([clean]);
     S.renderChatView(true);
     renderIdeSidebar();
     S.renderSessionsView();
@@ -10729,6 +10747,7 @@
     closeAddAccountTray,
     clearSmartFoldOverrides,
     closeEditorTab,
+    closeSessionTabs,
     syncLeftSessionRead,
     keepLeftSessionUnread,
     noteOwnerNavigation,

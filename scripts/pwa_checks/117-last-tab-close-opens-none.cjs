@@ -239,6 +239,29 @@ module.exports = {
     const cardClose117 = (n) => `#sessions-full-list .session-card[data-session-id="${id117(n)}"] [data-close-editor-tab]`;
     const stripClose117 = (id) => `#ide-editor-tabs .ide-editor-tab[data-editor-tab-id="${id}"] [data-close-editor-tab]`;
     try {
+      // A child closes independently. The parent closes the remaining open family,
+      // including a host-only tab, before advancing from the selected child.
+      const family = [
+        row117(1), row117(2, { parentId: id117(1) }), row117(3, { parentId: id117(1) }),
+        row117(4, { parentId: id117(3), open: true }), row117(5),
+        row117(6, { parentId: id117(1), unread: true })
+      ];
+      await boot117({ phone: true, activeTab: 'sessions', tabs: [1, 2, 3, 5].map(id117), selected: id117(3), rows: family });
+      assert.strictEqual(await press117(cardClose117(2)), 'ok');
+      assert.deepStrictEqual((await look117()).litCards, [1, 3, 4, 5], '#117 closing a child leaves siblings and parent open');
+      assert.strictEqual(await press117(cardClose117(1)), 'ok');
+      const afterParent = await look117();
+      assert.deepStrictEqual(afterParent.litCards, [5], '#117 only the unrelated session stays open');
+      assert.strictEqual(afterParent.selected, 5, '#117 skip linked tabs when advancing');
+      assert.ok(!afterParent.closed.includes(6), '#117 leave already closed children alone');
+
+      await boot117({ phone: false, activeTab: 'chat', tabs: [1, 2, 3].map(id117), selected: id117(2), rows: family });
+      assert.strictEqual(await press117(stripClose117(id117(1))), 'ok');
+      await sleep(250);
+      const lastFamily = await look117();
+      assert.deepStrictEqual(lastFamily.strip, ['__home__'], '#117 closing the last family leaves Home alone');
+      assert.deepStrictEqual(lastFamily.litRows, [], '#117 no linked row stays open');
+
       // 1. Phone Sessions list: tabs 1 and 2, 1 shown. Close Tab on 2, then on 1 (the last).
       await boot117({ phone: true, activeTab: 'sessions', tabs: [id117(1), id117(2)], selected: id117(1), rows: baseRows117 });
       const b1 = await look117();
