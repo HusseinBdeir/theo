@@ -3838,6 +3838,7 @@
     S.modelPickerAdjustEffortOpen = false;
     S.resetModelPickerPreview?.();
     $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+    $('composer-account-btn')?.setAttribute('aria-expanded', 'false');
     const hoverCard = $('ide-hover-card');
     if (hoverCard) {
       hoverCard.hidden = true;
@@ -4859,6 +4860,7 @@
         S.modelPickerAdjustEffortOpen = false;
         S.resetModelPickerPreview?.();
         $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+        $('composer-account-btn')?.setAttribute('aria-expanded', 'false');
       }
 
       const selectCardHit =
@@ -4888,14 +4890,23 @@
           if (!nextOpen) S.modelPickerAdjustEffortOpen = false;
           else if (modPop.hidden) S.modelPickerAdjustEffortOpen = false;
           S.resetModelPickerPreview?.();
-          if (nextOpen) S.preparePickerRanking();
+          if (nextOpen) {
+            S.lastModelAnchorEl = modTriggerBtn;
+            const accounts = modTriggerBtn.id === 'composer-account-btn';
+            modPop.classList.toggle('accounts-only', accounts);
+            modPop.setAttribute('aria-label', accounts ? 'Session account' : 'Model and Thinking Level Selector');
+            $('btn-close-model-picker')?.setAttribute('aria-label', accounts ? 'Close accounts' : 'Close Model Selector');
+            if (!accounts) S.preparePickerRanking();
+          }
           S.renderChatView(false);
           modPop.hidden = !nextOpen;
           if (nextOpen) {
             modPop.querySelector('.vs-model-scroll').scrollTop = 0;
             S.positionModelPickerPopover(modTriggerBtn);
           }
-          $('composer-model-btn')?.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+          for (const btn of [$('composer-model-btn'), $('composer-account-btn')]) {
+            btn?.setAttribute('aria-expanded', String(nextOpen && btn === modTriggerBtn));
+          }
         }
         return;
       }
@@ -4904,6 +4915,7 @@
         S.modelPickerAdjustEffortOpen = false;
         S.resetModelPickerPreview?.();
         $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+        $('composer-account-btn')?.setAttribute('aria-expanded', 'false');
         return;
       }
       if (S.handleModelRecGlobalClick?.(e, modPop)) return;
@@ -4957,6 +4969,7 @@
           S.resetModelPickerPreview?.();
           if (modPop) modPop.hidden = true;
           $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+          $('composer-account-btn')?.setAttribute('aria-expanded', 'false');
           showToast(`Model set to ${cfg.displayLabel}`);
         }
         return;
@@ -7530,6 +7543,7 @@
         S.modelPickerAdjustEffortOpen = false;
         S.resetModelPickerPreview?.();
         $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+        $('composer-account-btn')?.setAttribute('aria-expanded', 'false');
       }
       S.renderChatView();
       if (nextOpen && prefs.selectedThreadId && !S.isNewSessionMode()) {
@@ -7642,6 +7656,7 @@
           S.modelPickerAdjustEffortOpen = false;
           S.resetModelPickerPreview?.();
           $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+          $('composer-account-btn')?.setAttribute('aria-expanded', 'false');
         }
       }
     });

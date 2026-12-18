@@ -2866,11 +2866,17 @@
   function positionModelPickerPopover(anchorEl = null) {
     const modPop = S.$('model-picker-popover');
     if (!modPop) return;
+    if (modPop.classList.contains('accounts-only')) anchorEl = S.$('composer-account-btn');
     if (anchorEl) {
       lastModelAnchorEl = anchorEl;
     }
     const trigger = anchorEl || lastModelAnchorEl || S.$('composer-model-btn');
     if (!trigger || typeof trigger.getBoundingClientRect !== 'function') return;
+    if (!modPop.hidden) {
+      for (const btn of [S.$('composer-model-btn'), S.$('composer-account-btn')]) {
+        btn?.setAttribute('aria-expanded', String(btn === trigger));
+      }
+    }
     const rect = trigger.getBoundingClientRect();
     const vw = Math.max(280, window.innerWidth || 1280);
     const vh = Math.max(320, window.innerHeight || 800);
@@ -3182,6 +3188,28 @@
       ...(previous?.exact && previous.accountId !== id && { from: previous.accountId }) };
   };
 
+  // Keep the requested account separate from the confirmed route until the host reports it.
+  const pendingMoves = new Map();
+  const moveKey = 'theo.pendingCodexMoves.v1';
+  try {
+    for (const [id, move] of JSON.parse(sessionStorage.getItem(moveKey) || '[]')) {
+      if (move?.from?.startsWith('codex:') && move.to?.startsWith('codex:')) pendingMoves.set(id, move);
+    }
+  } catch { /* Keep in memory if browser storage is unavailable. */ }
+  function stageMove(id, move) {
+    if (move) pendingMoves.set(id, move);
+    else pendingMoves.delete(id);
+    try { sessionStorage.setItem(moveKey, JSON.stringify([...pendingMoves])); } catch {}
+  }
+  S.pendingCodexMove = id => pendingMoves.get(id);
+  function switchRestriction(row) {
+    if (!row?.accountMark?.exact || !row.accountMark.selection || row.readOnly || row.archived)
+      return 'This session does not support account switching.';
+    if (row.status === 'working' || S.isSessionActivelyRunning?.(row.id) || row.queuedFollowUp)
+      return 'Wait for the current turn and queued messages to finish.';
+    return '';
+  }
+
   S.renderComposerAccount = (provider, cfg, draft, row, detail) => {
     const btn = S.$('composer-account-btn'), events = S.$('session-account-events');
     if (!btn || !events) return;
@@ -3227,8 +3255,15 @@
       const changing = run && mark?.exact && mark.accountId && mark.accountId !== actual;
       mode = changing ? 'Switching…' : !name ? (tid.startsWith('draft-') ? 'Selecting…' : 'Account unconfirmed') :
         !actual ? 'At start' : selection === 'pinned' ? 'Pinned' : selection === 'auto' ? 'Auto' : 'Session';
-      tip = actual ? 'Session account. Open to see quota and continuation options.' :
+      tip = actual ? 'Open account options and quota for this session.' :
         name ? 'Last known starting account. Current account unconfirmed.' : 'Waiting for the host to confirm the account.';
+    }
+    const pending = pendingMoves.get(tid);
+    if (pending && mark?.exact && mark.accountId === pending.to) stageMove(tid, null);
+    else if (pending && !run) {
+      name = label(pending.to) || 'Account unavailable';
+      mode = 'Next send';
+      tip = 'This session will switch accounts when you send. Open to cancel.';
     }
     const title = name ? name + ' · ' + mode : mode;
     btn.hidden = false;
@@ -3249,13 +3284,13 @@
     }
     const changes = Array.isArray(mark?.switches) ? [...mark.switches] : observed;
     if (choice?.from && choice.provider === provider && choice.id === (changes[0]?.from || actual)) {
-      changes.unshift({ ...choice, to: choice.id, manual: true });
+      changes.unshift({ ...choice, to: choice.id, linked: true });
     }
     events.hidden = !changes.length;
     if (events.dataset.thread !== tid) { events.open = false; events.dataset.thread = tid; }
     const lines = changes.reverse().map(e => {
       const when = new Date(e.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
-      return (e.manual ? 'Linked manually' : e.seen ? 'Account change detected' : 'Auto · quota switch') + ' · ' +
+      return (e.linked ? 'Linked manually' : e.manual ? 'Manual switch' : e.seen ? 'Account change detected' : 'Auto · quota switch') + ' · ' +
         (label(e.from) || 'Previous account') + ' → ' + (label(e.to) || 'Other account') + ' · ' + when;
     });
     events.querySelector('summary').textContent = lines[0] || '';
@@ -3461,12 +3496,26 @@
     const selected = resolveBoundRowAccountId(activeRow, cleanProv);
     if (/*parity:provider_account_vault*/ cleanProv === 'codex') {
       const accounts = getSignedInCodexPreviewAccounts({ deviceId: activeRow?.deviceId });
+      const only = S.$('model-picker-popover')?.classList.contains('accounts-only');
+      const restriction = switchRestriction(activeRow);
+      const pending = pendingMoves.get(activeRow?.id);
       const items = accounts.map(a => {
         const quota = a.remainingPct == null ? 'Quota unknown' : a.remainingPct + '% left';
+        if (only && !restriction) {
+          const current = a.id === selected;
+          const chosen = a.id === (pending?.to || selected);
+          const status = current ? 'Current' : a.eligible === false ? 'Unavailable' :
+            a.remainingPct === 0 ? 'Exhausted' : chosen ? 'Next send' : '';
+          const disabled = current ? !pending : a.eligible === false || a.remainingPct === 0;
+          return `<button type="button" class="vs-model-acct-pill${chosen ? ' active' : ''}" data-switch-codex="${S.esc(a.id)}" aria-pressed="${chosen}"${disabled ? ' disabled' : ''}>${renderAccountLabel(a.displayName, ' \u00b7 ' + quota + (status ? ' \u00b7 ' + status : ''))}</button>`;
+        }
         return `<span class="vs-model-acct-pill is-readonly${a.id === selected ? ' active' : ''}">${S.esc(a.displayName)} · ${quota}</span>`;
       });
-      acctEl.hidden = !items.length && !continueButton;
-      setPickerHtml(acctEl, '<div class="vs-model-acct-pills">' + items.join('') + '</div>' + continueButton);
+      const note = only ? '<div class="vs-model-session-acct-status">' +
+        (restriction || 'Your next message pins this chat to the selected account. History, model and default account stay the same.') + '</div>' : '';
+      const cancel = only && pending ? '<button type="button" class="vs-model-acct-reset-btn" data-switch-codex="">Cancel switch</button>' : '';
+      acctEl.hidden = !items.length && !continueButton && !only;
+      setPickerHtml(acctEl, note + '<div class="vs-model-acct-pills">' + items.join('') + cancel + '</div>' + (restriction ? continueButton : ''));
       return;
     }
     const sameProvAccts = getSignedInProviderAccounts(cleanProv, { deviceId: activeRow?.deviceId });
@@ -4209,6 +4258,29 @@
   }
 
   function handleModelRecGlobalClick(e, modPop) {
+    const move = e?.target?.closest?.('[data-switch-codex]');
+    if (move) {
+      e.preventDefault();
+      e.stopPropagation();
+      const id = S.prefs.selectedThreadId;
+      const row = S.appState?.rows?.find(r => r.id === id);
+      if (S.isPinLocked?.() || isDraftOrHomeComposer() || /*parity:session_account_pill*/ row?.provider !== 'codex') return true;
+      const to = move.dataset.switchCodex;
+      if (!to || to === row.accountMark?.accountId) stageMove(id, null);
+      else {
+        const reason = switchRestriction(row);
+        const acct = getSignedInCodexPreviewAccounts({ deviceId: row.deviceId }).find(a => a.id === to);
+        if (reason || !acct || acct.eligible === false || acct.remainingPct === 0) {
+          S.showToast?.(reason || 'This account is unavailable.');
+          return true;
+        }
+        stageMove(id, { from: row.accountMark.accountId, to });
+      }
+      modPop.hidden = true;
+      S.$('composer-account-btn')?.setAttribute('aria-expanded', 'false');
+      S.renderChatView(false);
+      return true;
+    }
     if (e?.target?.closest?.('[data-account-continue]')) {
       e.preventDefault();
       e.stopPropagation();
@@ -4325,6 +4397,7 @@
       if (modPop && !modPop.hidden) {
         modPop.hidden = true;
         S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+        S.$('composer-account-btn')?.setAttribute('aria-expanded', 'false');
       }
       S.haptic?.(8);
       S.openCodexAccessMenu?.(codexAccessOpenBtn);
@@ -4491,6 +4564,7 @@
       pickerPreviewProvider = '';
       if (modPop) modPop.hidden = true;
       S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+      S.$('composer-account-btn')?.setAttribute('aria-expanded', 'false');
       S.syncComposerRecommendationUi?.();
       const toastMsg = formatModelApplyToast(applied, recNow, { preferNewSession: true });
       if (toastMsg) S.showToast?.(toastMsg);
@@ -4511,6 +4585,7 @@
         pickerPreviewProvider = '';
         if (modPop) modPop.hidden = true;
         S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+        S.$('composer-account-btn')?.setAttribute('aria-expanded', 'false');
         S.syncComposerRecommendationUi?.();
         S.showToast?.(`Model set to ${cfg.displayLabel}`);
       }
@@ -4528,6 +4603,7 @@
         modPop.hidden = true;
         modelPickerAdjustEffortOpen = false;
         S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+        S.$('composer-account-btn')?.setAttribute('aria-expanded', 'false');
       }
       S.openComposerRecommendCard?.({ source: src, fromMetaPrompt: false });
       return true;
@@ -4554,6 +4630,7 @@
         pickerPreviewProvider = '';
         if (modPop) modPop.hidden = true;
         S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+        S.$('composer-account-btn')?.setAttribute('aria-expanded', 'false');
         S.syncComposerRecommendationUi?.();
         const toastMsg = formatModelApplyToast(applied, recNow, { preferNewSession: true });
         if (toastMsg) S.showToast?.(toastMsg);

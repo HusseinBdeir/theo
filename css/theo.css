@@ -27596,3 +27596,30 @@ html:not(.phone-home) .phone-only,
 }
 
 .phone-home #sess-search-input::-webkit-search-cancel-button { display:none; }
+
+/* The account trigger shares positioning and draft picks with the model menu. */
+.model-picker-popover:not(.accounts-only) .account-only-title,
+#model-picker-popover.accounts-only :is(#model-popover-title, .vs-model-compare-btn, #model-picker-providers, #model-picker-switch-note),
+#model-picker-popover.accounts-only .vs-model-scroll > :not(#model-picker-accounts) {
+  display: none !important;
+}
+#model-picker-popover.accounts-only .vs-model-acct-pills {
+  flex-direction: column;
+  align-items: stretch;
+}
+#model-picker-popover.accounts-only .vs-model-acct-pill {
+  justify-content: flex-start;
+  max-width: 100%;
+  min-height: 36px;
+}
+#model-picker-popover.accounts-only .vs-model-session-acct-status {
+  white-space: normal;
+}
+#model-picker-popover.accounts-only .vs-model-acct-pill:disabled:not(.active) {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+#model-picker-popover.accounts-only .vs-model-acct-name.is-long {
+  max-width: none;
+  font-size: inherit;
+}

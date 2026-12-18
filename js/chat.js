@@ -11630,6 +11630,7 @@
       S.modelPickerAdjustEffortOpen = false;
       S.resetModelPickerPreview?.();
       S.$('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+      S.$('composer-account-btn')?.setAttribute('aria-expanded', 'false');
       const ctxPop = S.$('ctx-popover');
       if (ctxPop) ctxPop.hidden = true;
       const bgPop = S.$('bg-tasks-popover');
@@ -17529,6 +17530,12 @@
       !isNew && targetId && S.prefs.threadModelConfig && typeof S.prefs.threadModelConfig === 'object'
         ? S.prefs.threadModelConfig[targetId]
         : null;
+    const accountMove = !isNew && /*parity:session_account_pill*/ provider === 'codex' && S.pendingCodexMove?.(targetId);
+    if (accountMove && (submitOpts?.forceSend || submitOpts?.steer || isSessionActivelyRunning(targetId) ||
+        isSessionHeldForAnswer(targetId) || activeRow?.queuedFollowUp || activeRow?.accountMark?.accountId !== accountMove.from)) {
+      S.showToast('Check the session account and finish the current turn before switching. Your message is still here.');
+      return;
+    }
     const pickedExistingAccountId =
       /*parity:start_on_chosen_account*/ /*codex:none*/ provider === 'claude' &&
       existingModelCfg &&
@@ -18097,6 +18104,7 @@
       ...(explicitNewAgyNeonPick ? { allowNeon: true } : {}),
       ...(isNew && stagedAccountId && !prevNewDraftModelOverride?.autoPrestaged ? { pinSessionAccount: true } : {}),
       ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
+      ...(accountMove ? { accountId: accountMove.to, switchFromAccountId: accountMove.from } : {}),
       ...(expectOwnFolder ? { expectOwnFolder: true } : {}),
       ...(newCodexAccess ? { codexAccess: newCodexAccess } : {}),
       prompt: text,

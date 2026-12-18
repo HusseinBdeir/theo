@@ -61,7 +61,7 @@ module.exports = {
       devices: [{ ...PC, online: true, local: true, capabilities: ['antigravity', 'claude', 'codex'] }],
       rows: rows || [
         row('p137-claude', 'claude', 'A Claude session 137'),
-        row('p137-run', 'codex', 'A Codex session THEO runs 137', { readOnly: false, codexAccess: 'ask' }),
+        row('p137-run', 'codex', 'A Codex session THEO runs 137', { readOnly: false, codexAccess: 'ask', accountMark: { exact: true, label: 'Work', accountId: ACCT_A, selection: 'pinned' } }),
         row('p137-wide', 'codex', 'A Codex session in a wide folder 137', { readOnly: false, codexAccess: 'ask', codexAccessNote: TOO_WIDE, folder: '<img src=x onerror="window.__xss137=1">' }),
         row('p137-own', 'codex', 'A Codex session from a terminal 137', { readOnly: true }),
         row('p137-old', 'codex', 'A Codex session of an older PC 137', { readOnly: false }),
@@ -485,6 +485,35 @@ module.exports = {
       assert.strictEqual(older[0]?.accountId, undefined, 'a preview never pins the account');
       assert.deepStrictEqual(older.map((c) => [c.provider, c.newSession, 'codexAccess' in c]), [['codex', true, false]], `#137 and its message names none: ${JSON.stringify(older)}`);
 
+      // Switch an existing thread without touching the model, draft or default account.
+      srv.mockStatePayload = stateWith();
+      await boot(1440, 900, false, DESKTOP);
+      await openSession('p137-run', 'An earlier answer in p137-run.');
+      const accounts = async () => {
+        await evalJs("document.querySelector('#composer-account-btn').click()");
+        await sleep(120);
+        assert.strictEqual(await evalJs("document.querySelector('#model-picker-body').offsetWidth"), 0);
+        assert.ok(await evalJs("document.querySelector('[data-switch-codex]:not(:disabled)')?.offsetWidth > 0"));
+      };
+      const choose = async () => {
+        await evalJs(`document.querySelector('[data-switch-codex="${ACCT_B}"]').click()`);
+        await sleep(100);
+        assert.match(await evalJs("document.querySelector('#composer-account-btn').textContent"), /Personal.*Next send/i);
+      };
+      await accounts();
+      await shot('session-accounts-desktop.png');
+      await choose();
+      await accounts();
+      await evalJs(`document.querySelector('[data-switch-codex=""]').click()`);
+      assert.doesNotMatch(await evalJs("document.querySelector('#composer-account-btn').textContent"), /Next send/);
+      await accounts();
+      await choose();
+      await sent();
+      await typeAndSend('use second account 137');
+      const switched = (await sent()).filter(c => c.type === 'send');
+      assert.deepStrictEqual(switched.map(c => [c.threadId, c.newSession, c.switchFromAccountId, c.accountId]),
+        [['p137-run', false, ACCT_A, ACCT_B]]);
+
       // ---- (f) A locked app opens no menu; on a phone the pill is short and its menu is a sheet ----
       srv.mockStatePayload = stateWith();
       await boot(1440, 900, false, DESKTOP);
@@ -497,6 +526,12 @@ module.exports = {
 
       await boot(390, 844, true, { ...DESKTOP, selectedThreadId: 'p137-run', activeTab: 'chat' });
       await waitCond(`(() => { const b = document.getElementById('composer-codex-access-btn'); return Boolean(b && !b.hidden && b.offsetParent !== null); })()`, 'the pill on a phone');
+      await accounts();
+      await shot('session-accounts-phone.png');
+      await evalJs("document.querySelector('#composer-model-btn').click()");
+      await sleep(100);
+      assert.ok(await evalJs("document.querySelector('#model-picker-body').offsetWidth > 0"));
+      await closeSelector();
       const phonePill = await pill();
       assert.deepStrictEqual([phonePill.level, phonePill.short, phonePill.shortShown, phonePill.longShown], ['ask', 'Ask', true, false], `#137 on a phone the pill is its short word: ${JSON.stringify(phonePill)}`);
       const overflow = await evalJs(`document.documentElement.scrollWidth - window.innerWidth`);
