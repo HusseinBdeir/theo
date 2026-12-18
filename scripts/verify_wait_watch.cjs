@@ -36,7 +36,9 @@ async function main() {
         const palettes = ['light','dark'].map(theme=>{
           document.documentElement.dataset.theme=theme;
           const yellow = getComputedStyle(strip.querySelector('.ww-prolonged')).backgroundColor;
-          return {yellow,icons:strip.querySelectorAll('svg').length,repeat:!!strip.querySelector('.ww-loop path'),
+          const queued = {waitWatch:{level:'waiting',minutes:21,count:4,browserQueued:true,sharedMonitor:true}};
+          return {yellow, compact:waitWatchHtml(queued), detail:waitWatchHtml(queued,true),
+            icons:strip.querySelectorAll('svg').length,repeat:!!strip.querySelector('.ww-loop path'),
             parent:strip.querySelector('[data-open-chat]')?.dataset.openChat, noInjection:!strip.querySelector('worker'),
             timer:deriveClientLiveActivity({createdAt:new Date().toISOString()},[],{id:'worker'},true).elapsedLabel};
         });
@@ -49,6 +51,10 @@ async function main() {
     for (const result of res.result.value) {
       assert.equal(result.yellow,'rgb(245, 227, 106)');
       assert.equal(result.icons,4);
+      assert.match(result.compact,/Browser queue · Shared monitor/);
+      assert.match(result.detail,/Waiting for a shared browser slot/);
+      assert.match(result.detail,/Another session is watching/);
+      assert.doesNotMatch(result.detail,/Possible loop/);
       assert(result.repeat && result.noInjection);
       assert.equal(result.parent,'worker');
       assert.match(result.timer,/^180m /);

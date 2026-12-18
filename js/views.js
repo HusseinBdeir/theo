@@ -3113,19 +3113,23 @@
     };
     const parts = [];
     if (watch && Object.hasOwn(labels, watch.level)) {
-      const line = [labels[watch.level], Number(watch.minutes) + 'm waiting', Number(watch.count) + ' polls'];
+      const label = watch.browserQueued ? 'Browser queue' : labels[watch.level];
+      const line = [label, Number(watch.minutes) + 'm waiting', Number(watch.count) + ' polls'];
+      if (watch.browserQueued) line.push('Waiting for a shared browser slot');
+      if (watch.sharedMonitor) line.push('Another session is watching the same process or log');
       if (watch.commandAt) line.push('Command ' + Math.max(0, Math.floor((Date.now() - watch.commandAt) / 60000)) + 'm');
       if (watch.lastCheck) line.push('Latest check ' + watch.lastCheck);
       if (watch.lastChange) line.push('Progress observed ' + (formatSilentAge(watch.lastChange) || '<1m') + ' ago');
       if (watch.budgetMinutes) line.push('Worker review due');
       if (watch.escalated) line.push('Escalated to parent');
       const tip = line.join(' \u00b7 ');
-      parts.push(badge(watch.level, expanded ? tip : labels[watch.level], tip));
+      parts.push(badge(watch.level, expanded ? tip : label + (watch.sharedMonitor ? ' · Shared monitor' : ''), tip));
     }
     if (reviews.length) {
       const details = reviews.map(w => {
         const child = S.appState?.rows?.find(r => r.id === w.id);
         const tip = 'Escalated for review \u00b7 ' + String(child?.title || w.id).slice(0, 72) +
+          (w.browserQueued ? ' · Browser queue' : '') + (w.sharedMonitor ? ' · Shared monitor' : '') +
           ' \u00b7 ' + Number(w.minutes) + 'm waiting \u00b7 ' + Number(w.completedSteps) + ' steps done' +
           (w.lastCheck ? ' \u00b7 ' + w.lastCheck : '') + (w.budgetMinutes ? ' \u00b7 Worker review due' : '');
         if (!expanded) return tip;
