@@ -33,8 +33,6 @@ const SKIP_LIVE = process.argv.includes('--skip-live-version-check');
 // A --redeploy reuses a recorded pass of the browser gate on the same inputs (scripts/_gate_pass_cache.cjs); this
 // runs it anyway.
 const FORCE_BROWSER_GATES = process.argv.includes('--force-browser-gates') || process.env.THEO_FORCE_BROWSER_GATES === '1';
-// The experience gate's render-200 reading at release (`render-200=<ratio>`), handed to pwa-release.py `complete`.
-let RELEASE_SPEED_READING = '';
 
 const EXPECTED_JS_ORDER = [
   'endpoints.js',
@@ -430,13 +428,12 @@ if (wantExperienceGate) {
     });
     try {
       try {
-        const expRes = await expMod.runExperienceGate({
+        // The gate times nothing since 2026-12-18 (per-release speed checks retired): no reading is handed on.
+        await expMod.runExperienceGate({
           rootDir: REPO_ROOT,
           cdp: sharedGateBrowser.cdp,
           skipBrowserSlot: true
         });
-        const r = expRes && expRes.render200;
-        if (r && Number.isFinite(r.ratio) && r.ratio > 0) RELEASE_SPEED_READING = `render-200=${r.ratio}`;
       } finally {
         await sharedGateBrowser.close();
       }
@@ -588,10 +585,6 @@ function runReleaseGate(action, extra = {}) {
   if (action !== 'abort') args.push('--dir', REPO_ROOT);
   if (IS_REDEPLOY) args.push('--redeploy');
   if ((action === 'acquire' || action === 'preflight') && SKIP_LIVE) args.push('--skip-live-check');
-  // The render-200 reading at release rides with the strict check queued after it (pwa-release.py `speed-run`).
-  if (action === 'complete' && RELEASE_SPEED_READING && releaseScriptKnows(script, '--speed-reading')) {
-    args.push('--speed-reading', RELEASE_SPEED_READING);
-  }
   if (action === 'abort' && extra.why && releaseScriptKnows(script, '--why')) {
     args.push('--why', String(extra.why).split(/\r?\n/)[0].slice(0, 140));
   }

@@ -125,6 +125,47 @@ function withHostReleaseMarks(state, nowMs = Date.now()) {
     ...(state.releaseQueue ? { releaseQueue: hubReleaseMarks.withReleaseEntryMarks(state.releaseQueue, nowMs) } : {})
   };
 }
+// An older host (theo-hub before 2026-12-18, when the speed check after each release was retired) stamped a speed state
+// on top: a stopwatch on a Live pill (`speed`, `speedText`, the words in the tip) and a speed pill on an app row. This
+// puts those legacy marks back on a state stamped above, as such a host sent them, so the checks can prove the phone
+// draws none of it (mixed old and new hosts).
+const LEGACY_SPEED_WORDS = {
+  waiting: 'Speed check waiting for a quiet release line',
+  running: 'Speed check running now',
+  slower: 'Speed check found slow screens: wtc / sales 240 ms, was 160 ms',
+  untimed: 'Speed check could not run: msedge.exe not found'
+};
+function legacyAppSpeedMark(e) {
+  const label = String(e.label || e.app || 'App');
+  if (e.speed === 'slower') return { kind: 'app', label: 'Slow', cls: 'is-slow', glyph: 'alert', tip: `${label} is live but slower than the release before: ${e.speedNote || '1.18x'}`, pill: { label: 'Slow 1.18x', tone: 'crimson' } };
+  if (e.speed === 'running') return { kind: 'app', label: 'Live', cls: 'is-live', glyph: 'live', tip: `${label} is live. Its speed check is running now`, pill: { label: 'Checking', tone: 'sky' } };
+  if (e.speed === 'waiting') return { kind: 'app', label: 'Live', cls: 'is-live', glyph: 'live', tip: `${label} is live. Its speed check runs the first time a PC is calm`, pill: { label: 'Speed check waiting', tone: 'wait' } };
+  if (e.speed === 'untimed') return { kind: 'app', label: 'Live', cls: 'is-live', glyph: 'live', tip: `${label} is live. Its speed check could not run`, pill: { label: 'Not timed', tone: 'amber' } };
+  return e.mark;
+}
+function withLegacyHostSpeedMarks(state) {
+  if (!state || typeof state !== 'object') return state;
+  const q = state.releaseQueue && typeof state.releaseQueue === 'object' ? state.releaseQueue : {};
+  const shipped = Array.isArray(q.shipped) ? q.shipped : [];
+  const speedOf = (r) => {
+    const id = String(r?.id || '').toLowerCase();
+    const e = shipped.find((s) => s?.session?.idPrefix && id.startsWith(String(s.session.idPrefix).toLowerCase()) && LEGACY_SPEED_WORDS[s.speed]);
+    return e ? e.speed : '';
+  };
+  return {
+    ...state,
+    rows: (Array.isArray(state.rows) ? state.rows : []).map((r) => {
+      const m = r?.releaseMark;
+      const sp = m && m.cls === 'rel-live' ? speedOf(r) : '';
+      if (!sp) return r;
+      const [head, ...rest] = String(m.tip || '').split(' · ');
+      return { ...r, releaseMark: { ...m, tip: [head, LEGACY_SPEED_WORDS[sp], ...rest].join(' · '), speed: sp, speedText: LEGACY_SPEED_WORDS[sp] } };
+    }),
+    ...(Array.isArray(q.apps)
+      ? { releaseQueue: { ...q, apps: q.apps.map((e) => (e && e.stage === 'live' && e.speed ? { ...e, mark: legacyAppSpeedMark(e) } : e)) } }
+      : {})
+  };
+}
 // The same stamp inside the page, for checks that build a host state there: defines window.__theoStampHostReleaseMarks.
 const HUB_RELEASE_MARKS_PAGE_JS = `(() => {
   const module = { exports: {} };
@@ -12931,7 +12972,8 @@ async function main() {
         assert.strictEqual(blkInfo.rawImg, 0, 'driverBlocked must not inject HTML elements');
 
         // v109: passive wakeState badges + 1-tap Retry across Desktop sidebar, Pulse #pulse-release-line-card (mobile), and Sessions cards
-        const v109Payload = withHostReleaseMarks({
+        // As an older host sends it (withLegacyHostSpeedMarks): its Live pills still carry the retired stopwatch (v115).
+        const v109Payload = withLegacyHostSpeedMarks(withHostReleaseMarks({
           ...p35Payload,
           rows: [
             ...(p35Payload.rows || []),
@@ -12962,7 +13004,9 @@ async function main() {
               { id: 'sh-old', label: 'shipped-before-left', summary: 'Earlier ship', version: '19.6.480', shippedAt: now35 - 900000, session: { provider: 'claude', idPrefix: 'ab0bdebb' } }
             ]
           }
-        });
+        }));
+        assert.strictEqual(v109Payload.rows.find((r) => r.id === '0000aaaa-aaaa-bbbb-cccc-dddddddddddd')?.releaseMark?.speed, 'running',
+          'v115 fixture: the older host stamped a stopwatch on the Live pill');
         srv.mockStatePayload = v109Payload;
         await evalJs(`((snapJson) => {
           const snap = JSON.parse(snapJson);
@@ -13032,48 +13076,22 @@ async function main() {
         assert.strictEqual(v110Pills.pausedRowAmber, true, 'v110: a row paused for the owner is drawn in the paused hue');
         assert.strictEqual(v110Pills.rowOverflow, 0, 'v110: the Live pill must not overflow its session row');
 
-        // v115 (user 2026-12-01: "create an icon for the stopwatch after the live icon so that i can know it is being
-        // worked on"): the stopwatch half of the ISABI speed gate runs after the release, and a live change that is
-        // still being timed carries a stopwatch after the word "Live". Static glyph, on a Live pill only.
+        // v115 retired (2026-12-18, docs/pwa-periodic-performance.md): the stopwatch after "Live" (user 2026-12-01) went
+        // with the speed check after each release. An older host still stamps it on the Live pill (v109Payload): the
+        // phone draws plain "Live", no stopwatch glyph anywhere, and none of the speed words in the tip.
         const v115Watch = await evalJs(`(() => {
           const pill = document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"] .rel-pill');
-          const watch = pill ? pill.querySelector('.rel-watch') : null;
-          const svg = watch ? watch.querySelector('svg.ui-icon') : null;
-          const word = pill ? pill.querySelector(':scope > span') : null;
-          const first = pill ? pill.querySelector(':scope > svg.ui-icon') : null;
           return {
-            cls: watch ? watch.className : '',
-            w: svg ? Math.round(svg.getBoundingClientRect().width) : 0,
-            afterWord: Boolean(watch && word && (word.compareDocumentPosition(watch) & Node.DOCUMENT_POSITION_FOLLOWING)),
-            differs: Boolean(svg && first && svg.innerHTML !== first.innerHTML),
-            animated: svg ? getComputedStyle(svg).animationName : '',
+            text: pill ? (pill.querySelector(':scope > span')?.textContent || '').trim() : '',
+            watches: document.querySelectorAll('.rel-watch').length,
             tip: pill ? pill.getAttribute('data-micro-tip') || '' : '',
-            others: document.querySelectorAll('.ide-tree-row .rel-pill:not(.rel-live) .rel-watch').length
+            aria: pill ? pill.getAttribute('aria-label') || '' : ''
           };
         })()`);
-        assert.ok(
-          /rel-watch is-running/.test(v115Watch.cls) && v115Watch.w === 10 && v115Watch.afterWord && v115Watch.differs,
-          `v115: a live change being timed carries a 10px stopwatch after the word Live (got ${JSON.stringify(v115Watch)})`
-        );
-        assert.ok(/Live in v19\.6\.499 . Speed check running now/.test(v115Watch.tip), `v115: the tip says the speed check is running (got ${v115Watch.tip})`);
-        assert.strictEqual(v115Watch.animated, 'none', 'v115: the stopwatch is a static glyph, never a spinner');
-        assert.strictEqual(v115Watch.others, 0, 'v115: only a Live pill carries the stopwatch');
-        const v115Marks = await evalJs(`(() => {
-          const S = window.THEO_PWA || window.S || null;
-          const render = (speed, note) => {
-            const host = document.createElement('div');
-            host.innerHTML = '<span class="ide-row-pill rel-pill rel-live rel-word"><span>Live</span><i class="rel-watch is-' + speed + '"><svg class="ui-icon" viewBox="0 0 16 16"></svg></i></span>';
-            document.body.appendChild(host);
-            const i = host.querySelector('.rel-watch');
-            const out = { color: getComputedStyle(i).color, opacity: getComputedStyle(i.querySelector('svg')).opacity };
-            host.remove();
-            return out;
-          };
-          return { waiting: render('waiting'), running: render('running'), slower: render('slower') };
-        })()`);
-        assert.strictEqual(v115Marks.waiting.opacity, '0.5', 'v115: a speed check still waiting for a quiet line is drawn faint');
-        assert.strictEqual(v115Marks.running.opacity, '1', 'v115: a speed check running now is drawn at full strength');
-        assert.notStrictEqual(v115Marks.slower.color, v115Marks.running.color, 'v115: a slower result takes the amber hue, not the Live green');
+        assert.strictEqual(v115Watch.text, 'Live', `v115: an older host's timed change still reads Live (got ${JSON.stringify(v115Watch)})`);
+        assert.strictEqual(v115Watch.watches, 0, 'v115: no stopwatch glyph is drawn anywhere');
+        assert.ok(/^Live in v19\.6\.499 . shipped-one/.test(v115Watch.tip) && !/speed check/i.test(v115Watch.tip + v115Watch.aria),
+          `v115: the older host's speed words are left out of the tip (got ${v115Watch.tip})`);
 
         // v116 (user 2026-12-01: "when the session is not open then you shouldnt show 'live'"): a closed shipped
         // session carries no Live pill, while unfinished stages on closed sessions stay visible; closing an open
@@ -13095,19 +13113,21 @@ async function main() {
         assert.strictEqual(v116Check.liveAfterReopen, 'Live', 'v116: reopening the shipped session restores its Live pill');
 
         // v137: Keep PWA Running strictly for non-offline working turns (excluding finished Live rows, unread rows,
-        // releaseHold, and offline peer hosts), while relSig reconciles Live speed stopwatch changes cleanly.
+        // releaseHold, and offline peer hosts). Each case is an older host's state (withLegacyHostSpeedMarks) whose Live
+        // pill carries a speed state: since the retirement (2026-12-18) no case draws a stopwatch, and the counts are
+        // the same as for a host that sends none.
         const v137States = [
-          { label: 'working_host_online', speed: 'waiting', unread: false, status: 'working', expectLiveInWorking: true, expectWatchCls: 'is-waiting' },
-          { label: 'waiting_stopwatch_idle', speed: 'waiting', unread: false, status: 'completed', expectLiveInWorking: false, expectWatchCls: 'is-waiting' },
-          { label: 'running_stopwatch_idle', speed: 'running', unread: false, status: 'completed', expectLiveInWorking: false, expectWatchCls: 'is-running' },
-          { label: 'passed_unread', speed: '', unread: true, status: 'completed', expectLiveInWorking: false, expectWatchCls: '' },
-          { label: 'slower_unread', speed: 'slower', unread: true, status: 'completed', expectLiveInWorking: false, expectWatchCls: 'is-slower' },
-          { label: 'untimed_unread', speed: 'untimed', unread: true, status: 'completed', expectLiveInWorking: false, expectWatchCls: 'is-untimed' },
-          { label: 'release_hold_only', speed: '', unread: false, status: 'completed', releaseHold: 'waiting', expectLiveInWorking: false, expectWatchCls: '' },
-          { label: 'offline_host_working', speed: 'waiting', unread: false, offlineHost: true, status: 'working', expectLiveInWorking: false, expectWatchCls: 'is-waiting' }
+          { label: 'working_host_online', speed: 'waiting', unread: false, status: 'working', expectLiveInWorking: true },
+          { label: 'waiting_stopwatch_idle', speed: 'waiting', unread: false, status: 'completed', expectLiveInWorking: false },
+          { label: 'running_stopwatch_idle', speed: 'running', unread: false, status: 'completed', expectLiveInWorking: false },
+          { label: 'passed_unread', speed: '', unread: true, status: 'completed', expectLiveInWorking: false },
+          { label: 'slower_unread', speed: 'slower', unread: true, status: 'completed', expectLiveInWorking: false },
+          { label: 'untimed_unread', speed: 'untimed', unread: true, status: 'completed', expectLiveInWorking: false },
+          { label: 'release_hold_only', speed: '', unread: false, status: 'completed', releaseHold: 'waiting', expectLiveInWorking: false },
+          { label: 'offline_host_working', speed: 'waiting', unread: false, offlineHost: true, status: 'working', expectLiveInWorking: false }
         ];
         for (const stCase of v137States) {
-          const casePayload = withHostReleaseMarks({
+          const casePayload = withLegacyHostSpeedMarks(withHostReleaseMarks({
             ...v109Payload,
             ...(stCase.offlineHost
               ? {
@@ -13134,7 +13154,9 @@ async function main() {
                 e.id === 'sh-1' ? { ...e, ...(stCase.speed ? { speed: stCase.speed } : { speed: undefined }) } : e
               )
             }
-          });
+          }));
+          assert.strictEqual(casePayload.rows.find((r) => r.id === '0000aaaa-aaaa-bbbb-cccc-dddddddddddd')?.releaseMark?.speed, stCase.speed || undefined,
+            `v137 (${stCase.label}): the fixture is an older host's pill`);
           srv.mockStatePayload = casePayload;
           await evalJs(`((snapJson) => {
             const snap = JSON.parse(snapJson);
@@ -13176,11 +13198,7 @@ async function main() {
             document.querySelector('[data-tab="chat"]')?.click();
             return { watchCls, inDesktopWorking, desktopWorkingCnt, pulseWorkingCnt, sessWorkingCnt, hdrWorkingCnt, inSessWorking };
           })()`);
-          if (stCase.expectWatchCls) {
-            assert.ok(res137.watchCls.includes(stCase.expectWatchCls), `v137 (${stCase.label}): expected .rel-watch.${stCase.expectWatchCls} (got "${res137.watchCls}")`);
-          } else {
-            assert.strictEqual(res137.watchCls, '', `v137 (${stCase.label}): expected no .rel-watch when speed is empty (got "${res137.watchCls}")`);
-          }
+          assert.strictEqual(res137.watchCls, '', `v137 (${stCase.label}): no .rel-watch for an older host's speed state (got "${res137.watchCls}")`);
           assert.strictEqual(res137.inDesktopWorking, stCase.expectLiveInWorking, `v137 (${stCase.label}): Desktop Running visibility mismatch`);
           assert.strictEqual(res137.inSessWorking, stCase.expectLiveInWorking, `v137 (${stCase.label}): Mobile Sessions Running Now visibility mismatch`);
           assert.strictEqual(res137.desktopWorkingCnt, res137.pulseWorkingCnt, `v137 (${stCase.label}): Desktop Running count must match Pulse Running Now`);
@@ -14056,20 +14074,26 @@ async function main() {
         assert.strictEqual(mob119.rawEls, 0, 'v119: no markup reaches the Pulse card');
 
         // App releases on the line (owner 2026-12-09: "a line that tracks them like how background tasks tracks
-        // background tasks"): the Pulse card lists THEO, Planner and the other PWAs, each releasing, left out, or live
-        // with its speed check, in the host's words (compat/release-marks.cjs); nothing overflows at 390px.
-        const appsPayload = withHostReleaseMarks({
+        // background tasks"): the Pulse card lists THEO, Planner and the other PWAs, each releasing, left out or live,
+        // in the host's words (compat/release-marks.cjs); nothing overflows at 390px. The speed check after each
+        // release was retired 2026-12-18: this is an older host's line (withLegacyHostSpeedMarks), with a slow row it
+        // kept only for its check (2 h old), an earlier release it kept for its check, and a waiting pill. The phone
+        // draws neither kept row, no speed pill and no slow or speed check count.
+        const appsPayload = withLegacyHostSpeedMarks(withHostReleaseMarks({
           ...p35Payload,
           releaseQueue: {
             v: 1, lock: null, releasing: [], waiting: [], waitingTotal: 0, nextBatchSize: 3, stale: [], leftOut: [], shipped: [],
             apps: [
               { id: 'app:theo@155.31.0', app: 'theo', label: 'THEO v155.31.0', version: '155.31.0', stage: 'releasing', at: now35 - 60000, startedAt: now35 - 60000, pc: 'Theo' },
-              { id: 'app:fitness@14.8.0', app: 'fitness', label: 'Fitness v14.8.0', version: '14.8.0', stage: 'live', at: now35 - 3600000, speed: 'slower', speedNote: 'render-200 1.18x (budget 1.1x)', ratio: 1.18, budget: 1.1 },
+              { id: 'app:fitness@14.8.0', app: 'fitness', label: 'Fitness v14.8.0', version: '14.8.0', stage: 'live', at: now35 - 2 * 3600000, speed: 'slower', speedNote: 'render-200 1.18x (budget 1.1x)', ratio: 1.18, budget: 1.1 },
               { id: 'app:auth@1.2.0', app: 'auth', label: 'Authenticator v1.2.0 <img src=x onerror="window.__XSSAPP=1">', version: '1.2.0', stage: 'left_out', at: now35 - 900000, why: 'a check failed <b onmouseover="window.__XSSAPP=2">x</b>' },
-              { id: 'app:command@3.4.1', app: 'command', label: 'Planner v3.4.1', version: '3.4.1', stage: 'live', at: now35 - 600000, speed: 'waiting' }
+              { id: 'app:command@3.4.1', app: 'command', label: 'Planner v3.4.1', version: '3.4.1', stage: 'live', at: now35 - 600000, speed: 'waiting' },
+              { id: 'app:command@3.4.0', app: 'command', label: 'Planner v3.4.0', version: '3.4.0', stage: 'live', at: now35 - 1200000, speed: 'untimed' }
             ]
           }
-        });
+        }));
+        assert.deepStrictEqual(appsPayload.releaseQueue.apps.map((e) => e.mark?.pill?.label || ''), ['', 'Slow 1.18x', '', 'Speed check waiting', 'Not timed'],
+          'App releases fixture: the older host stamped its speed pills');
         srv.mockStatePayload = appsPayload;
         await evalJs(`((snapJson) => {
           const snap = JSON.parse(snapJson);
@@ -14090,10 +14114,10 @@ async function main() {
             if (!document.getElementById('view-pulse')?.classList.contains('active')) {
               document.querySelector('[data-tab="pulse"]')?.click();
             }
-            return document.querySelectorAll('#pulse-release-line-card .ide-rl-row').length === 4;
+            return document.querySelectorAll('#pulse-release-line-card .ide-rl-row').length === 3;
           })()`).catch(() => false);
         }
-        assert.strictEqual(mobAppsOk, true, 'App releases: Mobile Pulse #pulse-release-line-card must list the four app releases');
+        assert.strictEqual(mobAppsOk, true, 'App releases: Mobile Pulse #pulse-release-line-card must list the three app releases (none kept for a speed check)');
         const mobApps = await evalJs(`(() => {
           const card = document.getElementById('pulse-release-line-card');
           const rows = Array.from(card.querySelectorAll('.ide-rl-row'));
@@ -14106,6 +14130,7 @@ async function main() {
             classes: rows.map((r) => ['is-releasing', 'is-live', 'is-slow', 'is-left', 'is-crimson'].filter((c) => r.classList.contains(c)).join(' ')),
             pills: Array.from(card.querySelectorAll('.ide-rl-wake-pill')).map((p) => p.className.replace('ide-rl-wake-pill', '').trim() + ':' + p.textContent.trim()),
             titles: rows.map((r) => (r.querySelector('.ide-bg-title')?.textContent || '').trim()),
+            tips: rows.map((r) => r.getAttribute('data-micro-tip') || ''),
             caption: Array.from(card.querySelectorAll('.ide-rl-caption')).map((c) => Array.from(c.children).map((s) => s.textContent.replace(/\\s+/g, ' ').trim()).join(' ')),
             overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
             xss: window.__XSSAPP || 0,
@@ -14117,14 +14142,15 @@ async function main() {
           fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'release-line-apps-mobile-pulse.png'), Buffer.from(shotApps.data, 'base64'));
         }
         assert.strictEqual(mobApps.title, 'Release Line', 'App releases: the card is the release line, not ISABI alone');
-        assert.strictEqual(mobApps.sub, '1 releasing · 1 slow · 1 app left out · 1 speed check', `App releases: the heading counts them (got ${mobApps.sub})`);
+        assert.strictEqual(mobApps.sub, '1 releasing · 1 app left out', `App releases: the heading counts them, no slow or speed check count (got ${mobApps.sub})`);
         assert.strictEqual(mobApps.open, true, 'App releases: a release in flight opens the card');
-        assert.strictEqual(mobApps.tone, true, 'App releases: a slow release takes the attention tone');
-        assert.deepStrictEqual(mobApps.badges, ['Releasing', 'Slow', 'Left out', 'Live'], `App releases: host order and words (got ${JSON.stringify(mobApps.badges)})`);
-        assert.deepStrictEqual(mobApps.classes, ['is-releasing', 'is-slow', 'is-left', 'is-live'], `App releases: row classes, a slow release not drawn as left out (got ${JSON.stringify(mobApps.classes)})`);
-        assert.deepStrictEqual(mobApps.pills, ['is-crimson:Slow 1.18x', 'is-wait:Speed check waiting'], `App releases: the speed check pills (got ${JSON.stringify(mobApps.pills)})`);
-        assert.deepStrictEqual(mobApps.titles.slice(0, 3), ['THEO v155.31.0', 'Fitness v14.8.0', 'Authenticator v1.2.0 <img src=x onerror="window.__XSSAPP=1">'], 'App releases: each row names its release, host text as text');
-        assert.ok(mobApps.caption.includes('App releases 4'), `App releases: their caption (got ${JSON.stringify(mobApps.caption)})`);
+        assert.strictEqual(mobApps.tone, false, 'App releases: an older host\'s slow mark takes no attention tone');
+        assert.deepStrictEqual(mobApps.badges, ['Releasing', 'Left out', 'Live'], `App releases: host order and words (got ${JSON.stringify(mobApps.badges)})`);
+        assert.deepStrictEqual(mobApps.classes, ['is-releasing', 'is-left', 'is-live'], `App releases: row classes (got ${JSON.stringify(mobApps.classes)})`);
+        assert.deepStrictEqual(mobApps.pills, [], `App releases: no speed check pill (got ${JSON.stringify(mobApps.pills)})`);
+        assert.deepStrictEqual(mobApps.titles, ['THEO v155.31.0', 'Authenticator v1.2.0 <img src=x onerror="window.__XSSAPP=1">', 'Planner v3.4.1'], 'App releases: each row names its release, host text as text, the newest of each app');
+        assert.ok(mobApps.tips.every((t) => !/speed check/i.test(t)) && mobApps.tips[2].startsWith('Planner v3.4.1 is live'), `App releases: no speed words in a tip (got ${JSON.stringify(mobApps.tips)})`);
+        assert.ok(mobApps.caption.includes('App releases 3'), `App releases: their caption (got ${JSON.stringify(mobApps.caption)})`);
         assert.strictEqual(mobApps.overflow, false, 'App releases: Mobile Pulse card must cause 0px horizontal overflow');
         assert.strictEqual(mobApps.xss, 0, 'App releases: nothing executes');
         assert.strictEqual(mobApps.rawEls, 0, 'App releases: no markup reaches the card');
@@ -14360,7 +14386,7 @@ async function main() {
         }
 
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
-        console.log('[PASS] Adversarial #35: v105/v109/v110/v114/v115 ISABI release line (batch, positions, wakeState pills, 1-tap Retry, per-stage glyphs and hues, Live pill, stopwatch after Live while the speed check runs, hovered row keeps its name, mobile Pulse card + Sessions pills, escaping, no overflow) verified');
+        console.log('[PASS] Adversarial #35: v105/v109/v110/v114/v115 ISABI release line (batch, positions, wakeState pills, 1-tap Retry, per-stage glyphs and hues, Live pill, no stopwatch or speed words from an older host (retired), hovered row keeps its name, mobile Pulse card + Sessions pills, escaping, no overflow) verified');
       } finally {
         srv.mockStatePayload = null;
         await evalJs(`(() => {
@@ -31147,12 +31173,15 @@ async function main() {
       }
     }
 
-    // Adversarial #75: Phase 2 False Active + Expired One-Shot Timer Cleanup + Pulse Stopwatch Canary / Quiet Status Line
+    // Adversarial #75: Phase 2 False Active + Expired One-Shot Timer Cleanup + the retired Pulse Stopwatch. Every state
+    // here is an older host's (withLegacyHostSpeedMarks, and its `releaseQueue.stopwatch` status and slow alert): since
+    // the speed check after each release was retired (2026-12-18) the phone draws no ISABI Speed card, no status line
+    // and no stopwatch on a Live pill, while the Active and timer rules below hold as before.
     {
       const prevState73 = srv.mockStatePayload;
       const now73 = Date.now();
       const tStart73 = now73 - 3600 * 1000;
-      const buildState73 = (stopwatch = null, releaseExtra = {}) => withHostReleaseMarks({
+      const buildState73 = (stopwatch = null, releaseExtra = {}) => withLegacyHostSpeedMarks(withHostReleaseMarks({
         generatedAt: new Date(now73).toISOString(),
         device: { id: 'host-73', name: 'Theo', online: true },
         devices: [{ id: 'host-73', name: 'Theo', online: true, lastSeenAt: now73 }],
@@ -31213,9 +31242,16 @@ async function main() {
             ]
           }
         ]
-      });
+      }));
+      const speedSurfaces73 = `(() => ({
+        line: Boolean(document.getElementById('pulse-stopwatch-status-line')),
+        card: Boolean(document.getElementById('pulse-speed-alert-card')),
+        watches: document.querySelectorAll('.rel-watch').length,
+        words: /Stopwatch waiting|Canary ok, full sweep owed|ISABI Speed Check|Post-deploy (speed|canary) check|Speed check (running|waiting|found|could)/.test(document.body.innerText || '')
+      }))()`;
       try {
-        // 1. Mobile 390x844: Stopwatch waiting: host quiet 4m/10m + 0 Active count + settled timer Done
+        // 1. Mobile 390x844: an older host's "Stopwatch waiting: host quiet 4m/10m" draws nothing; 0 Active count;
+        // settled timer Done
         const stQuiet = buildState73({
           statusKind: 'waiting_quiet',
           statusLine: 'Stopwatch waiting: host quiet 4m/10m',
@@ -31239,6 +31275,7 @@ async function main() {
           return true;
         })(${JSON.stringify(JSON.stringify(stQuiet))})`);
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
+        let pulseReady73 = false;
         for (let i = 0; i < 40; i++) {
           await evalJs(`(() => {
             if (document.readyState === 'complete' && document.querySelector('#view-sessions.active')) {
@@ -31246,10 +31283,13 @@ async function main() {
               document.querySelector('[data-phone-go="pulse"]').click();
             }
           })()`).catch(() => {});
-          const ready = await evalJs(`Boolean(document.getElementById('pulse-stopwatch-status-line'))`).catch(() => false);
-          if (ready) break;
+          pulseReady73 = await evalJs(`Boolean(document.readyState === 'complete' && document.querySelector('#view-pulse.active') && document.querySelector('#pulse-kpis .kpi-tile'))`).catch(() => false);
+          if (pulseReady73) break;
           await new Promise((r) => setTimeout(r, 100));
         }
+        assert.strictEqual(pulseReady73, true, '#75: Mobile Pulse opens');
+        await new Promise((r) => setTimeout(r, 300));
+        const quietSpeed = await evalJs(speedSurfaces73);
         const quietProbe = await evalJs(`(async () => {
           const lineEl = document.getElementById('pulse-stopwatch-status-line');
           const alertCard = document.getElementById('pulse-speed-alert-card');
@@ -31277,11 +31317,9 @@ async function main() {
             titleCount: document.querySelectorAll('[title]').length
           };
         })()`);
-        assert.strictEqual(quietProbe.hasLine, true, 'Pulse must render #pulse-stopwatch-status-line when waiting_quiet');
-        assert.strictEqual(quietProbe.hasAlertCard, false, 'Pulse must NOT render #pulse-speed-alert-card when latest build is not slower');
-        assert.strictEqual(quietProbe.hasPartial, false, '#pulse-stopwatch-status-line must be calm, never amber .is-partial');
-        assert.ok(quietProbe.lineText.includes('Stopwatch waiting: host quiet 4m/10m'), `Unexpected quiet line: ${quietProbe.lineText}`);
-        assert.ok(!/[\u2014\u2192]/.test(quietProbe.lineText), 'Stopwatch line must have zero em-dash/arrow');
+        assert.deepStrictEqual(quietSpeed, { line: false, card: false, watches: 0, words: false }, `#75: an older host's stopwatch status draws nothing on Pulse (got ${JSON.stringify(quietSpeed)})`);
+        assert.strictEqual(quietProbe.hasLine, false, 'Pulse renders no #pulse-stopwatch-status-line (retired)');
+        assert.strictEqual(quietProbe.hasAlertCard, false, 'Pulse renders no #pulse-speed-alert-card (retired)');
         assert.strictEqual(quietProbe.pulseBgHidden, true, 'Expired 600s one-shot timer must not appear in Pulse Background Tasks');
         assert.strictEqual(quietProbe.overflow, 0, 'Mobile Pulse quiet status line must have 0px horizontal overflow');
         assert.strictEqual(quietProbe.sessActive, '0', 'Sessions Active count must exclude Live waiting/running stopwatches');
@@ -31310,28 +31348,29 @@ async function main() {
         })(${JSON.stringify(JSON.stringify(stCanary))})`);
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
         for (let i = 0; i < 40; i++) {
-          const ready = await evalJs(`Boolean(document.getElementById('pulse-stopwatch-status-line') && document.getElementById('ide-sidebar-tree'))`).catch(() => false);
+          const ready = await evalJs(`Boolean(document.getElementById('pulse-notif-banner') && document.querySelectorAll('#ide-sidebar-tree .rel-pill.rel-live').length === 2)`).catch(() => false);
           if (ready) break;
           await new Promise((r) => setTimeout(r, 100));
         }
         const canaryProbe = await evalJs(`(() => {
-          const lineEl = document.getElementById('pulse-stopwatch-status-line');
           const runChip = document.querySelector('#ide-sidebar-filters [data-side-filter="working"]');
           const ideActive = runChip ? (runChip.querySelector('.ide-fchip-cnt') ? 'counted' : 'no count') : 'missing';
-          const liveWatchCount = document.querySelectorAll('#ide-sidebar-tree .rel-pill.rel-live .rel-watch').length;
+          const livePills = Array.from(document.querySelectorAll('#ide-sidebar-tree .rel-pill.rel-live'));
           return {
-            lineText: (lineEl?.textContent || '').replace(/\\s+/g, ' ').trim(),
-            hasPartial: Boolean(lineEl?.classList.contains('is-partial')),
             ideActive,
-            liveWatchCount
+            livePills: livePills.length,
+            liveWatchCount: document.querySelectorAll('#ide-sidebar-tree .rel-pill.rel-live .rel-watch').length,
+            liveTips: livePills.map((p) => p.getAttribute('data-micro-tip') || '')
           };
         })()`);
-        assert.ok(canaryProbe.lineText.includes('Canary ok, full sweep owed in Beirut/60m idle'), `Unexpected canary line: ${canaryProbe.lineText}`);
-        assert.strictEqual(canaryProbe.hasPartial, false);
-        assert.strictEqual(canaryProbe.ideActive, 'no count', 'Desktop sidebar Running chip must be drawn and must not count Live stopwatches');
-        assert.strictEqual(canaryProbe.liveWatchCount, 2, 'Passive stopwatch icons on open Live pills must remain visible');
+        const canarySpeed = await evalJs(speedSurfaces73);
+        assert.deepStrictEqual(canarySpeed, { line: false, card: false, watches: 0, words: false }, `#75: an older host's canary status draws nothing (got ${JSON.stringify(canarySpeed)})`);
+        assert.strictEqual(canaryProbe.ideActive, 'no count', 'Desktop sidebar Running chip must be drawn and must not count finished Live rows');
+        assert.strictEqual(canaryProbe.livePills, 2, 'Both open Live sessions keep their Live pill');
+        assert.strictEqual(canaryProbe.liveWatchCount, 0, 'An older host\'s stopwatch on an open Live pill is not drawn (retired)');
+        assert.ok(canaryProbe.liveTips.every((t) => /^Live in v19\.6\.56[01]/.test(t) && !/speed check/i.test(t)), `Live tips carry no speed words (got ${JSON.stringify(canaryProbe.liveTips)})`);
 
-        // 3. Slow alert card renders .is-partial on Pulse and clears when stopwatch clears
+        // 3. An older host's slow alert (a canary that came out slower) draws no ISABI Speed Check card either
         const stSlow = buildState73({
           statusKind: 'canary_ok_owed',
           statusLine: 'Canary ok, full sweep owed in Beirut/60m idle',
@@ -31355,24 +31394,15 @@ async function main() {
         })(${JSON.stringify(JSON.stringify(stSlow))})`);
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
         for (let i = 0; i < 40; i++) {
-          const ready = await evalJs(`Boolean(document.getElementById('pulse-speed-alert-card'))`).catch(() => false);
+          const ready = await evalJs(`Boolean(document.getElementById('pulse-notif-banner') && document.querySelectorAll('#ide-sidebar-tree .rel-pill.rel-live').length === 2)`).catch(() => false);
           if (ready) break;
           await new Promise((r) => setTimeout(r, 100));
         }
-        const slowProbe = await evalJs(`(async () => {
-          const card = document.getElementById('pulse-speed-alert-card');
-          const txt = (card?.textContent || '').replace(/\\s+/g, ' ').trim();
-          const hasPartial = Boolean(card?.classList.contains('is-partial'));
-          const tog = card?.querySelector('[data-pulse-speed-toggle="1"]');
-          tog?.click();
-          await new Promise((r) => setTimeout(r, 30));
-          const collapsedAfter = document.getElementById('pulse-speed-alert-body')?.hidden === true;
-          return { exists: Boolean(card), txt, hasPartial, collapsedAfter };
-        })()`);
-        assert.strictEqual(slowProbe.exists, true);
-        assert.strictEqual(slowProbe.hasPartial, true);
-        assert.ok(slowProbe.txt.includes('ISABI Speed Check') && slowProbe.txt.includes('407 ms, was 88 ms'));
-        assert.strictEqual(slowProbe.collapsedAfter, true, 'Clicking #pulse-speed-alert-card header must toggle collapse');
+        await new Promise((r) => setTimeout(r, 300));
+        const slowSpeed = await evalJs(speedSurfaces73);
+        const slowProbe = await evalJs(`({ text407: (document.body.innerText || '').includes('407 ms, was 88 ms'), toggles: document.querySelectorAll('[data-pulse-speed-toggle]').length })`);
+        assert.deepStrictEqual(slowSpeed, { line: false, card: false, watches: 0, words: false }, `#75: an older host's slow alert draws no card (got ${JSON.stringify(slowSpeed)})`);
+        assert.deepStrictEqual(slowProbe, { text407: false, toggles: 0 }, 'the slow screens of a retired post-deploy check are not shown');
 
         // 4. Newer green commit clears slowAlert and removes #pulse-speed-alert-card
         const stCleared = buildState73(null);
@@ -31395,7 +31425,7 @@ async function main() {
         assert.strictEqual(clearProbe.alertCard, null, '#pulse-speed-alert-card must clear when stopwatch clears slowAlert');
         assert.strictEqual(clearProbe.statusLine, null, '#pulse-stopwatch-status-line clears when stopwatch clears');
 
-        console.log('[PASS] Adversarial #75: Phase 2 False Active + Expired Timer Cleanup + Pulse Stopwatch Canary / Quiet Status Line verified');
+        console.log('[PASS] Adversarial #75: Phase 2 False Active + Expired Timer Cleanup + no Pulse Stopwatch card, status line or Live stopwatch from an older host (retired) verified');
       } finally {
         srv.mockStatePayload = prevState73;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});

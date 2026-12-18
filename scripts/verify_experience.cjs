@@ -6,9 +6,9 @@
  * Seeds the 12-session / 4-tab / 2-account / 1-question / 1-bg-task / rich-markdown workbench fixture
  * across 1707x930@1.5 and 1366x768@1 (dark and light), prints the 13-row scorecard (B1..B13),
  * enforces the pass marks of Phases 1 to 4 (B5 markdown/options, B6 tab widths, B10 Home, Phase 2 sidebar/Inbox,
- * Phase 3 shell, Phase 4 reading-pane metrics, syntax colours, hover-only turn actions, idle-pass guard,
- * render-200), and runs
- * a planted-regression self-check so broken detectors fail loudly.
+ * Phase 3 shell, Phase 4 reading-pane metrics, syntax colours, hover-only turn actions, idle-pass guard), and runs
+ * a planted-regression self-check so broken detectors fail loudly. It times nothing: the render-200 timing left the
+ * release gate on 2026-12-18 (docs/pwa-periodic-performance.md) and is a diagnostic run by hand (--render-200-only).
  */
 
 const assert = require('assert');
@@ -37,14 +37,15 @@ function parseArg(flag) {
 // status-bar lists through js/dom-patch.js; Phase 5 moved #chat-stream and patchLiveStreamingDom onto dom-patch.js.
 const STATIC_INNER_HTML_BUDGET = 145;
 
-// Upgrade Plan Phase 4 pass mark (render-200): the gate unpacks commit 035817f (v155.18.0, Phase 3) into a temp
-// folder beside the candidate build, serves both on separate loopback origins, and interleaves ABBA measurements in
-// one Chromium target so each PC measures its own live baseline in the same run. Budget: <= 1.1x baseline (+10%).
-// Two lines since 2026-12-09 (owner: "build the recommendation": at release block only on gross slowdowns, the strict
-// check later, per release, when the PC is calm). The release gate refuses only above RENDER_200_GROSS_BUDGET (1.5x:
-// load noise read 1.103x..1.153x in 9 of 27 gate runs, a planted 2x reads 2.2x..2.4x); between the two it warns and
-// the release ships. The strict 1.1x line is judged after the release by `--render-200-only` (runRender200Check),
-// which memory/Admin/pwa-release.py `speed-run` runs on the released commit when the THEO service finds the PC calm.
+// Upgrade Plan Phase 4 timing (render-200): unpack commit 035817f (v155.18.0, Phase 3) into a temp folder beside the
+// candidate build, serve both on separate loopback origins, and interleave ABBA measurements in one Chromium target so
+// each PC measures its own live baseline in the same run. Line: <= 1.1x baseline (+10%).
+// RETIRED from the release gate 2026-12-18 (docs/pwa-periodic-performance.md, Wave 1): no release runs a timing any
+// more (it refused above RENDER_200_GROSS_BUDGET, 1.5x, since 2026-12-09, and memory/Admin/pwa-release.py `speed-run`
+// judged the strict 1.1x after each release). The Hub's daily PWA Speed scan owns timing. The measurement stays a
+// diagnostic, run by hand: `node scripts/verify_experience.cjs --render-200-only [--root <build>] [--json <file>]`
+// (runRender200Check), or `pwa-release.py speed-measure theo --commit <sha>`. Its guards (two distinct origins, the
+// 035817f baseline) are still checked by the gate's self-checks, which time nothing.
 const RENDER_200_BASELINE_COMMIT = '035817f4a5a89994240dc7fb5a0bcfd53ca65405';
 const RENDER_200_BASELINE_LABEL = '035817f (v155.18.0)';
 const RENDER_200_BASELINE_PATHS = [
@@ -2982,58 +2983,8 @@ async function runExperienceGate(opts = {}) {
     );
     const p5Res = await checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixture });
     const p6Res = await checkPhase6Finish({ cdp, sessionId, baseUrl, fixture });
-    // (e) 200-message thread render against commit 035817f (v155.18.0) measured side-by-side on this PC, every
-    // block's colours cached (worst case). At release only a gross slowdown refuses (RENDER_200_GROSS_BUDGET); the
-    // strict 1.1x line is judged after the release, on a calm PC (runRender200Check below).
-    let r200 = null;
-    let baseShellSource = RENDER_200_BASELINE_LABEL;
-    let baseShell = null;
-    let baseSrv = null;
-    try {
-      baseShell = await materializeBaselineShell({ repoRoot, baselineRootDir });
-      baseShellSource = baseShell.source;
-      baseSrv = await startStaticServer(baseShell.dir, fixture);
-      const baselineBaseUrl = `http://127.0.0.1:${baseSrv.port}`;
-      const expectedCandidateVer = readShellVersion(repoRoot);
-      r200 = await measureRender200Combined(
-        {
-          cdp,
-          sessionId,
-          baseUrl,
-          baselineBaseUrl,
-          repoRoot,
-          expectedBaselineVer: baseShell.shellVer,
-          expectedCandidateVer,
-          expectDefaultBaseline: true,
-          fixture
-        },
-        RENDER_200_GROSS_BUDGET
-      );
-    } finally {
-      if (baseSrv) await closeHttpServer(baseSrv.srv);
-      if (baseShell) baseShell.cleanup();
-    }
-    assert.ok(
-      !r200.error && r200.turns >= 200 && r200.baselineTurns >= 200,
-      `Phase 4 render-200 must render 200 turns in both builds: ${JSON.stringify(r200)}`
-    );
-    assert.ok(
-      r200.cached >= 100 && r200.colouredAfter >= 1 && r200.colouredAfter <= 30 && r200.baselineColouredAfter === 0,
-      `Phase 4 render-200 must time the scrolled-through case (all 100 blocks coloured and cached, a redraw paints the recent ones): ${JSON.stringify(r200)}`
-    );
-    assert.ok(
-      r200.ratio <= RENDER_200_GROSS_BUDGET,
-      `Phase 4 render-200 ratio ${r200.ratio}x (candidate ${r200.renderMs}ms / baseline ${r200.baselineMs}ms on ${baseShellSource}) exceeds ${RENDER_200_GROSS_BUDGET}x (the release line for a gross slowdown; the strict ${RENDER_200_RATIO_BUDGET}x is checked after the release)`
-    );
-    assert.ok(
-      Number.isFinite(r200.plantedMultiplier) && r200.plantedMultiplier >= RENDER_200_PLANTED_MIN,
-      `Phase 4 render-200 planted 2x regression check must exceed ${RENDER_200_PLANTED_MIN}x normal (got ${r200.plantedSlowRatio}x / ${r200.ratio}x = ${r200.plantedMultiplier}x)`
-    );
-    if (r200.ratio > RENDER_200_RATIO_BUDGET) {
-      console.warn(
-        `[WARN] render-200 ${r200.ratio}x is above the strict ${RENDER_200_RATIO_BUDGET}x but within the release line ${RENDER_200_GROSS_BUDGET}x: the release ships, and the strict check runs after it when this PC is calm.`
-      );
-    }
+    // (e) The 200-message render timing against 035817f is no longer part of the gate (retired 2026-12-18, see
+    // RENDER_200_BASELINE_COMMIT): a release times nothing. `--render-200-only` runs it by hand.
 
     // ---------- Phase 2 sub-checks (1707x930@1.5 dark) ----------
     const evalValue = async (expression, label) => {
@@ -3998,22 +3949,14 @@ async function runExperienceGate(opts = {}) {
     console.log(`Phase 6 Finish: controls@rest=${p6Res.composerRes.restSnapshot.controls.join(',')} | btn=${p6Res.motionRes.btnDur} tab=${p6Res.motionRes.tabDur} pop=${p6Res.motionRes.popAnim} | planted(10px=${p6Res.planted.nonBadgeLen}, b8=${p6Res.planted.bordered}, noTrans=${p6Res.planted.noTransLen})`);
     console.log(`H1..H4 ${['h1', 'h2', 'h3', 'h4'].map((h) => `${rpp[h].fs}/${rpp[h].lh}`).join(' ')} (20/27 16/21.6 14/18.9 13/17.55, weight 600)`);
     console.log(`code inline ${rpp.inlineCodeFs}px, block ${rpp.blockCodeFs}/${rpp.blockCodeLh}px (12, 12/18) | table ${rpp.thFs}/${rpp.tdFs}px aligned ${rpp.tdAlign.join(',')} | js colours ${rpp.codeColors} (>= 5)`);
-    console.log(`render-200: ${r200.renderMs}ms / baseline ${r200.baselineMs}ms (${baseShellSource} on this PC) = ${r200.ratio}x (release line <= ${RENDER_200_GROSS_BUDGET}x; strict ${RENDER_200_RATIO_BUDGET}x checked after the release; planted 2x check ${r200.plantedSlowRatio}x = ${r200.plantedMultiplier}x vs normal), ${r200.turns} turns, ${r200.nodes} nodes`);
     assert.strictEqual(staticMetrics.windowGaps, 0, `B12 window/install/title-prefix gaps must be 0, got ${staticMetrics.windowGaps}`);
     assert.ok(
       staticMetrics.innerHtmlWrites <= STATIC_INNER_HTML_BUDGET,
       `B13 static innerHTML = writes in js/ grew to ${staticMetrics.innerHtmlWrites} (budget ${STATIC_INNER_HTML_BUDGET})`
     );
-    console.log('[PASS] Experience gate: 8/8 viewport-palette cells, Phase 1 (B5/B6/B10), Phase 2 (B1/B2/B3/B4/B11/B13, Inbox, press during a frame), Phase 4 (reading-pane metrics, syntax colours, B9 hover/focus/touch, render-200), Phase 5 (turn anatomy, 26px steps, folded udiff/ANSI, 60-delta stream + O(1) tail append), and Phase 6 (B7<=25%/B8<=40/4-ctrl composer/motion/states/planted) verified.');
-    // deploy_cf.mjs hands the release-time reading to pwa-release.py `complete`, which keeps it beside the strict check.
-    return {
-      render200: {
-        ratio: r200.ratio,
-        renderMs: r200.renderMs,
-        baselineMs: r200.baselineMs,
-        overStrict: r200.ratio > RENDER_200_RATIO_BUDGET
-      }
-    };
+    console.log('[PASS] Experience gate: 8/8 viewport-palette cells, Phase 1 (B5/B6/B10), Phase 2 (B1/B2/B3/B4/B11/B13, Inbox, press during a frame), Phase 4 (reading-pane metrics, syntax colours, B9 hover/focus/touch), Phase 5 (turn anatomy, 26px steps, folded udiff/ANSI, 60-delta stream + O(1) tail append), and Phase 6 (B7<=25%/B8<=40/4-ctrl composer/motion/states/planted) verified.');
+    // No timing reading any more (render-200 retired from the gate 2026-12-18); a caller from before reads null.
+    return { render200: null };
   } finally {
     if (pageTarget) await pageTarget.close();
     await closeHttpServer(srv);
@@ -4021,8 +3964,9 @@ async function runExperienceGate(opts = {}) {
   }
 }
 
-// The strict render-200 check after a release (owner, 2026-12-09). memory/Admin/pwa-release.py `speed-run` unpacks the
-// released commit into a work folder and runs this copy of the script from there:
+// The strict render-200 check (owner, 2026-12-09), a diagnostic run by hand since 2026-12-18 (no release triggers it).
+// memory/Admin/pwa-release.py `speed-measure theo --commit <sha>` unpacks a build into a work folder and runs that
+// build's copy of the script from there, or run it on a checkout directly:
 //   node <release>/scripts/verify_experience.cjs --render-200-only --root <release> --baseline-repo <theo checkout>
 //        --json <result.json> [--budget 1.1]
 // It times that build against 035817f exactly as the release gate does, with the 1.1x line, and writes

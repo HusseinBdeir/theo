@@ -16021,29 +16021,6 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   border-color: var(--amber-line);
 }
 
-/* Speed check after a release (owner 2026-12-01): a stopwatch after the word "Live". Faint = waiting for a quiet
-   release line, full = being timed now, amber = slow screens found, or the check could not run (the tip says which).
-   Static, like every release glyph. */
-.ide-row-pill.rel-pill .rel-watch {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  margin-left: 1px;
-  padding-left: 4px;
-  border-left: 1px solid var(--emerald-line);
-  font-style: normal;
-}
-
-.ide-row-pill.rel-pill .rel-watch.is-waiting .ui-icon {
-  opacity: 0.5;
-}
-
-.ide-row-pill.rel-pill .rel-watch.is-slower,
-.ide-row-pill.rel-pill .rel-watch.is-untimed {
-  color: var(--amber);
-  border-left-color: var(--amber-line);
-}
-
 /* Usage-limit pill (v155.4.0): a session paused on a usage limit that THEO resumes by itself. Amber pause bars, the
    hue of a stage paused for the owner; "Limit · 07:00", then "Resuming". A button: tapping it resumes the session now.
    On a hovered desktop row it folds to its glyph, like a word release pill, so the session name keeps its room. */
@@ -22829,32 +22806,6 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   }
 }
 /* END UPGRADE PLAN PHASE 1 */
-
-.pwa-ready-card.pulse-stopwatch-note {
-  border-left: 1px solid var(--border-strong);
-}
-.pulse-stopwatch-note .pwa-ready-head {
-  cursor: default;
-}
-.pulse-stopwatch-head-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.pulse-stopwatch-ico {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-.pulse-stopwatch-ico svg {
-  width: 14px;
-  height: 14px;
-}
 
 /* BEGIN UPGRADE PLAN PHASE 2 (sidebar navigator, Needs you + Inbox, 26 px status bar, compact accounts) */
 /* 1. The sidebar is a navigator: fixed header, compact accounts, Needs you, sessions toolbar, the session tree as

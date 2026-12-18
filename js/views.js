@@ -1327,19 +1327,18 @@
     const asideCount = (Array.isArray(q.gatesAside) ? q.gatesAside : []).filter((g) => g && Number(g.until) > Date.now()).length;
     const leftOutMarks = leftOut.map((e) => entryMark(e, 'wake', 'wait'));
     const attentionCount = leftOutMarks.filter((m) => m?.kind === 'wake').length;
+    // No slow or speed check counts since the speed check after each release was retired (2026-12-18).
     const appsReleasing = apps.filter((e) => e.stage === 'releasing').length;
     const appsLeftOut = apps.filter((e) => e.stage === 'left_out').length;
-    const appsSlow = apps.filter((e) => e.speed === 'slower').length;
-    const appsChecking = apps.filter((e) => e.speed === 'waiting' || e.speed === 'running').length;
     const tone =
-      progress?.attention || attentionCount > 0 || mainRed || noTicketCount > 0 || appsSlow > 0
+      progress?.attention || attentionCount > 0 || mainRed || noTicketCount > 0
         ? 'is-partial'
         : releasing.length || appsReleasing
           ? 'is-ready'
           : '';
     const open =
       S.pulseReleaseCardOpen === null
-        ? Boolean(progress || attentionCount > 0 || leftOut.length || releasing.length || mainRed || noTicketCount > 0 || appsReleasing || appsLeftOut || appsSlow)
+        ? Boolean(progress || attentionCount > 0 || leftOut.length || releasing.length || mainRed || noTicketCount > 0 || appsReleasing || appsLeftOut)
         : Boolean(S.pulseReleaseCardOpen);
     const waitingTotal = Math.max(waiting.length, Number(q.waitingTotal) || 0);
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
@@ -1429,9 +1428,7 @@
     if (mainRed) subParts.push('main fails a check');
     if (releasing.length + appsReleasing) subParts.push(`${releasing.length + appsReleasing} releasing`);
     if (waitingTotal) subParts.push(`${waitingTotal} waiting`);
-    if (appsSlow) subParts.push(`${appsSlow} slow`);
     if (appsLeftOut) subParts.push(`${appsLeftOut} app${appsLeftOut > 1 ? 's' : ''} left out`);
-    if (appsChecking) subParts.push(`${appsChecking} speed check${appsChecking > 1 ? 's' : ''}`);
     if (noTicketCount) subParts.push(`${noTicketCount} without a ticket`);
     if (asideCount) subParts.push(`${asideCount} check${asideCount > 1 ? 's' : ''} set aside`);
     if (attentionCount) subParts.push(`${attentionCount} needs wake check`);
@@ -1449,11 +1446,8 @@
       }
     }
     if (stale.length) subParts.push(`${stale.length} stale`);
-    const sw = q.stopwatch && typeof q.stopwatch === 'object' ? q.stopwatch : null;
-    if (sw && !sw.slowAlert && sw.statusLine) {
-      subParts.push(sw.statusLine);
-      parts.push(`<div class="ide-rl-caption" data-stopwatch-subline="1"><span>${S.esc(sw.statusLine)}</span></div>`);
-    }
+    // An older host's ISABI stopwatch status (`q.stopwatch`) is not drawn: retired 2026-12-18 with the speed check after
+    // each release. PWA Speed has its own button above.
     const sub = subParts.length
       ? subParts.join(' · ')
       : q.lock
@@ -2214,121 +2208,9 @@
     `;
   }
 
-  function hasVisiblePulseReleaseLineCard(q) {
-    if (!q || typeof q !== 'object') return false;
-    const list = (k) => (Array.isArray(q[k]) ? q[k] : []);
-    return Boolean(
-      q.lock || buildReleaseProgressView(q) ||
-      list('releasing').length ||
-      list('waiting').length ||
-      list('stale').length ||
-      list('leftOut').length ||
-      (typeof S.getAppReleaseRows === 'function' && S.getAppReleaseRows(q).length)
-    );
-  }
+  // The ISABI Speed card (a slow-screen alert or the stopwatch's status line from an older host's `q.stopwatch`) was
+  // retired 2026-12-18 with the speed check after each release; PWA Speed has its own button on the release card.
 
-  function renderPulseSpeedStopwatchHtml() {
-    const q = S.appState?.releaseQueue;
-    const sw = q?.stopwatch && typeof q.stopwatch === 'object' ? q.stopwatch : null;
-    if (!sw) return '';
-    const slow = sw.slowAlert && typeof sw.slowAlert === 'object' ? sw.slowAlert : null;
-    if (slow) {
-      const open =
-        S.pulseSpeedCardOpen === null || S.pulseSpeedCardOpen === undefined
-          ? true
-          : Boolean(S.pulseSpeedCardOpen);
-      const items = Array.isArray(slow.slower) ? slow.slower : [];
-      const versions = Array.isArray(slow.versions) ? slow.versions.filter(Boolean) : [];
-      const verLabel = versions.length
-        ? versions.map((v) => `v${String(v).replace(/^v/i, '')}`).join(', ')
-        : sw.version
-          ? `v${String(sw.version).replace(/^v/i, '')}`
-          : '';
-      const countLabel = items.length
-        ? `${items.length} slow screen${items.length === 1 ? '' : 's'}`
-        : 'Slow screen detected';
-      const sub = [verLabel, countLabel, sw.statusLine].filter(Boolean).join(' · ');
-      const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
-      const shipped = Array.isArray(q?.shipped) ? q.shipped : [];
-      const matchedShipped =
-        shipped.find((e) => e && versions.length && versions.includes(String(e.version || '').replace(/^v/i, ''))) ||
-        (!versions.length ? shipped.find((e) => e && e.speed === 'slower') : null) ||
-        null;
-      const linkedRow =
-        matchedShipped?.session?.idPrefix && /^[0-9a-f]{8}$/.test(String(matchedShipped.session.idPrefix))
-          ? rows.find(
-              (r) =>
-                r &&
-                r.id &&
-                String(r.id).toLowerCase().startsWith(String(matchedShipped.session.idPrefix)) &&
-                (S.liveProviderOf(r.provider)) ===
-                  (S.liveProviderOf(matchedShipped.session.provider))
-            ) || null
-          : null;
-      const openAttrs = linkedRow
-        ? ` role="button" tabindex="0" data-ide-open-session="${S.esc(linkedRow.id)}" data-session-prov="${S.liveProviderOf(linkedRow.provider)}"`
-        : '';
-      const bodyParts = [];
-      if (sw.statusLine) {
-        bodyParts.push(`<div class="ide-rl-caption" data-stopwatch-subline="1"><span>${S.esc(sw.statusLine)}</span></div>`);
-      }
-      const rightTxt = verLabel || (slow.atMs ? S.timeAgo(slow.atMs) : '');
-      if (items.length) {
-        for (const it of items) {
-          const cleanName = String(it?.what || 'Slow screen').replace(/^(?:screen|switch)\s+/i, '');
-          const timingTxt = `${Number(it.thisMs)} ms${it.baseMs != null ? `, was ${Number(it.baseMs)} ms` : ''}`;
-          bodyParts.push(`
-            <div class="ide-bg-row ide-rl-row is-left is-amber"${openAttrs}>
-              ${S.renderReleaseBadgeHtml('Slower', 'relWatch')}
-              <span class="ide-bg-copy">
-                <span class="ide-bg-title">${S.esc(cleanName)}</span>
-                <span class="ide-bg-sub">${S.esc(timingTxt)}</span>
-              </span>
-              <span class="ide-bg-right tabular"><span class="ide-bg-age">${S.esc(rightTxt)}</span></span>
-            </div>
-          `);
-        }
-      } else if (slow.note) {
-        bodyParts.push(`
-          <div class="ide-bg-row ide-rl-row is-left is-amber"${openAttrs}>
-            ${S.renderReleaseBadgeHtml('Slower', 'relWatch')}
-            <span class="ide-bg-copy">
-              <span class="ide-bg-title">${S.esc(slow.note)}</span>
-              <span class="ide-bg-sub">${S.esc(slow.canary ? 'Post-deploy canary check' : 'Post-deploy speed check')}</span>
-            </span>
-            <span class="ide-bg-right tabular"><span class="ide-bg-age">${S.esc(rightTxt)}</span></span>
-          </div>
-        `);
-      }
-      return `
-        <div class="pwa-ready-card pulse-release-card is-partial ${open ? 'is-open' : ''}" id="pulse-speed-alert-card">
-          <button type="button" class="pwa-ready-head" data-pulse-speed-toggle="1" aria-expanded="${open ? 'true' : 'false'}" aria-controls="pulse-speed-alert-body">
-            <span class="pwa-ready-head-main">
-              <span class="pwa-ready-title">ISABI Speed Check</span>
-              <span class="meta-timestamp">${S.esc(sub)}</span>
-            </span>
-            <span class="pwa-ready-chevron" aria-hidden="true">${open ? '▾' : '▸'}</span>
-          </button>
-          <div class="pwa-ready-body" id="pulse-speed-alert-body" ${open ? '' : 'hidden'}>${bodyParts.join('')}</div>
-        </div>
-      `;
-    }
-    if (!sw.statusLine || hasVisiblePulseReleaseLineCard(q)) return '';
-    const verSuffix = sw.version ? ` · v${String(sw.version).replace(/^v/i, '')}` : '';
-    return `
-      <div class="pwa-ready-card pulse-release-card pulse-stopwatch-note" id="pulse-stopwatch-status-line">
-        <div class="pwa-ready-head">
-          <span class="pwa-ready-head-main">
-            <span class="pulse-stopwatch-head-row">
-              <span class="pulse-stopwatch-ico" aria-hidden="true">${S.UI_ICONS.relWatch || ''}</span>
-              <span class="pwa-ready-title">ISABI Speed${S.esc(verSuffix)}</span>
-            </span>
-            <span class="meta-timestamp tabular">${S.esc(sw.statusLine)}</span>
-          </span>
-        </div>
-      </div>
-    `;
-  }
 
   // Phase plans (v152): sessions whose plan has a phase coming up, so the owner is reminded while working
   // elsewhere. Sessions waiting between phases (none under way, not running) come first. Tap opens the session;
@@ -2667,7 +2549,7 @@
     ) {
       return `${migHtml}${S.renderQuickPairOnboardingCardHtml('pulse')}`;
     }
-    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseParityDueCardHtml()}${renderPulseReleaseLineCardHtml()}${renderPulseReleaseTiersCardHtml()}${renderPulseSpeedStopwatchHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
+    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseParityDueCardHtml()}${renderPulseReleaseLineCardHtml()}${renderPulseReleaseTiersCardHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
     const nf = Object.assign({ ...S.DEFAULT_NOTIF }, S.prefs.notif || {});
     const perm = S.notifPerm();
     const active = Boolean(nf.enabled && S.pushSub && perm === 'granted');

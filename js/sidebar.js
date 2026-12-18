@@ -1917,12 +1917,33 @@
     };
   }
   // A standalone app's release on the line (owner 2026-12-09: "a line that tracks them like how background tasks
-  // tracks background tasks"): THEO, Planner, Fitness and the other PWAs, each releasing, left out, or live with the
-  // speed check the service runs after the release. theo-hub compat/release-marks.cjs decides the words and sends
-  // them on each `q.apps` entry as `e.mark` { kind: 'app', label, cls, glyph, tip, pill?: { label, tone } }; this
-  // only draws them, keeping the classes and tones css/theo.css styles.
+  // tracks background tasks"): THEO, Planner, Fitness and the other PWAs, each releasing, left out or live. theo-hub
+  // compat/release-marks.cjs decides the words and sends them on each `q.apps` entry as `e.mark` { kind: 'app', label,
+  // cls, glyph, tip, pill?: { label, tone } }; this only draws them, keeping the classes and tones css/theo.css styles.
+  // The speed check after each release was retired (2026-12-18, docs/pwa-periodic-performance.md): a row an older host
+  // still sends with a speed state (Slow, Checking, Speed check waiting, Not timed) is drawn as plain Live, and a live
+  // row that host kept on the line only for its check is not drawn (APP_LEGACY_SPEED_FIELDS, getAppReleaseRows).
   const APP_ROW_CLASSES = new Set(['is-releasing', 'is-left', 'is-live', 'is-slow', 'is-crimson', 'is-amber']);
   const APP_PILL_TONES = new Set(['wait', 'sky', 'crimson', 'amber']);
+  const APP_LEGACY_SPEED_FIELDS = ['speed', 'speedNote', 'speedOk', 'ratio', 'budget', 'checkedBy', 'checkedAt'];
+  const APP_LIVE_KEEP_MS = 60 * 60 * 1000;
+  const appLegacyMarks = new WeakMap();
+  function hasLegacyAppSpeed(e) {
+    return APP_LEGACY_SPEED_FIELDS.some((k) => Object.prototype.hasOwnProperty.call(e || {}, k));
+  }
+  // The row as a host since the retirement sends it: no speed fields, and a live row's mark plain Live.
+  function withoutLegacyAppSpeed(e) {
+    if (!e || typeof e !== 'object' || !hasLegacyAppSpeed(e)) return e;
+    if (appLegacyMarks.has(e)) return appLegacyMarks.get(e);
+    const row = { ...e };
+    for (const k of APP_LEGACY_SPEED_FIELDS) delete row[k];
+    if (row.stage === 'live') {
+      const label = String(row.label || row.app || 'App');
+      row.mark = { kind: 'app', label: 'Live', cls: 'is-live', glyph: 'live', tip: `${label} is live` };
+    }
+    appLegacyMarks.set(e, row);
+    return row;
+  }
   function getAppReleaseMark(e) {
     const m = e?.mark;
     if (!m || typeof m !== 'object' || m.kind !== 'app' || typeof m.label !== 'string' || !m.label) return null;
@@ -1942,7 +1963,21 @@
     };
   }
   function getAppReleaseRows(q) {
-    return (Array.isArray(q?.apps) ? q.apps : []).filter((e) => e && typeof e === 'object' && getAppReleaseMark(e));
+    const now = Date.now();
+    const rows = (Array.isArray(q?.apps) ? q.apps : [])
+      .filter((e) => e && typeof e === 'object')
+      // A live row an older host kept past the hour only for its speed check is not drawn.
+      .filter((e) => !(e.stage === 'live' && hasLegacyAppSpeed(e) && now - (Number(e.at) || 0) > APP_LIVE_KEEP_MS))
+      .map(withoutLegacyAppSpeed)
+      .filter((e) => getAppReleaseMark(e));
+    // One row per app, its newest (an older host also kept earlier releases whose check still showed).
+    const newest = new Map();
+    for (const e of rows) {
+      const key = String(e.app || e.id || '');
+      const prev = newest.get(key);
+      if (!prev || (Number(e.at) || 0) > (Number(prev.at) || 0)) newest.set(key, e);
+    }
+    return rows.filter((e) => newest.get(String(e.app || e.id || '')) === e);
   }
   // The app rows with their caption, for the release line popover and the Pulse card alike ('' when there are none).
   function renderAppReleaseRowsHtml(q) {
@@ -2014,10 +2049,12 @@
   // its own hue (user, 2026-11-30: they looked alike): grey waits (brighter inside the next batch), sky blue
   // releases, green is live, red was left out, amber is paused for the owner. The host decides the pill (owner,
   // 2026-12-08: "the host decides the pill once for every surface"): theo-hub compat/release-marks.cjs stamps it on
-  // each row as `row.releaseMark` { cls, glyph, text, tip, cardText?, speed?, speedText? }, transport.js picks which
+  // each row as `row.releaseMark` { cls, glyph, text, tip, cardText? }, transport.js picks which
   // host's pill a row shows, and this only draws it. Host text is escaped where it is drawn; the class keeps only the
   // stage classes css/theo.css styles, and the glyph is one of UI_ICONS. One drawn mark per host mark (WeakMap), so
-  // an unchanged pill is the same object on every render.
+  // an unchanged pill is the same object on every render. The stopwatch after "Live" was retired with the speed check
+  // after each release (2026-12-18): an older host's `speed`/`speedText` is not drawn, and the speed sentence it put
+  // in the tip is left out (RELEASE_LEGACY_SPEED_TIP).
   const RELEASE_GLYPH_ICONS = {
     queue: 'relQueue',
     ship: 'relShip',
@@ -2028,7 +2065,8 @@
     stale: 'relStale'
   };
   const RELEASE_PILL_CLASSES = new Set(['rel-now', 'rel-next', 'rel-later', 'rel-left', 'rel-stale', 'rel-live', 'is-amber', 'is-crimson']);
-  const RELEASE_SPEEDS = new Set(['waiting', 'running', 'slower', 'untimed']);
+  // The words an older host's compat/release-marks.cjs put after "Live in vX" (one ' · ' part of the tip).
+  const RELEASE_LEGACY_SPEED_TIP = /^Speed check (running now|waiting for a (calm PC|quiet release line)|found slow screens\b.*|could not run\b.*)$/;
   const drawnReleaseMarks = new WeakMap();
   function getRawSessionReleaseMark(r) {
     if (!r?.id || r.archived) return null;
@@ -2042,15 +2080,13 @@
         .filter((c) => RELEASE_PILL_CLASSES.has(c))
         .join(' ');
       if (/^rel-/.test(cls)) {
+        const tip = typeof m.tip === 'string' ? m.tip : '';
         drawn = {
           cls,
           icon: RELEASE_GLYPH_ICONS[m.glyph] || 'relQueue',
           text: m.text,
-          tip: typeof m.tip === 'string' ? m.tip : '',
-          ...(typeof m.cardText === 'string' && m.cardText ? { cardText: m.cardText } : {}),
-          ...(RELEASE_SPEEDS.has(m.speed)
-            ? { speed: m.speed, speedText: typeof m.speedText === 'string' ? m.speedText : '' }
-            : {})
+          tip: m.speed || m.speedText ? tip.split(' · ').filter((part) => !RELEASE_LEGACY_SPEED_TIP.test(part)).join(' · ') : tip,
+          ...(typeof m.cardText === 'string' && m.cardText ? { cardText: m.cardText } : {})
         };
       }
     }
@@ -2073,10 +2109,7 @@
   }
   function renderReleasePillHtml(relMark) {
     if (!relMark) return '';
-    const watch = relMark.speed
-      ? `<i class="rel-watch is-${S.esc(relMark.speed)}" aria-hidden="true">${S.UI_ICONS.relWatch || ''}</i>`
-      : '';
-    return `<span class="ide-row-pill rel-pill ${relMark.cls}${isReleaseMarkWord(relMark) ? ' rel-word' : ''} tabular" data-micro-tip="${S.esc(relMark.tip)}" aria-label="${S.esc(`Release line: ${relMark.tip}`)}">${S.UI_ICONS[relMark.icon] || ''}<span>${S.esc(relMark.text)}</span>${watch}</span>`;
+    return `<span class="ide-row-pill rel-pill ${relMark.cls}${isReleaseMarkWord(relMark) ? ' rel-word' : ''} tabular" data-micro-tip="${S.esc(relMark.tip)}" aria-label="${S.esc(`Release line: ${relMark.tip}`)}">${S.UI_ICONS[relMark.icon] || ''}<span>${S.esc(relMark.text)}</span></span>`;
   }
 
   // Use only host-confirmed accounts, including the default login.
@@ -6218,7 +6251,7 @@
       return;
     }
 
-    const relSig = relMark ? `${relMark.cls}:${relMark.text}:${relMark.tip}:${relMark.speed || ''}` : '';
+    const relSig = relMark ? `${relMark.cls}:${relMark.text}:${relMark.tip}` : '';
     const limSig = limMark ? `${limMark.text}:${limMark.tip}` : '';
     const cutSig = cutMark ? `${cutMark.text}:${cutMark.tip}` : '';
     const acctSig = acctMark ? `${acctMark.label}:${acctMark.tip}` : '';
@@ -6547,19 +6580,15 @@
       return;
     }
     const waitingTotal = Math.max(waiting.length, Number(q.waitingTotal) || 0);
-    // App releases count beside the ISABI changes: releasing, slow, left out, a speed check still to come.
+    // App releases count beside the ISABI changes: releasing and left out (no speed counts since 2026-12-18).
     const appsReleasing = apps.filter((e) => e.stage === 'releasing').length;
     const appsLeftOut = apps.filter((e) => e.stage === 'left_out').length;
-    const appsSlow = apps.filter((e) => e.speed === 'slower').length;
-    const appsChecking = apps.filter((e) => e.speed === 'waiting' || e.speed === 'running').length;
     const isabiShown = Boolean(q.lock || releasing.length || waiting.length || stale.length || leftOut.length);
     const relCount = releasing.length + appsReleasing;
     const countWords = [];
     if (progress && !isabiShown) countWords.push(progress.summary);
     if (relCount) countWords.push(`${relCount} releasing`);
     if (isabiShown) countWords.push(`${waitingTotal} waiting`);
-    if (appsSlow) countWords.push(`${appsSlow} slow`);
-    if (appsChecking) countWords.push(`${appsChecking} speed check${appsChecking > 1 ? 's' : ''}`);
     const countTxt = tiersOnly
       ? 'Release tiers'
       : countWords.length
@@ -6574,7 +6603,7 @@
       statusBtn.classList.toggle('is-releasing', relCount > 0 || Boolean(q.lock && !q.lock.expired && !q.lock.stuck));
       statusBtn.classList.toggle(
         'is-attention',
-        progress?.attention || leftOut.length > 0 || stale.length > 0 || appsLeftOut > 0 || appsSlow > 0 || (tiersOnly && tv.tone === 'is-partial')
+        progress?.attention || leftOut.length > 0 || stale.length > 0 || appsLeftOut > 0 || (tiersOnly && tv.tone === 'is-partial')
       );
       statusBtn.classList.toggle('is-ready', tiersOnly && tv.tone === 'is-ready');
       const tip = tiersOnly

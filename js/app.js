@@ -276,9 +276,6 @@
     relStale: uiIcon('<circle cx="8" cy="8" r="5.6"/><path d="M8 4.9V8l2.1 1.4"/>'),
     // A session cut off mid-command (a line broken by a slash): the "Cut off" pill and notice (sidebar.js).
     cutOff: uiIcon('<path d="M2.4 8h3.6M10 8h3.6M9 4.4L7 11.6"/>'),
-    // Speed check after a release (owner 2026-12-01): a stopwatch after the word "Live" while the live build is still
-    // to be timed or being timed, amber when it came out slow or could not be timed. Same path as theo-hub hub.js.
-    relWatch: uiIcon('<circle cx="8" cy="9.3" r="4.6"/><path d="M8 9.3V6.7M6.5 2.1h3M8 2.1v2.6M11.6 5l1-1"/>'),
     // The account a chat runs on when it is not the active one (head and shoulders). Same path as theo-hub hub.js.
     acct: uiIcon('<circle cx="8" cy="5.4" r="2.5"/><path d="M3.4 13.2a4.6 4.6 0 0 1 9.2 0"/>'),
     quietMoon: uiIcon('<path d="M12.6 10.2A5.2 5.2 0 0 1 5.8 3.4a5.2 5.2 0 1 0 6.8 6.8z"/>'),
@@ -6814,14 +6811,6 @@
       if (pulseTiersToggle) {
         e.preventDefault();
         S.pulseTiersCardOpen = pulseTiersToggle.getAttribute('aria-expanded') !== 'true';
-        S.renderPulseView();
-        return;
-      }
-
-      const pulseSpeedToggle = e.target.closest('[data-pulse-speed-toggle]');
-      if (pulseSpeedToggle) {
-        e.preventDefault();
-        S.pulseSpeedCardOpen = pulseSpeedToggle.getAttribute('aria-expanded') !== 'true';
         S.renderPulseView();
         return;
       }
