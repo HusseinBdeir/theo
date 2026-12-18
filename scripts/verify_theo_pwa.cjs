@@ -28739,6 +28739,8 @@ async function main() {
           },
           {
             id: 'p69-existing-agy',
+            // An existing session shows its confirmed account, independent of the active default.
+            accountMark: { accountId: 'antigravity:personal69@example.com', exact: true },
             provider: 'antigravity',
             title: 'Low-Quota Active Session',
             model: 'Gemini 4 Carbon (High)',
