@@ -5933,6 +5933,8 @@
       const quickNew = e.target.closest('[data-quick-new]');
       if (quickNew) {
         S.openQuickNewSession(quickNew.dataset.quickNew);
+        // Request focus in the original tap, while the phone can still open its keyboard.
+        if (S.isPhoneHome() && S.isNewSessionMode()) $('composer-input')?.focus({ preventScroll: true });
         return;
       }
 
@@ -6505,7 +6507,7 @@
         const devId = fleetFilterBtn.dataset.fleetFilter || 'all';
         prefs.selectedDeviceFilter = devId;
         if (devId && devId !== 'all') {
-          prefs.composerTargetDevice = devId;
+          if (!S.isPhoneHome()) prefs.composerTargetDevice = devId;
           recordFreqUsage('devices', devId);
         }
         saveJson(STORAGE_KEYS.PREFS, prefs);

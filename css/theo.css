@@ -27900,3 +27900,33 @@ html.phone-home #phone-setup > #composer-routing-row .route-pill-lbl {
   color: var(--text-secondary);
   font-size: var(--fs-md);
 }
+
+.phone-home #phone-setup:not([data-route="1"]) > :is(#phone-choice, #phone-reset-auto, #phone-retry),
+.phone-home #phone-setup > button[hidden] { display:none; }
+.phone-home #phone-choice {
+  padding: 6px 4px;
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+html.phone-home #phone-tools > #phone-auto.is-auto { color:var(--brass); flex-shrink:0; }
+html.phone-home #phone-tools > #phone-auto.is-pinned::before { content:"●"; color:var(--brass); }
+.phone-home #phone-thread small:empty { display:none; }
+.phone-home #phone-thread:has(small:empty) { display:flex; align-items:center; }
+
+.phone-home #chat-stream:has(.phone-draft-hint) { position: relative; }
+.phone-home .phone-draft-hint {
+  position: absolute;
+  inset: 40% 10px auto;
+  transform: translateY(-50%);
+  pointer-events: none;
+  padding: 12px 0;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: var(--fs-xl);
+}
+.phone-home #view-chat:has(#composer-input:not(:placeholder-shown), #composer-attachments:not([hidden])) .phone-draft-hint {
+  display: none;
+}
+
+@media (max-height: 480px) { .phone-home .phone-draft-hint { display: none; } }

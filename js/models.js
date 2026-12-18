@@ -2338,12 +2338,14 @@
   // A Codex session's model, from Codex's own list: the pick saved for the session (or the new draft), else the model
   // the session runs on, else for a new session the owner's last Codex pick or Codex's default. A model the list does
   // not hold (a session of an older Codex) is shown by its own name and left to Codex (nothing is sent as the model).
-  function getCodexSessionModelConfig(activeRow, isNewDraft) {
+  function getCodexSessionModelConfig(activeRow, isNewDraft, opts = null) {
     const catalog = codexPickerCatalog();
     const rawTid = !isNewDraft ? String(activeRow?.id || S.prefs.selectedThreadId || '').trim() : '';
     const isDraft = Boolean(isNewDraft || !rawTid || rawTid === '__new__' || rawTid === '__home__');
     const saved = !isDraft ? savedSessionModelPick(activeRow, 'codex', rawTid) : null;
-    const draftOv = isDraft && S.newDraftModelOverride && /*parity:model_picker_catalog*/ S.newDraftModelOverride.provider === 'codex' ? S.newDraftModelOverride : null;
+    // opts.draftOverride (resolvePhoneDraftChoice): the draft's choice as given, in place of the open draft's own.
+    const ovSrc = opts && Object.prototype.hasOwnProperty.call(opts, 'draftOverride') ? opts.draftOverride : S.newDraftModelOverride;
+    const draftOv = isDraft && ovSrc && /*parity:model_picker_catalog*/ ovSrc.provider === 'codex' ? ovSrc : null;
     const rowModel = isDraft ? '' : rowPcModel(activeRow);
     const picked = findCodexCatalogEntry(saved?.modelId || saved?.customModel, catalog) || findCodexCatalogEntry(draftOv?.modelId || draftOv?.customModel, catalog);
     const defaultEntry = catalog.find((m) => m.isDefault) || catalog[0];
@@ -2377,10 +2379,14 @@
     };
   }
 
-  function getEffectiveSessionModelConfig(activeRow = null, provKey = 'antigravity', isNewDraft = false) {
+  // opts.draftOverride: read a new draft against this choice (null: none) in place of S.newDraftModelOverride, so a
+  // caller can ask "what would this draft run on" without touching the open draft (resolvePhoneDraftChoice).
+  function getEffectiveSessionModelConfig(activeRow = null, provKey = 'antigravity', isNewDraft = false, opts = null) {
     if (/*parity:model_picker_catalog*/ S.providerOfFeature(provKey, 'model_picker_catalog') === 'codex') {
-      return getCodexSessionModelConfig(activeRow, isNewDraft);
+      return getCodexSessionModelConfig(activeRow, isNewDraft, opts);
     }
+    const draftOvSrc =
+      opts && Object.prototype.hasOwnProperty.call(opts, 'draftOverride') ? opts.draftOverride : S.newDraftModelOverride;
     const cleanProv = S.liveProviderOf(provKey);
     const catalog = getEffectiveModelCatalog(cleanProv);
     const rawTid = !isNewDraft ? String(activeRow?.id || S.prefs.selectedThreadId || '').trim() : '';
@@ -2395,8 +2401,8 @@
     const savedCatalogMatch = Boolean(savedThreadCfg && savedScopedEntry);
 
     const draftOvRaw =
-      isEffectiveDraft && S.newDraftModelOverride && S.newDraftModelOverride.provider === cleanProv
-        ? S.newDraftModelOverride
+      isEffectiveDraft && draftOvSrc && draftOvSrc.provider === cleanProv
+        ? draftOvSrc
         : null;
     const draftOvModelEntry = draftOvRaw
       ? resolveScopedModelEntry(cleanProv, draftOvRaw.modelId || draftOvRaw.customModel, catalog)
@@ -6826,9 +6832,11 @@
           : 'antigravity'
         : /*parity:model_recommendation*/ S.liveProviderOf(activeRow?.provider));
 
+    // options.deviceId: score the accounts of that PC (resolvePhoneDraftChoice); none: the composer's PC, as before.
+    const acctScope = options.deviceId ? { deviceId: String(options.deviceId) } : {};
     const accountsByProvider = {
-      antigravity: getSignedInProviderAccounts('antigravity'),
-      claude: getSignedInProviderAccounts('claude')
+      antigravity: getSignedInProviderAccounts('antigravity', acctScope),
+      claude: getSignedInProviderAccounts('claude', acctScope)
     };
     const catalogs = {
       antigravity: latestModelVersionsOnly(getEffectiveModelCatalog('antigravity')).filter((m) => !isExcludedCandidateModel(m)),
@@ -6994,7 +7002,7 @@
     const curCfg =
       options.currentConfig ||
       getEffectiveSessionModelConfig(activeRow, currentProvider, isNewDraft);
-    const curAccts = getSignedInProviderAccounts(currentProvider);
+    const curAccts = getSignedInProviderAccounts(currentProvider, options.deviceId ? { deviceId: String(options.deviceId) } : {});
     const stagedThreadAcctId =
       !isNewDraft && activeRow?.id ? S.prefs?.threadModelConfig?.[activeRow.id]?.accountId || '' : '';
     const stagedNewAcctId = options.currentConfig
@@ -7744,6 +7752,344 @@
     S.showToast?.(`${route.label}: ${cfg.compactLabel} (${route.poolLabel})`);
     return route;
   }
+
+  // ---- The phone's new draft: what it would start on (mobile typing, Wave 2) ----------------------------------------
+  // S.resolvePhoneDraftChoice({ deviceId, provider, promptText, attachments, manual }) answers, at once and without
+  // changing anything (no draft, pref, storage, render or command):
+  //   { provider, modelCfg, reason, reasonCode, auto, pinned, accountId, provisionalAccountId }
+  //     modelCfg is getEffectiveSessionModelConfig's own answer (cliModel, displayLabel, effort, modelEntry ...).
+  //     accountId is set only for an account the owner pinned; an automatic choice never names one.
+  //     provisionalAccountId is the account the choice was checked against, for the details sheet only.
+  //   { problem, stale, code, fallback? }
+  //     stale: the PC's data behind the answer is known to be out of date (or the PC is offline): refresh once and
+  //     ask again. `fallback` is then the choice that stands if the data cannot be confirmed (the PC checks again at
+  //     send). code: provider | attachment | signin | model | pin | limit | stale | offline.
+  // deviceId: the PC the draft is for ('' = the composer's own). provider: the draft's provider, held to when given
+  // ('' = any). manual: the owner's own choice in the draft override's shape ({ provider, modelId | customModel,
+  // effort, accountId }); `true` reads the open draft's override; none = Auto. An auto-prestaged account is no pin.
+  //
+  // Auto adds no ranking of its own. The provider's default (the saved pick, else the PC's default) stands unless
+  // recommendAccountAndModel reports one of its clear mismatches, and a pick the owner made explicitly gives way
+  // only when no account on the PC has usage left for it. Models come from the PC's list (getEffectiveModelCatalog);
+  // the recommender's exclusions (Neon, Fable, a model leaving soon) hold unless such a model is the owner's own pick.
+  //
+  // What the PC (Hub) still decides at send, so nothing here settles it:
+  //   - the account of an unpinned start: the message names none and the PC routes across its eligible accounts on
+  //     fresh quota and live reservations;
+  //   - sign-in, eligibility and usage of a pinned account: the PC starts it in the account's own folder or refuses
+  //     the start, never another account in its place;
+  //   - the engine's acceptance of the model and effort named (cliModel; an empty Codex cliModel is Codex's own
+  //     default), and the ask level / permission mode, which this choice never reads or changes;
+  //   - whether each attachment reaches the session (only count, size, kind and the transport limit are known here).
+  const PHONE_DRAFT_HINT_REASONS = Object.freeze({
+    low_quota_failover: 'More usage left than the default',
+    context_headroom: 'More room for a long session',
+    underpowered_for_task: 'Better suited to this task',
+    overpowered_quick_lookup: 'Enough for a short question',
+    stronger_match: 'Better suited to this task',
+    avoid_fable: 'Fable is used only when picked',
+    avoid_leaving_soon: 'The default is leaving soon'
+  });
+
+  // '' or why these attachments cannot go to this PC as they are (the limits the composer and the send path hold).
+  function phoneDraftAttachmentProblem(attachments, deviceId) {
+    const list = Array.isArray(attachments) ? attachments : [];
+    if (!list.length) return '';
+    if (list.length > 8) return 'A message takes at most 8 attachments. Remove some to send.';
+    const maxBytes = Number(S.MAX_LIVE_WS_ATTACHMENT_BYTES) > 0 ? Number(S.MAX_LIVE_WS_ATTACHMENT_BYTES) : 8 * 1024 * 1024;
+    const files = [];
+    for (const a of list) {
+      if (!a || typeof a !== 'object') return 'An attachment cannot be read. Remove it and attach it again.';
+      const name = String(a.name || 'An attachment');
+      if (a.kind === 'repo') continue;
+      if (a.kind !== 'image' && a.kind !== 'file') return `${name} is not a kind of attachment a session takes.`;
+      if (Number(a.size || 0) > maxBytes) return `${name} is over the 8 MB limit.`;
+      if (!a.dataUrl && !a.textContent && !a.stagedFile) return `${name} has nothing to send. Attach it again.`;
+      files.push({ name: a.name, mime: a.mime, size: a.size, dataUrl: a.dataUrl || '', textContent: a.textContent || '' });
+    }
+    // Without a live channel to the PC the message goes through the cloud store, which holds far less (the send path's
+    // own rule, with its own exception for the headless suite).
+    const forcedCloud = typeof window !== 'undefined' && window.__THEO_TEST_FORCE_TRANSPORT_MODE === 'cloud';
+    if (
+      files.length &&
+      typeof S.hasLiveAttachmentTransport === 'function' &&
+      typeof S.calcAttachmentsPayloadChars === 'function' &&
+      Number(S.MAX_CLOUD_FALLBACK_CHARS) > 0 &&
+      (!S.isHeadlessBrowser || forcedCloud) &&
+      !S.hasLiveAttachmentTransport(deviceId)
+    ) {
+      const slim = typeof S.compactAttachmentsForCloudFallback === 'function' ? S.compactAttachmentsForCloudFallback(files) : files;
+      if (S.calcAttachmentsPayloadChars(slim) > Number(S.MAX_CLOUD_FALLBACK_CHARS)) {
+        return 'These attachments are too large to send while this PC is not connected live. Connect to it or remove the large files.';
+      }
+    }
+    return '';
+  }
+
+  function resolvePhoneDraftChoice(input = {}) {
+    const args = input && typeof input === 'object' ? input : {};
+    const nowMs = Date.now();
+    const promptText = String(args.promptText || '');
+    const attachments = Array.isArray(args.attachments) ? args.attachments : [];
+    const fail = (problem, stale, code, extra = null) => ({ problem: String(problem), stale: Boolean(stale), code, ...(extra || {}) });
+    const nameOf = (prov) => providerLabel(prov) || 'that provider';
+
+    // The provider asked for, and the owner's own choice.
+    const hintRaw = String(args.provider || '').trim();
+    const hint = hintRaw ? sessionProviderOf(hintRaw) : '';
+    if (hint === REFUSED_PROVIDER) return fail('THEO cannot start a session for that provider.', false, 'provider');
+    const manualSrc = args.manual === true ? S.newDraftModelOverride : args.manual;
+    const manual = manualSrc && typeof manualSrc === 'object' ? manualSrc : null;
+    const manualProvRaw = String(manual?.provider || '').trim();
+    const manualProv = manualProvRaw ? sessionProviderOf(manualProvRaw) : '';
+    if (manualProv === REFUSED_PROVIDER) return fail('THEO cannot start a session for the provider this draft was set to.', false, 'provider');
+    if (hint && manualProv && manualProv !== hint) {
+      return fail(`This draft's own choice is for ${nameOf(manualProv)}, not ${nameOf(hint)}. Pick again or reset to Auto.`, false, 'provider');
+    }
+    const pinId = manual && !manual.autoPrestaged ? String(manual.accountId || '').trim() : '';
+    const manualModel = manual && !manual.autoPrestageOnly ? String(manual.modelId || manual.customModel || '').trim() : '';
+    const manualEffort = manual && !manual.autoPrestageOnly ? String(manual.effort || '').trim().toLowerCase() : '';
+    const isManual = Boolean(pinId || manualModel || manualEffort);
+
+    // The PC, and how fresh what it last said is.
+    const dev = pickSpecificDeviceId(args.deviceId);
+    const ctx = getContextualProviders({ surface: 'composer', deviceId: dev, nowMs });
+    const hostId = dev || pickSpecificDeviceId(ctx.deviceId);
+    const offline = Boolean(hostId && isDeviceKnownOffline(hostId));
+    const hostStale = Boolean(ctx.snapshotStale || offline);
+
+    const attachmentProblem = phoneDraftAttachmentProblem(attachments, hostId);
+    if (attachmentProblem) return fail(attachmentProblem, false, 'attachment');
+
+    const scope = { deviceId: hostId, nowMs };
+    const acctCache = new Map();
+    const hasOwnList = (prov) => /*parity:model_picker_catalog*/ S.providerOfFeature(prov, 'model_picker_catalog') === 'codex';
+    const accountsOf = (prov) => {
+      if (!acctCache.has(prov)) {
+        acctCache.set(prov, /*parity:provider_account_vault*/ prov === 'codex' ? getSignedInCodexPreviewAccounts(scope) : getSignedInProviderAccounts(prov, scope));
+      }
+      return acctCache.get(prov);
+    };
+    // A live provider runs wherever it is signed in; another (Codex) only on a connected PC that lists it.
+    const hostRuns = (prov) => LIVE_PROVIDERS.includes(prov) || stateStartDeviceFor(S.appState, prov, hostId).ok;
+    const liveListCount = (prov) =>
+      ({ antigravity: liveAntigravityCatalog.models.length, claude: liveClaudeCatalog.models.length, codex: liveCodexCatalog.models.length })[prov] || 0;
+    const cfgFor = (prov, ov) => getEffectiveSessionModelConfig(null, prov, true, { draftOverride: ov ? { provider: prov, ...ov } : null });
+    const intent = classifyPromptIntent(promptText, { activeRow: null, isNewDraft: true, attachments, usedTokens: 0 });
+
+    // How the PC's accounts of one provider stand for one model: ok (usage fresh, or a PC that reports none), stale
+    // (usage known to be out of date), atLimit (fresh and used up). An account no unpinned start can land on is left out.
+    const supportOf = (prov, cfg) => {
+      const out = { ok: [], stale: [], atLimit: 0, total: 0 };
+      for (const acct of accountsOf(prov)) {
+        out.total += 1;
+        if (acct.eligible === false) continue;
+        if (LIVE_PROVIDERS.includes(prov) && !acct.active && !canStartOnChosenAccount(prov, acct, true)) continue;
+        if (acct.usageStale) {
+          out.stale.push(acct);
+          continue;
+        }
+        if (hasOwnList(prov)) {
+          if (acct.remainingPct === 0) {
+            out.atLimit += 1;
+            continue;
+          }
+        } else {
+          const sel = cfg?.modelEntry ? evaluateSelectionAgainstPools(prov, acct, cfg.modelEntry, cfg.effort || '', intent, 0, nowMs) : null;
+          if (sel && (sel.exhausted || sel.atFailoverLimit)) {
+            out.atLimit += 1;
+            continue;
+          }
+        }
+        out.ok.push(acct);
+      }
+      return out;
+    };
+    const firstOf = (list) => list.find((a) => a.active) || list[0] || null;
+    const choiceOf = (prov, cfg, reason, reasonCode, more = {}) => ({
+      provider: prov,
+      modelCfg: cfg,
+      reason,
+      reasonCode,
+      auto: true,
+      pinned: false,
+      accountId: '',
+      provisionalAccountId: '',
+      ...more
+    });
+    // A choice whose accounts all report out-of-date usage is not confirmed: the caller refreshes once.
+    const unconfirmed = (choice) =>
+      fail(
+        offline ? 'That PC is offline. Its accounts and usage cannot be confirmed.' : 'Usage on this PC is out of date. Refresh to confirm the choice.',
+        true,
+        offline ? 'offline' : 'stale',
+        { fallback: choice }
+      );
+    const settle = (choice, sup) => {
+      const acct = firstOf(sup.ok) || firstOf(sup.stale);
+      const full = { ...choice, provisionalAccountId: choice.pinned ? choice.accountId : acct?.id || '' };
+      return offline || (!sup.ok.length && sup.stale.length > 0) ? unconfirmed(full) : full;
+    };
+    const cannotStart = (prov) => {
+      if (!hostRuns(prov)) return fail(`This PC does not run ${nameOf(prov)} sessions.`, hostStale, 'provider');
+      if (!accountsOf(prov).length) return fail(`No ${nameOf(prov)} account is signed in on this PC.`, hostStale, 'signin');
+      return null;
+    };
+
+    if (isManual) {
+      const pinProv = pinId.includes(':') ? sessionProviderOf(providerOfAccountId(pinId)) : '';
+      const prov =
+        manualProv ||
+        hint ||
+        (pinProv && pinProv !== REFUSED_PROVIDER ? pinProv : '') ||
+        S.newSessionProviderOfMode(S.prefs?.composerMode) ||
+        'antigravity';
+      if (pinProv && pinProv !== REFUSED_PROVIDER && pinProv !== prov) {
+        return fail(`The pinned account is not a ${nameOf(prov)} account. Pick again or reset to Auto.`, false, 'pin', { accountId: pinId });
+      }
+      const blocked = cannotStart(prov);
+      if (blocked) return blocked;
+
+      let ov = null;
+      if (manualModel) {
+        const catalog = getEffectiveModelCatalog(prov);
+        const entry = hasOwnList(prov) ? findCodexCatalogEntry(manualModel, catalog) : resolveScopedModelEntry(prov, manualModel, catalog);
+        // A model the PC's list does not hold is not sent. Before a list has arrived, the names the app starts with stand.
+        const listed = Boolean(entry) && (catalog.some((m) => m.id === entry.id) || (!hasOwnList(prov) && liveListCount(prov) === 0));
+        if (!listed) {
+          return fail(`${manualModel} is not offered for ${nameOf(prov)} on this PC. Pick another model or reset to Auto.`, hostStale || liveListCount(prov) === 0, 'model');
+        }
+        ov = { modelId: entry.id, ...(manualEffort ? { effort: manualEffort } : {}) };
+      } else if (manualEffort) {
+        ov = { modelId: cfgFor(prov, null).modelId, effort: manualEffort };
+      }
+      const cfg = cfgFor(prov, ov);
+      if (ov?.modelId && cfg.modelId !== ov.modelId) {
+        return fail(`${manualModel || 'That model'} is not offered for ${nameOf(prov)} on this PC. Pick another model or reset to Auto.`, hostStale, 'model');
+      }
+      const effortNote = manualEffort && cfg.effort !== manualEffort ? ` (${formatEffortWord(manualEffort) || manualEffort} is not offered for it)` : '';
+
+      if (pinId) {
+        const pre = pinAccountForNewSession(prov, pinId, { deviceId: hostId, checkOnly: true });
+        if (!pre?.ok) return fail(pre?.error || 'The pinned account cannot start a session.', hostStale, 'pin', { accountId: pinId });
+        const acct = accountsOf(prov).find((a) => a.id === pinId) || null;
+        const choice = choiceOf(prov, cfg, `Pinned to ${pre.displayName || 'the chosen account'}${effortNote}`, 'pinned', {
+          auto: false,
+          pinned: true,
+          accountId: pinId,
+          provisionalAccountId: pinId
+        });
+        return offline || !acct || acct.usageStale ? unconfirmed(choice) : choice;
+      }
+      const sup = supportOf(prov, cfg);
+      if (!sup.ok.length && !sup.stale.length && !sup.atLimit) {
+        return fail(`No ${nameOf(prov)} account on this PC can start a session.`, hostStale, 'signin');
+      }
+      // The owner's model stands at the limit too: the PC decides what a start does there.
+      const limitNote = !sup.ok.length && !sup.stale.length ? `. Every ${nameOf(prov)} account on this PC is at its usage limit` : '';
+      return settle(choiceOf(prov, cfg, `Your choice${effortNote}${limitNote}`, 'manual', { auto: false }), sup);
+    }
+
+    // Auto. The providers it may land on: the one asked for, else every one THEO starts sessions for.
+    const considered = (hint ? [hint] : SESSION_PROVIDERS).filter((p) => hostRuns(p) && accountsOf(p).length > 0);
+    if (!considered.length) {
+      if (hint) return cannotStart(hint);
+      return fail('No account is signed in on this PC.', hostStale, 'signin');
+    }
+    const defaultOf = (prov) => {
+      const cfg = cfgFor(prov, null);
+      const sup = supportOf(prov, cfg);
+      return { prov, cfg, sup, state: sup.ok.length ? 'ok' : sup.stale.length ? 'stale' : 'out' };
+    };
+    const isOwnPick = (prov) => {
+      const saved = S.prefs?.selectedModelByProvider?.[prov];
+      if (!saved) return false;
+      if (hasOwnList(prov)) return Boolean(findCodexCatalogEntry(saved));
+      return S.prefs?.modelSelectionExplicit?.[prov] === true && getEffectiveModelCatalog(prov).some((m) => m.id === saved);
+    };
+    const defaultChoice = (base) =>
+      choiceOf(
+        base.prov,
+        base.cfg,
+        isOwnPick(base.prov) ? `Your default for ${nameOf(base.prov)}` : `${nameOf(base.prov)}'s default on this PC`,
+        isOwnPick(base.prov) ? 'explicit_default' : 'default'
+      );
+
+    const savedProv = S.newSessionProviderOfMode(S.prefs?.composerMode) || '';
+    const baseProv = hint || (considered.includes(savedProv) ? savedProv : '');
+    const base = baseProv && considered.includes(baseProv) ? defaultOf(baseProv) : null;
+    if (base && base.state === 'stale') return settle(defaultChoice(base), base.sup);
+
+    // The existing recommender, on this PC's accounts, read against the default it would replace.
+    const liveConsidered = considered.filter((p) => LIVE_PROVIDERS.includes(p));
+    const recProv = base && LIVE_PROVIDERS.includes(base.prov) ? base.prov : liveConsidered[0] || '';
+    const rec = recProv
+      ? recommendAccountAndModel({
+          promptText,
+          attachments,
+          isNewDraft: true,
+          activeRow: null,
+          usedTokens: 0,
+          currentProvider: recProv,
+          currentConfig: { ...(base && base.prov === recProv ? base.cfg : cfgFor(recProv, null)), accountId: '' },
+          deviceId: hostId,
+          targetDeviceId: hostId,
+          nowMs
+        })
+      : null;
+    const stateOfCandidate = (c) => {
+      if (!considered.includes(c.provider) || c.contextTooSmall) return 'out';
+      const acct = accountsOf(c.provider).find((a) => a.id === c.accountId);
+      if (!acct || acct.eligible === false) return 'out';
+      if (c.isStandbyAccount && !c.startsInOwnFolder) return 'out';
+      if (acct.usageStale) return 'stale';
+      return c.exhausted || c.atFailoverLimit ? 'out' : 'ok';
+    };
+    const usable = (rec?.candidates || []).map((c) => ({ c, state: stateOfCandidate(c) })).filter((x) => x.state !== 'out');
+    const winner = usable.find((x) => x.state === 'ok') || usable[0] || null;
+    const winnerChoice = (reason, reasonCode) => {
+      const cfg = cfgFor(winner.c.provider, { modelId: winner.c.modelId, ...(winner.c.effort ? { effort: winner.c.effort } : {}) });
+      return settle(choiceOf(winner.c.provider, cfg, reason, reasonCode), supportOf(winner.c.provider, cfg));
+    };
+
+    if (base && base.state === 'ok') {
+      const sameModel = Boolean(winner) && winner.c.provider === base.prov && winner.c.modelId === base.cfg.modelId;
+      const clearMismatch =
+        Boolean(rec) &&
+        rec.currentProvider === base.prov &&
+        rec.shouldHintInComposer &&
+        Boolean(winner) &&
+        winner.state === 'ok' &&
+        winner.c === rec.recommended &&
+        !sameModel &&
+        !isOwnPick(base.prov);
+      if (!clearMismatch) return settle(defaultChoice(base), base.sup);
+      return winnerChoice(PHONE_DRAFT_HINT_REASONS[rec.hintReason] || 'Better suited to this task', rec.hintReason || 'stronger_match');
+    }
+    const baseOutReason = base
+      ? base.sup.atLimit > 0
+        ? [`${base.cfg.displayLabel} is at its usage limit on this PC`, 'default_at_limit']
+        : [`${base.cfg.displayLabel} cannot start on this PC`, 'default_unavailable']
+      : null;
+    if (winner) {
+      return baseOutReason ? winnerChoice(baseOutReason[0], baseOutReason[1]) : winnerChoice('Best fit among the accounts on this PC', 'recommended');
+    }
+    // No candidate from the recommender (Codex has none of its own; a default it never offers, such as Fable).
+    for (const prov of considered) {
+      if (base && prov === base.prov) continue;
+      const other = defaultOf(prov);
+      if (other.state !== 'out') {
+        const choice = defaultChoice(other);
+        return settle(baseOutReason ? { ...choice, reason: baseOutReason[0], reasonCode: baseOutReason[1] } : choice, other.sup);
+      }
+    }
+    const anyAtLimit = considered.some((p) => supportOf(p, cfgFor(p, null)).atLimit > 0);
+    const who = hint ? `${nameOf(hint)} account` : 'signed-in account';
+    return anyAtLimit
+      ? fail(`Every ${who} on this PC is at its usage limit.`, hostStale, 'limit')
+      : fail(`No ${who} on this PC can start a session.`, hostStale, 'signin');
+  }
+  S.resolvePhoneDraftChoice = resolvePhoneDraftChoice;
 
   Object.assign(S, {
     CHEVRON_DOWN_SVG,

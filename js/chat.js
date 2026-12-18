@@ -2941,8 +2941,19 @@
     return Boolean(modPop && !modPop.hidden && !modPop.classList.contains('accounts-only'));
   }
 
+  let phoneCaret = null;
   function syncPhoneToolsExpanded() {
     const open = isPhoneSettingsSheetOpen();
+    if (!open && phoneCaret && S.$('model-picker-popover')?.hidden) {
+      const { input, start, end, draft } = phoneCaret;
+      phoneCaret = null;
+      if (S.isPhoneHome() && !S.isPinLocked() && draft === currentComposerDraftKey() &&
+          S.prefs.activeTab === 'chat' && (document.activeElement === document.body ||
+          S.$('model-picker-popover').contains(document.activeElement))) {
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(start, end);
+      }
+    }
     S.$('phone-auto')?.setAttribute('aria-expanded', String(open && phoneSheetFrom !== 'route'));
     S.$('phone-route')?.setAttribute('aria-expanded', String(open && phoneSheetFrom === 'route'));
   }
@@ -2963,12 +2974,16 @@
       } else if (!phone && routingRow.parentElement === setup && phoneRouteSlot?.parentNode) {
         phoneRouteSlot.after(routingRow);
       }
+      if (phone && isNewDraft && isPhoneSettingsSheetOpen()) showPhoneChoice();
       const wantRoute = phone && isNewDraft ? '1' : '0';
       if (setup.dataset.route !== wantRoute) setup.dataset.route = wantRoute;
     }
     const auto = S.$('phone-auto');
     if (auto) {
-      const label = String(S.$('composer-model-label')?.textContent || '').trim() || 'Auto';
+      const manual = isNewDraft && isPhoneDraftManual();
+      const label = isNewDraft && S.prefs.phoneAutoDraft && !manual ? 'Auto' : String(S.$('composer-model-label')?.textContent || '').trim() || 'Auto';
+      auto.classList.toggle('is-auto', isNewDraft && S.prefs.phoneAutoDraft && !manual);
+      auto.classList.toggle('is-pinned', Boolean(manual && S.newDraftModelOverride?.accountId));
       const lbl = S.$('phone-auto-label');
       if (lbl && lbl.textContent !== label) lbl.textContent = label;
       const name = 'Model and settings: ' + label;
@@ -3130,7 +3145,7 @@
       const [mId, effId = ''] = rawCombo.split(':');
       const prov = selComboBtn.dataset.modelProv || '';
       if (mId) {
-        const cfg = S.setSessionModelConfig({ modelId: mId, effort: effId, provider: prov });
+        const cfg = S.setSessionModelConfig({ modelId: mId, effort: effId, provider: prov, persistProviderDefault: !(S.isPhoneHome() && S.isNewSessionMode()) });
         S.modelPickerAdjustEffortOpen = false;
         S.resetModelPickerPreview?.();
         if (modPop) modPop.hidden = true;
@@ -3154,6 +3169,7 @@
         const cfg = S.setSessionModelConfig({
           modelId: mId,
           effort: comboEff || undefined,
+          persistProviderDefault: !(S.isPhoneHome() && S.isNewSessionMode()),
           provider: prov
         });
         showToast(`Model set to ${cfg.displayLabel}`);
@@ -3165,7 +3181,7 @@
       e.preventDefault(); e.stopPropagation(); haptic(8);
       const effId = selEffortBtn.dataset.selectAiEffort || '';
       if (effId) {
-        const cfg = S.setSessionModelConfig({ effort: effId, provider: selEffortBtn.dataset.modelProv || '' });
+        const cfg = S.setSessionModelConfig({ effort: effId, provider: selEffortBtn.dataset.modelProv || '', persistProviderDefault: !(S.isPhoneHome() && S.isNewSessionMode()) });
         if (cfg.didPersistDefault !== false) { prefs.effortSelectionExplicit = { ...(prefs.effortSelectionExplicit || {}), [cfg.provider]: true }; saveJson(STORAGE_KEYS.PREFS, prefs); }
         showToast(`Thinking level set to ${cfg.effortLabel} (${cfg.displayLabel})`);
       }
@@ -3222,9 +3238,15 @@
       syncPhoneToolsExpanded();
       return;
     }
+    const input = S.$('composer-input');
+    if (input && document.activeElement === input && (document.documentElement.classList.contains('composer-kb-open') ||
+        !window.matchMedia('(pointer: coarse)').matches)) {
+      phoneCaret = { input, start: input.selectionStart, end: input.selectionEnd, draft: currentComposerDraftKey() };
+    }
     releaseComposerKeyboardForSheet();
     phoneSheetFrom = from;
     if (!wasOpen) trigger.click();
+    showPhoneChoice();
     const scroller = modPop.querySelector('.vs-model-scroll');
     if (scroller) scroller.scrollTop = 0; // the Host and Repo selects lead the sheet
     syncPhoneToolsExpanded();
@@ -3234,6 +3256,21 @@
     const tools = S.$('phone-tools');
     if (!tools || tools.dataset.bound === '1') return;
     tools.dataset.bound = '1';
+    S.$('phone-reset-auto').addEventListener('click', () => {
+      if (!S.isNewSessionMode() || S.isPinLocked?.()) return;
+      S.newDraftModelOverride = null;
+      S.prefs.phoneAutoDraft = true;
+      S.syncSavedNewDraftModelOverride?.();
+      S.resetModelPickerPreview?.();
+      S.renderChatView(false);
+      showPhoneChoice();
+    });
+    S.$('phone-retry').addEventListener('click', () => {
+      if (S.isPinLocked?.()) return;
+      S.syncData({ force: true, toast: true }).then(() => {
+        if (isPhoneSettingsSheetOpen()) showPhoneChoice();
+      }).catch(() => {});
+    });
     const keepFocus = (ev) => {
       if (document.activeElement === S.$('composer-input')) ev.preventDefault();
     };
@@ -4210,15 +4247,77 @@
     return buildToolCallCardSpec(tc, detailKey, savedOpenMap, activeKindFilter).html;
   }
 
+  // Resolve the same destination for the tool label, attachment transport and send.
+  // A list filter is never a delivery instruction. Do not switch away from an offline pin.
+  function phoneDraftDestination(devices = S.getUnifiedFleetDevices()) {
+    const parentId = S.prefs.newSessionParentId;
+    const parent = parentId && S.appState?.rows?.find(r => r.id === parentId);
+    const configured = String(S.prefs.composerTargetDevice || 'auto').trim();
+    const explicit = configured === 'auto' ? '' : configured;
+    const hosts = devices.filter(d => d?.id && d.id !== 'all' && d.id !== 'auto');
+    const deviceId = parent?.deviceId || explicit || (hosts.length === 1 ? hosts[0].id : '');
+    const host = hosts.find(d => d.id === deviceId);
+    const workspace = String(S.prefs.composerRepoPrefix || '').trim();
+    const folders = (S.appState?.workspaces || []).filter(w => w &&
+      (w.deviceId ? w.deviceId === deviceId : deviceId === S.appState?.device?.id || hosts.length === 1));
+    const missingFolder = workspace && !folders.some(w =>
+      [w.name, w.id].some(label => label && String(label).toLowerCase() === workspace.toLowerCase()));
+    const problem = parentId && !parent ? 'Reconnect to the linked session before sending.'
+      : !deviceId ? 'Choose a computer for this message.'
+      : !host || host.online === false ? 'This computer is unavailable. Reconnect or change the destination.'
+      : missingFolder ? 'This workspace is unavailable on the selected computer. Choose a workspace.'
+      : '';
+    return { deviceId, workspace, host, folders, problem, linked: Boolean(parent?.deviceId) };
+  }
+
+  function isPhoneDraftManual() {
+    return Boolean((S.newDraftModelOverride && !S.newDraftModelOverride.autoPrestaged) ||
+      S.prefs.newSessionParentId || S.activeOpusRouteWorkload);
+  }
+
+  function showPhoneChoice() {
+    const note = S.$('phone-choice');
+    if (!note || !S.isPhoneHome() || !S.isNewSessionMode()) return;
+    const destination = phoneDraftDestination();
+    const choice = !destination.problem && phoneDraftChoice(destination, S.$('composer-input').value.trim());
+    const message = destination.problem || choice.problem;
+    const account = S.newDraftModelOverride?.accountId && !S.newDraftModelOverride?.autoPrestaged;
+    const label = account ? 'Pinned' : isPhoneDraftManual() || !S.prefs.phoneAutoDraft ? 'Selected' : 'Auto';
+    note.textContent = message || [label, choice.modelCfg.displayLabel, choice.reason].filter(Boolean).join(' · ');
+    S.$('phone-reset-auto').hidden = !S.newDraftModelOverride || S.newDraftModelOverride.fromPhasePlanModel;
+    S.$('phone-retry').hidden = !message;
+  }
+
+  function phoneDraftChoice(destination, promptText) {
+    const provider = S.newSessionProviderOfMode(S.prefs.composerMode);
+    const manual = isPhoneDraftManual();
+    return S.resolvePhoneDraftChoice({
+      deviceId: destination.deviceId,
+      provider: manual || !S.prefs.phoneAutoDraft ? provider : '',
+      promptText, attachments: composerAttachments, manual
+    });
+  }
+
+  let refreshingPhoneChoice = false;
+  function blockPhoneSend(message, refresh) {
+    S.showToast(message + ' Your draft is kept.');
+    if (!refresh || refreshingPhoneChoice) return;
+    // Only refresh the available choices. Never submit, apply a recommendation or
+    // change the destination when the response arrives in a different draft.
+    refreshingPhoneChoice = true;
+    S.syncData({ force: true }).catch(() => {}).finally(() => { refreshingPhoneChoice = false; });
+  }
+
   function syncComposerRoutingSelectors(activeRow, isNewDraft) {
     const devSel = S.$('composer-device-select');
     const repoSel = S.$('composer-repo-select');
     const fleetDevices = S.getUnifiedFleetDevices();
+    const destination = isNewDraft && S.isPhoneHome() ? phoneDraftDestination(fleetDevices) : null;
 
     if (devSel && document.activeElement !== devSel) {
-      const wantDev = !isNewDraft && activeRow?.deviceId
+      const wantDev = (destination?.linked && destination.deviceId) || (!isNewDraft && activeRow?.deviceId
         ? activeRow.deviceId
-        : S.prefs.composerTargetDevice || 'auto';
+        : S.prefs.composerTargetDevice || 'auto');
       const opts = [
         `<option value="auto" ${wantDev === 'auto' ? 'selected' : ''}>Auto (${S.esc(S.localWsDevice?.name || 'Active Host')})</option>`
       ];
@@ -4229,11 +4328,16 @@
         );
       }
       devSel.innerHTML = opts.join('');
-      devSel.disabled = Boolean(!isNewDraft && activeRow?.deviceId);
+      devSel.disabled = Boolean((!isNewDraft && activeRow?.deviceId) || destination?.linked);
+      if (destination) {
+        devSel.options[0].textContent = destination.host && wantDev === 'auto'
+          ? 'Auto (' + (destination.host.name || destination.deviceId) + ')' : 'Choose computer';
+        if (wantDev !== 'auto' && !destination.host) devSel.add(new Option('Unavailable computer', wantDev, true, true));
+      }
     }
 
     if (repoSel && document.activeElement !== repoSel) {
-      const rawWorkspaces = Array.isArray(S.appState?.workspaces) ? S.appState.workspaces : [];
+      const rawWorkspaces = destination ? destination.folders : Array.isArray(S.appState?.workspaces) ? S.appState.workspaces : [];
       const rankedWorkspaces = S.rankByFreq(
         rawWorkspaces,
         'repos',
@@ -4252,19 +4356,18 @@
         );
       }
       repoSel.innerHTML = repoOpts.join('');
+      if (destination && curRepo && !repoSel.value) repoSel.add(new Option(curRepo + ' (unavailable)', curRepo, true, true));
     }
 
-    // The phone shows the destination once, on the tools row (#phone-route). A chosen host leads; the automatic host
-    // is left to the workspace name so "Auto" is not said twice beside the model. The full words are the button's name.
+    // Keep the destination in one place, including the actual host selected by Auto.
     const phoneRoute = S.$('phone-route');
     if (phoneRoute) {
       phoneRoute.hidden = !isNewDraft;
       if (isNewDraft) {
-        const host = String(devSel?.selectedOptions[0]?.textContent || 'Choose host').trim();
+        const host = destination?.host?.name || String(devSel?.selectedOptions[0]?.textContent || 'Choose host').trim();
         const workspace = String(repoSel?.selectedOptions[0]?.textContent || 'Choose workspace').trim();
-        const autoHost = !devSel || devSel.value === 'auto';
-        const hostShort = host.replace(/^[\u25cf\u25d0]\s*/, '').replace(/\s*\([^)]*\)\s*$/, '');
-        const shortLabel = autoHost ? workspace : hostShort + ' \u00b7 ' + workspace.replace(/\s+Workspace$/i, '');
+        const shortLabel = destination?.problem ? 'Choose destination'
+          : [destination?.host?.name || destination?.deviceId, destination?.workspace || 'Default'].filter(Boolean).join(' · ');
         const lbl = S.$('phone-route-label') || phoneRoute;
         if (lbl.textContent !== shortLabel) lbl.textContent = shortLabel;
         phoneRoute.dataset.routeFull = host + ' \u00b7 ' + workspace;
@@ -4580,11 +4683,11 @@
   // The pill's state for the open view: { kind: 'draft' | 'session' | '', sessionId, level, note }.
   //   'draft': a new Codex session's own draft, on a PC that takes a level;
   //   'session': a Codex session its PC can send to, whose PC says its level.
-  function composerCodexAccessContext() {
+  function composerCodexAccessContext(draftProvider = '') {
     const none = { kind: '', sessionId: '', level: '', note: '' };
     const sel = String(S.prefs.selectedThreadId || '').trim();
     if (S.isNewSessionMode?.()) {
-      if (/*parity:composer_mode_pill*/ S.newSessionProviderOfMode(S.prefs.composerMode) !== 'codex') return none;
+      if (/*parity:composer_mode_pill*/ (draftProvider || S.newSessionProviderOfMode(S.prefs.composerMode)) !== 'codex') return none;
       const offered = S.codexAccessLevelsOffered?.() || [];
       if (!offered.length) return none;
       const saved = String(S.prefs.codexAccessMode || '');
@@ -4795,11 +4898,13 @@
 
   function renderNewSessionLaunchpadHtml(provKey, modelCfg, grpObj) {
     const cleanProv = S.sessionProviderOf(provKey);
+    const hint = '<span class="phone-only phone-draft-hint">What would you like to work on?</span>';
     if (!grpObj) {
-      return `<div class="new-session-launchpad is-minimal is-empty" data-launchpad-prov="${cleanProv}"></div>`;
+      return `<div class="new-session-launchpad is-minimal is-empty" data-launchpad-prov="${cleanProv}">${hint}</div>`;
     }
     return `
       <div class="new-session-launchpad is-minimal" data-launchpad-prov="${cleanProv}">
+        ${hint}
         <div class="lp-head">
           <div class="lp-title">
             <span class="lp-group-chip">
@@ -6146,7 +6251,7 @@
         S.activeIdeRename.id === activeRow.id
     );
     if (titleEl && !editingHeaderTitle) {
-      titleEl.textContent = isNewDraft
+      titleEl.textContent = isNewDraft && S.isPhoneHome() ? 'New session' : isNewDraft
         ? String(activeRow?.title || 'New Session')
         : activeRow
           ? String(activeRow.title || 'Untitled Session')
@@ -6183,7 +6288,7 @@
     }
     const phoneTitle = S.$('phone-thread');
     phoneTitle.dataset.thread = activeRow?.id || '';
-    phoneTitle.lastElementChild.textContent = [folderLabel, activeRow?.deviceName, activeRow?.statusLabel].filter(Boolean).join(' \u00b7 ');
+    phoneTitle.lastElementChild.textContent = isNewDraft ? '' : [folderLabel, activeRow?.deviceName, activeRow?.statusLabel].filter(Boolean).join(' \u00b7 ');
     renderChatPlanFamilySwitcher(activeRow, isNewDraft);
 
     const activeTidForCompact = S.cleanTargetThreadId(activeRow?.id || S.prefs.selectedThreadId);
@@ -17808,7 +17913,18 @@
     // A new session for a provider that starts only where a PC runs it (Codex): with none that can start it now (the
     // PC went away, another PC was chosen, the account signed out) nothing is sent, as that provider or any other; the
     // text stays in the box.
-    const newProvPre = S.newSessionProviderOfMode(S.prefs.composerMode);
+    const phoneTarget = isNewPre && S.isPhoneHome() && S.isNewSessionMode() ? phoneDraftDestination() : null;
+    if (phoneTarget?.problem) {
+      blockPhoneSend(phoneTarget.problem);
+      if (!isPhoneSettingsSheetOpen()) openPhoneSettingsSheet('route');
+      return;
+    }
+    const choice = phoneTarget && phoneDraftChoice(phoneTarget, rawText);
+    if (choice?.problem) {
+      blockPhoneSend(choice.problem, choice.stale);
+      return;
+    }
+    const newProvPre = choice?.provider || S.newSessionProviderOfMode(S.prefs.composerMode);
     if (newProvPre && !S.LIVE_PROVIDERS.includes(newProvPre) && S.canStartProviderSession && !S.canStartProviderSession(newProvPre)) {
       S.showToast?.(`${S.codexStartBlockedNote?.() || 'No PC can start this session right now.'} Your draft is kept.`);
       return;
@@ -17818,7 +17934,7 @@
 
     const repoRefs = composerAttachments.filter((a) => a.kind === 'repo');
     const fileRefs = composerAttachments.filter((a) => a.kind !== 'repo');
-    const targetDevPre = isNewPre
+    const targetDevPre = phoneTarget ? phoneTarget.deviceId : isNewPre
       ? S.prefs.composerTargetDevice && S.prefs.composerTargetDevice !== 'auto'
         ? S.prefs.composerTargetDevice
         : ''
@@ -17921,10 +18037,10 @@
       newModeProv || !S.prefs.selectedThreadId || S.prefs.selectedThreadId === '__new__' || S.prefs.selectedThreadId === '__home__'
     );
     const provider = isNew
-      ? newModeProv || 'antigravity'
+      ? choice?.provider || newModeProv || 'antigravity'
       : activeRow?.provider || S.threadsCache[S.prefs.selectedThreadId]?.provider || 'antigravity';
     const targetId = isNew ? '' : S.prefs.selectedThreadId;
-    const modelCfg = S.getEffectiveSessionModelConfig(activeRow, provider, isNew);
+    const modelCfg = choice?.modelCfg || S.getEffectiveSessionModelConfig(activeRow, provider, isNew);
     // An existing Claude chat whose account the owner picked in its own model picker since its last message sends
     // that account once (owner 2026-12-09, "build ideas #1 and #2"): the PC then runs it there instead of on the
     // account the chat was started on. One message only; after it the chat follows where that message ran.
@@ -17955,7 +18071,7 @@
           : pickedExistingAccountId;
     // A new Codex session starts at the level its draft's pill shows (none where its PC takes no level: it then asks
     // each time, as before the pill). A message to a session that exists never names one: its PC keeps the choice.
-    const codexAccessAtSend = isNew && /*parity:composer_mode_pill*/ provider === 'codex' ? composerCodexAccessContext() : null;
+    const codexAccessAtSend = isNew && /*parity:composer_mode_pill*/ provider === 'codex' ? composerCodexAccessContext(provider) : null;
     const newCodexAccess = codexAccessAtSend && codexAccessAtSend.kind === 'draft' ? codexAccessAtSend.level : '';
     // A new chat staged on a standby the PC says can take it in its own folder was promised "the active account stays":
     // the PC refuses rather than switch if that folder turns out not to be ready.
@@ -18249,7 +18365,7 @@
         ]
       };
       saveDelivery(draftId, { ...recovery, message: S.threadsCache[draftId].messages[0] });
-      const chosenDev =
+      const chosenDev = phoneTarget ? phoneTarget.deviceId :
         S.prefs.composerTargetDevice && S.prefs.composerTargetDevice !== 'auto'
           ? String(S.prefs.composerTargetDevice).trim()
           : S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
@@ -18497,7 +18613,8 @@
       threadId: targetId,
       draftThreadId: draftId || undefined,
       provider,
-      ...(isNew && newSessionStartDev && !S.LIVE_PROVIDERS.includes(provider) ? { targetDeviceId: newSessionStartDev } : {}),
+      ...(phoneTarget ? {targetDeviceId: phoneTarget.deviceId, workspace: phoneTarget.workspace}
+        : isNew && newSessionStartDev && !S.LIVE_PROVIDERS.includes(provider) ? { targetDeviceId: newSessionStartDev } : {}),
       ...(submitOpts?.forceSend ? { forceInterrupt: true } : {}),
       ...(/*parity:composer_mode_pill*/ /*codex:own*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
       model: modelCfg.cliModel,
@@ -20162,7 +20279,7 @@
       const dev = S.fleetDevicesMap.get(val);
       S.showToast(
         val === 'auto'
-          ? 'Target host set to Auto (Active Host)'
+          ? (S.isPhoneHome() ? 'Automatic destination' : 'Target host set to Auto (Active Host)')
           : `Target host set to ${dev?.name || val}`
       );
       syncComposerRoutingSelectors(
@@ -20170,6 +20287,7 @@
         S.isNewSessionMode?.()
       );
       if (S.isNewSessionMode?.()) {
+        if (S.isPhoneHome()) showPhoneChoice();
         S.syncNewDraftStandbyPrestage?.();
         renderComposerStandbyStrip();
       }
