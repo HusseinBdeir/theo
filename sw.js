@@ -1,7 +1,7 @@
-/* THEO PWA Service Worker, v155.121.5 (2026-12-06).
+/* THEO PWA Service Worker, v155.121.6 (2026-12-06).
    App shell: network-first (cache: no-cache) for HTML/JS/CSS, cache-first for static assets.
    Web Push: RFC 8291 aes128gcm push listener + synchronous in-memory & serialized push deduplication + W3C Badging API (navigator.setAppBadge) + durable Cache Storage & postMessage notificationclick handoff. */
-const CACHE_NAME = 'theo-remote-v155.121.5';
+const CACHE_NAME = 'theo-remote-v155.121.6';
 const NAV_CACHE = 'theo-nav-handoff-v1';
 const PENDING_NAV_URL = './__theo_pending_nav.json';
 const LAST_PUSH_NAV_URL = './__theo_last_push_nav.json';
@@ -50,33 +50,33 @@ function checkAndMarkInMemoryNotif(tag, title) {
 const CORE_SHELL = [
   './',
   './index.html',
-  './css/theo.css?v=155.121.5',
-  './css/orchestration-panel.css?v=155.121.5',
-  './css/orchestration-controls.css?v=155.121.5',
-  './css/orchestration-fleet.css?v=155.121.5',
-  './js/endpoints.js?v=155.121.5',
-  './js/models.js?v=155.121.5',
-  './js/dom-patch.js?v=155.121.5',
-  './js/highlight.js?v=155.121.5',
-  './js/transport.js?v=155.121.5',
-  './js/sidebar.js?v=155.121.5',
-  './js/inspector.js?v=155.121.5',
-  './js/outline.js?v=155.121.5',
-  './js/chat.js?v=155.121.5',
-  './js/views.js?v=155.121.5',
-  './js/orchestration-panel.js?v=155.121.5',
-  './js/orchestration-controls.js?v=155.121.5',
-  './js/orchestration-outcome.js?v=155.121.5',
-  './js/orchestration-fleet.js?v=155.121.5',
-  './js/app.js?v=155.121.5',
-  './manifest.json?v=155.121.5'
+  './css/theo.css?v=155.121.6',
+  './css/orchestration-panel.css?v=155.121.6',
+  './css/orchestration-controls.css?v=155.121.6',
+  './css/orchestration-fleet.css?v=155.121.6',
+  './js/endpoints.js?v=155.121.6',
+  './js/models.js?v=155.121.6',
+  './js/dom-patch.js?v=155.121.6',
+  './js/highlight.js?v=155.121.6',
+  './js/transport.js?v=155.121.6',
+  './js/sidebar.js?v=155.121.6',
+  './js/inspector.js?v=155.121.6',
+  './js/outline.js?v=155.121.6',
+  './js/chat.js?v=155.121.6',
+  './js/views.js?v=155.121.6',
+  './js/orchestration-panel.js?v=155.121.6',
+  './js/orchestration-controls.js?v=155.121.6',
+  './js/orchestration-outcome.js?v=155.121.6',
+  './js/orchestration-fleet.js?v=155.121.6',
+  './js/app.js?v=155.121.6',
+  './manifest.json?v=155.121.6'
 ];
 
 const OPTIONAL_SHELL = [
-  './icon.svg?v=155.121.5',
-  './icon-180.png?v=155.121.5',
-  './icon-192.png?v=155.121.5',
-  './icon-512.png?v=155.121.5',
+  './icon.svg?v=155.121.6',
+  './icon-180.png?v=155.121.6',
+  './icon-192.png?v=155.121.6',
+  './icon-512.png?v=155.121.6',
   './brand/theo-wordmark-dark.svg',
   './brand/theo-wordmark-light.svg',
   './brand/theo-mark-on-dark.svg'
