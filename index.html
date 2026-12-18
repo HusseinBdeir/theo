@@ -1404,8 +1404,19 @@
       <span class="ide-status-pop-title">RELEASE LINE</span>
       <span class="ide-side-count tabular" id="ide-release-count">0</span>
     </div>
+    <div id="ide-pwa-speed"></div>
     <div class="ide-bgtasks-body ide-rl-body" id="ide-sidebar-release"></div>
   </div>
+
+  <dialog id="pwa-speed" aria-labelledby="pwa-speed-title">
+    <header class="speed-line">
+      <strong id="pwa-speed-title">PWA Speed</strong>
+      <button type="button" data-speed="refresh">Refresh</button>
+      <button type="button" data-speed="close" aria-label="Close PWA Speed" autofocus>&times;</button>
+    </header>
+    <div id="speed-feedback" role="status" aria-live="polite"></div>
+    <div id="speed-body"></div>
+  </dialog>
 
   <div class="ide-hover-card" id="ide-hover-card" aria-hidden="true" hidden></div>
 

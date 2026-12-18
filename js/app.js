@@ -4450,6 +4450,7 @@
     } catch (err) {
       console.warn('[THEO] Editor tabs render error:', err?.message || err);
     }
+    S.pwaAudit.sync();
     S.renderPulseView();
     S.renderSessionsView();
     S.renderIdeSidebar();
@@ -4537,6 +4538,7 @@
     }
     overlay.hidden = false;
     $('model-guide')?.close();
+    $('pwa-speed')?.close();
     $('account-order')?.close();
     S.stopVoiceDictation?.({ abortImmediately: true });
     S.clearActiveFleetSetupQr?.(true);
@@ -5615,6 +5617,10 @@
       const cutOffBtn = e.target.closest('[data-cut-off-resume]'); // "Cut off" pill and notice: resume, never open
       if (cutOffBtn) { e.preventDefault(); e.stopPropagation(); await S.resumeCutOffSession(cutOffBtn.dataset.cutOffResume); return; }
       // Release line (Retry, Check now, Ship next) and the Pulse top-up card: sidebar.js handleReleaseLineClick.
+      if (e.target.closest('[data-open-pwa-speed]')) {
+        S.pwaAudit.open();
+        return;
+      }
       if (S.handleReleaseLineClick(e)) return;
 
       // v152: the cross on a Pulse "Upcoming Phases" row hides that reminder; it never opens the session.
@@ -8148,6 +8154,7 @@
         ($('acct-signin-modal') && !$('acct-signin-modal').hidden) ||
         ($('acct-details-modal') && !$('acct-details-modal').hidden) ||
         ($('shortcuts-modal') && !$('shortcuts-modal').hidden) ||
+        $('pwa-speed')?.open ||
         ($('link-parent-modal') && !$('link-parent-modal').hidden)
     );
   }

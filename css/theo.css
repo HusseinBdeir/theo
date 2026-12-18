@@ -14553,6 +14553,89 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 }
 
 /* Phone-only readiness card (Pulse): one line when every online PC is ready, opens to the per-PC checklist. */
+.speed-head,
+#pwa-speed .speed-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.speed-head { justify-content: space-between; padding: 6px 12px; }
+.speed-head > .pwa-ready-head { width: auto; flex: 1 1 155px; padding: 5px 0; min-width: 0; }
+#ide-pwa-speed:not(:empty) { padding: 6px 10px; }
+.speed-button,
+#pwa-speed :is(input:not([type="checkbox"]), textarea, select, button) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  border: 1px solid var(--chip-border);
+  border-radius: var(--r-md);
+  background: var(--bg-ink);
+  padding: 5px 9px;
+  color: var(--text-primary);
+  font: inherit;
+}
+.speed-button,
+#pwa-speed button {
+  background: var(--chip-bg);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.speed-button,
+#pwa-speed :is([data-speed="save"], [data-speed="start"], [data-speed="report"]) {
+  border-color: var(--border-strong);
+  background: var(--brass-glow);
+  color: var(--text-heading);
+  font-weight: 600;
+}
+.speed-button:hover, #pwa-speed button:enabled:hover { background: var(--chip-hover-bg); }
+#pwa-speed :disabled:not(fieldset) { opacity: .55; cursor: default; }
+.speed-button:focus-visible, #pwa-speed :focus-visible { outline: 2px solid var(--brass); }
+#pwa-speed {
+  width: min(500px, 94vw);
+  max-height: 88dvh;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-lg);
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#pwa-speed[open] { display: flex; flex-direction: column; }
+#pwa-speed::backdrop { background: var(--scrim-soft); }
+#pwa-speed header { background: var(--bg-plate); padding: 9px 14px; }
+#pwa-speed-title { font-size: var(--fs-xl); }
+#pwa-speed .speed-line > strong { margin-right: auto; }
+#pwa-speed strong, #pwa-speed summary { color: var(--text-heading); }
+#speed-feedback:not(:empty) { padding: 8px 14px; background: var(--brass-glow); max-height: 30dvh; overflow: auto; }
+#speed-body { overflow: auto; overscroll-behavior: contain; }
+#pwa-speed fieldset { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+#pwa-speed section { padding: 10px 14px; border-top: 1px solid var(--border-subtle); }
+#pwa-speed .speed-warning { background: var(--amber-soft); color: var(--text-primary); }
+#pwa-speed summary, #pwa-speed .speed-choice { padding: 8px 0; cursor: pointer; }
+#pwa-speed summary { font-weight: 600; }
+#pwa-speed .speed-choice { display: flex; align-items: center; gap: 8px; }
+#pwa-speed article, #pwa-speed .speed-edit {
+  margin: 4px 0 8px;
+  background: var(--bg-plate);
+  border-radius: var(--r-md);
+  padding: 10px;
+}
+#pwa-speed .speed-edit { background: var(--brass-glow); }
+#pwa-speed .speed-result { border-top: 1px solid var(--border-subtle); padding: 6px 0; }
+#pwa-speed textarea { width: 100%; margin-top: 6px; resize: vertical; }
+#pwa-speed #speed-time { margin-left: auto; }
+#speed-body button, #speed-body .speed-line { margin-block: 3px; }
+@media (max-width: 768px), (pointer: coarse) {
+  .speed-button, #pwa-speed :is(button, input:not([type="checkbox"]), textarea, select, summary, .speed-choice) { min-height: 44px; }
+  #pwa-speed :is(input, textarea, select) { font-size: var(--fs-xl); }
+}
+
 .pwa-ready-card {
   margin-bottom: 12px;
   border-radius: var(--r-lg);

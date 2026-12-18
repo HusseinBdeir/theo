@@ -6521,7 +6521,9 @@
     const countEl = S.$('ide-release-count');
     const statusBtn = S.$('ide-status-release');
     if (!secEl || !bodyEl) return;
-    const q = releaseQueueWithShipNext(S.appState?.releaseQueue);
+    const speed = S.pwaAudit.button();
+    S.domPatch.setHtml(S.$('ide-pwa-speed'), speed);
+    const q = releaseQueueWithShipNext(S.appState?.releaseQueue) || (speed ? {} : null);
     const list = (k) => (Array.isArray(q?.[k]) ? q[k] : []);
     const releasing = list('releasing');
     const waiting = list('waiting');
@@ -6534,7 +6536,7 @@
     const progress = S.buildReleaseProgressView(q);
     const lineEmpty = !q || (!progress && !q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length && !apps.length);
     const tiersOnly = lineEmpty && Boolean(tv && tv.news > 0);
-    if (lineEmpty && !tiersOnly) {
+    if (lineEmpty && !tiersOnly && !speed) {
       if (!secEl.hidden) secEl.hidden = true;
       if (statusBtn) {
         if (!statusBtn.hidden) statusBtn.hidden = true;

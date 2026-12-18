@@ -932,7 +932,377 @@
     return { html, summary, attention, count: shown.length };
   }
 
+  // PWA Speed belongs to one Hub across the fleet. Keep form values and an
+  // unconfirmed command in this tab, separate from the confirmed snapshots.
+  function createPwaAuditPanel() {
+    const dialog = S.$('pwa-speed');
+    const body = S.$('speed-body');
+    const esc = S.esc;
+    const modes = ['auto', 'daily', 'weekly', 'monthly', 'disabled'];
+    const symptoms = ['opening', 'updating', 'navigating', 'typing'];
+    const when = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Beirut', dateStyle: 'medium', timeStyle: 'short'
+    });
+    let audit, lastSnapshot, draft, preview, pending;
+    let busy = false, reading = false, checking = false, error = '', notice = '';
+    let scope = 'due', reportApp = '', symptom = symptoms[0], note = '';
+    const chosen = new Set();
+    const title = word => word.charAt(0).toUpperCase() + word.slice(1);
+    const label = id => audit.apps.find(row => row.app === id)?.label || id;
+    const names = ids => esc(ids.map(label).join(', '));
+    const next = s => s.nextAt ? when.format(s.nextAt) : s.paused ? 'Paused' : 'Choose a time';
+    const timing = ms => Number.isFinite(ms) ? (ms < 1000 ? ms + ' ms' : Number((ms / 1000).toFixed(2)) + ' s') : 'Unmeasured';
+    const options = (values, selected, name = title) => values.map(value =>
+      `<option value="${esc(value)}" ${value === selected ? 'selected' : ''}>${esc(name(value))}</option>`).join('');
+    const btn = (action, text, app = '', disabled = false) =>
+      `<button type="button" data-speed="${action}" data-app="${esc(app)}" ${busy || disabled ? 'disabled' : ''}>${esc(text)}</button>`;
+
+    function button() {
+      const state = audit || S.appState?.pwaAudit;
+      if (!state?.deviceId) return '';
+      const status = pending || draft ? 'Pending' : state.error ? 'Unavailable' : state.status?.text || 'Choose time';
+      return `<button type="button" class="speed-button" data-open-pwa-speed aria-haspopup="dialog" aria-controls="pwa-speed">PWA Speed - ${esc(status)}</button>`;
+    }
+
+    function measurement(a) {
+      const kind = { reload: 'Unexpected reload', lost_state: 'Lost state', failed_action: 'Action failed' }[a.kind];
+      const usual = Number.isFinite(a.usualMs) ? ', usually ' + timing(a.usualMs) : '';
+      const lost = a.lostMs > 0 ? ' · ' + timing(a.lostMs) + ' lost' : '';
+      return `<div>${esc(a.label || a.id)} · ${esc(a.profile)} · ${kind || timing(a.ms) + usual + lost}</div>`;
+    }
+
+    function investigation(row) {
+      const item = row.investigation;
+      if (item?.threadId) {
+        return `<button type="button" data-ide-open-session="${esc(item.threadId)}" data-session-prov="codex">Open investigation</button>`;
+      }
+      if (item) return `<div>Investigation ${esc(item.status)} · ${esc(item.text)}</div>` +
+        (item.status === 'blocked' ? btn('investigate', 'Retry investigation', row.app) : '');
+      return btn('investigate', 'Start investigation', row.app, !row.last && !row.history?.length);
+    }
+
+    function history(row) {
+      const results = (row.history || []).slice(0, 7);
+      if (!results.length) return '<div>No measurements yet</div>';
+      return `<details><summary>Measured scans (${results.length})</summary>${results.map(h =>
+        `<div class="speed-result"><strong>${esc(h.date)} · ${esc(h.result)}</strong>
+          ${esc([h.fromVersion, h.version].filter(Boolean).join(' → '))}
+          ${h.fix ? ` · Fixed ${timing(h.fix.beforeMs)} → ${timing(h.fix.afterMs)}` : ''}
+          ${(h.actions || []).map(measurement).join('') || 'Unmeasured'}
+          ${(h.unmeasured || []).map(g => `<div>${esc(g.id)} · ${esc(g.profile)} · Unmeasured · ${esc(g.reason)}</div>`).join('')}
+        </div>`).join('')}</details>`;
+    }
+
+    function dueText(row) {
+      const deferred = row.build?.deferredTo;
+      const update = deferred ? 'Update deferred to ' + deferred :
+        row.build?.changed ? (row.mode === 'disabled' ? 'Update needs a manual scan' : 'Update pending') : '';
+      return esc([row.reason?.text, row.tier !== 'none' && row.tier, row.nextDate && 'Next due ' + row.nextDate, update]
+        .filter(Boolean).join(' · '));
+    }
+
+    function appRow(row) {
+      const { app, last, archived } = row;
+      const mode = draft?.app === app ? draft.mode : row.mode;
+      return `<article data-dp-key="app-${esc(app)}">
+        <div class="speed-line"><strong>${esc(row.label)}</strong>
+          ${archived ? btn('restore', 'Restore', app) :
+            `<select aria-label="${esc(row.label)} schedule" data-mode="${esc(app)}" ${busy || (draft && draft.app !== app) ? 'disabled' : ''}>${options(modes, mode)}</select>`}
+        </div>
+        <div>${last ? esc([last.date, last.result, last.text].filter(Boolean).join(' · ')) : 'Unchecked'}</div>
+        <div>${dueText(row)}</div>
+        ${row.lastHealthyDate && last?.result !== 'healthy' ? 'Last healthy ' + esc(row.lastHealthyDate) : ''}
+        ${draft?.app === app ? editPreview() : ''}
+        ${history(row)}
+        ${!archived ? `<div class="speed-line">${investigation(row)}
+          ${btn('one', 'Scan once', app, Boolean(audit.run))}
+          ${btn('archive', 'Archive', app, Boolean(draft))}</div>` : ''}
+      </article>`;
+    }
+
+    function editPreview() {
+      const row = draft.app && preview?.apps?.find(r => r.app === draft.app);
+      const result = row ? dueText(row) : !draft.app && preview?.schedule ? esc(next(preview.schedule)) : '';
+      return `<div class="speed-edit" data-dp-key="preview">
+        <div aria-live="polite">Pending · ${checking ? 'Checking next run…' : result ?
+          `${result} · ${esc(preview.counts.due)} due next` : 'Preview unavailable'}</div>
+        ${result ? btn('save', 'Save') : btn('preview', 'Retry preview', '', checking)}
+        ${btn('discard', 'Discard edit')}</div>`;
+    }
+
+    function scheduleSection() {
+      const s = audit.schedule;
+      return `<section data-dp-key="schedule">
+        <div class="speed-line"><label for="speed-time"><strong>Daily time</strong> · Asia/Beirut</label>
+          <input id="speed-time" type="time" required value="${esc(draft?.time ?? s.time)}" ${busy || draft?.app ? 'disabled' : ''}></div>
+        <div>${s.time ? 'Saved ' + esc(s.time) + ' · ' : ''}Next scan · ${esc(next(s))}</div>
+        ${s.skipDate ? 'Skipping ' + esc(s.skipDate) : ''}
+        ${draft?.time ? editPreview() : ''}
+        ${s.time ? `<div class="speed-line">
+          ${s.paused ? btn('resume', 'Resume', '', draft) : btn('pause', 'Pause', '', draft)}
+          ${s.paused ? '' : btn('skipNext', s.skipDate ? 'Undo skip' : 'Skip next', '', draft)}</div>` : ''}
+      </section>`;
+    }
+
+    function issues() {
+      // The latest run may have covered only one app. Keep older unresolved
+      // gaps visible until their own app is measured again.
+      const missed = audit.apps.some(r => 'unchecked' in r)
+        ? audit.apps.filter(r => !r.archived && r.unchecked).map(r => ({ app: r.app, reason: r.unchecked.reason }))
+        : audit.lastRun?.unchecked || [];
+      return `<div data-dp-key="issues">
+        ${audit.failure ? `<section class="speed-warning">${esc(audit.failure)} · Use Run now for a manual scan.</section>` : ''}
+        ${audit.apps.filter(r => r.problems?.length && !r.archived).map(r =>
+          `<section class="speed-warning"><strong>${esc(r.label)}</strong>${r.problems.map(measurement).join('')}${investigation(r)}</section>`).join('')}
+        ${missed.length || audit.counts.unchecked ? `<section class="speed-warning">
+          ${missed.map(m => `<div>${esc(label(m.app))} · Unchecked · ${esc(m.reason)}</div>`).join('')}
+          ${btn('unchecked', 'Retry unchecked', '', Boolean(audit.run))}</section>` : ''}
+      </div>`;
+    }
+
+    function manualSection() {
+      const eligible = audit.apps.filter(r => !r.archived);
+      // "due" in the snapshot means due at the next scheduled time, which
+      // might be tomorrow. Only the host can evaluate Due now.
+      const selected = eligible.filter(r => scope === 'all' || chosen.has(r.app));
+      const run = audit.run;
+      const reportIds = eligible.map(r => r.app);
+      if (!reportIds.includes(reportApp)) reportApp = reportIds[0] || '';
+      return `<section data-dp-key="manual">
+        ${run ? `<div data-dp-key="progress"><strong>${esc(audit.status.text)}</strong>
+          ${run.current ? ' · ' + esc(label(run.current)) : ''}
+          <div>Remaining · ${names(run.remaining) || 'Finishing'}</div>${btn('cancel', 'Cancel scan')}</div>` :
+          `<details data-dp-key="run"><summary>Run now</summary>
+            <select id="speed-scope" aria-label="Scan scope">${options(['due', 'apps', 'all'], scope,
+              k => ({ due: 'Due now', apps: 'Choose apps', all: 'Scan all' })[k])}</select>
+            ${scope === 'apps' ? eligible.map(r =>
+              `<label class="speed-choice"><input type="checkbox" data-choose="${esc(r.app)}" ${chosen.has(r.app) ? 'checked' : ''}>${esc(r.label)}</label>`).join('') : ''}
+            <div>${scope === 'all' ? 'Includes disabled and inactive apps. ' : ''}Archived apps stay excluded. Schedules stay unchanged.</div>
+            <div>${scope === 'due' ? 'The Hub checks which apps are due today.' : names(selected.map(r => r.app)) || 'No apps selected'}</div>
+            ${scope === 'due' ? btn('start', 'Scan due apps') : btn('start', 'Start scan (' + selected.length + ')', '', !selected.length)}
+          </details>`}
+        ${reportApp ? `<details data-dp-key="report"><summary>It felt slow</summary>
+          <div class="speed-line"><select id="speed-app" aria-label="App">${options(reportIds, reportApp, label)}</select>
+          <select id="speed-symptom" aria-label="What felt slow">${options(symptoms, symptom)}</select></div>
+          <textarea id="speed-note" maxlength="200" aria-label="Optional note" placeholder="Optional note (200 characters)">${esc(note)}</textarea>
+          <div>Records the time and starts a replay and investigation. No screen content is attached.</div>
+          ${btn('report', 'Send report')}</details>` : ''}
+      </section>`;
+    }
+
+    function render() {
+      if (!dialog.open) return;
+      const status = S.$('speed-feedback');
+      const message = busy ? 'Pending · Waiting for the Hub…' : error || (reading ? 'Refreshing…' : notice);
+      status.classList.toggle('speed-warning', Boolean(error));
+      S.domPatch.setHtml(status, esc(message) + (pending && !busy ?
+        `<div class="speed-line">${btn('retry', 'Retry request')}${btn('dismiss', 'Dismiss request')}</div>` : ''));
+      if (!audit?.schedule) {
+        S.domPatch.setHtml(body, esc(audit?.error || 'PWA Speed unavailable. Reconnect to the Hub and refresh.'));
+        return;
+      }
+      const groups = [['due', 'due next'], ['later', 'due later'], ['excluded', 'excluded']];
+      const list = groups.map(([key, text]) => {
+        const rows = audit.apps.filter(r => r.group === key);
+        return `<details data-dp-key="${key}"><summary>${rows.length} ${text}</summary>${rows.map(appRow).join('')}</details>`;
+      }).join('');
+      const last = audit.lastRun;
+      S.domPatch.setHtml(body, `<fieldset ${pending || busy ? 'disabled' : ''}>
+        ${issues()}${scheduleSection()}${manualSection()}
+        <section data-dp-key="groups">
+          ${last ? `<div>Last scan · ${esc(last.date)} · ${esc(last.completed)} of ${esc(last.total)} measured</div>` : ''}
+          ${list}
+        </section></fieldset>`);
+    }
+
+    function updateDashboard() {
+      S.renderIdeReleaseLine();
+      S.renderPulseView();
+    }
+
+    function sync() {
+      const state = S.appState?.pwaAudit;
+      if (audit && (!S.appState || (state?.deviceId && state.deviceId !== audit.deviceId))) {
+        dialog.close();
+        audit = lastSnapshot = draft = pending = preview = null;
+        chosen.clear();
+        note = reportApp = notice = error = '';
+        scope = 'due';
+        symptom = symptoms[0];
+      }
+      if (!state?.deviceId || lastSnapshot === state) return;
+      lastSnapshot = state;
+      if (state.rev < audit?.rev) return;
+      const changed = audit?.rev !== state.rev;
+      audit = state;
+      if (changed && draft && !pending && audit.schedule) {
+        preview = null;
+        if (dialog.open) checkPreview();
+      }
+      if (dialog.open) S.domPatch.runWhenPointerFree(body, 'pwa-speed', render);
+    }
+
+    // Reads can race a newer snapshot, a second edit or a write acknowledgement.
+    // Never let a late preview authorize a different choice.
+    let previewId = 0;
+    async function checkPreview() {
+      const id = ++previewId;
+      const edit = draft;
+      preview = null;
+      checking = Boolean(edit);
+      error = notice = '';
+      render();
+      if (!edit) return;
+      try {
+        const reply = await S.requestPwaAudit(audit.deviceId, { ...edit, action: 'preview' });
+        if (id !== previewId || draft !== edit) return;
+        if (reply.ok && reply.preview && reply.pwaAudit.rev >= audit.rev) preview = reply.preview;
+        else error = reply.error || 'Refresh to check the next run.';
+      } catch {
+        if (id === previewId && draft === edit) error = 'Pending edit. Reconnect and retry the preview.';
+      } finally {
+        if (id === previewId) {
+          checking = false;
+          render();
+        }
+      }
+    }
+
+    async function refresh() {
+      if (reading || busy) return;
+      const host = audit.deviceId;
+      reading = true;
+      if (!pending) error = notice = '';
+      render();
+      try {
+        const reply = await S.requestPwaAudit(host, { action: 'state' });
+        if (host !== audit?.deviceId || busy) return;
+        if (reply.ok && !reply.pwaAudit.error) {
+          if (!audit.schedule || reply.pwaAudit.rev >= audit.rev) audit = reply.pwaAudit;
+          if (draft && !pending) checkPreview();
+          updateDashboard();
+        } else error = reply.error || reply.pwaAudit.error || 'Could not refresh PWA Speed.';
+      } catch {
+        if (host === audit?.deviceId && !busy && !pending) error = 'Showing the last known settings. Reconnect and refresh.';
+      } finally {
+        reading = false;
+        render();
+      }
+    }
+
+    async function submit(command) {
+      if (busy || (pending && pending !== command)) return;
+      const host = audit.deviceId;
+      const request = command.requestId ? command : { ...command, requestId: crypto.randomUUID() };
+      pending = request;
+      busy = true;
+      error = notice = '';
+      render();
+      try {
+        const reply = await S.requestPwaAudit(host, request);
+        if (pending !== request) return;
+        if (!reply.pwaAudit.schedule) throw Error('Missing confirmation');
+        if (reply.pwaAudit.rev >= audit.rev) audit = reply.pwaAudit;
+        pending = null;
+        if (!reply.ok) {
+          error = reply.error || 'The Hub declined this request. Refresh and try again.';
+          return;
+        }
+        const action = request.action;
+        if (action === 'setTime' || action === 'setMode') draft = preview = null;
+        if (action === 'report') note = '';
+        if (action === 'run') {
+          chosen.clear();
+          scope = 'due';
+          notice = reply.already ? 'Scan already in progress.' : reply.apps?.length === 0 ? 'No apps to scan.' : 'Scan requested.';
+        } else if (action === 'report') notice = 'Report sent.';
+        else if (action === 'investigate') notice = 'Investigation requested.';
+        else if (action === 'cancel') notice = 'Cancellation requested. Unfinished apps stay due.';
+        else notice = reply.note === 'tomorrow' ? 'Saved for tomorrow. Use Run now to scan today.' : 'Saved.';
+        S.syncData({ force: true }).catch(() => {});
+      } catch {
+        if (pending === request) error = 'Pending · No confirmation. Check progress before retrying.';
+      } finally {
+        busy = false;
+        render();
+        updateDashboard();
+      }
+    }
+
+    dialog.addEventListener('keydown', e => e.stopPropagation());
+    dialog.addEventListener('input', e => {
+      if (e.target.id === 'speed-note') note = e.target.value;
+    });
+    dialog.addEventListener('change', e => {
+      const { id, dataset, value, checked } = e.target;
+      if (busy || pending || S.isPinLocked()) return;
+      if (id === 'speed-time' || dataset.mode) {
+        const row = audit.apps.find(r => r.app === dataset.mode);
+        draft = row ? value === row.mode ? null : { app: row.app, mode: value } :
+          value && value !== audit.schedule.time ? { time: value } : null;
+        checkPreview();
+        return;
+      }
+      if (id === 'speed-scope') scope = value;
+      if (id === 'speed-app') reportApp = value;
+      if (id === 'speed-symptom') symptom = value;
+      if (dataset.choose) checked ? chosen.add(dataset.choose) : chosen.delete(dataset.choose);
+      render();
+    });
+    dialog.addEventListener('click', e => {
+      if (S.isPinLocked()) return;
+      // Let the existing session navigation handler open the thread.
+      if (e.target.closest('[data-ide-open-session]')) return dialog.close();
+      e.stopPropagation();
+      const target = e.target.closest('[data-speed]');
+      if (!target || target.disabled) return;
+      const { speed: action, app } = target.dataset;
+      switch (action) {
+        case 'close': return dialog.close();
+        case 'refresh': return refresh();
+        case 'preview': return checkPreview();
+        case 'discard':
+          draft = null;
+          return checkPreview();
+        case 'save':
+          if (draft && preview) submit({ ...draft, action: draft.app ? 'setMode' : 'setTime' });
+          return;
+        case 'retry': return submit(pending);
+        case 'dismiss':
+          pending = null;
+          error = notice = '';
+          render();
+          updateDashboard();
+          return;
+        case 'pause': case 'resume': case 'cancel': return submit({ action });
+        case 'skipNext': return submit({ action, skip: !audit.schedule.skipDate });
+        case 'archive': case 'restore': return submit({ action: 'setArchived', app, archived: action === 'archive' });
+        case 'investigate': return submit({ action, app });
+        case 'report': return submit({ action, app: reportApp, symptom, note: note.trim() });
+        case 'unchecked': return submit({ action: 'run', scope: action });
+        case 'one': return submit({ action: 'run', scope: 'apps', apps: [app] });
+        case 'start': {
+          const apps = audit.apps.filter(r => !r.archived && chosen.has(r.app)).map(r => r.app);
+          return submit({ action: 'run', scope, ...(scope === 'apps' ? { apps } : {}) });
+        }
+      }
+    });
+    dialog.addEventListener('close', updateDashboard);
+    function open() {
+      if (S.isPinLocked()) return;
+      sync();
+      if (!audit) return;
+      S.closeStatusPopovers();
+      dialog.showModal();
+      render();
+      refresh();
+    }
+    return { open, sync, button };
+  }
+  S.pwaAudit = createPwaAuditPanel();
+
   function renderPulseReleaseLineCardHtml() {
+    const speed = S.pwaAudit.button();
     const q = typeof S.releaseQueueWithShipNext === 'function' ? S.releaseQueueWithShipNext(S.appState?.releaseQueue) : S.appState?.releaseQueue;
     const list = (k) => (Array.isArray(q?.[k]) ? q[k] : []);
     const releasing = list('releasing');
@@ -943,7 +1313,8 @@
     const apps = typeof S.getAppReleaseRows === 'function' ? S.getAppReleaseRows(q) : [];
     const progress = buildReleaseProgressView(q);
     if (!q || (!progress && !q.lock && !releasing.length && !waiting.length && !stale.length && !leftOut.length && !apps.length)) {
-      return '';
+      return speed ? `<div class="pwa-ready-card pulse-release-card speed-head" id="pulse-release-line-card">
+        <span class="pwa-ready-title">Release Line</span>${speed}</div>` : '';
     }
     // v155.26.0: what a row says beyond its place (a hold, an auto-wake waiting for the owner, the batch a left-out
     // change waits for) is the host's, read through the sidebar's reader (sidebar.js getReleaseEntryMark).
@@ -1090,6 +1461,7 @@
         : `${apps.length} app release${apps.length > 1 ? 's' : ''}`;
     return `
       <div class="pwa-ready-card pulse-release-card ${tone} ${open ? 'is-open' : ''}" id="pulse-release-line-card">
+        ${speed ? '<div class="speed-head">' : ''}
         <button type="button" class="pwa-ready-head" data-pulse-rel-toggle="1" aria-expanded="${open ? 'true' : 'false'}" aria-controls="pulse-release-line-body">
           <span class="pwa-ready-head-main">
             <span class="pwa-ready-title">Release Line</span>
@@ -1097,6 +1469,7 @@
           </span>
           <span class="pwa-ready-chevron" aria-hidden="true">${open ? '▾' : '▸'}</span>
         </button>
+        ${speed ? speed + '</div>' : ''}
         <div class="pwa-ready-body" id="pulse-release-line-body" ${open ? '' : 'hidden'}>${parts.join('')}</div>
       </div>
     `;

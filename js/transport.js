@@ -2390,6 +2390,8 @@
       claudePermissionMode: { ...S.claudeModeState },
       pendingAccountLogin: activePendingLogin || null,
       releaseQueue: mergedReleaseQueue,
+      // Only the designated PC publishes the audit, including in compact snapshots.
+      pwaAudit: entries.find(([id, snap]) => snap?.pwaAudit?.deviceId === id)?.[1].pwaAudit || null,
       mfgTopup: bestMfgTopup || null,
       pcSetup: sanitizeFleetPcSetup(primarySnap?.pcSetup),
       ...(bestHide3p
@@ -3434,6 +3436,34 @@
         ? snap.rows.map((r) => (r && typeof r === 'object' ? { ...r } : r))
         : []
     };
+  }
+
+  // Live only. A lost acknowledgement can be retried explicitly with the same
+  // request ID. Never put a scan, investigation or schedule change in the outbox.
+  async function requestPwaAudit(targetDeviceId, input) {
+    if (!targetDeviceId || targetDeviceId === 'auto') throw Error('Missing speed host');
+    const command = { ...input, requestId: input.requestId || crypto.randomUUID(), createdAt: Date.now() };
+    const cmd = { type: 'pwaAudit', targetDeviceId, command };
+    const localOwner = localWsDevice?.id === targetDeviceId;
+    const local = localOwner && isLocalWsAuthoritativeForDevice(targetDeviceId);
+    const edge = edgeWsAuthed && edgeWs?.readyState === 1;
+    const timeout = ['state', 'preview'].includes(input.action) ? 15000 : 65000;
+    let reply;
+    if (local || edge) {
+      const rpc = await sendWsRpc(local ? localWs : edgeWs, { type: 'rpc_cmd', targetDeviceId, cmd }, timeout);
+      reply = rpc?.result;
+    } else if (localOwner && connMode === 'local' && localBridgeBase) {
+      const res = await authFetchLocal(localBridgeBase + '/api/rpc', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cmd), signal: AbortSignal.timeout(timeout)
+      });
+      reply = await res.json();
+    }
+    if (reply?.deviceId !== targetDeviceId || reply.pwaAudit?.deviceId !== targetDeviceId ||
+        (reply.rev != null && !(reply.pwaAudit.rev >= reply.rev))) {
+      throw Error('Unconfirmed speed request');
+    }
+    return reply;
   }
 
   async function requestAutoQueue(command) {
@@ -9639,7 +9669,7 @@
     getLiveStreamForThread: (tid) =>
       liveStreamsByThreadId.get(cleanTargetThreadId(tid) || String(tid || '').trim()) || null,
     getUnifiedFleetDevices,
-    requestAutoJob, requestAutoQueue,
+    requestAutoJob, requestAutoQueue, requestPwaAudit,
     autoQueueConnected: () => edgeWsAuthed && edgeWs?.readyState === 1,
     handleAccountSignInAct,
     hasAnyPairingCredentials,
