@@ -182,7 +182,6 @@ module.exports = {
           const c3 = document.querySelector(${JSON.stringify(cardSel(3))});
           const c4 = document.querySelector(${JSON.stringify(cardSel(4))});
           const c5 = document.querySelector(${JSON.stringify(cardSel(5))});
-          const c1 = document.querySelector(${JSON.stringify(cardSel(1))});
           const state = n => cards.find(c => c.dataset.sessionId.endsWith(String(n).padStart(2, '0')))?.querySelector('.sess-sub-row .sess-meta-text .phone-state')?.textContent;
           return {
             theme: document.documentElement.getAttribute('data-theme'),

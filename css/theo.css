@@ -27385,7 +27385,7 @@ html:not(.phone-home) .phone-only,
   border: 0;
   border-bottom: 1px solid var(--border-subtle);
   border-radius: 0;
-  padding: 10px 4px;
+  padding: 9px 4px;
   gap: 2px;
   background: var(--bg-card);
 }

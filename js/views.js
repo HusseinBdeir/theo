@@ -5143,6 +5143,7 @@
     // Phone home also covers widths 641–699 and short landscape beyond the sidebar breakpoint.
     if (!menu.classList.contains('is-phone-sheet')) {
       menu.querySelectorAll('[data-ctx-menu-act="open-to-side"], [data-ctx-menu-act="pin-bg"], [data-ctx-menu-act="rename"], .meta-timestamp').forEach(el => el.remove());
+      menu.querySelectorAll('[role="menuitem"]').forEach(el => el.removeAttribute('role'));
       menu.insertAdjacentHTML('afterbegin', phoneSheetHead(row.title || 'Untitled Session', 'session actions'));
       showPhoneListSheet(menu, 'Session actions');
     }
@@ -5150,9 +5151,10 @@
     const meta = head.querySelector('.ctx-sheet-meta') || head.appendChild(document.createElement('div'));
     meta.className = 'ctx-sheet-meta tabular';
     const account = S.getSessionAccountMark(row);
-    const { devLabel, grpObj, displayModel, ranOnModelLabel, nextModelLabel, safeUsed, limTok, ctxPct } = summary;
+    const { devLabel, devEntry, grpObj, displayModel, ranOnModelLabel, nextModelLabel, safeUsed, limTok, ctxPct } = summary;
     meta.textContent = [
-      devLabel || row.deviceId, account?.label, grpObj?.name, row.folder, row.branch && '⎇ ' + row.branch,
+      devLabel || row.deviceId, devEntry?.online === false && 'Offline', account?.label, grpObj && 'Group: ' + grpObj.name,
+      row.folder, row.branch && '⎇ ' + row.branch,
       displayModel, ranOnModelLabel && 'Ran on: ' + ranOnModelLabel, nextModelLabel && 'Next: ' + nextModelLabel,
       safeUsed > 0 && `${S.fmtCompact(safeUsed)} / ${S.fmtCompact(limTok)} · ${ctxPct}%`,
       S.timeAgo(S.getRowLastWorkedMs(row))
@@ -5234,7 +5236,7 @@
           S.persistCache();
           S.renderSessionsView();
           S.renderIdeSidebar();
-          S.dispatchRemoteCommand({ type:'sessionAction', action:'groupRename', subAction:'groupRename', group:id, name });
+          S.dispatchRemoteCommand({ type:'sessionAction', action:'groupRename', subAction:'groupRename', group:id, name }).catch(() => {});
           S.showToast(`Renamed group to "${name}"`);
         }
       } else return; // Shared New, Delete, history and tab handlers retain their safeguards.
@@ -5671,7 +5673,7 @@
     const titles = new Map();
     const hints = new Map();
     for (const row of rows) {
-      const key = (row.title || 'Untitled Session').trim().replace(/\s+/g, ' ').toLowerCase();
+      const key = String(row.title || 'Untitled Session').trim().replace(/\s+/g, ' ').toLowerCase();
       if (!titles.has(key)) titles.set(key, []);
       titles.get(key).push(row);
     }
@@ -5679,14 +5681,18 @@
       if (matches.length < 2) continue;
       const folders = matches.map(r => r.folder || '');
       const hosts = matches.map(r => r.deviceName || S.fleetDevicesMap.get(r.deviceId)?.name || r.deviceId || '');
-      const labels = matches.map((_, i) => [folders[i], hosts[i]].filter(Boolean).join(' · '));
-      const choices = [folders, hosts, labels].find(values => values.every(Boolean) && new Set(values).size === matches.length);
-      let length = 4;
-      if (!choices) {
-        while (length < Math.max(...matches.map(r => r.id.length)) &&
-            new Set(matches.map(r => r.id.slice(-length))).size < matches.length) length++;
-      }
-      matches.forEach((r, i) => hints.set(r.id, choices ? choices[i] : '#' + r.id.slice(-length)));
+      const unique = values => values.every(Boolean) && new Set(values).size === matches.length;
+      const labels = unique(folders) ? folders : unique(hosts) ? hosts :
+        matches.map((_, i) => [folders[i], hosts[i]].filter(Boolean).join(' · '));
+      const counts = new Map();
+      for (const label of labels) counts.set(label, (counts.get(label) || 0) + 1);
+      const suffixes = matches.map(r => String(r.id).slice(-4));
+      const distinct = unique(suffixes);
+      const ranks = distinct ? null : new Map(matches.map(r => r.id).sort().map((id, i) => [id, i + 1]));
+      matches.forEach((r, i) => {
+        const hint = counts.get(labels[i]) > 1 ? '#' + (distinct ? suffixes[i] : ranks.get(r.id)) : labels[i];
+        hints.set(r.id, hint);
+      });
     }
     return hints;
   }
@@ -5721,7 +5727,7 @@
           </div>
         </div>
         <div class="sess-sub-row tabular">
-          <span class="sess-meta-text">${phone ? '' : `<span class="sess-meta-item">${S.esc(provLabel)}</span>`}<span class="sess-meta-item phone-state">Unsent linked draft</span></span>
+          <span class="sess-meta-text">${phone ? '' : `<span class="sess-meta-item">${S.esc(provLabel)}</span>`}<span class="sess-meta-item${phone ? ' phone-state' : ''}">Unsent linked draft</span></span>
         </div>
       </div>
     `;
@@ -5789,7 +5795,7 @@
     const nonDefaultBranch =
       r.branch && !/^(main|master)$/i.test(String(r.branch).trim()) ? String(r.branch).trim() : '';
     const ctxToneCls = ctxPct >= 90 ? ' is-crit' : ctxPct >= 75 ? ' is-warn' : '';
-    const ctxMetricHtml = safeUsed > 0
+    const ctxMetricHtml = !phone && safeUsed > 0
       ? `<span class="sess-meta-item sess-ctx-metric tabular${ctxToneCls}" aria-label="Context window usage"><span class="sess-ctx-ratio">${S.fmtCompact(safeUsed)} / ${S.fmtCompact(limTok)} · </span>${ctxPct}%</span>`
       : '';
     const ageStr =
@@ -6005,12 +6011,8 @@
     `;
   }
 
-  // Close Tab on a Sessions card keeps the list's order a moment (red-team round 1, 2026-12-12): with open tabs sorted
-  // first, the card closed would drop at once and the card below slide into its place, so a quick second tap (closing
-  // the next tab) could land on that card's first button, Stop on a running session. The desktop tree holds its order
-  // while the pointer is in it; the phone has no pointer to leave, so the order of the last Close Tab is held until
-  // no Close Tab or other press in the list has come for PHONE_CLOSE_HOLD_MS and no press is held there. The card's
-  // dot, Open Tab mark and Close Tab button go at once.
+  // Keep the list steady when Close Tab dismisses the phone sheet. Open tabs sort first, so the
+  // just-closed row would otherwise move under the next tap. Its tab state changes immediately.
   const PHONE_CLOSE_HOLD_MS = 1500;
   const phoneCloseHeldIds = new Set();
   let phoneCloseHoldTimer = 0;

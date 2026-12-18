@@ -277,14 +277,15 @@ module.exports = {
 
       // Return to Sessions, clear all openEditorTabs so candidateId is empty, and tap Close Draft -> stays on Sessions tab!
       await evalJs(`document.querySelector('.mobile-bottom-dock [data-tab="sessions"]')?.click()`);
-      await waitCond(`Boolean(document.querySelector('#sessions-full-list .session-card[data-session-id="__new__"] [data-close-editor-tab="__new__"]'))`, 'mobile Close Draft button');
+      await waitCond(`Boolean(document.querySelector('#sessions-full-list .session-card[data-session-id="__new__"] [data-phone-draft-menu]'))`, 'mobile linked draft actions button');
       await evalJs(`(() => {
         const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
         p.openEditorTabs = [];
         localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
         return true;
       })()`);
-      await evalJs(`document.querySelector('#sessions-full-list .session-card[data-session-id="__new__"] [data-close-editor-tab="__new__"]')?.click()`);
+      await evalJs(`document.querySelector('#sessions-full-list .session-card[data-session-id="__new__"] [data-phone-draft-menu]').click()`);
+      await evalJs(`document.querySelector('#ide-context-menu [data-ctx-menu-act="close-tab"][data-id="__new__"]').click()`);
       await waitCond(`!document.querySelector('#sessions-full-list .session-card[data-session-id="__new__"]')`, 'mobile Close Draft hides card');
       assert.strictEqual(
         await evalJs(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').activeTab`),

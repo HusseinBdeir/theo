@@ -8352,7 +8352,8 @@ async function main() {
         const archivePinCheck = await evalJs(`(() => {
           window.__theoLastQuarantinedCmd = null;
           // The phone Sessions button: since v149 each button archives only the chats it counted.
-          document.querySelector('#view-sessions [data-session-group="ungrouped"] [data-group-act="archive-closed"]')?.click();
+          document.querySelector('#view-sessions [data-session-group="ungrouped"] [data-phone-group-menu]').click();
+          document.querySelector('#ide-context-menu:not([hidden]) [data-group-act="archive-closed"]').click();
           const bulkCmd = window.__theoLastQuarantinedCmd;
           const rowsAfterBulk = window.__theoTestWs.getState()?.rows || [];
           const ugUnpArch = Boolean(rowsAfterBulk.find((r) => r.id === 'pin-ug-new-unpinned')?.archived);
@@ -15989,7 +15990,9 @@ async function main() {
             document.documentElement.setAttribute('data-theme', '${theme}');
             const grpBadge = document.querySelector('#view-sessions [data-session-group="grp-w38-a"] .group-work-badge');
             const ugBadge = document.querySelector('#view-sessions [data-session-group="ungrouped"] .group-work-badge');
-            const ugPinOrArch = document.querySelector('#view-sessions [data-session-group="ungrouped"] [data-group-act="archive-closed"]');
+            document.querySelector('#view-sessions [data-session-group="ungrouped"] [data-phone-group-menu]').click();
+            const ugPinOrArch = document.querySelector('#ide-context-menu:not([hidden]) [data-group-act="archive-closed"]');
+            document.querySelector('#ide-context-menu [data-ctx-sheet-close]').click();
             const toggleKids = [...(document.querySelector('#view-sessions [data-session-group="grp-w38-a"] .session-group-toggle')?.children || [])];
             const wIdx = toggleKids.indexOf(grpBadge);
             const pIdx = toggleKids.indexOf(document.querySelector('#view-sessions [data-session-group="grp-w38-a"] .group-pin-badge'));
@@ -16011,7 +16014,7 @@ async function main() {
           assert.strictEqual(mobWork.grpTip, '1 session running');
           assert.strictEqual(mobWork.ugText, '2');
           assert.strictEqual(mobWork.ugTip, '2 sessions running');
-          assert.strictEqual(mobWork.hasArchiveBtn, true, 'Collapsed Ungrouped must keep Archive closed button alongside work badge');
+          assert.strictEqual(mobWork.hasArchiveBtn, true, 'Collapsed Ungrouped must keep Archive closed available from its menu');
           assert.strictEqual(mobWork.orderOk, true, 'Mobile toggle must render work -> pin -> count order');
           assert.strictEqual(mobWork.overflowX, 0, `Mobile ${theme} must have 0px horizontal overflow with simultaneous badges & long title`);
           if (theme === 'light') {
@@ -17256,7 +17259,8 @@ async function main() {
           document.querySelector('[data-tab="sessions"]')?.click();
           await new Promise(r => setTimeout(r, 60));
           const beforeMob = Array.from(document.querySelectorAll('#view-sessions .session-group-block[data-session-group]')).map(el => el.dataset.sessionGroup);
-          document.querySelector('#view-sessions [data-session-group="grp-40-b"] [data-group-act="move-down"]')?.click();
+          document.querySelector('#view-sessions [data-session-group="grp-40-b"] [data-phone-group-menu]').click();
+          document.querySelector('#ide-context-menu:not([hidden]) [data-group-act="move-down"]').click();
           await new Promise(r => setTimeout(r, 50));
           const afterMob = Array.from(document.querySelectorAll('#view-sessions .session-group-block[data-session-group]')).map(el => el.dataset.sessionGroup);
           const darkOver = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
@@ -17981,7 +17985,7 @@ async function main() {
           const quietHiddenMob = !document.querySelector('#sessions-full-list [data-session-group="grp-sf-quiet"]');
           const closedHiddenMob = !hasCard('sf-ug-closed') && !hasCard('sf-quiet-1');
           const openShownMob = hasCard('sf-sel-1') && hasCard('sf-ug-open');
-          const closeBtnShownMob = Boolean(document.querySelector('#sessions-full-list [data-session-id="sf-sel-1"] [data-close-editor-tab="sf-sel-1"]'));
+          const closeBtnShownMob = Boolean(document.querySelector('#sessions-full-list [data-session-id="sf-sel-1"] [data-sess-ctx-menu="sf-sel-1"]'));
           const over390Dark = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
           document.documentElement.setAttribute('data-theme', 'light');
           await new Promise((r) => setTimeout(r, 30));
@@ -18007,8 +18011,10 @@ async function main() {
 
         // Closing the remaining open tabs under Smart Fold shows empty state + Turn Off button WITHOUT fabricating closed rows into tabs
         await evalJs(`(() => {
-          document.querySelector('#sessions-full-list [data-close-editor-tab="sf-sel-1"]')?.click();
-          document.querySelector('#sessions-full-list [data-close-editor-tab="sf-ug-open"]')?.click();
+          document.querySelector('#sessions-full-list [data-sess-ctx-menu="sf-sel-1"]').click();
+          document.querySelector('#ide-context-menu:not([hidden]) [data-ctx-menu-act="close-tab"][data-id="sf-sel-1"]').click();
+          document.querySelector('#sessions-full-list [data-sess-ctx-menu="sf-ug-open"]').click();
+          document.querySelector('#ide-context-menu:not([hidden]) [data-ctx-menu-act="close-tab"][data-id="sf-ug-open"]').click();
           return true;
         })()`);
         await waitCond42(

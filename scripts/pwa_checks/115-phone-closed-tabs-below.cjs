@@ -126,7 +126,7 @@ module.exports = {
               bg: cs ? cs.backgroundColor : '',
               titleX: Math.round(card.querySelector('.sess-title')?.getBoundingClientRect().left || 0),
               sub: card.classList.contains('is-sub-card'),
-              openPill: Boolean(card.dataset.openTab === '1' && card.querySelector('[data-close-editor-tab]'))
+              openPill: Boolean(card.dataset.openTab === '1' && card.querySelector('[data-sess-ctx-menu]'))
             };
           }
           const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
@@ -174,9 +174,10 @@ module.exports = {
       // The click redraws the list in the same task: the order is read there, well inside the 1.5 s hold.
       const closeCard115 = (n) =>
         evalJs(`(() => {
-          const b = document.querySelector(${JSON.stringify(`${cardSel115(n)} [data-close-editor-tab]`)});
+          const b = document.querySelector(${JSON.stringify(`${cardSel115(n)} [data-sess-ctx-menu]`)});
           if (!b) return { err: 'no button' };
           b.click();
+          document.querySelector('#ide-context-menu [data-ctx-menu-act="close-tab"]').click();
           return {
             order: [...document.querySelectorAll('#sessions-full-list .session-card[data-session-id^="15000000"]')].map((c) => Number(c.dataset.sessionId.slice(-2))),
             // Proves the list was redrawn by the click (the card closed has lost its open dot).
