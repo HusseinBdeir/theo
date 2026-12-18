@@ -2979,7 +2979,7 @@
     if (moreAcct) {
       const acctText = acct && !acct.hidden ? String(acct.textContent || '').replace(/\s+/g, ' ').trim() : '';
       moreAcct.hidden = !acctText;
-      const want = acctText ? 'Account · ' + acctText : '';
+      const want = !acctText ? '' : /^account\b/i.test(acctText) ? acctText : 'Account · ' + acctText;
       if (moreAcct.textContent !== want) moreAcct.textContent = want;
     }
     syncPhoneToolsExpanded();
@@ -3022,6 +3022,191 @@
     followComposerKeyboardViewport(false);
     dropComposerKeyboard();
   }
+
+  S.dismissOutsideComposerPicker = (e) => {
+    const $ = S.$;
+    const modPop = $('model-picker-popover');
+    if (
+      modPop &&
+      !modPop.hidden &&
+      !e.target?.closest?.('#model-picker-popover') &&
+      !e.target?.closest?.('#composer-model-btn, #composer-account-btn')
+    ) {
+      modPop.hidden = true;
+      S.modelPickerAdjustEffortOpen = false;
+      S.resetModelPickerPreview?.();
+      $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+      $('composer-account-btn')?.setAttribute('aria-expanded', 'false');
+    }
+  };
+
+  S.handleComposerPickerClick = (e) => {
+    const { $, prefs, appState, haptic, saveJson, STORAGE_KEYS, showToast, recordFreqUsage } = S;
+    const modPop = $('model-picker-popover');
+    const modTriggerBtn = e.target.closest('#composer-model-btn, #composer-account-btn');
+    if (modTriggerBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (modPop) {
+        const nextOpen = modPop.hidden || modTriggerBtn !== S.lastModelAnchorEl;
+        const ctxPop = $('ctx-popover');
+        if (ctxPop) ctxPop.hidden = true;
+        const bgPop = $('bg-tasks-popover');
+        if (bgPop) bgPop.hidden = true;
+        if (!nextOpen) S.modelPickerAdjustEffortOpen = false;
+        else if (modPop.hidden) S.modelPickerAdjustEffortOpen = false;
+        S.resetModelPickerPreview?.();
+        if (nextOpen) {
+          S.lastModelAnchorEl = modTriggerBtn;
+          const accounts = modTriggerBtn.id === 'composer-account-btn';
+          modPop.classList.toggle('accounts-only', accounts);
+          modPop.setAttribute('aria-label', accounts ? 'Session account' : 'Model and Thinking Level Selector');
+          $('btn-close-model-picker')?.setAttribute('aria-label', accounts ? 'Close accounts' : 'Close Model Selector');
+          if (!accounts) S.preparePickerRanking();
+        }
+        S.renderChatView(false);
+        modPop.hidden = !nextOpen;
+        if (nextOpen) {
+          modPop.querySelector('.vs-model-scroll').scrollTop = 0;
+          S.positionModelPickerPopover(modTriggerBtn);
+        }
+        for (const btn of [$('composer-model-btn'), $('composer-account-btn')]) {
+          btn?.setAttribute('aria-expanded', String(nextOpen && btn === modTriggerBtn));
+        }
+      }
+      return true;
+    }
+    if (e.target.closest('#btn-close-model-picker')) {
+      if (modPop) modPop.hidden = true;
+      S.modelPickerAdjustEffortOpen = false;
+      S.resetModelPickerPreview?.();
+      $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+      $('composer-account-btn')?.setAttribute('aria-expanded', 'false');
+      return true;
+    }
+    if (S.handleModelRecGlobalClick?.(e, modPop)) return true;
+    if (e.target.closest('[data-toggle-model-effort-bar]')) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.modelPickerAdjustEffortOpen = true;
+      S.renderChatView(false);
+      S.positionModelPickerPopover($('composer-model-btn'));
+      return true;
+    }
+    const neonSwitchBtn = e.target.closest('[data-switch-neon-carbon]');
+    if (neonSwitchBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeComposerPlusMenu?.();
+      haptic(8);
+      const tid = String(neonSwitchBtn.dataset.switchNeonCarbon || prefs.selectedThreadId || '').trim();
+      const cat = S.getEffectiveModelCatalog('antigravity');
+      const rowObj = (appState?.rows || []).find((r) => r && r.id === tid);
+      const curIsOrch = /orchestrator/i.test(String(rowObj?.model || ''));
+      const targetCarbon =
+        (curIsOrch ? cat.find((m) => m.id === 'orchestrator-carbon') : cat.find((m) => m.id === 'gemini-4-carbon')) ||
+        cat.find((m) => m.id === 'orchestrator-carbon') ||
+        cat.find((m) => m.id.includes('carbon')) ||
+        cat.find((m) => m.id.includes('argon')) ||
+        cat[0];
+      if (tid && targetCarbon) {
+        const cfg = S.setSessionModelConfig({
+          threadId: tid,
+          provider: 'antigravity',
+          modelId: targetCarbon.id,
+          effort: targetCarbon.supportsEffort === false ? '' : 'high'
+        });
+        showToast(`Switched session from Neon to ${cfg.displayLabel}`);
+      }
+      return true;
+    }
+    const selComboBtn = e.target.closest('[data-select-model-combo]');
+    if (selComboBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeComposerPlusMenu?.();
+      haptic(8);
+      const rawCombo = String(selComboBtn.dataset.selectModelCombo || '');
+      const [mId, effId = ''] = rawCombo.split(':');
+      const prov = selComboBtn.dataset.modelProv || '';
+      if (mId) {
+        const cfg = S.setSessionModelConfig({ modelId: mId, effort: effId, provider: prov });
+        S.modelPickerAdjustEffortOpen = false;
+        S.resetModelPickerPreview?.();
+        if (modPop) modPop.hidden = true;
+        $('composer-model-btn')?.setAttribute('aria-expanded', 'false');
+        $('composer-account-btn')?.setAttribute('aria-expanded', 'false');
+        showToast(`Model set to ${cfg.displayLabel}`);
+      }
+      return true;
+    }
+    const selModelBtn = e.target.closest('[data-select-ai-model]');
+    if (selModelBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeComposerPlusMenu?.();
+      haptic(8);
+      const mId = selModelBtn.dataset.selectAiModel || '';
+      const prov = selModelBtn.dataset.modelProv || '';
+      const comboAttr = String(selModelBtn.dataset.selectModelCombo || '');
+      const comboEff = comboAttr.includes(':') ? comboAttr.split(':')[1] : '';
+      if (mId) {
+        const cfg = S.setSessionModelConfig({
+          modelId: mId,
+          effort: comboEff || undefined,
+          provider: prov
+        });
+        showToast(`Model set to ${cfg.displayLabel}`);
+      }
+      return true;
+    }
+    const selEffortBtn = e.target.closest('[data-select-ai-effort]');
+    if (selEffortBtn) {
+      e.preventDefault(); e.stopPropagation(); haptic(8);
+      const effId = selEffortBtn.dataset.selectAiEffort || '';
+      if (effId) {
+        const cfg = S.setSessionModelConfig({ effort: effId, provider: selEffortBtn.dataset.modelProv || '' });
+        if (cfg.didPersistDefault !== false) { prefs.effortSelectionExplicit = { ...(prefs.effortSelectionExplicit || {}), [cfg.provider]: true }; saveJson(STORAGE_KEYS.PREFS, prefs); }
+        showToast(`Thinking level set to ${cfg.effortLabel} (${cfg.displayLabel})`);
+      }
+      return true;
+    }
+    const opusRouteBtn = e.target.closest('[data-opus-route]');
+    if (opusRouteBtn) {
+      e.preventDefault(); e.stopPropagation(); haptic(8);
+      S.applyOpusWorkloadRoute(opusRouteBtn.dataset.opusRoute || 'cross-check');
+      return true;
+    }
+    const lpScopeBtn = e.target.closest('[data-launchpad-scope]');
+    if (lpScopeBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeComposerPlusMenu?.();
+      haptic(8);
+      const scopeVal = String(lpScopeBtn.dataset.launchpadScope || '').trim();
+      prefs.composerRepoPrefix = scopeVal;
+      if (S.isNewSessionMode?.()) S.syncSavedNewDraftRepoPrefix?.();
+      if (scopeVal) {
+        recordFreqUsage('repos', scopeVal);
+        const matchedWs = (appState?.workspaces || []).find(
+          (w) => w && (w.name === scopeVal || w.id === scopeVal)
+        );
+        if (matchedWs?.id) prefs.selectedRepoId = matchedWs.id;
+      }
+      saveJson(STORAGE_KEYS.PREFS, prefs);
+      S.renderChatView(false);
+      return true;
+    }
+
+    if (e.target.closest('#btn-toggle-composer-route')) {
+      prefs.composerRouteExpanded = !prefs.composerRouteExpanded;
+      saveJson(STORAGE_KEYS.PREFS, prefs);
+      S.closeComposerPlusMenu?.();
+      S.updateComposerActionButton();
+      return true;
+    }
+    return false;
+  };
 
   function openPhoneSettingsSheet(from) {
     if (S.isPinLocked?.() || S.isShellNavigationBlocked?.()) return;
@@ -17554,6 +17739,8 @@
     const sendBtn = S.$('composer-send-btn');
     const rawText = inp.value.trim();
     if (!rawText && composerAttachments.length === 0) {
+      // Stop is a separate phone action, including while a double tap is settling.
+      if (S.isPhoneHome()) return;
       if (
         sendBtn?.classList.contains('is-stop') ||
         isSessionActivelyRunning(S.prefs.selectedThreadId) ||

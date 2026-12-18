@@ -27613,7 +27613,9 @@ html.phone-home #view-chat #composer-box .composer-footer-left {
 /* Mode, model and context are not drawn on a phone (the tools row and the sheet stand for them), but each keeps a
    place at the box's top corner, so a menu or sheet that opens from one still opens just above the message box. */
 html.phone-home #view-chat #composer-box .composer-footer-left > :not(#btn-composer-attach):not([hidden]) {
-  display: block !important;
+  display: flex !important;
+  flex-wrap: nowrap;
+  align-items: flex-start;
   position: absolute;
   left: 0;
   top: 0;
@@ -27891,4 +27893,10 @@ html.phone-home #phone-setup > #composer-routing-row select {
   min-width: 0;
   min-height: 44px;
   font-size: var(--fs-xl);
+}
+html.phone-home #phone-setup > #composer-routing-row .route-pill-lbl {
+  display: inline;
+  flex: none;
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
 }
