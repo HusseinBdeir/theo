@@ -3706,7 +3706,7 @@
         ? 'The PC chosen for new sessions does not run Codex: choose Auto, or a PC that does.'
         : 'The PC the list is filtered to does not run Codex: show all PCs, or one that does.';
     }
-    return 'Sign in to Codex first: Account & Usage, + Add, Codex.';
+    return 'Sign in to Codex first: Accounts & Usage, + Add, Codex.';
   }
 
   // The provider + New Session opens: the kept draft's, else the one used last, else the first signed in. A

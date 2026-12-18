@@ -17054,7 +17054,7 @@
         forgetGroupingDraftStart(saved.originalDraftId || tid);
       }
       const reason = receipt?.blocked === 'missing_provider'
-        ? 'The computer could not load the available accounts. Check Account & Usage and try again.'
+        ? 'The computer could not load the available accounts. Check Accounts & Usage and try again.'
         : receipt?.error || receipt?.result?.error || 'The computer declined the request.';
       const text = unconfirmed ? 'Delivery unconfirmed. Check the session before resending.' :
         (isNew ? 'Session could not start. ' : 'Message did not start. ') + reason;

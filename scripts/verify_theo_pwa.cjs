@@ -37477,6 +37477,37 @@ async function main() {
         assert.strictEqual(def90.titleAttr, false, '#91 no native title tooltip');
         assert.strictEqual(def90.cssVar, '', '#91 no width override at the default');
 
+        const split = () => evalJs(`(() => {
+          const a = document.getElementById('ide-sec-accounts');
+          const h = document.getElementById('ide-accounts-resizer').getBoundingClientRect();
+          const label = a.querySelector('.ide-side-summary-left span:nth-child(2)');
+          return {height:a.offsetHeight, sessions:document.getElementById('ide-sec-sessions').offsetHeight,
+            x:h.left+h.width/2, y:h.top+h.height/2, saved:JSON.parse(localStorage.theo_remote_prefs_v1).accountsHeight,
+            text:label.textContent };
+        })()`);
+        const resizeAccounts = async (delta, count = 1) => {
+          const {x,y} = await split();
+          await cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved',x,y}, sessionId);
+          for (let n = 1; n <= count; n++) {
+            await cdp.send('Input.dispatchMouseEvent', {type:'mousePressed',x,y,button:'left',buttons:1,clickCount:n}, sessionId);
+            if (delta) await mouse90('mouseMoved', x, y + delta);
+            await cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased',x,y:y+delta,button:'left',buttons:0,clickCount:n}, sessionId);
+          }
+          return split();
+        };
+        const auto = await split();
+        assert.strictEqual(auto.text, 'ACCOUNTS & USAGE');
+        const taller = await resizeAccounts(50);
+        assert.strictEqual(taller.height, auto.height + 50);
+        assert.strictEqual(taller.sessions, auto.sessions - 50);
+        assert.strictEqual(taller.saved, taller.height);
+        assert.strictEqual((await resizeAccounts(0)).height, taller.height);
+        assert.strictEqual((await resizeAccounts(-60)).height, auto.height - 10);
+        const reset = await resizeAccounts(0, 2);
+        assert.strictEqual(reset.height, auto.height);
+        assert.strictEqual(reset.saved, 0);
+        assert.strictEqual((await resizeAccounts(-200)).height, 72);
+
         // 2. A drag widens it live and saves the width once released.
         const wide90 = await drag90(150);
         assert.strictEqual(wide90.mid.resizing, true, '#91 the page is in resize mode during the drag');
@@ -37494,6 +37525,8 @@ async function main() {
           if (ok) break;
           await new Promise((r) => setTimeout(r, 100));
         }
+        assert.strictEqual((await split()).height, 72, '#91 the account height survives reload');
+        assert.strictEqual((await resizeAccounts(0, 2)).saved, 0);
         const reload90 = await look90();
         assert.strictEqual(reload90.width, 450, `#91 the width survives a reload: ${JSON.stringify(reload90)}`);
         assert.deepStrictEqual(await pre90(), { w: '450px', narrow: false, bound: false }, '#91 the pre-paint script sets the saved width before any app code (no flash at 300)');

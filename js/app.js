@@ -172,6 +172,7 @@
     lastDarkPalette: 'graphite',
     sidebarCollapsed: false,
     sidebarWidth: 0,
+    accountsHeight: 0,
     sidebarFilter: 'all',
     sidebarProvider: 'all',
     openEditorTabs: [],
@@ -839,7 +840,7 @@
       if (pk === 'homeLastAwayAt' && !Number.isFinite(Number(pv))) continue;
       if (pk === 'groupOrder' && !Array.isArray(pv)) continue;
       if (pk === 'groupOrderUpdatedAt' && !Number.isFinite(Number(pv))) continue;
-      if (pk === 'sidebarWidth' && (typeof pv !== 'number' || !Number.isFinite(pv))) continue;
+      if ((pk === 'sidebarWidth' || pk === 'accountsHeight') && (typeof pv !== 'number' || !Number.isFinite(pv))) continue;
       out[pk] = stripProtoDeep(pv);
     }
     return out;
@@ -1260,7 +1261,7 @@
       ? `<span class="claude-mode-extra-pill" aria-label="Externally configured Claude permission mode">${esc(extraLabel)}</span>`
       : '';
 
-    // Account & Usage cards (desktop sidebar, Pulse) carry no mode row: the composer's mode pill shows it in the chat.
+    // Accounts & Usage cards (desktop sidebar, Pulse) carry no mode row: the composer's mode pill shows it in the chat.
     if (variant === 'modal') {
       return `
         <div class="claude-mode-bar is-modal" role="group" aria-label="Fleet Claude permission mode">
@@ -8377,7 +8378,7 @@
       });
 
       navigator.serviceWorker
-        .register('sw.js?v=155.120.3', { updateViaCache: 'none' })
+        .register('sw.js?v=155.120.4', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

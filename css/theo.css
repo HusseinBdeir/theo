@@ -17049,14 +17049,14 @@ html[data-theme="dark"] .btn-approve {
   }
 
   #ide-sec-accounts .ide-side-summary-right:has(#ide-acct-sort-btn:not([hidden])):has(#ide-toggle-3p-pill:not([hidden])) #ide-acct-add-btn,
-  html.sidebar-narrow #ide-sec-accounts .ide-side-summary-right:has(#ide-acct-sort-btn:not([hidden])) #ide-acct-add-btn {
+  html.sidebar-narrow #ide-sec-accounts #ide-acct-add-btn {
     width: 20px;
     padding: 0;
     justify-content: center;
   }
 
   #ide-sec-accounts .ide-side-summary-right:has(#ide-acct-sort-btn:not([hidden])):has(#ide-toggle-3p-pill:not([hidden])) #ide-acct-add-btn .ide-acct-add-lbl,
-  html.sidebar-narrow #ide-sec-accounts .ide-side-summary-right:has(#ide-acct-sort-btn:not([hidden])) #ide-acct-add-btn .ide-acct-add-lbl {
+  html.sidebar-narrow #ide-sec-accounts #ide-acct-add-btn .ide-acct-add-lbl {
     display: none;
   }
 
@@ -22826,6 +22826,52 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   /* With no sidebar scrollbar beside it any more, the header keeps its actions 8 px from the edge */
   #ide-sec-accounts > .ide-side-summary {
     padding-right: 8px;
+  }
+}
+
+/* Keep the automatic account height until the user moves the divider. */
+#ide-accounts-resizer { display: none; }
+@media (min-width: 1025px) {
+  #ide-sec-accounts[open] + #ide-accounts-resizer:has(~ #ide-sec-sessions[open]) {
+    display: grid;
+    place-items: center;
+    position: relative;
+    z-index: 1;
+    height: 9px;
+    margin: -5px 0 -4px;
+    cursor: row-resize;
+    touch-action: none;
+    user-select: none;
+  }
+  #ide-accounts-resizer::before {
+    content: "";
+    width: 32px;
+    height: 3px;
+    border-radius: var(--r-md);
+    background: var(--text-muted);
+  }
+  #ide-accounts-resizer:is(:hover, :focus-visible, :active)::before {
+    width: 100%;
+    background: var(--steel);
+  }
+  #ide-sec-accounts[open].has-height:has(~ #ide-sec-sessions[open]) {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 var(--accounts-height);
+    min-height: 72px;
+  }
+  #ide-sec-accounts.has-height[open] > summary { flex-shrink: 0; }
+  #ide-sec-accounts.has-height[open]:has(~ #ide-sec-sessions[open])::details-content {
+    overflow: hidden auto;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+  }
+  #ide-sec-accounts.has-height[open]:has(~ #ide-sec-sessions[open]) #ide-sidebar-accounts {
+    max-height: none;
+    overflow: visible;
+  }
+  #ide-sec-accounts.has-height[open] ~ #ide-sec-sessions[open] {
+    flex: 1 0 180px;
   }
 }
 

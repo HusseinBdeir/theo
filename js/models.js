@@ -4244,7 +4244,7 @@
         if (!S.canStartProviderSession?.(cleanTarget)) {
           const name = PICKER_PROVIDER_TABS.find((tab) => tab.id === cleanTarget)?.label;
           S.showToast?.(S.LIVE_PROVIDERS.includes(cleanTarget)
-            ? `Sign in to ${name} in Account & Usage to start a session.`
+            ? `Sign in to ${name} in Accounts & Usage to start a session.`
             : S.codexStartBlockedNote?.());
           return true;
         }

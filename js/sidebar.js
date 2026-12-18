@@ -1174,10 +1174,82 @@
     return setSidebarWidth(0);
   }
 
+  function bindAccountsResizer() {
+    const handle = S.$('ide-accounts-resizer');
+    const accounts = S.$('ide-sec-accounts');
+    const sessions = S.$('ide-sec-sessions');
+    if (!handle || !accounts || !sessions) return;
+    const minHeight = 72;
+    const maxHeight = () => Math.max(minHeight, accounts.offsetHeight + sessions.offsetHeight - 180);
+    const clamp = px => Math.max(minHeight, Math.min(maxHeight(), Math.round(px)));
+    const apply = px => {
+      accounts.classList.toggle('has-height', !!px);
+      if (px) accounts.style.setProperty('--accounts-height', px + 'px');
+      else accounts.style.removeProperty('--accounts-height');
+    };
+    const save = px => {
+      apply(px);
+      S.prefs.accountsHeight = px;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    };
+    const saved = () => Number.isFinite(S.prefs.accountsHeight) && S.prefs.accountsHeight >= minHeight ? S.prefs.accountsHeight : 0;
+    apply(saved());
+    const observer = new ResizeObserver(() => {
+      if (!handle.offsetHeight) return;
+      handle.setAttribute('aria-valuemin', String(Math.min(minHeight, accounts.offsetHeight)));
+      handle.setAttribute('aria-valuemax', String(Math.max(maxHeight(), accounts.offsetHeight)));
+      handle.setAttribute('aria-valuenow', String(accounts.offsetHeight));
+      handle.setAttribute('aria-valuetext', accounts.offsetHeight + ' pixels');
+    });
+    observer.observe(accounts);
+    observer.observe(sessions);
+
+    let drag = null;
+    const finish = (ev, cancel) => {
+      if (!drag || (ev && ev.pointerId !== drag.id)) return;
+      const { id, next } = drag;
+      drag = null;
+      if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
+      if (!next) return;
+      if (cancel) apply(saved());
+      else save(next);
+    };
+    handle.addEventListener('pointerdown', ev => {
+      if (drag || ev.button !== 0 || S.isPinLocked?.()) return;
+      handle.setPointerCapture(ev.pointerId);
+      drag = { id: ev.pointerId, y: ev.clientY, height: accounts.offsetHeight };
+    });
+    handle.addEventListener('pointermove', ev => {
+      if (!drag || drag.id !== ev.pointerId) return;
+      const dy = ev.clientY - drag.y;
+      if (!drag.next && Math.abs(dy) < 3) return;
+      drag.next = clamp(drag.height + dy);
+      apply(drag.next);
+    });
+    handle.addEventListener('pointerup', ev => finish(ev, false));
+    handle.addEventListener('pointercancel', ev => finish(ev, true));
+    handle.addEventListener('lostpointercapture', ev => finish(ev, true));
+    window.addEventListener('blur', () => finish(null, true));
+    handle.addEventListener('dblclick', () => {
+      if (!S.isPinLocked?.()) save(0);
+    });
+    handle.addEventListener('keydown', ev => {
+      if (S.isPinLocked?.() || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      const step = ev.shiftKey ? 48 : 16;
+      if (ev.key === 'ArrowUp') save(clamp(accounts.offsetHeight - step));
+      else if (ev.key === 'ArrowDown') save(clamp(accounts.offsetHeight + step));
+      else if (ev.key === 'Enter' || ev.key === 'Home') save(0);
+      else return;
+      ev.preventDefault();
+      ev.stopPropagation();
+    });
+  }
+
   function bindSidebarResizer() {
     const handle = S.$('ide-sidebar-resizer');
     if (!handle || handle.dataset.resizeBound === '1') return;
     handle.dataset.resizeBound = '1';
+    bindAccountsResizer();
     applySidebarWidth(S.prefs.sidebarWidth);
     const root = document.documentElement;
     let drag = null;
@@ -7735,7 +7807,7 @@
       if (treeHeld && treeEl.scrollTop !== prevTreeScrollTop) treeEl.scrollTop = prevTreeScrollTop;
     };
 
-    // 1. Account & Usage compact VS Code Hub cards + Pending Login + Exception Host Health Cards
+    // 1. Accounts & Usage compact VS Code Hub cards + Pending Login + Exception Host Health Cards
     renderIdePendingLoginBanner();
     renderIdeHostHealthCards();
     const hide3pSide = S.isThirdPartyQuotaHidden();
