@@ -1054,7 +1054,7 @@ async function main() {
     const chatChipStart = chatJsSrc.indexOf('  function renderFileChipHtml(');
     const chatChipEnd = chatJsSrc.indexOf('\n  function closeInlineImageLightbox(');
     assert.ok(chatChipStart > 0 && chatChipEnd > chatChipStart, 'renderFileChipHtml/formatTurnMarkdown slice must locate inside js/chat.js');
-    const chatChipSlice = chatJsSrc.slice(chatChipStart, chatChipEnd) + '\nthis.__fmtApi = { formatTurnMarkdown, formatMarkdownExcerpt, questionTextHtml, renderFileChipHtml };';
+    const chatChipSlice = chatJsSrc.slice(chatChipStart, chatChipEnd) + '\nthis.__fmtApi = { formatTurnMarkdown, formatUserTurnMarkdown, formatMarkdownExcerpt, questionTextHtml, renderFileChipHtml };';
     const chatVm = {
       S: {
         esc: (s) =>
@@ -1071,6 +1071,19 @@ async function main() {
       EXPAND_MERMAID_SVG: '<i class="ic-expand"></i>'
     };
     vm.runInNewContext(chatChipSlice, chatVm, { filename: 'chat-format-extract.js' });
+    {
+      const sid = '7700bbbb-0000-4000-8000-000000000002';
+      chatVm.S.appState = { rows: [{ id: sid, title: 'Review <camera> & deploy' }] };
+      for (const format of [chatVm.__fmtApi.formatTurnMarkdown, chatVm.__fmtApi.formatUserTurnMarkdown]) {
+        const out = format('Session ' + sid + ' and `' + sid + '`.');
+        assert.strictEqual(out.split('data-open-conv="' + sid + '"').length, 3);
+        assert.strictEqual(out.split('@Review &lt;camera&gt; &amp; deploy').length, 3);
+        assert.ok(!format('https://example.org/' + sid + ' `run ' + sid + '` ' + sid.replace('bbbb', 'cccc')).includes('data-open-conv'));
+        assert.ok(!format('```txt\n' + sid + '\n```').includes('data-open-conv'));
+        assert.strictEqual(format('[@Original](conversation://' + sid + ')').split('data-open-conv').length, 2);
+      }
+      delete chatVm.S.appState;
+    }
     const relMdOut = chatVm.__fmtApi.formatTurnMarkdown(
       'Open [TransRep_AI_Assistant_Showcase_2026-12-03.html](bhfirms/memory/AEG-boxMind/presentation/TransRep_AI_Assistant_Showcase_2026-12-03.html) now.'
     );
@@ -33220,11 +33233,11 @@ async function main() {
           // Type draft, inspect another session via [data-open-conv], then return to New via [data-comp-mode="new-claude"]
           inp.value = 'Draft continuing from [@Sibling](conversation://${sibId77})';
           inp.dispatchEvent(new Event('input', { bubbles: true }));
-          // Inject clickable conv chip on header/stream or trigger open-conv click
-          const tmpChip = document.createElement('span');
-          tmpChip.setAttribute('data-open-conv', '${sibId77}');
+          // Follow the same generated mention as in an assistant reply.
+          const tmpChip = document.createElement('div');
+          tmpChip.innerHTML = window.__theoTestWs.formatTurnMarkdown('Session ${sibId77}');
           document.body.appendChild(tmpChip);
-          tmpChip.click();
+          tmpChip.querySelector('[data-open-conv="${sibId77}"]').click();
           tmpChip.remove();
           await new Promise((r) => setTimeout(r, 80));
           const whileReply = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').composerMode;

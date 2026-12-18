@@ -6947,7 +6947,7 @@
         .replace(/^conversation:\/\/+/i, '')
         .replace(/[)\s]+$/g, '')
         .trim();
-      return `<span class="md-file-chip is-clickable" role="button" tabindex="0" data-open-conv="${S.esc(convId)}"><span class="md-chip-ico">⇄</span><span>${S.esc(clean)}</span></span>`;
+      return `<button type="button" class="md-file-chip is-clickable" data-open-conv="${S.esc(convId)}"><span class="md-chip-ico" aria-hidden="true">⇄</span><span>${S.esc(clean)}</span></button>`;
     }
 
     let ico = 'File';
@@ -7598,6 +7598,24 @@
     return `<div class="md-code-block${isWrapped ? ' is-wrapped' : ''}" data-code-lang="${S.esc(cleanLang)}" data-code-key="${S.esc(codeKey)}"><div class="md-code-head"><span class="code-lang-lbl mono">${S.esc(cleanLang)}</span><div class="md-code-actions"><button type="button" class="code-wrap-btn${isWrapped ? ' active' : ''}" data-wrap-code-block="1" aria-pressed="${isWrapped ? 'true' : 'false'}" data-micro-tip="Toggle word wrap" aria-label="Toggle word wrap">${WRAP_CODE_SVG}<span>Wrap</span></button><button type="button" class="code-copy-btn" data-copy-code-block="1" data-micro-tip="Copy code" aria-label="Copy code">${COPY_TURN_SVG}</button></div></div><pre><code${codeAttrs}>${hl.html}</code></pre></div>`;
   }
 
+  // Both renderers have already lifted out fences and explicit conversation links.
+  // Only an entire inline code span or a standalone ID can become a mention.
+  function linkSessionReferences(src, pushChip) {
+    const rows = S.appState?.rows;
+    if (!rows?.length || !/[a-f0-9]{8}-[a-f0-9]{4}-/i.test(src)) return src;
+    return src.replace(
+      /\[[^[\]\n]*\]\([^\s)[]+\)|`([^`\n]+)`|(^|[\s("'“‘])@?([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})(?=$|[\s,;:!?)"'”’]|\.(?!\w))/gi,
+      (full, code, prefix, bare) => {
+        const id = (code || bare || '').toLowerCase();
+        if (id.length !== 36) return full;
+        const row = rows.find(r => r?.id === id);
+        if (!row) return full;
+        const title = String(row.title || '').replace(/\s+/g, ' ').trim().slice(0, 64) || 'Session';
+        return (prefix || '') + pushChip(`@${title}`, `conversation://${row.id}`);
+      }
+    );
+  }
+
   // One markdown path for every surface that shows model text (Upgrade Plan Phase 4): the transcript and thinking,
   // the Inbox, approvals, plan artifacts and question cards, and (through formatMarkdownExcerpt) hover cards and the
   // Home / Inbox lists. Blocks: headings H1..H6 (H5 and H6 drawn as H4), rules, block quotes, nested ordered, bullet
@@ -7708,6 +7726,7 @@
       });
     }
 
+    if (!isInlineMode) src = linkSessionReferences(src, pushChip);
     const inlineCodes = [];
     src = src.replace(/`([^`\n]+)`/g, (_, code) => {
       const trimmedCode = String(code || '').trim();
@@ -8319,6 +8338,7 @@
       }
     );
 
+    src = linkSessionReferences(src, pushChip);
     const inlineCodes = [];
     src = src.replace(/`([^`\n]+)`/g, (_, code) => {
       const trimmedCode = String(code || '').trim();
