@@ -33,7 +33,9 @@ module.exports = {
     });
     const rows = [
       mkRow(1, {
-        title: 'when phase 5 is done commence phase 6',
+        title: 'Check account availability',
+        statusLabel: 'Running tests',
+        accountMark: { label: 'Owner', exact: true },
         provider: 'claude',
         status: 'working',
         dot: 'running',
@@ -41,7 +43,8 @@ module.exports = {
         bgTasks: [{ id: 'bg128', kind: 'bash', state: 'running', summary: 'Watch for Phase 5 completion' }]
       }),
       mkRow(2, {
-        title: 'Build Phase 5, #1, #3 and #4 from "i dont want Theo pwa to be limited to antigravity"',
+        title: 'Verify workspace link',
+        waitWatch: { level: 'prolonged', minutes: 35, count: 12 },
         provider: 'claude',
         status: 'working',
         dot: 'running',
@@ -53,8 +56,8 @@ module.exports = {
       mkRow(3, {
         title: 'Release pipeline browser suite scoping',
         provider: 'claude',
-        pinned: true,
-        pinnedAt: now - 3600000,
+        unread: true,
+        dot: 'unread',
         usedTokens: 184000,
         limitTokens: 1000000
       }),
@@ -68,12 +71,12 @@ module.exports = {
         limitTokens: 512000
       }),
       mkRow(5, { title: 'Audit compact phone density', group: 'grp128' }),
-      mkRow(6, { title: 'Verify dark and light tokens', group: 'grp128' }),
-      mkRow(7, { title: 'Trim redundant card pills' }),
-      mkRow(8, { title: 'Speed up navigation across sessions' }),
-      mkRow(9, { title: 'Keep Stop accessible on running tasks' }),
-      mkRow(10, { title: 'Check bottom sheet backdrop dismissal' }),
-      mkRow(11, { title: 'Check tab overflow stays a popover' }),
+      mkRow(6, { title: 'Verify dark and light tokens', group: 'grp128b' }),
+      mkRow(7, { title: 'Repeated task' }),
+      mkRow(8, { title: 'Repeated task', folder: 'BoxMind' }),
+      mkRow(9, { title: 'Verify routing' }),
+      mkRow(10, { title: 'Verify routing' }),
+      mkRow(11, { title: 'Check that the editor tab overflow stays a popover even after a session action sheet has been opened and dismissed' }),
       mkRow(12, { title: 'Archived baseline session', archived: true })
     ];
     const threads = {};
@@ -90,7 +93,7 @@ module.exports = {
       device: { id: 'pc128-theo', name: 'Theo', role: 'host' },
       devices: [{ id: 'pc128-theo', name: 'Theo', online: true, local: true, sessionCount: rows.length, lastSeen: now }],
       providers: { antigravity: { signedIn: true, accounts: [] }, claude: { signedIn: true, accounts: [] } },
-      groups: [{ id: 'grp128', name: 'Core UI', collapsed: false }],
+      groups: [{ id: 'grp128', name: 'Core UI', collapsed: true }, { id: 'grp128b', name: 'Later', collapsed: true }],
       workspaces: [],
       approvals: [],
       rows
@@ -160,9 +163,11 @@ module.exports = {
           const cards = [...document.querySelectorAll('#sessions-full-list .session-card[data-session-id^="12800000"]')];
           const idleRect = document.querySelector(${JSON.stringify(cardSel(7))})?.getBoundingClientRect() || null;
           const runRect = document.querySelector(${JSON.stringify(cardSel(1))})?.getBoundingClientRect() || null;
+          const top = document.getElementById('phone-scope').getBoundingClientRect().bottom;
+          const bottom = document.getElementById('phone-toolbar').getBoundingClientRect().top;
           const visibleCount = cards.filter((c) => {
             const r = c.getBoundingClientRect();
-            return r.bottom > 50 && r.top < 780;
+            return r.height > 0 && r.top >= top && r.bottom <= bottom;
           }).length;
           const cardRects = cards.map((c) => ({
             id: c.dataset.sessionId.slice(-2),
@@ -172,13 +177,13 @@ module.exports = {
           const outOfBounds = [];
           for (const c of cards) {
             const r = c.getBoundingClientRect();
-            if (r.left < 12 || r.right > 378) outOfBounds.push({ id: c.dataset.sessionId, left: r.left, right: r.right });
+            if (r.width && (r.left < 0 || r.right > innerWidth)) outOfBounds.push({ id: c.dataset.sessionId, left: r.left, right: r.right });
           }
           const c3 = document.querySelector(${JSON.stringify(cardSel(3))});
           const c4 = document.querySelector(${JSON.stringify(cardSel(4))});
           const c5 = document.querySelector(${JSON.stringify(cardSel(5))});
           const c1 = document.querySelector(${JSON.stringify(cardSel(1))});
-          const ratioCs = c5?.querySelector('.sess-ctx-ratio') ? getComputedStyle(c5.querySelector('.sess-ctx-ratio')).display : null;
+          const state = n => cards.find(c => c.dataset.sessionId.endsWith(String(n).padStart(2, '0')))?.querySelector('.sess-sub-row .sess-meta-text .phone-state')?.textContent;
           return {
             theme: document.documentElement.getAttribute('data-theme'),
             count: cards.length,
@@ -191,31 +196,38 @@ module.exports = {
             titlesAttr: document.querySelectorAll('[title]').length,
             hostBadges: document.querySelectorAll('#sessions-full-list .sess-device-badge').length,
             openTabPills: [...document.querySelectorAll('#sessions-full-list .tag-pill')].filter((p) => p.textContent.trim() === 'Open Tab').length,
-            inlineExtraActs: document.querySelectorAll('#sessions-full-list .session-card [data-sess-act]:not([data-sess-act="stop"]):not(.sess-restore-btn)').length,
-            c1HasStop: Boolean(c1?.querySelector('[data-sess-act="stop"]')),
-            c5HasClose: Boolean(c5?.querySelector('[data-close-editor-tab]')),
-            c5HasMore: Boolean(c5?.querySelector('[data-sess-ctx-menu]')),
+            folded: document.querySelectorAll('#sessions-full-list .session-group-block.collapsed').length,
+            inlineExtraActs: document.querySelectorAll('#sessions-full-list .session-card :is([data-sess-act],[data-close-editor-tab],.sess-ctx-metric,.acct-pill,.sess-group-pill,.sess-ran-model,.sess-next-model,.phone-live)').length,
+            rowLayout: cards.every(c => c.querySelector('.sess-title') && c.querySelector('.sess-right .sess-age') &&
+              c.querySelector('.sess-right .sess-more-btn[data-sess-ctx-menu]') && c.querySelectorAll('.sess-meta-text > *').length === 1),
+            states: [1,2,3,4,7,8,9,10].map(state),
             c5HasMainBranch: (c5?.querySelector('.sess-sub-row')?.textContent || '').includes('main'),
             c4HasWtBranch: (c4?.querySelector('.sess-sub-row')?.textContent || '').includes('wt/fix-nav'),
-            c3SubToggleTxt: c3?.querySelector('.sess-sub-toggle')?.textContent?.trim() || '',
-            ratioDisplay: ratioCs
+            c3SubToggleTxt: c3?.querySelector('.sess-sub-toggle')?.textContent?.trim() || ''
           };
         })()`);
         assert.strictEqual(probe.scrollW, 390, `#128 ${theme}: 0px horizontal overflow (got ${probe.scrollW})`);
-        assert.deepStrictEqual(probe.outOfBounds, [], `#128 ${theme}: every card stays inside 12..378px: ${JSON.stringify(probe.outOfBounds)}`);
+        assert.deepStrictEqual(probe.outOfBounds, [], `#128 ${theme}: every visible card stays inside the viewport: ${JSON.stringify(probe.outOfBounds)}`);
         assert.strictEqual(probe.titlesAttr, 0, `#128 ${theme}: zero [title] attributes`);
         assert.ok(probe.idleH > 0 && probe.idleH <= 68, `#128 ${theme}: compact idle card height <= 68px (got ${probe.idleH})`);
         assert.ok(probe.runH > 0 && probe.runH <= 105, `#128 ${theme}: running + live bg task card height <= 105px (got ${probe.runH})`);
-        assert.ok(probe.visibleCount >= 8, `#128 ${theme}: >= 8 sessions fit on phone viewport (got ${probe.visibleCount}): ${JSON.stringify(probe.cardRects)}`);
+        assert.strictEqual(probe.folded, 2, '#128 two collapsed groups');
+        assert.ok(probe.visibleCount >= 6, `#128 ${theme}: six complete rows between scope and toolbar (got ${probe.visibleCount}): ${JSON.stringify(probe.cardRects)}`);
         assert.strictEqual(probe.hostBadges, 0, `#128 ${theme}: single-host fleet hides redundant host pill`);
         assert.strictEqual(probe.openTabPills, 0, `#128 ${theme}: redundant Open Tab pill removed`);
         assert.strictEqual(probe.inlineExtraActs, 0, `#128 ${theme}: secondary action buttons moved out of cards`);
-        assert.strictEqual(probe.c1HasStop, true, `#128 ${theme}: running card keeps inline Stop`);
-        assert.strictEqual(probe.c5HasClose && probe.c5HasMore, true, `#128 ${theme}: open card has inline Close and ⋯`);
+        assert.ok(probe.rowLayout, '#128 age and overflow beside title with one supporting line');
+        const [activity, wait, unread, linked, first, second, sameA, sameB] = probe.states;
+        assert.match(activity, /^Running tests/);
+        assert.match(wait, /Prolonged wait/);
+        assert.match(unread, /Unread/);
+        assert.match(linked, /Linked/);
+        assert.match(first, /theo/);
+        assert.match(second, /BoxMind/);
+        assert.notStrictEqual(sameA, sameB, '#128 otherwise identical rows retain unique hints');
         assert.strictEqual(probe.c5HasMainBranch, false, `#128 ${theme}: default main branch hidden on card`);
-        assert.strictEqual(probe.c4HasWtBranch, true, `#128 ${theme}: non-default branch shown on card`);
+        assert.strictEqual(probe.c4HasWtBranch, false, `#128 ${theme}: non-default branch moves to sheet`);
         assert.strictEqual(probe.c3SubToggleTxt, '▾ 1', `#128 ${theme}: compact linked toggle count`);
-        assert.strictEqual(probe.ratioDisplay, 'none', `#128 ${theme}: verbose token ratio hidden visually on phone`);
       }
 
       if (process.env.THEO_PWA_SHOT_DIR) {
@@ -226,10 +238,11 @@ module.exports = {
         fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, 'compact-phone-sessions-list.png'), Buffer.from(shotList.data, 'base64'));
       }
 
-      // Multi-host fleet shows host pill when All Hosts selected, hides when filtered to one host.
+      // Only the repeated title in the same workspace needs host context.
       const multiHostSnap = {
         ...singleHostSnap,
         generatedAt: now + 1000,
+        rows: rows.map(r => r.id === id(10) ? { ...r, deviceId: 'pc128-desk', deviceName: 'Desk' } : r),
         devices: [
           { id: 'pc128-theo', name: 'Theo', online: true, local: true, sessionCount: 10, lastSeen: now },
           { id: 'pc128-desk', name: 'Desk', online: false, local: false, sessionCount: 2, lastSeen: now - 60000 }
@@ -244,7 +257,10 @@ module.exports = {
         await sleep(100);
       }
       const multiBadges = await evalJs(`document.querySelectorAll('#sessions-full-list .sess-device-badge').length`);
-      assert.ok(multiBadges > 0, `#128 multi-host fleet shows host badge when All Hosts is active (got ${multiBadges})`);
+      assert.strictEqual(multiBadges, 0, '#128 multi-host fleet has no routine host pills');
+      const multiStates = await evalJs(`[9,10].map(n => document.querySelector('#sessions-full-list [data-session-id$="' + String(n).padStart(2,'0') + '"] .phone-state')?.textContent)`);
+      assert.match(multiStates[0], /Theo/);
+      assert.match(multiStates[1], /Offline.*Desk/);
       await evalJs(`(() => { document.querySelector('#sess-device-chips [data-fleet-filter="pc128-theo"]')?.click(); return true; })()`);
       await sleep(150);
       const filteredBadges = await evalJs(`document.querySelectorAll('#sessions-full-list .sess-device-badge').length`);
@@ -273,7 +289,8 @@ module.exports = {
           hasPinBg: Boolean(menu?.querySelector('[data-ctx-menu-act="pin-bg"]')),
           hasPin: Boolean(menu?.querySelector('[data-sess-act="pin"]')),
           hasGroup: Boolean(menu?.querySelector('[data-sess-act="group"]')),
-          hasStop: Boolean(menu?.querySelector('[data-sess-act="stop"]')),
+          hasStop: Boolean(menu?.querySelector('#session-main .session-actions:first-child [data-sess-act="stop"]')),
+          hasClose: Boolean(menu?.querySelector('[data-ctx-menu-act="close-tab"]')),
           hasArchive: Boolean(menu?.querySelector('[data-sess-act="archive"]'))
         };
       })()`);
@@ -285,7 +302,8 @@ module.exports = {
         `#128 sheet spans bottom edge cleanly: ${JSON.stringify(sheetProbe.rect)}`
       );
       assert.ok(sheetProbe.itemH >= 38, `#128 sheet menu item touch height >= 38px (got ${sheetProbe.itemH})`);
-      assert.strictEqual(sheetProbe.headTitle, 'when phase 5 is done commence phase 6');
+      assert.strictEqual(sheetProbe.headTitle, 'Check account availability');
+      assert.ok(sheetProbe.hasClose && sheetProbe.headMeta.includes('Owner'), '#128 Close Tab and account on sheet');
       assert.ok(
         sheetProbe.headMeta.includes('Theo') &&
           sheetProbe.headMeta.includes('⎇ main') &&
@@ -402,7 +420,7 @@ module.exports = {
       );
       await evalJs(`(() => { document.getElementById('ide-context-sheet-backdrop')?.click(); return true; })()`);
 
-      console.log('[PASS] Adversarial #128: phone Sessions cards stay compact and non-redundant (8+ visible on 390x844, single host/main branch/Open Tab pill hidden, Stop + Close + ⋯ inline) and ⋯ opens #ide-context-menu as a phone bottom action sheet with full details without affecting popovers');
+      console.log('[PASS] Adversarial #128: six complete phone rows, distinct repeated titles and a session sheet with Stop, Close Tab and metadata');
     } finally {
       srv.mockStatePayload = prevState;
       srv.mockThreadHandler = prevThreadHandler;

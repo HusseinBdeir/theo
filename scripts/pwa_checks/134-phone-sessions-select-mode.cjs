@@ -115,6 +115,49 @@ module.exports = {
         return true;
       })()`);
 
+      const groupMenus = await evalJs(`(() => {
+        const groups = [...document.querySelectorAll('#sessions-full-list .session-group-block')];
+        const menu = document.getElementById('ide-context-menu');
+        const trigger = key => groups.find(g => g.dataset.sessionGroup === key).querySelector('.session-group-actions button');
+        const first = trigger('grp134a');
+        first.focus({ preventScroll:true });
+        first.click();
+        const actions = [...menu.querySelectorAll('[data-group-act]')].map(b => [b.dataset.groupAct, b.dataset.groupId]);
+        const modal = menu.getAttribute('role') === 'dialog' && menu.contains(document.activeElement);
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true, cancelable:true }));
+        const restored = menu.hidden && document.activeElement === first;
+        trigger('recent:week').click();
+        const history = menu.querySelector('[data-group-act="archive-closed"]')?.dataset.archiveIds.split(',').sort();
+        menu.querySelector('.ctx-sheet-close').click();
+        return {
+          compact: groups.every(g => g.querySelectorAll('.session-group-actions button').length === 1 &&
+            g.querySelector('.session-group-toggle .group-count-pill') && !g.querySelector('.session-group-actions [data-group-act]')),
+          actions, modal, restored, history, commands:window.__theoSentCmds134.length
+        };
+      })()`);
+      assert.deepStrictEqual(groupMenus, {
+        compact:true, modal:true, restored:true, commands:0, history:[id(6),id(7)],
+        actions:['new-in-group','move-down','rename','delete'].map(act => [act,'grp134a'])
+      }, '#134 group sheets keep group identity, eligible history, keyboard focus and one visible overflow');
+
+      const swipe = (dx, dy) => evalJs(`(() => {
+        const card = document.querySelector(${JSON.stringify(cardSel(1))});
+        const touch = (type,x,y) => {
+          const point = new Touch({ identifier:1, target:card, clientX:x, clientY:y });
+          card.dispatchEvent(new TouchEvent(type, { bubbles:true, cancelable:true,
+            touches:type === 'touchend' ? [] : [point], changedTouches:[point] }));
+        };
+        touch('touchstart',260,300);
+        touch('touchmove',260+${dx},300+${dy});
+        touch('touchend',260+${dx},300+${dy});
+        const menu = document.getElementById('ide-context-menu');
+        const result = [!menu.hidden, Boolean(menu.querySelector('.phone-shortcuts [data-sess-act="unread"]')), window.__theoSentCmds134.length];
+        if (!menu.hidden) menu.querySelector('.ctx-sheet-close').click();
+        return result;
+      })()`);
+      assert.deepStrictEqual(await swipe(-85, 70), [false,false,0], '#134 vertical movement cancels swipe');
+      assert.deepStrictEqual(await swipe(-85, 2), [true,true,0], '#134 swipe shows quick actions without dispatching');
+
       // 1. Toolbar Select toggle fits inside 390px with 0px horizontal overflow; bulk bar starts hidden.
       const bootProbe = await evalJs(`(() => {
         document.getElementById('phone-more').click();
@@ -176,6 +219,7 @@ module.exports = {
       await sleep(60);
 
       // 3. Tapping a card selects it without opening chat; Select all skips collapsed Previous 7 days rows.
+      assert.deepStrictEqual(await swipe(-85, 2), [false,false,0], '#134 swipe cannot open actions in Select mode');
       await evalJs(`(() => { document.querySelector(${JSON.stringify(`${cardSel(1)} .sess-title`)})?.click(); return true; })()`);
       await sleep(60);
       const tapOne = await evalJs(`({

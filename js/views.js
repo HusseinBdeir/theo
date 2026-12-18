@@ -5110,6 +5110,139 @@
   const phoneMedia = matchMedia('(max-width: 699px), (max-width: 1024px) and (max-height: 540px) and (orientation: landscape)');
   S.isPhoneHome = () => phoneMedia.matches;
   let phoneAnchor;
+
+  function phoneSheetHead(title, label) {
+    return `<div class="ctx-sheet-head">
+      <div class="ctx-sheet-handle" aria-hidden="true"></div>
+      <div class="ctx-sheet-title-row">
+        <div class="ctx-sheet-title">${S.esc(title)}</div>
+        <button type="button" class="ctx-sheet-close" data-ctx-sheet-close aria-label="Close ${label}">${S.UI_ICONS.close}</button>
+      </div>
+    </div>`;
+  }
+
+  function showPhoneListSheet(menu, label) {
+    menu.classList.add('session-menu', 'is-phone-sheet');
+    menu.setAttribute('role', 'dialog');
+    menu.setAttribute('aria-modal', 'true');
+    menu.setAttribute('aria-label', label);
+    menu.style.left = menu.style.top = '';
+    S.$('ide-context-sheet-backdrop').hidden = false;
+    menu.hidden = false;
+    menu.scrollTop = 0;
+  }
+
+  function openPhoneSessionActions(btn, quick = false) {
+    const id = btn.dataset.sessCtxMenu;
+    S.openSessionContextMenu(id, 0, 0, quick);
+    const menu = S.$('ide-context-menu');
+    const main = menu.querySelector('#session-main');
+    const row = S.appState?.rows?.find(r => r.id === id);
+    if (menu.hidden || !main || !row) return;
+    const summary = resolveSessionCardSummary(row);
+    // Phone home also covers widths 641–699 and short landscape beyond the sidebar breakpoint.
+    if (!menu.classList.contains('is-phone-sheet')) {
+      menu.querySelectorAll('[data-ctx-menu-act="open-to-side"], [data-ctx-menu-act="pin-bg"], [data-ctx-menu-act="rename"], .meta-timestamp').forEach(el => el.remove());
+      menu.insertAdjacentHTML('afterbegin', phoneSheetHead(row.title || 'Untitled Session', 'session actions'));
+      showPhoneListSheet(menu, 'Session actions');
+    }
+    const head = menu.querySelector('.ctx-sheet-head');
+    const meta = head.querySelector('.ctx-sheet-meta') || head.appendChild(document.createElement('div'));
+    meta.className = 'ctx-sheet-meta tabular';
+    const account = S.getSessionAccountMark(row);
+    const { devLabel, grpObj, displayModel, ranOnModelLabel, nextModelLabel, safeUsed, limTok, ctxPct } = summary;
+    meta.textContent = [
+      devLabel || row.deviceId, account?.label, grpObj?.name, row.folder, row.branch && '⎇ ' + row.branch,
+      displayModel, ranOnModelLabel && 'Ran on: ' + ranOnModelLabel, nextModelLabel && 'Next: ' + nextModelLabel,
+      safeUsed > 0 && `${S.fmtCompact(safeUsed)} / ${S.fmtCompact(limTok)} · ${ctxPct}%`,
+      S.timeAgo(S.getRowLastWorkedMs(row))
+    ].filter(Boolean).join(' · ');
+    const stop = main.querySelector('[data-sess-act="stop"]');
+    if (stop) {
+      if (S.isReadOnlySessionRecord(row)) stop.remove();
+      else main.querySelector('.session-actions').append(stop);
+    }
+  }
+
+  function openPhoneListActions(btn) {
+    const group = btn.closest('.session-group-block');
+    const draft = btn.hasAttribute('data-phone-draft-menu');
+    const title = draft ? btn.closest('.session-card').querySelector('.sess-title').textContent
+      : group.querySelector('.group-title').textContent;
+    const label = draft ? 'Linked draft actions' : 'Group actions';
+    const id = btn.dataset.phoneGroupMenu;
+    const groupAttrs = `data-group-id="${S.esc(id || '')}" data-group-name="${S.esc(title)}"`;
+    const item = (attrs, text, icon, danger = false) =>
+      `<button type="button" class="ctx-menu-item${danger ? ' danger' : ''}" ${attrs}>
+        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS[icon]}</span><span>${text}</span></span>
+      </button>`;
+    const actions = [];
+    if (draft) {
+      actions.push(item('data-ctx-menu-act="close-tab" data-id="__new__"', 'Close linked draft', 'close', true));
+    } else if (btn.hasAttribute('data-custom-group')) {
+      const add = (act, text, icon, danger) => actions.push(item(`data-group-act="${act}" ${groupAttrs}`, text, icon, danger));
+      add('new-in-group', 'New in group', 'plus');
+      if (btn.hasAttribute('data-move-up')) add('move-up', 'Move up', 'arrowUp');
+      if (btn.hasAttribute('data-move-down')) add('move-down', 'Move down', 'arrowDown');
+      add('rename', 'Rename group', 'pencil');
+      add('delete', 'Delete group', 'trash', true);
+    } else {
+      const folded = group.classList.contains('collapsed');
+      actions.push(item('data-phone-fold', folded ? 'Expand group' : 'Collapse group', folded ? 'arrowDown' : 'arrowUp'));
+      const ids = btn.dataset.archiveIds;
+      if (ids) actions.push(item(`data-group-act="archive-closed" data-archive-ids="${S.esc(ids)}"`,
+        `Move ${ids.split(',').length} closed to history`, 'history'));
+    }
+    S.closeIdeContextMenu();
+    const menu = S.$('ide-context-menu');
+    menu.innerHTML = phoneSheetHead(title, label) + `<div class="session-actions">${actions.join('')}</div>`;
+    showPhoneListSheet(menu, label);
+    const controls = [...menu.querySelectorAll('button')];
+    const dismiss = () => {
+      S.closeIdeContextMenu();
+      btn.focus({ preventScroll:true });
+    };
+    menu.onkeydown = e => {
+      const index = controls.indexOf(e.target);
+      if (e.key === 'Escape') dismiss();
+      else if (['Tab', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+        const step = e.shiftKey || e.key === 'ArrowUp' ? -1 : 1;
+        controls[(index + step + controls.length) % controls.length].focus();
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    menu.onclick = e => {
+      const action = e.target.closest('button');
+      if (!action) return;
+      const act = action.dataset.groupAct;
+      if (action.hasAttribute('data-ctx-sheet-close')) dismiss();
+      else if (action.hasAttribute('data-phone-fold')) {
+        dismiss();
+        group.querySelector('.session-group-toggle').click();
+      } else if (act === 'move-up' || act === 'move-down') {
+        dismiss();
+        S.handleGroupMoveAct(btn, act, id);
+      } else if (act === 'rename') {
+        // The shared inline editor lives in the hidden desktop tree.
+        dismiss();
+        const name = prompt('Rename session group:', title)?.trim();
+        const current = S.appState?.groups?.find(g => g.id === id);
+        if (name && current && name !== current.name) {
+          S.noteGroupOverride(id, { op:'rename', name });
+          current.name = name;
+          S.persistCache();
+          S.renderSessionsView();
+          S.renderIdeSidebar();
+          S.dispatchRemoteCommand({ type:'sessionAction', action:'groupRename', subAction:'groupRename', group:id, name });
+          S.showToast(`Renamed group to "${name}"`);
+        }
+      } else return; // Shared New, Delete, history and tab handlers retain their safeguards.
+      e.stopPropagation();
+    };
+    controls[draft ? 0 : 1].focus({ preventScroll:true });
+  }
+
   function bindPhoneSwipes(list) {
     let start;
     list.addEventListener('touchstart', e => {
@@ -5135,7 +5268,7 @@
       if (!t || from.x - t.clientX < 60 || Math.abs(t.clientY - from.y) > 26) return;
       if (e.cancelable) e.preventDefault();
       S.haptic(8);
-      S.openSessionContextMenu(from.card.dataset.sessionId, t.clientX, t.clientY, true);
+      openPhoneSessionActions(from.card.querySelector('[data-sess-ctx-menu]'), true);
     }, {passive:false});
   }
 
@@ -5292,6 +5425,14 @@
       }
       const btn = e.target.closest('button');
       if (!btn) return;
+      if (btn.matches('[data-phone-group-menu], [data-phone-draft-menu], .sess-more-btn[data-sess-ctx-menu]')) {
+        if (sessSelectMode && btn.closest('#sessions-full-list .session-card')) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (btn.dataset.sessCtxMenu) openPhoneSessionActions(btn);
+        else openPhoneListActions(btn);
+        return;
+      }
       const sheet = btn.closest('.phone-sheet');
       if (sheet === filters && !btn.hasAttribute('data-phone-close')) S.$('view-container').scrollTop = 0;
       if (btn.dataset.reviewRequest) {
@@ -5525,8 +5666,34 @@
     return r.statusLabel || r.status || '';
   }
 
-  function renderSessionCardHtml(r, subMeta = null) {
+  // Resolve collisions once per filtered list, including rows split across groups.
+  function phoneTitleHints(rows) {
+    const titles = new Map();
+    const hints = new Map();
+    for (const row of rows) {
+      const key = (row.title || 'Untitled Session').trim().replace(/\s+/g, ' ').toLowerCase();
+      if (!titles.has(key)) titles.set(key, []);
+      titles.get(key).push(row);
+    }
+    for (const matches of titles.values()) {
+      if (matches.length < 2) continue;
+      const folders = matches.map(r => r.folder || '');
+      const hosts = matches.map(r => r.deviceName || S.fleetDevicesMap.get(r.deviceId)?.name || r.deviceId || '');
+      const labels = matches.map((_, i) => [folders[i], hosts[i]].filter(Boolean).join(' · '));
+      const choices = [folders, hosts, labels].find(values => values.every(Boolean) && new Set(values).size === matches.length);
+      let length = 4;
+      if (!choices) {
+        while (length < Math.max(...matches.map(r => r.id.length)) &&
+            new Set(matches.map(r => r.id.slice(-length))).size < matches.length) length++;
+      }
+      matches.forEach((r, i) => hints.set(r.id, choices ? choices[i] : '#' + r.id.slice(-length)));
+    }
+    return hints;
+  }
+
+  function renderSessionCardHtml(r, subMeta = null, titleHint = '') {
     if (subMeta?.missingParent) return S.missingParentHtml(r, subMeta);
+    const phone = S.isPhoneHome();
     if (r.isLinkedDraft || r.id === '__new__') {
       const provKeyDraft = S.providerOfFeature(r.provider, 'provider_ui_label');
       const provLabel = S.providerLabel(provKeyDraft);
@@ -5536,7 +5703,7 @@
         <div class="sess-main-row">
           <div class="sess-left">
             <span class="sess-status-dot open" aria-label="draft"></span>
-            <span class="prov-glyph">${S.PROVIDER_ICONS[provKeyDraft]}</span>
+            ${phone ? '' : `<span class="prov-glyph">${S.PROVIDER_ICONS[provKeyDraft]}</span>`}
             <div class="sess-title-row">
               <span class="ide-draft-mark" role="img" aria-label="Unsent draft" data-micro-tip="Unsent draft">${S.UI_ICONS.pencil}</span>
               <span class="sess-title">${S.esc(r.title || 'New linked session')}</span>
@@ -5548,11 +5715,13 @@
             </div>
           </div>
           <div class="sess-right">
-            <button type="button" class="sess-icon-btn sess-close-tab-btn" data-close-editor-tab="__new__" aria-label="Close linked draft">${S.UI_ICONS.close}</button>
+            ${phone
+              ? `<button type="button" class="sess-icon-btn sess-more-btn" data-phone-draft-menu aria-haspopup="dialog" aria-label="Linked draft actions">${S.UI_ICONS.more}</button>`
+              : `<button type="button" class="sess-icon-btn sess-close-tab-btn" data-close-editor-tab="__new__" aria-label="Close linked draft">${S.UI_ICONS.close}</button>`}
           </div>
         </div>
         <div class="sess-sub-row tabular">
-          <span class="sess-meta-text"><span class="sess-meta-item">${S.esc(provLabel)}</span><span class="sess-meta-item">Unsent linked draft</span></span>
+          <span class="sess-meta-text">${phone ? '' : `<span class="sess-meta-item">${S.esc(provLabel)}</span>`}<span class="sess-meta-item phone-state">Unsent linked draft</span></span>
         </div>
       </div>
     `;
@@ -5583,7 +5752,7 @@
       sessBgRunning > 0
         ? `<button type="button" class="sess-bgtask-pill tabular is-running${sessBgSilence ? ' is-silent' : ''}" data-open-bgtasks="${S.esc(r.id || '')}" data-session-prov="${provKey}" aria-label="${sessBgSilence ? `Inspect running background tasks, one silent for ${S.esc(sessBgSilence.age)}` : 'Inspect running background tasks'}">${getBgKindSvg(sessBgLead?.kind || 'task')}<span class="sess-bgtask-pill-txt">${sessBgRunning} live${sessBgSilence ? ` · silent ${silentAgeHtml(sessBgSilence)}` : ''}${sessBgLead?.summary ? ` · ${S.esc(sessBgLead.summary)}` : ''}</span></button>`
         : '';
-    const fleetCount = typeof S.getUnifiedFleetDevices === 'function'
+    const fleetCount = phone ? 0 : typeof S.getUnifiedFleetDevices === 'function'
       ? S.getUnifiedFleetDevices().length
       : S.fleetDevicesMap.size;
     const showHostOnCard = Boolean(
@@ -5612,7 +5781,7 @@
         (r.bgTask?.state === 'running' &&
           !isExpiredOneShotBgTimer(r.bgTask) &&
           (!Array.isArray(r.bgTasks) || r.bgTasks.length === 0)));
-    const stopBtnHtml = isRunningOrLimit
+    const stopBtnHtml = phone ? '' : isRunningOrLimit
       ? `<button type="button" class="sess-act-btn stop-btn" data-sess-act="stop" data-id="${S.esc(r.id || '')}" aria-label="Stop / interrupt running session">■ Stop</button>`
       : typeof S.isLimitPausedRow === 'function' && S.isLimitPausedRow(r)
         ? `<button type="button" class="sess-act-btn stop-btn" data-sess-act="stop" data-id="${S.esc(r.id)}" aria-label="${S.esc(S.LIMIT_STOP_TIP || 'Stop: cancel the automatic resume')}">■ Stop</button>`
@@ -5627,18 +5796,22 @@
       typeof S.shortSidebarAge === 'function'
         ? S.shortSidebarAge(S.getRowLastWorkedMs(r))
         : S.timeAgo(S.getRowLastWorkedMs(r));
-    const request = S.isPhoneHome() && phoneRequests.get(r.id);
-    const activity = S.isPhoneHome() && !request && r.status === 'working' && !isRowHostOffline(r) &&
+    const request = phone && phoneRequests.get(r.id);
+    const activity = phone && !request && r.status === 'working' && !isRowHostOffline(r) &&
       !S.isSurfaceOffline() && /^(?:running |browser |retry|reading |editing |writing |searching |testing |building |deploying )/i.test(String(r.statusLabel || '').trim()) &&
-      String(r.statusLabel || '').trim().slice(0, 120);
-    const state = S.isPhoneHome() && phoneState(r, phoneRequests, sessBgRunning > 0 || S.isSessionActivelyRunning?.(r.id));
-    const metaItems = [
-      state ? `<span class="sess-meta-item phone-state${request ? ' is-request' : ''}">${S.esc(state)}</span>` : '',
+      String(r.statusLabel || '').trim().slice(0, 60);
+    const wait = waitWatchHtml(r);
+    const state = phone && (activity || phoneState(r, phoneRequests, sessBgRunning > 0 || S.isSessionActivelyRunning?.(r.id)) || 'Idle');
+    const context = titleHint || subMeta?.orphanParentTitle || (isSubCard ? 'Linked' : r.folder);
+    const ageHtml = ageStr ? `<span class="sess-meta-item sess-age">${S.esc(ageStr)}</span>` : '';
+    const metaItems = phone ? [
+      `<span class="sess-meta-item phone-state${request ? ' is-request' : ''}">${wait && !request ? wait : S.esc(state)}${context ? ' · ' + S.esc(context) : ''}</span>`
+    ] : [
       r.folder ? `<span class="sess-meta-item">${S.esc(r.folder)}</span>` : '',
       nonDefaultBranch ? `<span class="sess-meta-item">⎇ ${S.esc(nonDefaultBranch)}</span>` : '',
       displayModel ? `<span class="sess-meta-item">${S.esc(displayModel)}</span>` : '',
       ctxMetricHtml,
-      ageStr ? `<span class="sess-meta-item sess-age">${S.esc(ageStr)}</span>` : ''
+      ageHtml
     ].filter(Boolean);
     const metaTextHtml = metaItems.length ? `<span class="sess-meta-text">${metaItems.join('')}</span>` : '';
     const searchInChatPillHtml = (() => {
@@ -5653,18 +5826,18 @@
         : '';
     })();
     const exceptionPillsHtml = [
-      waitWatchHtml(r),
+      !phone || request ? wait : '',
       devBadgeHtml,
-      grpObj ? `<span class="tag-pill sess-group-pill">${S.esc(grpObj.name)}</span>` : '',
+      !phone && grpObj ? `<span class="tag-pill sess-group-pill">${S.esc(grpObj.name)}</span>` : '',
       !r.archived && typeof S.renderLimitPillHtml === 'function' ? S.renderLimitPillHtml(r) : '',
       !r.archived && typeof S.renderCutOffPillHtml === 'function' ? S.renderCutOffPillHtml(r) : '',
       relMark ? S.renderReleasePillHtml(relMark.cardText ? { ...relMark, text: relMark.cardText } : relMark) : '',
-      S.isClaudeDesktopRow(r) ? `<span class="session-origin-pill">Desktop</span>` : '',
-      !r.archived && typeof S.renderAccountPillHtml === 'function' ? S.renderAccountPillHtml(S.getSessionAccountMark?.(r)) : '',
-      ranOnModelLabel
+      !phone && S.isClaudeDesktopRow(r) ? `<span class="session-origin-pill">Desktop</span>` : '',
+      !phone && !r.archived && typeof S.renderAccountPillHtml === 'function' ? S.renderAccountPillHtml(S.getSessionAccountMark?.(r)) : '',
+      !phone && ranOnModelLabel
         ? `<span class="tag-pill sess-ran-model" data-micro-tip="Replies recorded as ${S.esc(ranOnNorm)}" aria-label="Replies ran on ${S.esc(ranOnNorm)}">Ran on: ${S.esc(ranOnModelLabel)}</span>`
         : '',
-      nextModelLabel
+      !phone && nextModelLabel
         ? `<span class="tag-pill sess-next-model" data-micro-tip="Your next message here runs on ${S.esc(nextModelLabel)}" aria-label="Next message runs on ${S.esc(nextModelLabel)}">Next: ${S.esc(nextModelLabel)}</span>`
         : '',
       showNeonCardPill && r.id
@@ -5684,13 +5857,13 @@
           <div class="sess-left">
             ${selectCheckHtml}
             <span class="sess-status-dot ${sessionCardDotClass(r, statusCls, isOpenTabCard)}" aria-label="${S.esc(r.status || 'idle')}"></span>
-            <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
+            ${phone ? '' : `<span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>`}
             <div class="sess-title-row">
               ${isPinnedCard ? `<span class="sess-pin-glyph" aria-label="Pinned chat">${S.PIN_FILLED_SVG}</span>` : ''}
               ${r.id && S.sessionHasComposerDraft?.(r.id) ? `<span class="ide-draft-mark" role="img" aria-label="Unsent draft" data-micro-tip="Unsent draft">${S.UI_ICONS.pencil}</span>` : ''}
               <span class="sess-title">${S.esc(r.title || 'Untitled Session')}</span>
               ${
-                subMeta?.orphanParentTitle
+                !phone && subMeta?.orphanParentTitle
                   ? `<span class="ide-orphan-parent-pill">↳ ${S.esc(subMeta.orphanParentTitle)}</span>`
                   : ''
               }
@@ -5698,20 +5871,20 @@
             </div>
           </div>
           <div class="sess-right">
-            ${stopBtnHtml}
+            ${phone ? ageHtml : stopBtnHtml}
             ${
-              !r.archived && isOpenTabCard
+              !phone && !r.archived && isOpenTabCard
                 ? `<button type="button" class="sess-icon-btn sess-close-tab-btn" data-close-editor-tab="${S.esc(r.id)}" aria-label="Close session tab">${S.UI_ICONS.close}</button>`
                 : ''
             }
             ${
-              r.archived && r.id
+              !phone && r.archived && r.id
                 ? `<button type="button" class="sess-act-btn sess-restore-btn" data-sess-act="archive" data-id="${S.esc(r.id)}" data-val="false">Move to recent</button>`
                 : ''
             }
             ${
               r.id
-                ? `<button type="button" class="sess-icon-btn sess-more-btn" data-sess-ctx-menu="${S.esc(r.id)}" aria-label="Session actions">${S.UI_ICONS.more}</button>`
+                ? `<button type="button" class="sess-icon-btn sess-more-btn" data-sess-ctx-menu="${S.esc(r.id)}" ${phone ? `aria-haspopup="dialog" aria-label="Actions for ${S.esc(r.title || 'Untitled Session')}"` : 'aria-label="Session actions"'}>${S.UI_ICONS.more}</button>`
                 : ''
             }
           </div>
@@ -5722,7 +5895,6 @@
         </div>
         ${request?.review && request.count === 1 && S.prefs.sessStatus === 'needs_input' && !sessSelectMode
           ? `<button type="button" class="phone-review-btn" data-review-request="${S.esc(request.review)}">${request.kind === 'approval' ? 'Review approval' : 'Answer question'} ›</button>` : ''}
-        ${activity ? `<div class="phone-live">${S.esc(activity)}</div>` : ''}
         ${request?.prompt && request.kind !== 'waiting' ? `<div class="phone-prompt">${S.esc(request.prompt.slice(0, 300))}</div>` : ''}
       </div>
     `;
@@ -5742,6 +5914,7 @@
   function renderSessionGroupSectionHtml({
     id,
     name,
+    titleHints,
     color = 'brass',
     items = [],
     isCollapsed = false,
@@ -5758,18 +5931,24 @@
       : { rows: items, metaById: null };
     let bodyHtml = '';
     if (org.rows.length) {
-      bodyHtml = org.rows.map((r) => renderSessionCardHtml(r, org.metaById?.get(r.id) || null)).join('');
+      bodyHtml = org.rows.map((r) => renderSessionCardHtml(r, org.metaById?.get(r.id), titleHints?.get(r.id))).join('');
     } else {
       bodyHtml = `<div class="meta-timestamp" style="padding:8px 10px">No sessions in <strong>${S.esc(name)}</strong> yet. Open <strong>⋯</strong> on any session to move it here.</div>`;
     }
 
-    const moveUpBtnHtml = canMoveUp
+    const phone = S.isPhoneHome();
+    const moveUpBtnHtml = !phone && canMoveUp
       ? `<button type="button" class="group-act-btn group-move-btn" data-group-act="move-up" data-group-id="${S.esc(id)}" data-micro-tip="Move group up" aria-label="Move ${S.esc(name)} up">${S.UI_ICONS.arrowUp}</button>`
       : '';
-    const moveDownBtnHtml = canMoveDown
+    const moveDownBtnHtml = !phone && canMoveDown
       ? `<button type="button" class="group-act-btn group-move-btn" data-group-act="move-down" data-group-id="${S.esc(id)}" data-micro-tip="Move group down" aria-label="Move ${S.esc(name)} down">${S.UI_ICONS.arrowDown}</button>`
       : '';
-    const actionsHtml = isCustomGroup
+    const actionsHtml = phone
+      ? `<button type="button" class="group-act-btn" data-phone-group-menu="${S.esc(id)}"
+          ${isCustomGroup ? 'data-custom-group' : ''} ${canMoveUp ? 'data-move-up' : ''} ${canMoveDown ? 'data-move-down' : ''}
+          ${archivableIds.length ? `data-archive-ids="${S.esc(archivableIds.join(','))}"` : ''}
+          aria-haspopup="dialog" aria-label="Actions for ${S.esc(name)}">${S.UI_ICONS.more}</button>`
+      : isCustomGroup
       ? `
         ${moveUpBtnHtml}
         ${moveDownBtnHtml}
@@ -6301,6 +6480,7 @@
       return;
     }
 
+    const titleHints = phone ? phoneTitleHints(filtered) : null;
     // Keep focused queues flat so a group header never separates a request from the next one.
     if (!q && S.prefs.sessStatus !== 'archived' && !(phone && sessFilterActive)) {
       const groupPalette = ['blue', 'green', 'amber', 'purple', 'steel'];
@@ -6341,6 +6521,7 @@
             : manualCollapsed;
         sectionsHtml += renderSessionGroupSectionHtml({
           id: g.id,
+          titleHints,
           name: g.name || 'Group',
           color: g.color || groupPalette[origIdx % groupPalette.length],
           items: gItems,
@@ -6358,7 +6539,7 @@
       for (const section of S.dateGroups(free, dates, linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null, sessFilterActive, openSortIds)) {
         const { key, name, items, linked, collapsed } = section;
         const html = renderSessionGroupSectionHtml({
-          id: key, name, items, color:'brass', isCollapsed:collapsed,
+          id: key, name, items, titleHints, color:'brass', isCollapsed:collapsed,
           archivableIds:S.filterArchivableUngroupedRows(items),
           forceExpandSubs:sessFilterActive || smartFoldActive, linkedDraftRow:linked,
           includeOrphanLinkedDraft:Boolean(linked && linkedDraftAllowOrphan)
@@ -6382,7 +6563,7 @@
           includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftRow)
         })
       : { rows: filtered, metaById: null };
-    const flatBodyHtml = orgFlat.rows.map((r) => renderSessionCardHtml(r, orgFlat.metaById?.get(r.id) || null)).join('');
+    const flatBodyHtml = orgFlat.rows.map((r) => renderSessionCardHtml(r, orgFlat.metaById?.get(r.id), titleHints?.get(r.id))).join('');
     container.innerHTML =
       unpairedBannerHtml +
       flatBodyHtml +
