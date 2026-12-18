@@ -383,7 +383,7 @@ module.exports = {
           readOnly: window.__theoTestWs.isReadOnlySession('p124-new'),
           boxShut: document.getElementById('chat-composer-form').classList.contains('is-read-only'),
           steerBtn: (() => { const b = document.getElementById('composer-steer-btn'); return Boolean(b && !b.hidden && b.offsetParent !== null); })(),
-          badgeCodex: (document.getElementById('chat-prov-badge')?.innerHTML || '').includes('M4.75 6.25')
+          badgeCodex: Boolean(document.querySelector('#chat-prov-badge svg.provider-openai path'))
         };
       })()`);
       assert.deepStrictEqual(live.row, ['codex', 'working', false], `#124 the run's row is a Codex row that takes messages: ${JSON.stringify(live)}`);

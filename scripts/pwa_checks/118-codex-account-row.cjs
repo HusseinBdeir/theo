@@ -200,7 +200,7 @@ module.exports = {
           aPlan: a?.querySelector('.ide-acct-plan')?.textContent.trim() || '',
           aLabel: a?.querySelector('[data-side-acct-toggle]')?.getAttribute('aria-label') || '',
           windows: Array.from(a.querySelectorAll('.acct-window'), w => w.textContent.trim()),
-          aGlyphMark: Boolean(document.querySelector('#ide-sidebar-accounts [data-acct-group="codex"] .prov-glyph svg rect')),
+          aGlyphMark: Boolean(document.querySelector('#ide-sidebar-accounts [data-acct-group="codex"] .prov-glyph svg.provider-openai path')),
           aGlyphSameAsAgy: document.querySelector('[data-acct-group="codex"] .prov-glyph').innerHTML === document.querySelector('[data-acct-group="antigravity"] .prov-glyph').innerHTML,
           bPlan: b?.querySelector('.ide-acct-plan')?.textContent.trim() || '',
           bUseProv: b?.querySelector('[data-account-switch]')?.getAttribute('data-account-prov') || '',
@@ -879,7 +879,7 @@ module.exports = {
           sideIds: Array.from(document.querySelectorAll('#ide-sidebar-accounts [data-quota-card-id]')).map((el) => el.getAttribute('data-quota-card-id')),
           sideLabel: row?.querySelector('.ide-acct-plan')?.textContent.trim() || '',
           sideAdd: row?.querySelector('[data-account-add-remote]')?.getAttribute('data-account-add-remote') || '',
-          sideGlyph: Boolean(row?.querySelector('.prov-glyph svg rect')),
+          sideGlyph: Boolean(row?.querySelector('.prov-glyph svg.provider-openai path')),
           pulseTitle: pulseCard?.querySelector('.quota-title-name')?.textContent.trim() || '',
           pulseText: pulseCard?.textContent.replace(/\\s+/g, ' ').trim() || '',
           pulseAdd: pulseCard?.querySelector('[data-account-add-remote]')?.getAttribute('data-account-add-remote') || ''

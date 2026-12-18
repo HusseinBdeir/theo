@@ -131,9 +131,9 @@ module.exports = {
         const rowEl = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="p121-codex-a"]');
         return {
           count: btn.querySelector('.ide-prov-count')?.textContent || '',
-          glyph: (btn.querySelector('.prov-glyph')?.innerHTML || '').includes('M4.75 6.25'),
+          glyph: Boolean(btn.querySelector('.prov-glyph svg.provider-openai path')),
           rowProv: rowEl ? rowEl.getAttribute('data-session-prov') : null,
-          rowGlyph: rowEl ? rowEl.innerHTML.includes('M4.75 6.25') : false,
+          rowGlyph: Boolean(rowEl?.querySelector('svg.provider-openai path')),
           columns: getComputedStyle(document.getElementById('ide-provider-bar')).gridAutoColumns
         };
       })()`);
@@ -154,7 +154,7 @@ module.exports = {
           readOnly: form.classList.contains('is-read-only'),
           note: note && !note.hidden ? note.innerText : '',
           boxShown: Boolean(box && box.offsetParent !== null),
-          badgeCodex: (document.getElementById('chat-prov-badge')?.innerHTML || '').includes('M4.75 6.25'),
+          badgeCodex: Boolean(document.querySelector('#chat-prov-badge svg.provider-openai path')),
           stream: document.getElementById('chat-stream')?.innerText || '',
           cached: (window.__theoTestWs.getThreadsCache() || {})['p121-codex-a']?.provider || ''
         };
