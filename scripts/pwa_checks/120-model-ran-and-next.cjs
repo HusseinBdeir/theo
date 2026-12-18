@@ -119,7 +119,14 @@ module.exports = {
       await evalJs(`(() => { window.__theoTestWs.renderAll(); return true; })()`);
     };
     const readCard120 = (id) =>
-      evalJs(`(() => { const el = document.querySelector('#view-sessions .session-card[data-session-id="${id}"]'); return el ? el.textContent.replace(/\\s+/g, ' ').trim() : ''; })()`);
+      evalJs(`(() => { const el = document.querySelector('#view-sessions .session-card[data-session-id="${id}"]');
+        if (!el) return '';
+        el.querySelector('[data-sess-ctx-menu]').click();
+        const sheet = document.querySelector('#ide-context-menu.is-phone-sheet:not([hidden])');
+        const details = sheet.querySelector('.ctx-sheet-meta').textContent;
+        sheet.querySelector('[data-ctx-sheet-close]').click();
+        return details.replace(/\\s+/g, ' ').trim();
+      })()`);
     const pickState120 = () =>
       evalJs(`(() => {
         const api = window.__theoTestWs.getModelRecommenderApi();
@@ -358,7 +365,7 @@ module.exports = {
         JSON.stringify(picker120)
       );
 
-      console.log('[PASS] Adversarial #120: a card names the model its session ran on with the next message\'s pick beside it, a pick stands across replies of the model it was made over, Fable reads 5.2 and sits in Frontier Reasoning with its own limit');
+      console.log('[PASS] Adversarial #120: the session actions sheet names the model its session ran on with the next message\'s pick beside it, a pick stands across replies of the model it was made over, Fable reads 5.2 and sits in Frontier Reasoning with its own limit');
     } finally {
       srv.mockStatePayload = prevState120;
       srv.mockThreadHandler = prevThreadHandler120;
