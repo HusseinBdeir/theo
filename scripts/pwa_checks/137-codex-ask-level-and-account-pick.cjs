@@ -468,13 +468,21 @@ module.exports = {
 
       // A PC that takes no level (a build before the pill): no pill on a draft, and the message names none.
       srv.mockStatePayload = stateWith({ levels: false });
+      srv.mockStatePayload.providers.codex.accounts.forEach((card, i) => {
+        card.quotaUpdatedAt = Date.now();
+        card.eligible = true;
+        card.usage = { allLimits: [{ key: 'codex-primary', label: '5h limit', pct: i ? 4 : 100, reset: NOW + 3600000 }] };
+      });
       await boot(1440, 900, false, { ...DESKTOP, codexAccessMode: 'folder' });
       await newCodexDraft();
       await closeSelector();
+      const oldPreview = await evalJs("document.querySelector('#composer-account-btn').textContent.trim()");
+      assert.match(oldPreview, /Personal.*Auto preview/i);
       const noLevels = await pill();
       assert.strictEqual(noLevels.shown, false, `#137 a draft on a PC that takes no level has no pill: ${JSON.stringify(noLevels)}`);
       await typeAndSend('on an older pc 137');
       const older = (await sent()).filter((c) => c.type === 'send');
+      assert.strictEqual(older[0]?.accountId, undefined, 'a preview never pins the account');
       assert.deepStrictEqual(older.map((c) => [c.provider, c.newSession, 'codexAccess' in c]), [['codex', true, false]], `#137 and its message names none: ${JSON.stringify(older)}`);
 
       // ---- (f) A locked app opens no menu; on a phone the pill is short and its menu is a sheet ----

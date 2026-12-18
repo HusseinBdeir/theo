@@ -416,6 +416,13 @@ module.exports = {
       await evalJs("document.querySelector('#model-picker-accounts [data-picker-clear-account]').click()");
       await sleep(90);
       assert.match(await status(), /Auto preview/);
+      const reply = { width: 390, height: 844, mobile: true, selectedThreadId: 'sess-129-existing', composerMode: 'reply' };
+      snap129.rows[1].accountMark = { accountId: main.id, label: 'Main129', exact: true };
+      await boot129(reply);
+      assert.match(await status(), /main.*Session/i);
+      snap129.rows[1].accountMark = { accountId: standby.id, label: 'Standby129', exact: true };
+      await boot129(reply);
+      assert.match(await evalJs("document.querySelector('#session-account-events summary').textContent"), /Account change detected.*→/);
       snap129.rows[1].accountMark = { accountId: standby.id, label: 'Standby129', exact: true,
         switches: [{ from: main.id, to: standby.id, at: now129 }] };
       await boot129({ width: 390, height: 844, mobile: true, selectedThreadId: 'sess-129-existing', composerMode: 'reply' });

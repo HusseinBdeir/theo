@@ -3205,13 +3205,24 @@
       const hints = context.providers?.[provider]?.accountPreviews;
       const preview = !context.snapshotStale && Array.isArray(hints) && hints.find(h =>
         Array.isArray(h) && [cfg.cliModel, cfg.modelId].includes(h[0]) && h[1] === (cfg.effort || ''))?.[2];
-      name = label(pin || staged || preview);
+      // During a rolling Hub update the old process still serves balances.
+      // Preview only an unambiguous choice, never rank accounts in the client.
+      let onlyCandidate = '';
+      if (!context.snapshotStale && hints === undefined && !pin && !staged &&
+          /*parity:provider_account_vault*/ provider === 'codex') {
+        const eligible = accounts.filter(a => a.eligible && !a.raw?.signInNeeded);
+        if (eligible.every(a => !a.usageStale && Number.isFinite(a.remainingPct))) {
+          const available = eligible.filter(a => a.remainingPct > 0);
+          if (available.length === 1) onlyCandidate = available[0].id;
+        }
+      }
+      name = label(pin || staged || preview || onlyCandidate);
       mode = pin ? (name ? 'Pinned' : 'Pin unavailable') : name ? 'Auto preview' : 'Auto · On send';
       tip = pin ? 'Pinned for this draft. Choose Auto to clear.' :
         'The host checks account eligibility and quota again when you send.';
     } else {
       name = label(actual) || (mark && (!actual || mark.accountId === actual) && mark.label) || '';
-      const selection = mark?.selection || (choice?.provider === provider &&
+      const selection = mark?.selection || (choice?.provider === provider && typeof choice.pinned === 'boolean' &&
         (!choice.id || choice.id === actual) && (choice.pinned ? 'pinned' : 'auto'));
       const changing = run && mark?.exact && mark.accountId && mark.accountId !== actual;
       mode = changing ? 'Switching…' : !name ? (tid.startsWith('draft-') ? 'Selecting…' : 'Account unconfirmed') :
@@ -3225,7 +3236,18 @@
     btn.setAttribute('aria-label', 'Account: ' + title + '. ' + tip);
     const span = btn.querySelector('span');
     if (span.textContent !== title) span.textContent = title;
-    const changes = Array.isArray(mark?.switches) ? [...mark.switches] : [];
+    // Hosts without a switch ledger can still confirm a change between two
+    // observations. Do not infer its cause or time from a login or draft.
+    const observed = choice?.provider === provider && Array.isArray(choice.observed) ? [...choice.observed] : [];
+    const confirmed = tid && mark?.exact && mark.accountId && (!run || run.runAccountId === mark.accountId);
+    if (confirmed && !mark.selection && !Array.isArray(mark.switches) && choice?.lastAccount !== mark.accountId) {
+      if (choice?.provider === provider && choice.lastAccount) {
+        observed.push({ from: choice.lastAccount, to: mark.accountId, seen: true, at: Date.now() });
+      }
+      S.rememberAccountChoice(tid, { ...(choice?.provider === provider ? choice : {}), provider,
+        lastAccount: mark.accountId, observed: observed.slice(-32) });
+    }
+    const changes = Array.isArray(mark?.switches) ? [...mark.switches] : observed;
     if (choice?.from && choice.provider === provider && choice.id === (changes[0]?.from || actual)) {
       changes.unshift({ ...choice, to: choice.id, manual: true });
     }
@@ -3233,7 +3255,7 @@
     if (events.dataset.thread !== tid) { events.open = false; events.dataset.thread = tid; }
     const lines = changes.reverse().map(e => {
       const when = new Date(e.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
-      return (e.manual ? 'Linked manually' : 'Auto · quota switch') + ' · ' +
+      return (e.manual ? 'Linked manually' : e.seen ? 'Account change detected' : 'Auto · quota switch') + ' · ' +
         (label(e.from) || 'Previous account') + ' → ' + (label(e.to) || 'Other account') + ' · ' + when;
     });
     events.querySelector('summary').textContent = lines[0] || '';
