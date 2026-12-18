@@ -9077,6 +9077,7 @@
         block: 'nearest'
       });
     }
+    if (S.isPhoneHome() && opts.phoneAutoDraft && opts.groupId) S.$('composer-input')?.focus({ preventScroll:true });
     setTimeout(() => S.$('composer-input')?.focus(), 30);
   }
 

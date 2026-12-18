@@ -5197,7 +5197,7 @@
     }
     S.closeIdeContextMenu();
     const menu = S.$('ide-context-menu');
-    menu.innerHTML = phoneSheetHead(title, label) + `<div class="session-actions">${actions.join('')}</div>`;
+    S.domPatch.setHtml(menu, phoneSheetHead(title, label) + `<div class="session-actions">${actions.join('')}</div>`);
     showPhoneListSheet(menu, label);
     const controls = [...menu.querySelectorAll('button')];
     const dismiss = () => {

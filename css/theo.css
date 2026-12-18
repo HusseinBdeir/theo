@@ -27420,6 +27420,7 @@ html:not(.phone-home) .phone-only,
 .phone-home #view-chat #phone-thread #chat-session-title { display:block; font-size:var(--fs-lg); font-weight:600; max-width:100%; }
 .phone-home #phone-thread small { color:var(--text-secondary); font-size:var(--fs-sm); }
 .phone-home #view-chat #btn-chat-more { height:44px; width:44px; }
+.phone-home #view-chat #btn-chat-stop { min-height:44px; }
 .phone-home #chat-more-menu .ctx-menu-item { min-height:44px; }
 .phone-home #chat-more-menu { max-height:calc(100dvh - 80px); overflow:auto; }
 .phone-home #ide-workbench-topbar:not(:has(#btn-bg-tasks:not([hidden]))) #phone-tasks { display:none; }

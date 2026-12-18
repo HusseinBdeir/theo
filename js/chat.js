@@ -2944,6 +2944,15 @@
   let phoneCaret = null;
   function syncPhoneToolsExpanded() {
     const open = isPhoneSettingsSheetOpen();
+    const dialog = S.$('model-picker-popover');
+    if (dialog && !open && dialog.hasAttribute('aria-modal')) {
+      dialog.setAttribute('role', 'menu');
+      dialog.removeAttribute('aria-modal');
+      if (!phoneCaret && S.isPhoneHome() && S.prefs.activeTab === 'chat' &&
+          (document.activeElement === document.body || dialog.contains(document.activeElement))) {
+        S.$(phoneSheetFrom === 'route' ? 'phone-route' : 'phone-auto')?.focus({ preventScroll:true });
+      }
+    }
     if (!open && phoneCaret && S.$('model-picker-popover')?.hidden) {
       const { input, start, end, draft } = phoneCaret;
       phoneCaret = null;
@@ -3246,7 +3255,13 @@
     releaseComposerKeyboardForSheet();
     phoneSheetFrom = from;
     if (!wasOpen) trigger.click();
+    if (modPop.hidden) return;
+    modPop.setAttribute('role', 'dialog');
+    modPop.setAttribute('aria-modal', 'true');
     showPhoneChoice();
+    const host = S.$('composer-device-select');
+    const focus = from === 'route' && host?.offsetWidth && !host.disabled ? host : S.$('btn-close-model-picker');
+    focus?.focus({ preventScroll:true });
     const scroller = modPop.querySelector('.vs-model-scroll');
     if (scroller) scroller.scrollTop = 0; // the Host and Repo selects lead the sheet
     syncPhoneToolsExpanded();
@@ -3315,6 +3330,16 @@
     });
     const modPop = S.$('model-picker-popover');
     if (modPop && typeof MutationObserver === 'function') {
+      modPop.addEventListener('keydown', e => {
+        if (e.key !== 'Tab' || !modPop.hasAttribute('aria-modal')) return;
+        const controls = [...modPop.querySelectorAll('button:enabled, select:enabled, input:enabled, a[href], [tabindex]')]
+          .filter(el => el.tabIndex >= 0 && el.offsetWidth && !el.disabled);
+        const first = controls[0], last = controls.at(-1);
+        if (first && e.target === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      });
       new MutationObserver(syncPhoneToolsExpanded).observe(modPop, { attributes: true, attributeFilter: ['hidden', 'class'] });
     }
     // The phone field is a pill on one line (42 px) and squares its corners once the text wraps (css/theo.css).
@@ -4283,7 +4308,9 @@
     if (!note || !S.isPhoneHome() || !S.isNewSessionMode()) return;
     const destination = phoneDraftDestination();
     const choice = !destination.problem && phoneDraftChoice(destination, S.$('composer-input').value.trim());
-    const message = destination.problem || choice.problem;
+    const provisional = choice?.code === 'stale' && choice.fallback && !choice.fallback.pinned && destination.host?.online === true;
+    const message = provisional ? choice.fallback.modelCfg.displayLabel + ' · This computer will check availability on Send.'
+      : destination.problem || choice.problem;
     const account = S.newDraftModelOverride?.accountId && !S.newDraftModelOverride?.autoPrestaged;
     const label = account ? 'Pinned' : isPhoneDraftManual() || !S.prefs.phoneAutoDraft ? 'Selected' : 'Auto';
     note.textContent = message || [label, choice.modelCfg.displayLabel, choice.reason].filter(Boolean).join(' · ');
@@ -4297,14 +4324,18 @@
     return S.resolvePhoneDraftChoice({
       deviceId: destination.deviceId,
       provider: manual || !S.prefs.phoneAutoDraft ? provider : '',
-      promptText, attachments: composerAttachments, manual
+      promptText, attachments: composerAttachments, manual, preserveModel: manual || !S.prefs.phoneAutoDraft
     });
   }
 
   let refreshingPhoneChoice = false;
   function blockPhoneSend(message, refresh) {
     S.showToast(message + ' Your draft is kept.');
-    if (!refresh || refreshingPhoneChoice) return;
+    if (refresh) refreshPhoneAvailability();
+  }
+
+  function refreshPhoneAvailability() {
+    if (refreshingPhoneChoice) return;
     // Only refresh the available choices. Never submit, apply a recommendation or
     // change the destination when the response arrives in a different draft.
     refreshingPhoneChoice = true;
@@ -11482,7 +11513,7 @@
     let addedCount = 0;
     const isNewFileCtx = Boolean(S.isNewSessionMode() || !S.prefs.selectedThreadId || S.prefs.selectedThreadId === '__new__' || S.prefs.selectedThreadId === '__home__');
     const activeFileRow = !isNewFileCtx ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs.selectedThreadId) || null : null;
-    const targetFileDev = isNewFileCtx
+    const targetFileDev = S.isPhoneHome() && S.isNewSessionMode() ? phoneDraftDestination().deviceId : isNewFileCtx
       ? (S.prefs.composerTargetDevice && S.prefs.composerTargetDevice !== 'auto' ? S.prefs.composerTargetDevice : '')
       : activeFileRow?.deviceId || '';
     const liveWs = S.hasLiveAttachmentTransport(targetFileDev);
@@ -17927,7 +17958,13 @@
       if (!isPhoneSettingsSheetOpen()) openPhoneSettingsSheet('route');
       return;
     }
-    const choice = phoneTarget && phoneDraftChoice(phoneTarget, rawText);
+    let choice = phoneTarget && phoneDraftChoice(phoneTarget, rawText);
+    // An online PC can check fresh capacity when it accepts the command. Never use this
+    // path to bypass an explicit account, an unavailable host or incompatible files.
+    if (choice?.code === 'stale' && choice.fallback && !choice.fallback.pinned && phoneTarget.host?.online === true) {
+      refreshPhoneAvailability();
+      choice = choice.fallback;
+    }
     if (choice?.problem) {
       blockPhoneSend(choice.problem, choice.stale);
       if (!isPhoneSettingsSheetOpen()) openPhoneSettingsSheet('auto');

@@ -7849,7 +7849,7 @@
     const pinId = manual && !manual.autoPrestaged ? String(manual.accountId || '').trim() : '';
     const manualModel = manual && !manual.autoPrestageOnly ? String(manual.modelId || manual.customModel || '').trim() : '';
     const manualEffort = manual && !manual.autoPrestageOnly ? String(manual.effort || '').trim().toLowerCase() : '';
-    const isManual = Boolean(pinId || manualModel || manualEffort);
+    const isManual = Boolean(pinId || manualModel || manualEffort || (args.preserveModel && hint));
 
     // The PC, and how fresh what it last said is.
     const dev = pickSpecificDeviceId(args.deviceId);
@@ -7991,9 +7991,12 @@
     }
 
     // Auto. The providers it may land on: the one asked for, else every one THEO starts sessions for.
-    const considered = (hint ? [hint] : SESSION_PROVIDERS).filter((p) => hostRuns(p) && accountsOf(p).length > 0);
+    // A switch to a provider with its own access controls requires a deliberate selection.
+    const considered = (hint ? [hint] : LIVE_PROVIDERS).filter((p) => hostRuns(p) && accountsOf(p).length > 0);
     if (!considered.length) {
       if (hint) return cannotStart(hint);
+      if (hostRuns('codex') && accountsOf('codex').length)
+        return fail('Choose ChatGPT and review its access level to use it on this computer.', false, 'provider');
       return fail('No account is signed in on this PC.', hostStale, 'signin');
     }
     const defaultOf = (prov) => {

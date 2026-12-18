@@ -6256,7 +6256,7 @@
         S.useHistoryRow(id);
         const val = sessAct.dataset.val === 'true';
         if (action === 'stop' && id) {
-          await S.stopActiveSession(id);
+          if (!S.isPhoneHome() || window.confirm('Stop this session or its automatic resume?')) await S.stopActiveSession(id);
           return;
         }
         if (action === 'pin' && id) {
@@ -7503,7 +7503,7 @@
     $('btn-chat-stop')?.addEventListener('click', async (e) => {
       e.preventDefault();
       e.stopPropagation();
-      await S.stopActiveSession(prefs.selectedThreadId);
+      if (!S.isPhoneHome() || window.confirm('Stop this session?')) await S.stopActiveSession(prefs.selectedThreadId);
     });
 
     $('composer-send-btn')?.addEventListener('click', async (e) => {

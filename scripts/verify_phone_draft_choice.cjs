@@ -183,6 +183,24 @@ check('Auto keeps the owner\'s default, names no account and changes nothing', (
   assert.equal(local.map.size + session.map.size, 0, 'nothing stored');
 });
 
+check('A linked draft checks availability without substituting a different default', () => {
+  const { S } = setup({ prefs: OWN_OPUS });
+  const choice = S.resolvePhoneDraftChoice({ deviceId:'pc-1', provider:'claude', promptText:'ok', preserveModel:true });
+  assert.equal(choice.reasonCode, 'manual');
+  assert.equal(choice.modelCfg.cliModel, 'claude-opus-5-5');
+  assert.equal(choice.modelCfg.effort, 'xhigh');
+});
+
+check('Auto cannot silently opt into Codex access', () => {
+  const state = fleet();
+  state.providers.antigravity.accounts = [];
+  state.providers.claude.accounts = [];
+  const { S } = setup({ state });
+  const choice = S.resolvePhoneDraftChoice({ deviceId:'pc-1', promptText:'ok' });
+  assert.equal(choice.code, 'provider');
+  assert.match(choice.problem, /access level/);
+});
+
 check('The label holds while the prompt changes', () => {
   const { S } = setup({ prefs: OWN_OPUS });
   const labels = ['', 'hi', 'what time is it', 'Red-team the ledger migration and reconcile VAT', 'x'.repeat(5000)].map(
