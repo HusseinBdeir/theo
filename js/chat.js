@@ -2363,9 +2363,16 @@
 
   function deriveClientLiveActivity(m, stepToolCalls, threadDetail, isThreadActivelyWorking) {
     if (!isThreadActivelyWorking) return null;
-    const srv = threadDetail?.liveActivity;
     const tools = Array.isArray(stepToolCalls) ? stepToolCalls : [];
-    const lastTool = tools.length > 0 ? tools[tools.length - 1] : null;
+    // Codex transcript cards have no running state. The Hub can echo the last exec as liveActivity
+    // until the session row catches up, even after the answer is on screen.
+    const tail = tools[tools.length - 1];
+    const running = tools.findLast((tool) => tool?.state === 'running');
+    const historyOnly = !running && (tail?.state === 'done' ||
+      (!tail?.state && /^exec$/i.test(tail?.name || tail?.summary || tail?.label || '')));
+    if (historyOnly && !m?.activeTool && !m?.isStreaming && String(m?.text || '').trim()) return null;
+    const lastTool = running || (historyOnly ? null : tail);
+    const srv = historyOnly ? null : threadDetail?.liveActivity;
     const rawThinking = String(m?.latestThinking || m?.thinking || '').trim();
     // Drawn through formatMarkdownExcerpt (120 characters) where it is shown.
     const lastThoughtLine = (rawThinking.replace(/```[\s\S]*?```/g, '').split(/\r?\n/).filter(Boolean).pop() || '')
@@ -7200,7 +7207,8 @@
         // The turn is live while its session works: the live status line is its last line and the step log above it
         // shows the latest steps (resolveTurnWorkLogState).
         const isLiveWorkTurn = Boolean(isLastTurn && isTurnWorkLive);
-        const turnWork = resolveTurnWorkLogState(isLiveWorkTurn, savedOpenMap, toolsKey);
+        const liveAct = deriveClientLiveActivity(m, stepToolCalls, threadDetail, isLiveWorkTurn);
+        const turnWork = resolveTurnWorkLogState(Boolean(liveAct), savedOpenMap, toolsKey);
 
         let changeSetStripHtml = '';
         if (editTools.length > 0) {
@@ -7241,9 +7249,6 @@
           ? `${changeSetStripHtml}<details class="${turnWork.cls}" data-dp-key="turn-tools" data-chat-detail-key="${S.esc(toolsKey)}" data-rendered-open="${turnWork.open ? '1' : '0'}"${turnWork.open ? ' open' : ''}><summary>${summaryLabelHtml}</summary>${toolCardsHtml}</details>`
           : '';
 
-        const liveAct = isLiveWorkTurn
-          ? deriveClientLiveActivity(m, stepToolCalls, threadDetail, true)
-          : null;
         const isLiveTraceExpanded = isLiveLineExpanded(savedOpenMap, turnIdKey, stepToolCalls.length > 0);
         const liveActivityHtml = liveAct
           ? renderLiveActivityBarHtml(liveAct, turnIdKey, isLiveTraceExpanded, workCountsHtml)

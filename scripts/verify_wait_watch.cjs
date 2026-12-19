@@ -33,11 +33,26 @@ async function main() {
         const markup = ['waiting','prolonged','loop'].map(level=> waitWatchHtml({waitWatch:{level,minutes:27,count:3,commandAt:now-120000}},true)).join('');
         document.body.innerHTML = '<div id="chat-wait-watch">' + markup + waitWatchHtml({waitReviews:[{id:'worker',minutes:31,completedSteps:6}]},true) + '</div>';
         const strip = document.querySelector('#chat-wait-watch');
+        // A completed transcript can arrive before the running dot clears.
+        const exec = {name:'exec', label:'Exec', summary:'exec', kind:'tool'};
+        const stale = {liveActivity:{active:true,verb:'Working on',target:'exec',kind:'tool'}};
+        const reply = {text:'All checks passed.', totalTurnTools:21};
+        const stream = {...reply,isStreaming:true};
+        const done = {...exec,state:'done'};
+        const running = {...exec,state:'running'};
+        const activity = {
+          finished: deriveClientLiveActivity(reply,[exec],stale,true),
+          completed: deriveClientLiveActivity(reply,[done],stale,true),
+          between: deriveClientLiveActivity(stream,[done],stale,true),
+          streaming: deriveClientLiveActivity(stream,[exec],stale,true),
+          active: deriveClientLiveActivity(stream,[running],stale,true),
+          parallel: deriveClientLiveActivity(stream,[{state:'running',kind:'read',file:'live.js'},done],stale,true)
+        };
         const palettes = ['light','dark'].map(theme=>{
           document.documentElement.dataset.theme=theme;
           const yellow = getComputedStyle(strip.querySelector('.ww-prolonged')).backgroundColor;
           const queued = {waitWatch:{level:'waiting',minutes:21,count:4,browserQueued:true,sharedMonitor:true}};
-          return {yellow, compact:waitWatchHtml(queued), detail:waitWatchHtml(queued,true),
+          return {activity,yellow, compact:waitWatchHtml(queued), detail:waitWatchHtml(queued,true),
             icons:strip.querySelectorAll('svg').length,repeat:!!strip.querySelector('.ww-loop path'),
             parent:strip.querySelector('[data-open-chat]')?.dataset.openChat, noInjection:!strip.querySelector('worker'),
             timer:deriveClientLiveActivity({createdAt:new Date().toISOString()},[],{id:'worker'},true).elapsedLabel};
@@ -49,6 +64,14 @@ async function main() {
     const res=await browser.cdp.send('Runtime.evaluate',{expression:expression.join('\n'),returnByValue:true},tab.sessionId);
     assert(!res.exceptionDetails,res.exceptionDetails?.exception?.description);
     for (const result of res.result.value) {
+      const a = result.activity;
+      assert.equal(a.finished,null);
+      assert.equal(a.completed,null);
+      assert.equal(a.between.target,'');
+      assert.equal(a.streaming.target,'');
+      assert.equal(a.streaming.stepCount,21);
+      assert.equal(a.active.target,'exec');
+      assert.equal(a.parallel.target,'live.js');
       assert.equal(result.yellow,'rgb(245, 227, 106)');
       assert.equal(result.icons,4);
       assert.match(result.compact,/Browser queue · Shared monitor/);
@@ -60,7 +83,7 @@ async function main() {
       assert.match(result.timer,/^180m /);
     }
     await tab.close();
-    console.log('PASS clock, loop, parent link, yellow in light and dark, three-hour turn');
+    console.log('PASS clock, loop, parent link, yellow in light and dark, three-hour turn, completed and parallel tools');
   } finally { await browser.close(); }
 }
 main().catch(err=>{console.error(err);process.exitCode=1;});
