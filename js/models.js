@@ -5370,7 +5370,7 @@
           evaluatePoolDescriptor({
             key: '3p',
             label: 'Claude & GPT pool',
-            shortLabel: '3P',
+            shortLabel: 'Claude & GPT',
             isThirdParty: true,
             bars: tpBars,
             acct,

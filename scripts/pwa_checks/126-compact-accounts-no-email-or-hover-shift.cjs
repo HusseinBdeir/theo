@@ -20,6 +20,7 @@ module.exports = {
     const AGY_3 = 'antigravity:acct126-c@example.com';
     const CODEX_1 = 'codex:codex126@example.com';
     const CLAUDE_1 = 'claude:claude126-a@example.com';
+    const EXTRA = 'claude:averylongaccountname126-extra@example.com';
     const CLAUDE_2 = 'claude:claude126-b@example.com';
 
     const mkLimits = (sPct, wPct) => [
@@ -73,7 +74,7 @@ module.exports = {
       rows,
       approvals: [],
       topSessions: [],
-      accountOrder: [AGY_1, AGY_2, AGY_3, CODEX_1, CLAUDE_1, CLAUDE_2],
+      accountOrder: [AGY_1, AGY_2, AGY_3, CODEX_1, CLAUDE_1, EXTRA, CLAUDE_2],
       providers: {
         antigravity: {
           signedIn: true,
@@ -114,7 +115,8 @@ module.exports = {
               active: true,
               signedIn: true,
               account: { email: 'codex126@example.com', plan: 'ChatGPT Plus' },
-              usage: { limits: mkLimits(0, 0) }
+              runningCount: 13,
+              usage: { limits: mkLimits(0, 0).slice(1) }
             }
           ]
         },
@@ -128,14 +130,20 @@ module.exports = {
               active: false,
               signedIn: true,
               account: { email: 'claude126-a@example.com', plan: 'Claude Max (5x)' },
-              usage: { limits: mkLimits(63, 28) }
+              usage: { limits: [mkLimits(63, 28)[1], { key: 'fable', label: 'Fable limit', pct: 41 }] }
+            },
+            {
+              id: EXTRA,
+              signedIn: true,
+              account: { email: 'averylongaccountname126-extra@example.com', plan: 'Claude Ultra (10x)' },
+              usage: { limits: mkLimits(12, 0).slice(0, 1) }
             },
             {
               id: CLAUDE_2,
               active: true,
               signedIn: true,
               account: { email: 'claude126-b@example.com', plan: 'Claude Ultra (10x)' },
-              usage: { limits: mkLimits(100, 44) }
+              usage: { limits: [...mkLimits(100, 44), { key: 'fable', label: 'Fable limit', pct: 100 }] }
             }
           ],
           models: ['Claude Opus 5.5']
@@ -160,9 +168,9 @@ module.exports = {
       };
     };
 
-    const shot = async (name) => {
+    const shot = async (name, clip) => {
       if (!process.env.THEO_PWA_SHOT_DIR) return;
-      const img = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+      const img = await cdp.send('Page.captureScreenshot', { format: 'png', clip }, sessionId);
       fs.mkdirSync(process.env.THEO_PWA_SHOT_DIR, { recursive: true });
       fs.writeFileSync(path.join(process.env.THEO_PWA_SHOT_DIR, name), Buffer.from(img.data, 'base64'));
     };
@@ -194,7 +202,7 @@ module.exports = {
         desktopWorkbenchBootV92: true,
         hideThirdPartyQuota: true,
 
-        accountOrder: [AGY_1, AGY_2, AGY_3, CODEX_1, CLAUDE_1, CLAUDE_2],
+        accountOrder: [AGY_1, AGY_2, AGY_3, CODEX_1, CLAUDE_1, EXTRA, CLAUDE_2],
         openEditorTabs: ['s126-1'],
         selectedThreadId: 's126-1',
         activeTab: 'chat',
@@ -215,7 +223,7 @@ module.exports = {
         }
       })})`);
       await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
-      await waitCond(`Boolean(window.__theoTestWs && window.__theoTestWs.getState && document.querySelectorAll('#ide-sidebar-accounts .ide-acct-card').length === 6)`, '6 sidebar accounts booted');
+      await waitCond(`Boolean(window.__theoTestWs && window.__theoTestWs.getState && document.querySelectorAll('#ide-sidebar-accounts .ide-acct-card').length === 7)`, '7 sidebar accounts booted');
       await evalJs(`(() => {
         window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
         window.__THEO_TEST_QUARANTINE_RES = async () => ({ ok: true, mode: 'quarantined' });
@@ -270,6 +278,41 @@ module.exports = {
       assert.strictEqual(restLayout.emailDomCount, 0, '#126 desktop sidebar must render zero .ide-acct-sub / .ide-acct-email rows');
       assert.strictEqual(restLayout.inlineArrowCount, 0, '#126 desktop sidebar must render zero inline hover-arrow/pencil buttons');
       assert.ok(restLayout.cards.every(c => !c.qstack), '#126 details stay closed on load');
+
+      const checkSummary = async (selector) => {
+        const rows = await evalJs(`Array.from(document.querySelectorAll('${selector} .acct-summary'), el => {
+          const rect = el.getBoundingClientRect();
+          const readings = Array.from(el.querySelectorAll('.acct-window'));
+          return {
+            text: readings.map(w => w.textContent.trim()),
+            warning: el.querySelector('.acct-alert')?.title,
+            running: el.querySelector('[data-acct-badge="running"]')?.textContent,
+            height: el.offsetHeight,
+            fits: rect.width > 0 && el.scrollWidth <= el.clientWidth + 1 &&
+              readings.every(w => Math.abs(w.querySelector('b').getBoundingClientRect().right - rect.right) < 1) &&
+              readings.at(-1)?.getBoundingClientRect().top >= rect.top + rect.height / 2 - 1
+          };
+        })`);
+        assert.strictEqual(rows.length, 7);
+        assert.ok(rows.every(r => r.height === rows[0].height && r.fits), '#126 two aligned lines per account ' + JSON.stringify(rows));
+        assert.deepStrictEqual(rows[0].text, ['Short 0%', 'Weekly 0%']);
+        assert.deepStrictEqual(rows[3].text, ['Weekly 0%']);
+        assert.strictEqual(rows[3].running, '13 running');
+        assert.deepStrictEqual(rows[4].text, ['Fable 41%', 'Weekly 28%']);
+        assert.deepStrictEqual(rows[5].text, ['Short 12%', 'Weekly —']);
+        assert.deepStrictEqual(rows[6].text, ['Short 100%', 'Weekly 44%']);
+        assert.strictEqual(rows[6].warning, 'Fable limit reached');
+      };
+      await evalJs(`document.documentElement.classList.add('sidebar-narrow')`);
+      for (const width of [240, 250, 268]) {
+        await evalJs(`document.documentElement.style.setProperty('--ide-sidebar-w', '${width}px')`);
+        await checkSummary('#ide-sidebar-accounts');
+      }
+      await shot('two-line-accounts.png', { x: 0, y: 66, width: 268, height: 420, scale: 1 });
+      await evalJs(`document.documentElement.style.setProperty('--fs-sm', '16px')`);
+      await checkSummary('#ide-sidebar-accounts');
+      await evalJs(`document.documentElement.style.removeProperty('--fs-sm')`);
+      await evalJs(`document.documentElement.style.removeProperty('--ide-sidebar-w'); document.documentElement.classList.remove('sidebar-narrow')`);
 
       // 2. Hovering collapsed rows and identities:
       //    0.0px vertical or horizontal layout shift on every card, quota bar, and SESSIONS below, while email shows in hover preview!
@@ -547,8 +590,8 @@ module.exports = {
       );
 
       // 8. Narrow hover-capable Pulse view (900x700, mobile=false): hovering .quota-card shifts card/head height by 0px and never clips titles on any card (including dual-arrow middle cards).
-      await boot(900, 700, false, { activeTab: 'pulse' });
-      await waitCond(`document.querySelectorAll('#pulse-quota-grid .quota-card').length === 6`, 'Pulse quota cards rendered');
+      await boot(900, 700, false, { activeTab: 'pulse', hideThirdPartyQuota: false });
+      await waitCond(`document.querySelectorAll('#pulse-quota-grid .quota-card').length === 7`, 'Pulse quota cards rendered');
       await moveMouse(880, 680);
       const pulseRest = await evalJs(`(() => {
         const cards = Array.from(document.querySelectorAll('#pulse-quota-grid .quota-card'));
@@ -586,6 +629,19 @@ module.exports = {
         };
       })()`);
       assert.deepStrictEqual(pulseHov, pulseRest, `#126 hovering Pulse .quota-card must shift height by 0px (rest=${JSON.stringify(pulseRest)}, hover=${JSON.stringify(pulseHov)})`);
+
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 760, deviceScaleFactor: 2, mobile: true }, sessionId);
+      await evalJs(`(() => {
+        document.documentElement.dataset.theme = 'light';
+        window.__theoTestWs.renderAll();
+        return true;
+      })()`);
+      await waitCond(`document.querySelectorAll('#pulse-quota-grid .phone-row').length === 7`, 'phone accounts');
+      await checkSummary('#pulse-quota-grid');
+      await evalJs(`document.querySelector('#pulse-quota-grid').scrollIntoView({block: 'center', behavior: 'instant'})`);
+      await shot('two-line-phone.png');
+      await evalJs(`document.querySelector('#pulse-quota-grid .phone-row .quota-card-toggle').click()`);
+      await waitCond(`Boolean(document.querySelector('.phone-detail [data-quota-pool="gemini"]') && document.querySelector('.phone-detail [data-quota-pool="3p"]')?.textContent.includes('Claude & GPT'))`, 'phone account details');
 
       console.log(
         '[PASS] Adversarial #126: desktop account rows omit the redundant email sub-row (keeping email in username/row hover tips), ' +

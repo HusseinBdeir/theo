@@ -4743,29 +4743,64 @@
 
   function accountGroupHeader(provider, count) {
     const open = !S.prefs.foldedAccountProviders.includes(provider);
-    return `<button type="button" class="acct-group${count === 1 ? ' acct-single' : ''}" aria-label="${S.esc(S.providerLabel(provider))} accounts (${count})" data-acct-group="${S.esc(provider)}" aria-expanded="${open}">
+    return `<button type="button" class="acct-group" aria-label="${S.esc(S.providerLabel(provider))} accounts (${count})" data-acct-group="${S.esc(provider)}" aria-expanded="${open}">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="prov-glyph">${S.PROVIDER_ICONS[provider]}</span><span>${S.esc(S.providerLabel(provider))}</span>
       <span class="tabular">${count}</span><span>${open ? 'Used' : ''}</span>
     </button>`;
   }
 
-  function quotaWindowSummary(pool) {
-    if (!pool?.eligible || pool.stale) return '';
-    // A primary Codex window can be weekly. Never infer the duration from its position.
-    const windows = [];
-    for (const { raw, label, windowLabel, known, stale, pct } of pool.bars) {
+  // Keep time windows in fixed slots. A model pool can fill an unused top slot.
+  function compactAccount(info) {
+    const [primary, ...extra] = info.pools;
+    const stale = primary?.stale || info.accountUsageStale;
+    const status = !info.eligible || !primary?.eligible ? 'Off'
+      : info.quotaNotice === 'Refresh failed' ? info.quotaNotice
+      : stale ? (/*parity:provider_quota_bars*/ info.provKey === 'codex' ? 'Usage delayed' : 'Stale')
+      : primary.resetPassed ? 'Idle' : info.quotaNotice ? 'Waiting' : '';
+    const windows = new Map();
+    for (const {raw, label, windowLabel, known, stale, pct} of primary?.bars || []) {
+      if (status || !known || stale || !Number.isFinite(pct) || raw.available === false || raw.eligible === false) continue;
+      // A primary Codex window can be weekly. Never infer duration from position.
       const hint = [raw.key, raw.bucketId, raw.window, label].join(' ');
       const name = raw.windowKind ? windowLabel
-        : /\b(?:5\s*h(?:r|rs|ours?)?|five[_ -]hours?)\b/i.test(hint) || raw.windowMinutes === 300 ? '5h'
-        : /\b(?:weekly|7\s*d(?:ays?)?|seven[_ -]days?)\b/i.test(hint) || raw.windowMinutes === 10080 ? '7d' : '';
-      if (name && known && !stale && Number.isFinite(pct)) windows.push({name, pct});
+        : /\b(?:5\s*h(?:r|rs|ours?)?|five[_ -]hours?)\b/i.test(hint) || raw.windowMinutes === 300 ? 'Short'
+        : /\b(?:weekly|7\s*d(?:ays?)?|seven[_ -]days?)\b/i.test(hint) || raw.windowMinutes === 10080 ? 'Weekly' : '';
+      if (name) windows.set(name, Math.max(windows.get(name) ?? 0, pct));
     }
-    if (!windows.length || windows.length !== pool.bars.filter(b => b.known && !b.stale).length ||
-        new Set(windows.map(w => w.name)).size !== windows.length) return '';
-    return windows.sort((a, b) => a.name.localeCompare(b.name)).map(({name, pct}) =>
-      `<span class="acct-window"><span>${name}</span> <b class="ide-acct-worst${pct >= 90 ? ' crit' : pct >= 78 ? ' warn' : ''}">${pct}%</b></span>`
-    ).join('');
+    const model = !status && !windows.has('Short') && extra.find(p =>
+      !p.isThirdParty && p.eligible && !p.stale && Number.isFinite(p.usedPct));
+    const limits = info.quotaNotice || info.accountUsageStale ? [] : extra.filter(p => p !== model && p.exhausted && !p.stale && p.eligible);
+    const warning = [!info.allPoolsEligible && info.eligibilityLabel,
+      ...limits.map(p => `${p.shortLabel} limit reached`)].filter(Boolean).join(' · ');
+    const reading = (name, pct) => `<span class="acct-window"><span>${S.esc(name)}</span> <b class="ide-acct-worst${pct >= 90 ? ' crit' : pct >= 78 ? ' warn' : ''}">${pct == null ? '—' : pct + '%'}</b></span>`;
+    const top = windows.has('Short') ? reading('Short', windows.get('Short'))
+      : model ? reading(model.shortLabel, model.usedPct)
+      : !status && !windows.size && Number.isFinite(primary.usedPct) ? reading('Used', primary.usedPct) : '';
+    const state = status ? `<span class="acct-state ide-acct-worst${stale ? ' is-stale' : ''}">${S.esc(status)}</span>`
+      : top;
+    const weekly = reading('Weekly', windows.get('Weekly'));
+    // Keep the distinguishing suffix when long logins share a prefix.
+    const name = info.identityShort || info.providerLabel;
+    const chars = Array.from(name);
+    const nameHtml = chars.length > 14
+      ? `<span>${S.esc(chars.slice(0, -5).join(''))}</span><span>${S.esc(chars.slice(-5).join(''))}</span>`
+      : S.esc(name);
+    const html = `<span class="acct-summary">
+      <span class="acct-name">
+        <span class="ide-acct-role"><span class="ide-acct-role-text">${nameHtml}</span></span>
+        ${info.isDefault ? '<span data-acct-badge="default" aria-label="Default account">★</span>' : ''}
+        ${warning ? `<span class="acct-alert" title="${S.esc(warning)}" aria-label="${S.esc(warning)}">⚠</span>` : ''}
+      </span>
+      <span class="acct-meta"><span class="ide-acct-plan">${S.esc(info.shortPlan)}</span>
+        ${info.runningCount ? `<span data-acct-badge="running">${info.runningCount} running</span>` : ''}
+      </span>
+      <span class="acct-usage tabular">${state}${weekly}</span>
+    </span>`;
+    const description = [info.nickname, info.identityFull, info.shortPlan, info.isDefault && 'Default account',
+      info.runningCount && `${info.runningCount} running`, warning, info.freshnessLabel || status,
+      ...info.pools.map(p => `${p.shortLabel}: ${p.summaryText}${!p.eligible ? ` (${p.ineligibleReason || 'Ineligible'})` : ''}`)].filter(Boolean).join(' · ');
+    return {html, warning, description};
   }
 
   // Every account card in the owner's order: Antigravity, Claude Code and, from a PC that sends providers.codex
@@ -5329,16 +5364,10 @@
       ? `<button type="button" class="quota-switch-btn" data-account-switch="${S.esc(acctId)}" data-account-prov="${key}" aria-label="Set default ${S.esc(label)} login to ${S.esc(info.identityFull)}">${S.UI_ICONS.swap}<span>Set default</span></button>`
       : '';
 
-    const collapsedPoolsSummaryHtml = isCollapsed && !info.quotaNotice
+    const compact = phone && isCollapsed ? compactAccount(info) : null;
+    const collapsedPoolsSummaryHtml = isCollapsed && !phone && !info.quotaNotice
       ? `<div class="quota-collapsed-summary tabular"><span class="quota-collapsed-ident">${S.esc(info.identityFull)}</span><span class="quota-collapsed-pools">${info.pools
-          .map((p, i) => {
-            if (phone && allStale && i > 0) return '';
-            if (phone && allStale) return '<span class="quota-pool-mini is-stale">Stale</span>';
-            const summary = phone && quotaWindowSummary(p);
-            if (summary) return `<span class="quota-pool-mini" data-pool-summary="${S.esc(p.key)}">${info.pools.length > 1 && p.key !== 'core' ? S.esc(p.shortLabel) : ''}${summary}</span>`;
-            if (phone && !p.stale && Number.isFinite(p.usedPct)) {
-              return `<span class="quota-pool-mini${p.exhausted ? ' is-crit' : ''}" data-pool-summary="${S.esc(p.key)}">${S.esc(p.shortLabel)} ${p.usedPct}% used</span>`;
-            }
+          .map((p) => {
             const sumClean = String(p.summaryText || '').toLowerCase().startsWith(`${p.shortLabel.toLowerCase()} `)
               ? String(p.summaryText).slice(p.shortLabel.length + 1).trim()
               : p.summaryText;
@@ -5363,8 +5392,8 @@
     return `
       <div class="quota-card${phone ? isCollapsed ? ' phone-row' : ' phone-detail' : ''}${allStale ? ' all-stale' : ''}${isCollapsed ? ' collapsed' : ''}${isActive ? ' is-active' : ' is-secondary'}${multi ? ' multi' : ''}${info.accountUsageStale ? ' is-stale' : ''}${!info.eligible ? ' is-ineligible' : ''}" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${key}" ${canReorder ? 'draggable="true"' : ''}>
         <div class="quota-card-head">
-          <button type="button" class="quota-card-toggle" data-quota-collapse="${S.esc(collapseKey)}" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? 'Show' : phone ? 'All accounts, close' : 'Hide'} ${S.esc(info.identityFull || label)} usage">
-            ${phone && !isCollapsed ? '<span class="phone-back">‹ All accounts</span>' : ''}
+          <button type="button" class="quota-card-toggle" data-quota-collapse="${S.esc(collapseKey)}" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? 'Show' : phone ? 'All accounts, close' : 'Hide'} ${S.esc(compact ? compact.description : info.identityFull || label)} usage">
+            ${compact ? compact.html : `${phone ? '<span class="phone-back">‹ All accounts</span>' : ''}
             <div class="quota-prov-title">
               <svg class="quota-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>
               <span class="prov-glyph">${S.PROVIDER_ICONS[key]}</span>
@@ -5374,7 +5403,7 @@
                 ${phone ? `<span class="phone-plan">${S.esc(isCollapsed ? shortPlan : label)}</span>` : ''}
                 ${collapsedPoolsSummaryHtml}
               </div>
-            </div>
+            </div>`}
           </button>
           <div class="quota-head-actions">
             ${collapsedPctHtml}
@@ -8986,7 +9015,7 @@
     getLongestBgSilence,
     getOrderedPulseQuotaCards,
     accountGroupHeader,
-    quotaWindowSummary,
+    compactAccount,
     getSessionBackgroundTasks,
     refreshSilentTaskAges,
     waitWatchHtml,

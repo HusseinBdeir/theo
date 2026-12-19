@@ -7936,7 +7936,7 @@
       if (side3pPill) {
         side3pPill.hidden = !((has3pSide || hide3pSide) && !anyAgyExpanded);
         side3pPill.setAttribute('data-toggle-3p-quota', hide3pSide ? 'show' : 'hide');
-        side3pPill.querySelector('span').textContent = hide3pSide ? '+ 3P' : 'Hide 3P';
+        side3pPill.querySelector('span').textContent = hide3pSide ? 'Show Claude & GPT' : 'Hide Claude & GPT';
         side3pPill.setAttribute('aria-pressed', hide3pSide ? 'true' : 'false');
       }
       if (acctsCountEl) {
@@ -8040,77 +8040,8 @@
         const nick = info.nickname;
         const badgeTxt = info.identityShort;
         const limits = info.limits;
-        const primaryPool = info.pools[0] || null;
+        const compact = S.compactAccount(info);
         const allStale = info.pools.length > 0 && info.pools.every((p) => p.stale);
-        const secondaryPools = info.quotaNotice || allStale ? [] : info.pools.slice(1);
-        const windows = info.eligible && !info.quotaNotice && !info.accountUsageStale
-          ? S.quotaWindowSummary(primaryPool) : '';
-        const pctUsed = primaryPool?.usedPct;
-        const microHtml = !info.quotaNotice && info.eligible && primaryPool?.eligible && !primaryPool.stale && !info.accountUsageStale && Number.isFinite(pctUsed)
-          ? `<span class="ide-acct-micro" aria-hidden="true"><span class="ide-acct-mbar"><span class="ide-acct-mfill ${toneOf(pctUsed, provKey)}" style="width:${pctUsed}%"></span></span></span>`
-          : '';
-
-        let worstText = '';
-        let worstTone = '';
-        if (info.quotaNotice) {
-          worstText = '—';
-          worstTone = ' is-unknown';
-        } else if (!info.eligible) {
-          worstText = 'Off';
-          worstTone = ' crit';
-        } else if (primaryPool?.stale || info.accountUsageStale) {
-          worstText = /*parity:provider_quota_bars*/ provKey === 'codex' ? 'Usage delayed' : 'Stale';
-          worstTone = ' warn is-stale';
-        } else if (!primaryPool || primaryPool.unknown) {
-          worstText = 'Unknown';
-          worstTone = ' is-unknown';
-        } else if (primaryPool.resetPassed) {
-          worstText = 'Idle';
-        } else if (primaryPool.usedPct !== null) {
-          worstText = `${primaryPool.usedPct}%`;
-          worstTone = primaryPool.usedPct >= 90 ? ' crit' : primaryPool.usedPct >= 78 ? ' warn' : '';
-        }
-
-        const secondaryPoolBadgesHtml = secondaryPools
-          .map((sp) => {
-            const spVal = !sp.eligible
-              ? 'Ineligible'
-              : sp.stale
-                ? 'Stale'
-                : sp.unknown
-                  ? '?'
-                  : sp.resetPassed
-                    ? 'Idle'
-                    : sp.usedPct !== null
-                      ? `${sp.usedPct}%`
-                      : '?';
-            const spCls = !sp.eligible || sp.exhausted
-              ? ' is-ineligible'
-              : sp.stale
-                ? ' is-stale'
-                : sp.unknown
-                  ? ' is-unknown'
-                  : '';
-            return `<span class="ide-acct-badge is-pool${spCls}" data-pool-summary="${S.esc(sp.key)}">${S.esc(`${sp.shortLabel} ${spVal}`)}</span>`;
-          })
-          .join('');
-
-        const poolsTip = info.pools
-          .map((p) => `${p.shortLabel}: ${p.summaryText}${!p.eligible ? ` (${p.ineligibleReason || 'Ineligible'})` : ''}`)
-          .join(' · ');
-        const rowTip = [
-          nick,
-          info.identityFull,
-          plan,
-          isActive ? 'Default' : '',
-          info.runningCount > 0 ? `Running ${info.runningCount}` : '',
-          info.eligibilityLabel,
-          info.freshnessLabel,
-          poolsTip || String(acct?.usageMessage || 'Usage unknown')
-        ]
-          .filter(Boolean)
-          .join(' · ');
-
         const refresh = accountRefreshState?.id === acctId ? accountRefreshState : null;
         const renderSideRow = (bEval, isThirdParty) => {
           const l = bEval.raw || bEval;
@@ -8205,16 +8136,8 @@
         return `
           <div class="ide-acct-card is-compact acct-entry${isActive ? ' is-active' : ''}${multi ? ' is-multi' : ''}${isExpanded ? ' is-expanded' : ' collapsed'}${allStale ? ' all-stale' : ''}" data-quota-card-id="${S.esc(acctId)}" data-account-prov="${provKey}"${canReorderSide ? ' draggable="true"' : ''}>
             <div class="ide-acct-row">
-              <button type="button" class="acct-disclosure" data-side-acct-toggle="${S.esc(acctId)}" aria-expanded="${isExpanded}" aria-haspopup="dialog" aria-label="${S.esc(label)} account: ${S.esc(rowTip)}">
-                  <span class="acct-who">
-                    <span class="ide-acct-role"><span class="ide-acct-role-text">${S.esc(badgeTxt || label)}</span></span>
-                    ${defaultTag}${running}
-                    <span class="ide-acct-plan">${S.esc(plan)}</span>${restriction}
-                  </span>
-                  <span class="acct-usage tabular">
-                    ${windows || `<span>${microHtml}<span class="ide-acct-worst${worstTone}">${S.esc(worstText)}</span></span>`}
-                    ${secondaryPoolBadgesHtml}
-                  </span>
+              <button type="button" class="acct-disclosure" data-side-acct-toggle="${S.esc(acctId)}" aria-expanded="${isExpanded}" aria-haspopup="dialog" aria-label="${S.esc(label)} account: ${S.esc(compact.description)}">
+                ${compact.html}
               </button>
             </div>
             ${editRowHtml}
@@ -8225,6 +8148,7 @@
                 <div>${S.esc(label)} · ${S.esc(plan)} ${defaultTag}</div>
                 ${info.identityFull !== badgeTxt ? S.esc(info.identityFull) : ''}
                 ${restriction}
+                ${compact.warning && compact.warning !== info.eligibilityLabel ? `<span class="acct-warning">${S.esc(compact.warning)}</span>` : ''}
               </div>
               <div class="acct-reading"><span role="status">${S.esc(freshness)}</span>
                 <button type="button" data-refresh-usage="${S.esc(acctId)}" data-account-prov="${provKey}" aria-disabled="${Boolean(refresh?.busy)}">${refresh?.failed ? 'Retry' : 'Refresh'}</button>
@@ -8274,7 +8198,7 @@
       if (side3pPill) {
         side3pPill.hidden = !(has3pSide || hide3pSide);
         side3pPill.setAttribute('data-toggle-3p-quota', hide3pSide ? 'show' : 'hide');
-        side3pPill.querySelector('span').textContent = hide3pSide ? '+ 3P' : 'Hide 3P';
+        side3pPill.querySelector('span').textContent = hide3pSide ? 'Show Claude & GPT' : 'Hide Claude & GPT';
         side3pPill.setAttribute('aria-pressed', hide3pSide ? 'true' : 'false');
       }
     }

@@ -184,7 +184,7 @@ module.exports = {
           api.renderAll();
         }
       })()`);
-      assert.deepStrictEqual(badges118, [['Running 1', 'Running 3'], ['Running 1', 'Running 2']],
+      assert.deepStrictEqual(badges118, [['1 running', '3 running'], ['1 running', '2 running']],
         'Codex account counts follow foreground turns even between usage snapshots');
 
       // (a) The sidebar rows: a Codex row per account, Codex's own mark and tone, never an Antigravity row.
@@ -227,7 +227,7 @@ module.exports = {
       );
       assert.deepStrictEqual(
         [side118.windows, side118.aGlyphMark, side118.aGlyphSameAsAgy],
-        [['5h 41%', '7d 12%'], true, false],
+        [['Short 41%', 'Weekly 12%'], true, false],
         `#118 the Codex group has its own mark and the row shows both windows: ${JSON.stringify(side118)}`
       );
       assert.ok(side118.menuProvs.every(([id, prov]) => prov === id.split(':')[0]), `#118 every row's menu button names its own provider: ${JSON.stringify(side118.menuProvs)}`);

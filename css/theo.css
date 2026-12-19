@@ -27032,27 +27032,10 @@ html[data-theme="light"] .sess-bulk-link {
 #ide-sidebar-accounts {
   container-type: inline-size;
   display: grid;
-  grid-template-columns: 38px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: max-content;
 }
 #ide-sidebar-accounts > .ide-acct-card { grid-column: 1 / -1; }
-/* Single logins share the row with their provider control to leave room for Sessions. */
-#ide-sidebar-accounts .acct-single[aria-expanded="true"] {
-  grid-column: 1;
-  padding: 0;
-  gap: 3px;
-  justify-content: center;
-  border: none;
-}
-#ide-sidebar-accounts .acct-single[aria-expanded="true"] span:not(.prov-glyph) { display: none; }
-#ide-sidebar-accounts .acct-single[aria-expanded="true"] + .ide-acct-card { grid-column: 2; }
-#ide-sidebar-accounts .acct-single + .acct-entry .acct-usage {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1px 7px;
-  justify-content: flex-end;
-}
-.acct-single + .acct-entry .acct-window b { min-width: 0; }
 .ide-explorer-sidebar #ide-sidebar-accounts:has(> :nth-child(5)) {
   max-height: 47vh;
   overflow: hidden auto;
@@ -27097,9 +27080,6 @@ html[data-theme="light"] .sess-bulk-link {
 .acct-group .prov-glyph, .acct-group svg, #acct-options svg { width: 14px; height: 14px; }
 .acct-group[aria-expanded="true"] > svg { transform: rotate(90deg); }
 .acct-group span:last-child { margin-left: auto; font-weight: 400; }
-.acct-window { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; font-size: var(--fs-xs); }
-.acct-window b:not(.crit, .warn) { color: var(--text-primary); }
-.acct-usage .acct-window { justify-self: end; }
 .acct-preview {
   position: fixed;
   inset: auto;
@@ -27152,52 +27132,78 @@ html[data-theme="light"] .sess-bulk-link {
   line-height: 1.35;
 }
 .acct-disclosure:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.acct-who {
-  flex: 1;
+/* One grid for both account lists. Reserve the second line for Weekly even when it is the only reading. */
+.acct-summary {
+  width: 100%;
   min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: repeat(2, 1.4em);
+  column-gap: 8px;
+  align-items: center;
+  font-size: var(--fs-sm);
+  line-height: 1.25;
+  color: var(--text-secondary);
+  text-align: left;
+  white-space: nowrap;
+}
+.acct-name, .acct-meta {
   display: flex;
   align-items: center;
-  gap: 0 6px;
-  flex-wrap: wrap;
-  font-size: var(--fs-xs);
+  min-width: 0;
+  gap: 5px;
 }
-#ide-sidebar-accounts .acct-who :is(.ide-acct-role,.ide-acct-role-text,.ide-acct-plan) {
+.acct-summary .acct-name .ide-acct-role, .acct-summary .acct-meta .ide-acct-plan {
   display: block;
+  flex: 0 1 auto;
   padding: 0;
   margin: 0;
   border: none;
   background: transparent;
   max-width: 100%;
   min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-primary);
   font-size: var(--fs-sm);
   font-weight: 600;
 }
-#ide-sidebar-accounts .acct-who .ide-acct-plan {
-  flex: 1 0 100%;
+.acct-name .ide-acct-role-text { display: flex; }
+.acct-name .ide-acct-role-text > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.acct-name .ide-acct-role-text > :last-child { flex: none; }
+.acct-meta, .acct-summary .acct-meta .ide-acct-plan, .acct-name [data-acct-badge="default"] {
   font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--text-secondary);
 }
-.acct-entry [data-acct-badge="running"] { color: var(--steel); font-weight: 600; }
-.acct-usage { display: grid; text-align: right; gap: 1px; max-width: 45%; }
-.acct-usage > span:first-child:not(.acct-window) { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
-.acct-usage .ide-acct-worst { width: auto; min-width: 34px; font-size: var(--fs-sm); }
-#ide-sidebar-accounts .acct-usage .ide-acct-badge {
-  display: block;
-  border: none;
-  background: transparent;
-  padding: 0;
-  font-size: var(--fs-xs);
-  white-space: normal;
-  overflow-wrap: anywhere;
-  font-weight: 400;
-  line-height: 1.3;
+.acct-alert { color: var(--amber); }
+.acct-entry [data-acct-badge="running"], .acct-meta [data-acct-badge="running"] {
+  color: var(--steel);
+  font-weight: 600;
+  flex: none;
 }
-@container (max-width: 345px) {
-  #ide-sidebar-accounts .acct-usage .ide-acct-micro { display: none; }
+.acct-usage {
+  display: grid;
+  grid-area: 1 / 2 / 3 / 3;
+  grid-template-rows: 1fr 1fr;
+  align-self: stretch;
+  align-items: center;
+  font-size: var(--fs-xs);
+  text-align: right;
+}
+.acct-usage > :last-child { grid-row: 2; }
+.acct-window { display: flex; align-items: baseline; justify-content: flex-end; gap: 5px; }
+.acct-window b:not(.crit, .warn) { color: var(--text-primary); }
+.acct-window .ide-acct-worst { min-width: 4.3ch; font-size: var(--fs-sm); }
+.acct-usage .acct-state {
+  max-width: 11em;
+  font-size: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #ide-sidebar-accounts .acct-entry .ide-qstack {
   padding: 6px;
@@ -27294,6 +27300,7 @@ html.sidebar-narrow #acct-options .ide-link-pill:not([hidden]) {
   border-bottom: 1px solid var(--border-subtle);
   padding: 8px 4px;
 }
+#pulse-quota-grid .phone-row { padding-block: 4px; border-radius: 0; border-bottom: none; }
 .phone-row .quota-card-toggle, .phone-detail .quota-card-toggle { width: 100%; min-height: 44px; }
 .phone-row .quota-title-stack, .phone-detail .quota-title-stack { gap: 3px; }
 .phone-row .quota-title-line, .phone-detail .quota-title-line { flex-wrap: wrap; }
@@ -27317,22 +27324,11 @@ html.sidebar-narrow #acct-options .ide-link-pill:not([hidden]) {
   overflow-wrap: anywhere;
   font-size: var(--fs-md);
 }
-#pulse-quota-grid .phone-row .quota-pool-mini { font-size: var(--fs-sm); gap: 6px; flex-wrap: wrap; }
-.phone-row .quota-pool-mini .acct-window { margin: 0; gap: 3px; }
-.phone-row .acct-window b { min-width: 0; }
-#pulse-quota-grid .phone-row .quota-prov-title > .prov-glyph { display: none; }
-.phone-row .quota-collapsed-pools { gap: 4px 12px; }
 .phone-detail .quota-head-actions { order: 2; }
 .phone-detail .quota-card-head { display: contents; }
 #pulse-quota-grid .phone-detail { display: flex; flex-direction: column; gap: 8px; }
 #pulse-quota-grid .phone-detail .quota-card-toggle { flex: none; }
 .phone-detail .quota-head-actions { border-top: 1px solid var(--border-subtle); margin-top: 8px; }
-
-.acct-disclosure .prov-glyph, .acct-disclosure .prov-glyph svg { width: 14px; height: 14px; }
-.acct-disclosure .prov-glyph { flex: none; }
-@media (pointer: fine) {
-  .acct-entry:not(.is-multi) .acct-disclosure { min-height: 30px; padding-block: 1px; line-height: 1.2; }
-}
 
 /* Reserve room for History while retaining the desktop session list density. */
 #ide-sidebar-tree .ide-tree-group-body { gap:0; }
