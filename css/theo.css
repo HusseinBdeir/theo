@@ -17565,7 +17565,7 @@ html[data-theme="dark"] .btn-approve {
     margin: 8px 0;
   }
 
-  html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso"]) #view-chat .md-table {
+  html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso"]) #view-chat .md-table:where(:not(.insp-doc-card *)) {
     width: auto;
     min-width: min(100%, 380px);
     max-width: 100%;
@@ -18718,7 +18718,7 @@ html[data-theme="dark"] #view-chat .turn-bubble.assistant {
   margin: 8px 0;
 }
 
-#view-chat .md-table {
+#view-chat .md-table:where(:not(.insp-doc-card *)) {
   width: auto;
   min-width: min(100%, 380px);
   max-width: 100%;

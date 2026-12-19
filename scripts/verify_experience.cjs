@@ -1613,6 +1613,21 @@ async function checkPhase6Finish({ cdp, sessionId, baseUrl, fixture }) {
     const inspEmptyState = document.querySelector('#ide-inspector-body [data-ui-state="empty"]')?.dataset.uiState || '';
     const inspActCnt = document.querySelectorAll('#ide-inspector-body .ui-state-action').length;
 
+    // Include the surrounding chat selectors that also style the inspector.
+    const preview = document.createElement('div');
+    preview.className = 'insp-doc-stage';
+    const labels = ['Wave','Session','Provider','Model','Effort','Access','Why','Owns','Depends','Order','Deliverable','Parent check'];
+    const values = ['all','P','codex','example-model','high','full','Release experience',
+      'Coordination, integration and acceptance','none','sequential','Integrated release','Verify live assets'];
+    preview.innerHTML = '<div class="insp-doc-card"><div class="md-body"><div class="md-table-wrap">' +
+      '<table class="md-table"><thead><tr><th>' + labels.join('</th><th>') + '</th></tr></thead>' +
+      '<tbody><tr><td>' + values.join('</td><td>') + '</td></tr></tbody></table></div></div></div>';
+    document.querySelector('#ide-inspector-body').append(preview);
+    const scrollBox = preview.querySelector('.md-table-wrap');
+    const owns = preview.querySelector('tbody tr').cells[7];
+    const previewSize = [owns.offsetWidth, scrollBox.scrollWidth, scrollBox.clientWidth, preview.scrollWidth, preview.clientWidth];
+    preview.remove();
+
     return {
       homeEmptyKind,
       homeEmptyActCnt,
@@ -1625,6 +1640,7 @@ async function checkPhase6Finish({ cdp, sessionId, baseUrl, fixture }) {
       homeLoadSkels,
       chatErrState,
       inspEmptyState,
+      previewSize,
       inspActCnt
     };
   })()`);
@@ -1640,6 +1656,9 @@ async function checkPhase6Finish({ cdp, sessionId, baseUrl, fixture }) {
   assert.strictEqual(statesRes.chatErrState, 'Retry', `Chat transcript load error must expose Retry button (got "${statesRes.chatErrState}")`);
   assert.strictEqual(statesRes.inspEmptyState, 'empty', 'Inspector empty state must render ui-state empty');
   assert.ok(statesRes.inspActCnt <= 1, 'Inspector empty state must render <= 1 action');
+  const [ownsWidth, tableWidth, boxWidth, contentWidth, paneWidth] = statesRes.previewSize;
+  assert.ok(ownsWidth >= 180 && tableWidth > boxWidth && contentWidth <= paneWidth + 1,
+    'Wide Markdown should scroll inside the inspector without crushing columns: ' + statesRes.previewSize);
 
   // 4. Planted regression detectors for Phase 6 metrics (10px non-badge, >40 borders, no transition)
   const planted = await ev(`(() => {
