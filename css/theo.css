@@ -27330,9 +27330,22 @@ html.sidebar-narrow #acct-options .ide-link-pill:not([hidden]) {
 #pulse-quota-grid .phone-detail .quota-card-toggle { flex: none; }
 .phone-detail .quota-head-actions { border-top: 1px solid var(--border-subtle); margin-top: 8px; }
 
+/* Keep a full header for each provider without crowding Sessions on desktop. */
+@media (min-width: 1025px) and (pointer: fine) {
+  #ide-sidebar-accounts { row-gap: 0; }
+  #ide-sidebar-accounts .acct-group { min-height: 20px; padding-block: 1px; }
+  .acct-disclosure { min-height: 32px; padding-block: 1px; }
+  .acct-disclosure .acct-summary { grid-template-rows: repeat(2, 1.25em); }
+}
+
 /* Reserve room for History while retaining the desktop session list density. */
 #ide-sidebar-tree .ide-tree-group-body { gap:0; }
 #ide-sidebar-tree .ide-tree-row { min-height:25px; padding-block:1px; }
+@media (min-width: 1025px) and (pointer: fine) {
+  #ide-sec-accounts[open] ~ #ide-sec-sessions .ide-tree-group-items { gap: 0; }
+  #ide-sec-accounts[open] ~ #ide-sec-sessions :is(.rail-launchers, .ide-provider-bar, .ide-search-row) { margin-bottom: 2px; }
+  #ide-sec-accounts[open] ~ #ide-sec-sessions #ide-sidebar-tree { gap: 2px; }
+}
 #history-desktop { padding-block:0; }
 #history-desktop button { padding-block:4px; }
 .history-bar {
