@@ -46,6 +46,7 @@ function fixture() {
       calls.push(frame);
       const c = frame.cmd.command;
       const result = { ok: true, deviceId: device.id, pwaAudit: audit };
+      if (c.action === 'state' && window.probe) result.availability = window.probe;
       const schedule = { time: c.time, nextAt: Date.UTC(2026, 11, 19, 19, 30) };
       if (window.disconnected) return this.reply({ type: 'rpc_res', reqId: frame.reqId, error: 'offline' });
       if (window.oldReply && c.action !== 'state') {
@@ -302,6 +303,18 @@ async function exerciseAutomatic({ js, send, phone }) {
   assert.match(await body(), /Quiet Host[\s\S]*Trying again/);
   await js(`audit.rev++; audit.run.recheckAt=0; pushAudit()`);
   assert.match(await body(), /Quiet Host[\s\S]*continue when the PC is free/);
+  await js(`audit.rev++; Object.assign(audit.run,{ id:'batch-1',startedAt:Date.now()-245000,waiting:'Another browser suite is running' });
+    window.probe={runId:audit.run.id, reason:'isabi', at:Date.now(), ageMs:6000}; pushAudit();act('refresh')`);
+  assert.match(await body(), /apps? queued[\s\S]*ISABI release tests[\s\S]*Queued for 4 min[\s\S]*Availability checked at/);
+  assert.doesNotMatch(await body(), /0 of|Next check|apps due/);
+  assert.equal(await js(`$q('#speed-body progress')`),null);
+  assert.equal(await js(`$q('#speed-body .speed-primary').innerText`),'Continue in background');
+  assert.equal(await js('calls.at(-1).cmd.command.action'),'state');
+  await js(`probe.ageMs=90000; act('refresh')`);
+  assert.match(await body(), /checked availability recently/);
+  await js(`audit.rev++;audit.run.id='batch-2';pushAudit()`);
+  assert.doesNotMatch(await body(), /ISABI release tests|checked availability recently/);
+  await js('delete window.probe');
   await js(`act('cancel')`);
   await js(`audit.rev++; audit.apps.forEach(r=>{r.baseline=true;r.last={result:'healthy',at:Date.now()}});
     audit.lastRun={total:9,completed:9,healthy:9,slow:0,baselines:9,finishedAt:Date.now(),clean:true};

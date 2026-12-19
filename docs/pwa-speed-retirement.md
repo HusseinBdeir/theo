@@ -1,6 +1,10 @@
 # Operating PWA Speed after the switch
 
-The Hub on the designated PC owns scheduling. In THEO, open Releases and PWA Speed. Choose the daily time in Beirut. A time stays unset until saved. A manual scan uses the same runner. Pausing a schedule retains settings, historical comparisons and open problems.
+On a phone, open **Menu ? PWA Speed**. On desktop, press **Ctrl+K** and choose **PWA Speed**. The designated PC runs the checks. Turning on automatic checks includes a first check and saves the daily time in Beirut. A one-time check leaves the schedule unchanged. Pausing keeps the schedule, history and open problems.
+
+**Queued** means the Hub has saved the request and is waiting to measure the apps. Release tests or Quiet Host can hold the queue. The wait can last longer than the refresh interval. Leave the PC awake and choose **Continue in background** to close the panel. The queued check can start as soon as the PC is available, without waiting for the next daily check.
+
+While the progress screen is open and connected, it requests status every 15 seconds. **Refresh now** reads the same request. Neither action starts a second scan. **Availability checked at** comes from the scheduler. **Status received at** only confirms a status read. If the availability time stops advancing, check that the designated Hub is online and has finished any update. Completed app counts appear once measurement starts. **Cancel check** stops the current batch.
 
 The local owner file is ~/.theo/pwa-audit-owner.json. It identifies one paired device and one parent session. Keep one owner. If the PC changes, pause the schedule first and preserve the private audit directory, deployment history and parent link. Verify access and receipts on the replacement PC before enabling it.
 

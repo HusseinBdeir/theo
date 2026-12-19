@@ -946,6 +946,7 @@
     const clock = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Beirut', hour: 'numeric', minute: '2-digit' });
     const freshFor = 120000;
     let audit, lastSnapshot, pending, pendingBase, draft, preview, opener, staleTimer;
+    let availability, progressTimer;
     let reading = false, busy = false, checking = false, disconnected = false;
     let previewId = 0, readId = 0, error = '', notice = '';
     let page = 'home', detail = '', stack = [], reportApp = '', symptom = '', note = '';
@@ -1099,15 +1100,50 @@
         </details>`;
     }
 
+    const preciseTime = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Beirut', hour: 'numeric', minute: '2-digit', second: '2-digit'
+    });
+
+    function runAge(run) {
+      const minutes = Math.floor((Date.now() - run.startedAt) / 60000);
+      if (!Number.isFinite(minutes) || !run.startedAt || minutes < 0) return '';
+      if (!minutes) return 'less than a minute';
+      return minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + ' hr ' + minutes % 60 + ' min';
+    }
+
     function progress(run) {
-      const nextApp = run.current && run.remaining?.[0];
+      const waiting = !!run.waiting;
+      const queued = waiting && !run.done;
+      const age = runAge(run);
+      const probe = waiting && run.id && availability?.runId === run.id && availability;
+      const delayed = probe && probe.ageMs + Date.now() - probe.receivedAt > 60000;
+      const reason = !delayed && !stale() && probe && ({
+        isabi: 'ISABI release tests are using the browser.',
+        reserved: 'The browser is reserved for another test.',
+        preflight: 'ISABI is preparing a release.',
+        browser: 'Another test is using the browser.',
+        quiet: 'Quiet Host is on.'
+      })[probe.reason];
+      const status = waiting ? reason || run.waiting : run.current ? 'Checking ' + label(run.current) : 'Preparing check';
+      const activity = probe ? 'Availability checked at ' + preciseTime.format(probe.at) + ' Beirut' :
+        audit.confirmedAt ? 'Status received at ' + preciseTime.format(audit.confirmedAt) + ' Beirut' : '';
+      const remaining = run.remaining || [];
       return `<div data-dp-key="progress">
-        <div role="status">${esc(run.current ? 'Checking ' + label(run.current) : run.waiting || 'Preparing check')} · ${esc(run.done)} of ${esc(run.total)} finished</div>
-        <progress aria-label="Apps finished" max="${esc(run.total)}" value="${esc(run.done)}"></progress>
-        ${run.waiting ? `<p>${run.recheckAt ? 'Trying again ' + date(run.recheckAt) : 'THEO will continue when the PC is free.'}</p>` : ''}
-        <p>${nextApp ? 'Next up · ' + esc(label(nextApp)) + '. ' : ''}You can close this panel.</p>
-        <details data-dp-key="remaining"><summary>Remaining apps</summary>${names(run.remaining || []) || 'Finishing'}</details>
-        ${write('cancel', 'Cancel check')}</div>`;
+        <div role="status">${esc(status)}${queued ? '' : ' · ' + esc(run.done) + ' of ' + esc(run.total) + ' finished'}</div>
+        ${queued ? '' : `<progress aria-label="Apps finished" max="${esc(run.total)}" value="${esc(run.done)}"></progress>`}
+        ${waiting ? `<p>${run.recheckAt ? 'Trying again ' + date(run.recheckAt) :
+          run.waiting.startsWith('Quiet Host') ? 'THEO will continue when the PC is free. Turn off Quiet Host to allow checks.' :
+          run.waiting.includes('being released') ? 'THEO will resume after the release.' :
+          queued ? 'THEO will start automatically when the browser is free.' : 'THEO will resume automatically when the browser is free.'}</p>` :
+          remaining.length && run.current ? '<p>Next up · ' + esc(label(remaining[0])) + '</p>' : ''}
+        ${delayed && !stale() ? '<p class="speed-warning">The Hub hasn’t checked availability recently. Your place is saved.</p>' : ''}
+        ${!stale() ? `<div class="speed-activity">
+          <span>${age ? (queued ? 'Queued for ' : 'Elapsed · ') + esc(age) + '<br>' : ''}${esc(activity)}<br>Updates every 15 seconds</span>
+          ${btn('refresh', reading ? 'Updating…' : 'Refresh now', {disabled: reading || busy})}
+        </div>` : ''}
+        <details data-dp-key="remaining"><summary>${queued ? 'Queued apps' : 'Remaining apps'}</summary>
+          ${names(remaining) || 'Finishing'}</details>
+      </div>`;
     }
 
     function summary(rows) {
@@ -1137,7 +1173,8 @@
         return { title, info: `<div data-dp-key="issues">${esc(blockerSummary(problem.blocker))}
           ${evidence}${blockedAddition(problem) ? '' : '<p>' + esc(investigationState(problem)) + '</p>'}</div>`, problem, stats, follow };
       }
-      if (audit.run) return { title: audit.run.waiting ? 'Check waiting' : 'Check in progress', info: '' };
+      if (audit.run) return { title: audit.run.waiting ?
+        audit.run.done ? 'Waiting to resume' : count(audit.run.total) + ' queued' : 'Check in progress', info: '' };
       if (audit.failure || gaps.length || audit.counts?.unchecked) {
         return { title: gaps.length ? `${count(gaps.length)} still to check` : 'Check incomplete',
           info: esc(audit.failure || (!retry && gaps[0] ? `${gaps[0].label} · ${gap(gaps[0]).reason || 'Incomplete'}` : '')), stats, follow };
@@ -1167,6 +1204,7 @@
       const resume = s.paused && !draft && !run && !issue;
       const viewApps = !issue && !setup && !chooseTime && !resume;
       const primary = issue ? (!blocked(issue) && thread(issue, true, 'View investigation')) || btn('detail', 'View details', { app: issue.app, primary: true }) :
+        run ? btn('close', 'Continue in background', { primary: true }) :
         setup ? write('enable', 'Turn on automatic checks', '', true) :
         chooseTime ? btn('settings', draft ? 'Review settings' : 'Choose time', { primary: true }) :
         resume ? write('resume', 'Resume checks', '', true) : btn('apps', 'View apps', { primary: true });
@@ -1177,14 +1215,15 @@
         ${result.info ? `<div class="speed-summary">${result.info}</div>` : ''}
         ${result.stats ? `<p>${result.stats}</p>` : ''}${result.follow || ''}
         ${run ? progress(run) : ''}
-        ${setup ? batchText(audit.enablePreview) : !off ? `<p class="speed-next">${s.paused ? 'Saved time ' + esc(s.time) + ' Beirut' : next(s, audit.counts)}</p>` : ''}
+        ${setup ? batchText(audit.enablePreview) : !off && !run ? `<p class="speed-next">${s.paused ? 'Saved time ' + esc(s.time) + ' Beirut' : next(s, audit.counts)}</p>` : ''}
         ${draft?.time ? `<p>Unsaved time · ${esc(draft.time)} Beirut</p>` : ''}
         ${off && !v2() && !run ? '<p>Choose a daily time to schedule checks. You can also check once.</p>' : ''}
         ${primary}
         </section><section class="speed-links">
         ${!chooseTime ? btn('settings', setup ? 'Change time' : 'Settings') : ''}
         ${!run ? btn('manual', 'Check once') : ''}
-        ${!setup && !viewApps ? btn('apps', 'View apps') : ''}
+        ${run || (!setup && !viewApps) ? btn('apps', 'View apps') : ''}
+        ${run ? write('cancel', 'Cancel check') : ''}
         ${audit.apps.some(r => !r.archived) ? btn('form', 'Something felt slow?') : ''}
         </section>`;
     }
@@ -1368,6 +1407,18 @@
     function render() {
       if (!dialog.open) return;
       const old = stale();
+      // Snapshot traffic can be frequent. Don't postpone the read each time
+      // we repaint, and never poll in the background or over a pending edit.
+      if (!audit?.run || page !== 'home' || old || pending || busy || document.hidden) {
+        clearTimeout(progressTimer);
+        progressTimer = null;
+      } else if (!progressTimer && !reading) {
+        progressTimer = setTimeout(() => {
+          progressTimer = null;
+          if (dialog.open && !document.hidden && !S.isPinLocked() && page === 'home' && audit?.run &&
+              !stale() && !pending && navigator.onLine) refresh(true);
+        }, 15000);
+      }
       clearTimeout(staleTimer);
       if (!old) staleTimer = setTimeout(() => {
         render();
@@ -1506,14 +1557,18 @@
       if (dialog.open && stale() && !audit?.offline && !disconnected && navigator.onLine && !S.isPinLocked()) refresh();
     }
 
-    async function refresh() {
+    async function refresh(automatic = false) {
       if (reading || busy) return;
+      clearTimeout(progressTimer);
+      progressTimer = null;
       const id = ++readId;
       const host = audit?.deviceId;
       const before = audit;
       reading = true;
-      error = notice = '';
-      render();
+      if (!automatic) {
+        error = notice = '';
+        render();
+      }
       try {
         // Older standalone snapshots omitted the audit. Only probe with reads.
         const hosts = host ? [host] : S.getUnifiedFleetDevices().filter(d => d?.id && d.online !== false).map(d => d.id);
@@ -1523,7 +1578,11 @@
           return result;
         }));
         if (id !== readId || busy || !dialog.open || S.isPinLocked() || (audit && reply.deviceId !== audit.deviceId)) return;
-        if (!accept(reply.pwaAudit) && before === audit) disconnected = true;
+        if (accept(reply.pwaAudit)) {
+          const p = reply.availability;
+          availability = p && p.runId === audit.run?.id && Number.isFinite(+new Date(p.at)) &&
+            Number.isFinite(p.ageMs) ? { ...p, receivedAt: Date.now() } : null;
+        } else if (before === audit) disconnected = true;
         updateDashboard();
       } catch {
         if (id === readId && before === audit) {
@@ -1756,8 +1815,16 @@
       if (ids.length && !audit.run) submit({ action: 'run', scope: 'apps', apps: ids });
     }
 
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && dialog.open && page === 'home' && audit?.run && !pending &&
+          !S.isPinLocked() && navigator.onLine) refresh(true);
+    });
+
     dialog.addEventListener('close', () => {
       if (dialog.open) return;
+      clearTimeout(progressTimer);
+      progressTimer = null;
+      availability = null;
       clearTimeout(staleTimer);
       ++readId;
       reading = false;

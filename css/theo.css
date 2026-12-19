@@ -14656,13 +14656,27 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   color: var(--text-heading);
   min-width: 44px;
 }
-#pwa-speed [data-speed="close"] { font-size: var(--fs-2xl); line-height: 1; }
+#pwa-speed header [data-speed="close"] { font-size: var(--fs-2xl); line-height: 1; }
 #pwa-speed-title { font-size: var(--fs-xl); margin-right: auto; }
 #pwa-speed h2 { font: inherit; font-weight: 650; font-size: var(--fs-2xl); line-height: 1.3; margin: 0 0 10px; }
 #pwa-speed h2:focus { outline: none; }
 #pwa-speed :is(h2,strong,summary,.speed-next) { color: var(--text-heading); }
 #pwa-speed p { margin: 8px 0; }
 #pwa-speed .speed-kicker { color: var(--text-secondary); font-weight: 600; margin-bottom: 6px; font-size: var(--fs-md); }
+#pwa-speed .speed-activity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-block: 12px 4px;
+  border-block: 1px solid var(--border-strong);
+  padding-block: 6px;
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  font-variant-numeric: tabular-nums;
+}
+#pwa-speed .speed-activity button { color: var(--code-inline-fg); }
 #pwa-speed .speed-next { font-weight: 550; }
 #speed-feedback:not(:empty) { padding: 10px 16px; background: var(--brass-glow); }
 #speed-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
