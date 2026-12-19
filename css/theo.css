@@ -7931,9 +7931,10 @@ html[data-theme="light"] .code-diff-stat .diff-add {
 }
 
 .ide-brand-icon {
-  width: 18px;
-  height: 18px;
-  border-radius: var(--r-sm);
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-md);
+  box-shadow: 0 0 0 1px var(--brass-line);
   flex-shrink: 0;
 }
 
@@ -8040,10 +8041,10 @@ html[data-theme="light"] .code-diff-stat .diff-add {
 }
 
 .ide-sidebar-heading {
-  font-size: var(--fs-xs);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--text-secondary);
+  font-size: var(--fs-xl);
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--text-heading);
   text-transform: uppercase;
 }
 
