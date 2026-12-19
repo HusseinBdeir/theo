@@ -18444,6 +18444,7 @@ async function main() {
               id: 'a-44a',
               role: 'assistant',
               text: 'Let me check that first.',
+              publicSegments: [{ id: 'a-44a', kind: 'progress', text: 'Let me check that first.' }],
               toolCalls: [{ name: 'run_command', kind: 'command', label: 'Ran', summary: 'Read demo_passcode from aeg-cloudflare-demo.json' }],
               createdAt: new Date(now44 - 20000).toISOString()
             },
@@ -18451,6 +18452,7 @@ async function main() {
               id: 'a-44b',
               role: 'assistant',
               text: '`EA8W-WH4E-4873`',
+              publicSegments: [{ id: 'a-44b', kind: 'answer', text: '`EA8W-WH4E-4873`' }],
               createdAt: new Date(now44 - 5000).toISOString()
             },
             { id: 'u-44c', role: 'user', text: 'show sql', createdAt: new Date(now44 - 4000).toISOString() },
