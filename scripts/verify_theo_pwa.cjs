@@ -37620,7 +37620,7 @@ async function main() {
         const reset = await resizeAccounts(0, 2);
         assert.strictEqual(reset.height, auto.height);
         assert.strictEqual(reset.saved, 0);
-        assert.strictEqual((await resizeAccounts(-200)).height, 72);
+        assert.strictEqual((await resizeAccounts(-auto.height)).height, 72);
 
         // 2. A drag widens it live and saves the width once released.
         const wide90 = await drag90(150);
@@ -38250,7 +38250,7 @@ async function main() {
     //   with no summary of its own and shows the latest three steps; the live status line is the turn's last line
     //   ("Reading x · time · N steps · N commands"). It opens every step and closes back to three; a new step from
     //   the stream shows as the last row.
-    //   Finished: "Worked for 55m 1s · 6 steps · ..." with a done mark sits under the reply text, closed; it opens
+    //   Finished: "Worked for 55m 1s · 6 steps · ..." with a done mark sits above the reply text, closed; it opens
     //   the steps under it.
     //   Thinking only: one line ("Thinking…" + the thought's last line); the card steps aside until that line opens it.
     //   Phone 390 px: the live line stays inside 12..378 px and shows time and step count only.
@@ -38380,8 +38380,8 @@ async function main() {
             countsText: (t.querySelector('.vs-live-counts')?.innerText || '').replace(/\\s+/g, ' ').trim(),
             thoughtShown: shown(t.querySelector(':scope > .vs-thought-card')),
             thoughtOpen: Boolean(t.querySelector(':scope > .vs-thought-card')?.open),
-            textBottom: Math.round(r(textEl)?.bottom || 0),
-            summaryTop: Math.round(r(sum)?.top || 0),
+            textTop: Math.round(r(textEl)?.top || 0),
+            summaryBottom: Math.round(r(sum)?.bottom || 0),
             stepsScrolls: det ? det.querySelector('.code-steps-stack')?.scrollHeight > det.querySelector('.code-steps-stack')?.clientHeight + 1 : false,
             vw: innerWidth,
             docOverflowX: Math.max(0, document.documentElement.scrollWidth - innerWidth)
@@ -38463,27 +38463,27 @@ async function main() {
           !/\bis-live-work\b|\bis-tail\b/.test(ended94.stepsCls) && !ended94.stepsOpen && ended94.summaryShown && !ended94.kids.includes('live'),
           `#94 a finished run shows Worked for at its foot, closed, with no live line: ${JSON.stringify(ended94)}`
         );
-        assert.ok(/^Worked for .*·\s*40 steps$/.test(ended94.summaryText) && ended94.summaryTop >= ended94.textBottom, `#94 the finished line counts every step under the reply: ${JSON.stringify(ended94)}`);
+        assert.ok(/^Worked for .*·\s*40 steps$/.test(ended94.summaryText) && ended94.summaryBottom <= ended94.textTop, `#94 the finished line counts every step above the reply: ${JSON.stringify(ended94)}`);
 
         // A reply whose session still runs a background task (a dev server) reads finished: the task is not the reply.
         await load94(2, desk94, { bgTasks: [{ id: 'bg94', state: 'running', command: 'npm run dev', startedAt: now94 }], bgRunningCount: 1 });
         const bgRunning94 = await evalJs(`({ any: window.__theoTestWs.isSessionActivelyRunning(${JSON.stringify(id94(2))}), fg: window.__theoTestWs.isSessionActivelyRunning(${JSON.stringify(id94(2))}, { foregroundOnly: true }) })`);
         assert.ok(bgRunning94.any === true && bgRunning94.fg === false, `#94 fixture: the session counts as running only through its background task: ${JSON.stringify(bgRunning94)}`);
         const bg94 = await look94();
-        assert.deepStrictEqual(bg94.kids, ['thought', 'text', 'steps', 'foot'], `#94 a background task leaves the reply finished: ${JSON.stringify(bg94)}`);
+        assert.deepStrictEqual(bg94.kids, ['thought', 'steps', 'text', 'foot'], `#94 a background task leaves the reply finished: ${JSON.stringify(bg94)}`);
         assert.ok(bg94.summaryShown && !bg94.stepsOpen && !/\bis-tail\b/.test(bg94.stepsCls), `#94 Worked for shows, closed, beside a background task: ${JSON.stringify(bg94)}`);
 
         // Finished turn.
         await load94(2, desk94);
         const done94 = await look94();
-        assert.deepStrictEqual(done94.kids, ['thought', 'text', 'steps', 'foot'], `#94 a finished turn reads thought, text, Worked for, foot: ${JSON.stringify(done94)}`);
+        assert.deepStrictEqual(done94.kids, ['thought', 'steps', 'text', 'foot'], `#94 a finished turn reads thought, Worked for, text, foot: ${JSON.stringify(done94)}`);
         assert.ok(done94.summaryShown && !done94.stepsOpen && done94.summaryIco, `#94 the Worked for line shows closed with a done mark: ${JSON.stringify(done94)}`);
         assert.ok(/^Worked for 55m 1s · 6 steps · 1 command$/.test(done94.summaryText), `#94 Worked for line text: ${done94.summaryText}`);
-        assert.ok(done94.summaryTop >= done94.textBottom, `#94 the Worked for line sits under the reply text (${done94.summaryTop} >= ${done94.textBottom})`);
+        assert.ok(done94.summaryBottom <= done94.textTop, `#94 the Worked for line sits above the reply text (${done94.summaryBottom} <= ${done94.textTop})`);
         await click94('#chat-stream .turn-bubble.assistant details.tools-details > summary');
         await new Promise((r) => setTimeout(r, 60));
         const doneOpen94 = await look94();
-        assert.ok(doneOpen94.stepsOpen && doneOpen94.rowCount === 6 && doneOpen94.summaryTop >= doneOpen94.textBottom, `#94 the Worked for line opens the steps under it: ${JSON.stringify(doneOpen94)}`);
+        assert.ok(doneOpen94.stepsOpen && doneOpen94.rowCount === 6 && doneOpen94.summaryBottom <= doneOpen94.textTop, `#94 the Worked for line opens the steps under it: ${JSON.stringify(doneOpen94)}`);
 
         // Thinking only.
         await load94(3, desk94);
@@ -38500,7 +38500,7 @@ async function main() {
         const phone94 = await look94();
         assert.ok(phone94.barLeft >= 11 && phone94.barRight <= phone94.vw - 11 && phone94.docOverflowX === 0, `#94 phone live line inside 12..378 px: ${JSON.stringify(phone94)}`);
         assert.strictEqual(phone94.countsText, '6 steps', `#94 phone live line shows time and step count only: ${phone94.countsText}`);
-        console.log('[PASS] Adversarial #94: turn flow (working: thought, text, latest three steps, live line last with time and counts, opens every step and back, stream patch keeps it last; finished: Worked for line with a done mark under the reply, closed, opens under it; thinking only: one line that opens the thought; phone line inside 12..378 px)');
+        console.log('[PASS] Adversarial #94: turn flow (working: thought, text, latest three steps, live line last with time and counts, opens every step and back, stream patch keeps it last; finished: Worked for line with a done mark above the reply, closed, opens under it; thinking only: one line that opens the thought; phone line inside 12..378 px)');
       } finally {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId).catch(() => {});
         await evalJs(`(() => {

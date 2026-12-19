@@ -2846,9 +2846,13 @@
       nextText = String(last.text || '');
       let start = messages.length - 1;
       while (start > 0 && messages[start - 1]?.role === 'assistant') start--;
+      // The body the full render draws (js/chat.js projectPublicTurn): a reply whose source labels its parts shows
+      // its answer, any other keeps the whole live text.
       if (start < messages.length - 1) {
         const turn = S.coalesceThreadMessages(messages.slice(start)).at(-1);
-        nextText = S.resolveQuestionsForTurn(turn).cleanedText;
+        nextText = S.publicTurnBodyText(turn);
+      } else if (Array.isArray(last.publicSegments) && S.projectPublicTurn(last).source === 'segments') {
+        nextText = S.publicTurnBodyText(last);
       }
     }
     const liveTools = Array.isArray(live.toolSteps) ? live.toolSteps : [];

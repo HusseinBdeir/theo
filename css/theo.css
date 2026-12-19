@@ -26115,6 +26115,62 @@ summary,
   padding-right: 0;
 }
 
+/* One turn layout for every provider (js/chat.js projectPublicTurn). A finished turn's history fold sits above the
+   answer; the public updates a source labelled as progress are listed inside it, in order, in the author's words. */
+#view-chat .turn-bubble.assistant > .tools-details.is-above-answer {
+  margin: 0 0 6px;
+}
+
+#view-chat .turn-bubble.assistant > :not([hidden]) ~ .tools-details.is-above-answer {
+  margin-top: 6px;
+}
+
+#view-chat .tools-details .turn-progress-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 2px 0 8px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--border-subtle);
+}
+
+#view-chat .tools-details .turn-progress-item {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#view-chat .tools-details.is-progress-only .turn-progress-list {
+  margin-bottom: 2px;
+}
+
+/* A working turn shows the latest update only, until the reader opens the full log from the live status line. */
+#view-chat .tools-details.is-live-work .turn-progress-list {
+  margin-top: 0;
+}
+
+#view-chat .tools-details.is-tail .turn-progress-item:not(:last-child) {
+  display: none;
+}
+
+/* A run's error line: its own block under the answer, never inside the fold. */
+#view-chat .turn-bubble.assistant > .turn-error {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-inline-start: 2px solid var(--crimson-line, var(--crimson));
+  border-radius: var(--r-sm);
+  background: var(--crimson-soft);
+  overflow-wrap: anywhere;
+}
+
+#view-chat .turn-bubble.assistant > .turn-error:first-child {
+  margin-top: 0;
+}
+
 /* Working turn: the log has no summary of its own (the live status line under it stands in) and shows the latest
    three steps until the reader opens it in full from that line. */
 #view-chat .turn-bubble.assistant > .tools-details.is-live-work {

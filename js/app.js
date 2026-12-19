@@ -7418,40 +7418,8 @@
       e.stopPropagation();
       if (!isPinLocked()) S.toggleSplitViewFromHeader?.();
     });
-    const onStreamDetailsToggle = (ev, paneSide) => {
-      const det = ev.target;
-      if (!det || det.tagName !== 'DETAILS' || !det.dataset?.chatDetailKey) return;
-      if (isPinLocked()) {
-        det.open = det.dataset.renderedOpen === '1';
-        return;
-      }
-      // A working reply's step log is always open (latest three, or every step): the reader's choice is made on the
-      // live status line (js/chat.js), so its own toggle when a redraw opens it again records nothing.
-      if (det.classList.contains('is-live-work')) {
-        det.dataset.renderedOpen = det.open ? '1' : '0';
-        return;
-      }
-      const key = det.dataset.chatDetailKey;
-      const paneTid = S.getSplitPaneThreadId?.(paneSide) || prefs.selectedThreadId;
-      const openMap = S.getThreadOpenDetailsMap(paneTid, false);
-      const renderedOpen = det.dataset.renderedOpen === '1';
-      if (det.open === renderedOpen && !openMap?.has(key)) return;
-      det.dataset.renderedOpen = det.open ? '1' : '0';
-      const targetMap = openMap || S.getThreadOpenDetailsMap(paneTid, true);
-      if (targetMap) {
-        targetMap.set(key, det.open);
-      }
-      const stack = det.closest('.code-steps-stack');
-      if (stack && det.classList.contains('code-step-card')) {
-        const btn = stack.querySelector('[data-toggle-all-steps]');
-        if (btn) {
-          const allOpen = Array.from(stack.querySelectorAll('details.code-step-card')).every((d) => d.open);
-          btn.textContent = allOpen ? 'Collapse all' : 'Expand all';
-        }
-      }
-    };
-    $('chat-stream')?.addEventListener('toggle', (ev) => onStreamDetailsToggle(ev, 'left'), true);
-    $('chat-split-stream')?.addEventListener('toggle', (ev) => onStreamDetailsToggle(ev, 'right'), true);
+    $('chat-stream')?.addEventListener('toggle', (ev) => S.onStreamDetailsToggle(ev, 'left'), true);
+    $('chat-split-stream')?.addEventListener('toggle', (ev) => S.onStreamDetailsToggle(ev, 'right'), true);
 
     $('bg-tasks-popover-list')?.addEventListener(
       'toggle',
@@ -8890,6 +8858,8 @@
           },
           openHomeTab: () => openHomeTab(),
           renderChatView: (scroll) => S.renderChatView?.(scroll),
+          coalesceThreadMessages: (messages) => S.coalesceThreadMessages(messages),
+          projectPublicTurn: (message) => S.projectPublicTurn(message),
           renderInboxPane: () => S.renderInboxPane?.(),
           setInspectorOpen: (o, t, opts) => S.setInspectorOpen?.(o, t, opts),
           formatTurnMarkdown: (raw, opts) => S.formatTurnMarkdown?.(raw, opts),

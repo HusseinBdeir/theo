@@ -1852,6 +1852,59 @@
   const openBgTaskDetails = new Set();
   const locallyCancelledBgTasks = new Map();
 
+  // A reply's public parts as its source labelled them: every part has its own id, is progress or answer, and the
+  // parts joined are exactly the reply text. Anything less (an unknown kind, a part with no label, text the parts do
+  // not cover) is no partition at all, and the whole readable text is shown instead (projectPublicTurn).
+  function validPublicSegments(segments, text) {
+    if (!Array.isArray(segments) || !segments.length) return false;
+    const ids = new Set();
+    for (const s of segments) {
+      if (
+        typeof s?.id !== 'string' ||
+        !s.id.trim() ||
+        ids.has(s.id) ||
+        (s.kind !== 'progress' && s.kind !== 'answer') ||
+        typeof s.text !== 'string' ||
+        !s.text.trim()
+      ) {
+        return false;
+      }
+      ids.add(s.id);
+    }
+    return segments.map((s) => s.text).join('\n\n') === text;
+  }
+
+  // What one merged reply (coalesceThreadMessages) shows: the answer, the public updates that led to it, and whether
+  // the source labelled them ('segments') or the whole text stands as the answer ('text'). The body, Copy, the
+  // suggestions and the live patch all read this one result. It never reads the provider, a phrase or the last tool.
+  function projectPublicTurn(message) {
+    const m = message && typeof message === 'object' ? message : null;
+    const whole = typeof m?.text === 'string' ? m.text : '';
+    // A run's error line is drawn as its own block under the body (errorText), so it is not answer text.
+    const body = typeof m?.publicText === 'string' ? m.publicText : whole;
+    const segments = m && m.role !== 'user' ? m.publicSegments : null;
+    if (validPublicSegments(segments, body)) {
+      return {
+        answer: segments.filter((s) => s.kind === 'answer').map((s) => s.text).join('\n\n'),
+        progress: segments.filter((s) => s.kind === 'progress').map((s) => s.text),
+        source: 'segments'
+      };
+    }
+    return { answer: body, progress: [], source: 'text' };
+  }
+
+  // The reply body as drawn: the answer without the question block its card shows.
+  function publicTurnBodyText(message) {
+    return extractStructuredQuestionsFromText(projectPublicTurn(message).answer).cleanedText;
+  }
+
+  // The reply an action reads when it must not see running commentary (phase handoff's open items): the labelled
+  // answer, or for a source with no labels the text after the last tool as before.
+  function turnFinalReplyText(message) {
+    const p = projectPublicTurn(message);
+    return p.source === 'segments' ? p.answer : String(message?.finalReplyText || message?.text || '');
+  }
+
   function coalesceThreadMessages(rawMessages) {
     if (!Array.isArray(rawMessages) || rawMessages.length === 0) return [];
     const hasSubstantiveTools = (tcs) =>
@@ -1862,17 +1915,42 @@
             String(tc?.name || '').trim()
           )
       );
+    const sameDelivery = (a, b) => {
+      try {
+        return JSON.stringify(a) === JSON.stringify(b);
+      } catch {
+        return false;
+      }
+    };
+    const ownSegments = (msg) =>
+      validPublicSegments(msg.publicSegments, msg.text)
+        ? msg.publicSegments.map(({ id, kind, text }) => ({ id, kind, text }))
+        : null;
+    const isErrorPart = (msg) => String(msg.status || '').toUpperCase() === 'ERROR' && Boolean(msg.text);
     const merged = [];
+    // The same event delivered twice (a reconnect, a replay) is one event: same id and same content, inside one turn.
+    // Matching prose alone, or a reused id with other content, proves nothing.
+    const delivered = new Map();
     for (const m of rawMessages) {
       if (!m) continue;
+      const prev = merged[merged.length - 1];
+      const differentTurn = Boolean(prev?.turnId && m.turnId && prev.turnId !== m.turnId);
+      if (m.role !== 'assistant' || differentTurn) delivered.clear();
+      if (m.role === 'assistant' && typeof m.id === 'string' && m.id.trim()) {
+        if (delivered.has(m.id) && sameDelivery(delivered.get(m.id), m)) continue;
+        delivered.set(m.id, m);
+      }
       if (m.role === 'checkpoint') {
         merged.push({ ...m, mergedIds: m.id ? [String(m.id)] : [], toolCalls: [], questions: [], artifacts: [], thoughtBlocks: [] });
         continue;
       }
-      const prev = merged[merged.length - 1];
       const prevHasAnsweredQuestion =
         Array.isArray(prev?.questions) && prev.questions.some((q) => q && q.answered);
-      if (prev && prev.role === 'assistant' && m.role === 'assistant' && !prevHasAnsweredQuestion) {
+      // Two turns the source names apart stay two replies, even with no prompt between them.
+      if (prev && prev.role === 'assistant' && m.role === 'assistant' && !prevHasAnsweredQuestion && !differentTurn) {
+        if (m.turnId) prev.turnId = m.turnId;
+        if (m.turnStatus) prev.turnStatus = m.turnStatus;
+        else delete prev.turnStatus;
         if (m.id) {
           if (!Array.isArray(prev.mergedIds)) prev.mergedIds = prev.id ? [String(prev.id)] : [];
           if (!prev.mergedIds.includes(String(m.id))) prev.mergedIds.push(String(m.id));
@@ -1896,8 +1974,26 @@
           // A live run can already include the commentary persisted above its tool steps.
           // A transcript refresh can also be ahead of the last frame in that same reply.
           const overlay = m.isStreaming || String(m.id || '').startsWith('stream-');
-          if (!prev.text || (overlay && m.text.startsWith(prev.text))) prev.text = m.text;
-          else if (!overlay || !prev.text.startsWith(m.text)) prev.text += `\n\n${m.text}`;
+          const isErr = isErrorPart(m);
+          const segs = isErr ? null : ownSegments(m);
+          if (!prev.text || (overlay && m.text.startsWith(prev.text))) {
+            // The newer copy stands for the text so far, so its labels (or their absence) stand for it too.
+            if (!isErr) {
+              prev._pubOk = Boolean(segs);
+              prev._pubSegs = segs || [];
+            }
+            prev.text = m.text;
+            if (isErr) prev._errText = m.text;
+            else delete prev._errText;
+          } else if (!overlay || !prev.text.startsWith(m.text)) {
+            if (!isErr) {
+              prev._pubOk = Boolean(segs) && prev._pubOk !== false;
+              if (segs) prev._pubSegs = [...(prev._pubSegs || []), ...segs];
+            }
+            prev.text += `\n\n${m.text}`;
+            if (isErr) prev._errText = prev._errText ? `${prev._errText}\n\n${m.text}` : m.text;
+            else delete prev._errText;
+          }
         }
         if (m.thinking) {
           prev.thinking = prev.thinking ? `${prev.thinking}\n\n${m.thinking}` : m.thinking;
@@ -1974,13 +2070,38 @@
           stepsChecklist: Array.isArray(m.stepsChecklist) ? m.stepsChecklist.map((s) => ({ ...s })) : [],
           focusText: m.focusText || '',
           ...(m.role === 'assistant'
-            ? { _postToolText: hasSubstantiveTools(m.toolCalls) ? '' : (m.text || '') }
+            ? {
+                _postToolText: hasSubstantiveTools(m.toolCalls) ? '' : (m.text || ''),
+                _pubSegs: (!isErrorPart(m) && ownSegments(m)) || [],
+                _pubOk: !m.text || isErrorPart(m) || Boolean(ownSegments(m)),
+                ...(isErrorPart(m) ? { _errText: m.text } : {})
+              }
             : {})
         });
       }
     }
     for (const entry of merged) {
       if (entry && entry.role === 'assistant') {
+        // The run's error line, when it ends the reply: drawn as its own block, kept out of the answer. An error with
+        // reply text after it stays where it is in the text.
+        const errText = String(entry._errText || '');
+        const wholeText = String(entry.text || '');
+        delete entry.errorText;
+        delete entry.publicText;
+        if (errText && wholeText === errText) {
+          entry.errorText = errText;
+          entry.publicText = '';
+        } else if (errText && wholeText.endsWith(`\n\n${errText}`)) {
+          entry.errorText = errText;
+          entry.publicText = wholeText.slice(0, -(errText.length + 2));
+        }
+        // Never a partial partition: one part with no label and the whole reply falls back to its readable text.
+        const bodyText = typeof entry.publicText === 'string' ? entry.publicText : wholeText;
+        if (entry._pubOk !== false && validPublicSegments(entry._pubSegs, bodyText)) entry.publicSegments = entry._pubSegs;
+        else delete entry.publicSegments;
+        delete entry._pubSegs;
+        delete entry._pubOk;
+        delete entry._errText;
         const postTxt = String(entry._postToolText || '').trim();
         if (postTxt && postTxt !== String(entry.text || '').trim()) {
           entry.finalReplyText = entry._postToolText;
@@ -5335,6 +5456,34 @@
     return `<span class="tools-summary-ico" aria-hidden="true">${WORK_DONE_SVG}</span><span class="tools-summary-left">${summaryHtmlParts.join(WORK_COUNTS_SEP)}</span><span class="tools-summary-chevron" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span>`;
   }
 
+  // Where a finished turn's history fold sits: above the answer ("Worked for 2m 22s · 16 steps", then the reply).
+  // A working turn keeps it under the text either way, with the live status line last.
+  const TURN_ACTIVITY_ABOVE_ANSWER = true;
+
+  // The fold's line for a turn with public updates and no steps.
+  function buildProgressOnlySummaryHtml(m, count) {
+    const workedSec = Math.max(0, Math.round(Number(m?.turnDurationSec || 0)));
+    const workedLabel =
+      workedSec >= 60
+        ? `${Math.floor(workedSec / 60)}m${workedSec % 60 ? ` ${workedSec % 60}s` : ''}`
+        : workedSec > 0
+          ? `${workedSec}s`
+          : '';
+    const parts = [];
+    if (workedLabel) parts.push(`<span>Worked for ${S.esc(workedLabel)}</span>`);
+    parts.push(`<span>${count} ${count === 1 ? 'update' : 'updates'}</span>`);
+    return `<span class="tools-summary-ico" aria-hidden="true">${WORK_DONE_SVG}</span><span class="tools-summary-left">${parts.join(WORK_COUNTS_SEP)}</span><span class="tools-summary-chevron" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span>`;
+  }
+
+  // The public updates a source labelled as progress, in order, in the author's own words (plain text: nothing is
+  // reformatted or dropped). They live in the history fold; a working turn shows the latest one.
+  function renderPublicProgressListHtml(progressSegments) {
+    if (!Array.isArray(progressSegments) || !progressSegments.length) return '';
+    return `<div class="turn-progress-list" data-turn-progress-list="1">${progressSegments
+      .map((s) => `<div class="turn-progress-item" data-public-progress="${S.esc(s.id)}" dir="auto">${S.esc(s.text)}</div>`)
+      .join('')}</div>`;
+  }
+
   // "34 steps · 5 commands" (or files changed with +/-, browser actions, files read): one list for the live status
   // line and the finished turn's "Worked for" line.
   // seenCount: how many of the toolCount steps are at hand. When only the latest are (a PC frame keeps 12, a
@@ -5497,7 +5646,9 @@
       countsHtml = buildWorkCountsParts(countsInput).join(WORK_COUNTS_SEP);
       const work = resolveTurnWorkLogState(isWorking, savedOpenMap, toolsKey);
       let toolsEl = turnEl.querySelector(':scope > details.tools-details');
-      const desiredToolsHtml = `<details class="${work.cls}" data-dp-key="turn-tools" data-chat-detail-key="${S.esc(toolsKey)}" data-rendered-open="${work.open ? '1' : '0'}"${work.open ? ' open' : ''}><summary>${summaryLabelHtml}</summary>${stackHtml}</details>`;
+      // The public updates the full render put in the fold stay in it: a frame carries steps, not labelled text.
+      const keptProgressHtml = toolsEl?.querySelector(':scope > .turn-progress-list')?.outerHTML || '';
+      const desiredToolsHtml = `<details class="${work.cls}" data-dp-key="turn-tools" data-turn-activity="1" data-chat-detail-key="${S.esc(toolsKey)}" data-rendered-open="${work.open ? '1' : '0'}"${work.open ? ' open' : ''}><summary>${summaryLabelHtml}</summary>${keptProgressHtml}${stackHtml}</details>`;
       if (!toolsEl) {
         toolsEl = S.domPatch.elementFromHtml(desiredToolsHtml);
         insertTurnWorkEl(turnEl, toolsEl, existingActRow);
@@ -5507,7 +5658,8 @@
       const listEl = toolsEl?.querySelector('.code-steps-list');
       if (listEl) patchStepsListEl(listEl, stepSpecs);
     } else {
-      turnEl.querySelector(':scope > details.tools-details')?.remove();
+      const foldEl = turnEl.querySelector(':scope > details.tools-details');
+      if (foldEl && !foldEl.querySelector(':scope > .turn-progress-list')) foldEl.remove();
     }
     const liveAct = isWorking
       ? deriveClientLiveActivity(mSynth, stepToolCalls, S.threadsCache?.[tid] || null, true)
@@ -5555,6 +5707,41 @@
       return { open: true, cls: `tools-details is-live-work${readerOpen ? '' : ' is-tail'}` };
     }
     return { open: readerOpen, cls: 'tools-details' };
+  }
+
+  // A fold in a chat pane was opened or closed (the panes' capturing "toggle" listeners in js/app.js): the reader's
+  // choice is kept for that pane's session, so a redraw, a reload of the thread or the other pane draws it the same.
+  function onStreamDetailsToggle(ev, paneSide) {
+    const det = ev?.target;
+    if (!det || det.tagName !== 'DETAILS' || !det.dataset?.chatDetailKey) return;
+    if (S.isPinLocked?.()) {
+      det.open = det.dataset.renderedOpen === '1';
+      return;
+    }
+    // A working reply's step log is always open (latest three, or every step): the reader's choice is made on the
+    // live status line, so its own toggle when a redraw opens it again records nothing.
+    if (det.classList.contains('is-live-work')) {
+      det.dataset.renderedOpen = det.open ? '1' : '0';
+      return;
+    }
+    const key = det.dataset.chatDetailKey;
+    const paneTid = S.getSplitPaneThreadId?.(paneSide) || S.prefs?.selectedThreadId;
+    const openMap = S.getThreadOpenDetailsMap(paneTid, false);
+    const renderedOpen = det.dataset.renderedOpen === '1';
+    if (det.open === renderedOpen && !openMap?.has(key)) return;
+    det.dataset.renderedOpen = det.open ? '1' : '0';
+    const targetMap = openMap || S.getThreadOpenDetailsMap(paneTid, true);
+    if (targetMap) {
+      targetMap.set(key, det.open);
+    }
+    const stack = det.closest('.code-steps-stack');
+    if (stack && det.classList.contains('code-step-card')) {
+      const btn = stack.querySelector('[data-toggle-all-steps]');
+      if (btn) {
+        const allOpen = Array.from(stack.querySelectorAll('details.code-step-card')).every((d) => d.open);
+        btn.textContent = allOpen ? 'Collapse all' : 'Expand all';
+      }
+    }
   }
 
   // The live status line reads "expanded" when the step log shows every step (or, before any step, the thought is open).
@@ -7320,7 +7507,14 @@
         const effectiveTurnApproval =
           isLastTurn && !turnQuestionsAlreadyServerAnswered ? matchingQuestionApproval : null;
         const resolvedTurnQs = resolveQuestionsForTurn(m, effectiveTurnApproval);
-        const cleanedText = resolvedTurnQs.cleanedText;
+        // One decision for the body, Copy, the grouping buttons and the history fold (projectPublicTurn).
+        const publicTurn = projectPublicTurn(m);
+        const cleanedText =
+          publicTurn.answer === String(m.text || '')
+            ? resolvedTurnQs.cleanedText
+            : extractStructuredQuestionsFromText(publicTurn.answer).cleanedText;
+        const progressSegments =
+          publicTurn.source === 'segments' ? m.publicSegments.filter((s) => s.kind === 'progress') : [];
         // The request the PC names for the last reply's questions while this device does not list it: answered here (its
         // copy stays as that request's locked card) or not on the list yet (not drawn until it is).
         const turnNamedReqUnlisted =
@@ -7375,6 +7569,11 @@
         const isLiveWorkTurn = Boolean(isLastTurn && isTurnWorkLive);
         const liveAct = deriveClientLiveActivity(m, stepToolCalls, threadDetail, isLiveWorkTurn);
         const turnWork = resolveTurnWorkLogState(Boolean(liveAct), savedOpenMap, toolsKey);
+        // Updates with no answer under them yet (a question, a stopped run): the fold starts open so the question has
+        // its context. The reader's own choice still wins.
+        if (!liveAct && progressSegments.length && !cleanedText && !(savedOpenMap && savedOpenMap.has(toolsKey))) {
+          turnWork.open = true;
+        }
 
         let changeSetStripHtml = '';
         if (editTools.length > 0) {
@@ -7411,9 +7610,14 @@
           }
         }
 
-        const toolsHtml = stepToolCalls.length
-          ? `${changeSetStripHtml}<details class="${turnWork.cls}" data-dp-key="turn-tools" data-chat-detail-key="${S.esc(toolsKey)}" data-rendered-open="${turnWork.open ? '1' : '0'}"${turnWork.open ? ' open' : ''}><summary>${summaryLabelHtml}</summary>${toolCardsHtml}</details>`
-          : '';
+        // The turn's one history fold: the public updates in order, then the steps. A finished turn has it above the
+        // answer, closed; a working turn keeps it under the text with the live status line last.
+        const activityAboveAnswer = TURN_ACTIVITY_ABOVE_ANSWER && !liveAct && !isLiveStreamingTurn;
+        const progressListHtml = renderPublicProgressListHtml(progressSegments);
+        const activityHtml =
+          stepToolCalls.length || progressListHtml
+            ? `<details class="${turnWork.cls}${stepToolCalls.length ? '' : ' is-progress-only'}${activityAboveAnswer ? ' is-above-answer' : ''}" data-dp-key="turn-tools" data-turn-activity="1" data-chat-detail-key="${S.esc(toolsKey)}" data-rendered-open="${turnWork.open ? '1' : '0'}"${turnWork.open ? ' open' : ''}><summary>${stepToolCalls.length ? summaryLabelHtml : buildProgressOnlySummaryHtml(m, progressSegments.length)}</summary>${progressListHtml}${toolCardsHtml}</details>`
+            : '';
 
         const isLiveTraceExpanded = isLiveLineExpanded(savedOpenMap, turnIdKey, stepToolCalls.length > 0);
         const liveActivityHtml = liveAct
@@ -7501,14 +7705,12 @@
           !isLiveStreamingTurn && cleanedText && !(isLastTurn && isThreadActivelyWorking)
             ? renderGroupingBarHtml(cleanedText, turnIdKey, paneTid, provKey, actionMaps.groupingStarts)
             : '';
-        const rawCopySource =
-          m.finalReplyText && String(m.finalReplyText).trim()
-            ? resolveQuestionsForTurn({ ...m, text: m.finalReplyText }, effectiveTurnApproval).cleanedText || cleanedText
-            : cleanedText;
-        const turnCopyPayload =
-          cleanedText && !isLiveStreamingTurn
-            ? unwrapSingleCodeCopyText(rawCopySource || cleanedText)
-            : '';
+        // A run's error line: its own block under the body, never inside the fold.
+        const turnErrorHtml = m.errorText
+          ? `<div class="turn-error turn-text md-rich" data-dp-key="turn-error" data-turn-error="1" role="group" aria-label="Error">${formatTurnMarkdown(m.errorText)}</div>`
+          : '';
+        // Copy takes the answer as shown.
+        const turnCopyPayload = cleanedText && !isLiveStreamingTurn ? unwrapSingleCodeCopyText(cleanedText) : '';
         if (turnCopyPayload) {
           actionMaps.copyTurns.set(turnIdKey, turnCopyPayload);
         }
@@ -7518,16 +7720,19 @@
         const showTurnFoot = Boolean(!isLiveStreamingTurn && (timeLabel || turnCopyPayload) && !(liveAct && !cleanedText));
 
         const turnHtml = `
-          <div class="turn-bubble assistant ${isLiveStreamingTurn ? 'is-streaming' : ''}${liveAct ? ' is-live-working' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" ${isLiveStreamingTurn ? 'data-streaming-turn="1"' : ''}>
+          <div class="turn-bubble assistant ${isLiveStreamingTurn ? 'is-streaming' : ''}${liveAct ? ' is-live-working' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" data-public-source="${publicTurn.source}" ${isLiveStreamingTurn ? 'data-streaming-turn="1"' : ''}>
             ${liveFocusSlotHtml}
             ${stepsCardHtml}
             ${streamThinkHtml}
+            ${activityAboveAnswer ? activityHtml : ''}
             ${liveToolHtml}
             ${streamTextHtml}
+            ${turnErrorHtml}
             ${groupingBarHtml}
             ${artifactsHtml}
             ${subagentsHtml}
-            ${toolsHtml}
+            ${stepToolCalls.length ? changeSetStripHtml : ''}
+            ${activityAboveAnswer ? '' : activityHtml}
             ${liveActivityHtml}
             ${questionCardHtml}
             ${showTurnFoot ? `<div class="turn-foot turn-foot-assistant tabular" data-dp-key="turn-foot">${copyBtnHtml}${timeLabel ? `<span class="turn-foot-time"${assistantTsAttr}>${S.esc(timeLabel)}</span>` : ''}</div>` : ''}
@@ -12905,7 +13110,8 @@
     }
     if (!lastMsg || lastMsg.role !== 'assistant') return '';
     if (lastMsg.isStreaming || lastMsg.isError || lastMsg.isApiErrorMessage) return '';
-    const raw = String(lastMsg.finalReplyText || lastMsg.text || '').trim();
+    // The answer as shown, the same text Copy takes.
+    const raw = String(projectPublicTurn(lastMsg).answer || '').trim();
     if (!raw || raw.length < 18) return '';
     let hash = 2166136261;
     const tail = raw.slice(-240);
@@ -13137,7 +13343,7 @@
   function extractDeterministicPromptSuggestions(messages, activeRow, threadDetail) {
     const cleanMessages = Array.isArray(messages) ? messages : [];
     const lastAssistant = [...cleanMessages].reverse().find((m) => m && m.role === 'assistant');
-    const rawAssistantText = String(lastAssistant?.finalReplyText || lastAssistant?.text || '').trim();
+    const rawAssistantText = String(projectPublicTurn(lastAssistant).answer || '').trim();
     const cleanBody = stripCodeAndFootersForSuggestion(rawAssistantText);
     const chips = [];
     const pushChip = (cand) => {
@@ -16785,10 +16991,10 @@
       !sourceFresh || source.freshOk
         ? [...source.msgs]
             .reverse()
-            .find((m) => m && m.role === 'assistant' && String(m.finalReplyText || m.text || '').trim())
+            .find((m) => m && m.role === 'assistant' && turnFinalReplyText(m).trim())
         : null;
     // The turn's final reply, not its running commentary: a failure fixed mid-turn is not still open.
-    const openItems = lastReply ? extractPhaseOpenItems(String(lastReply.finalReplyText || lastReply.text || '')) : [];
+    const openItems = lastReply ? extractPhaseOpenItems(turnFinalReplyText(lastReply)) : [];
     const sourceRow = (S.appState?.rows || []).find((r) => r && r.id === sourceId) || null;
     const block = buildPhaseHandoffBlock({
       unitName: `${label} ${unitId}`,
@@ -21051,6 +21257,9 @@
     closeMermaidLightbox,
     closeSlashPopover,
     coalesceThreadMessages,
+    projectPublicTurn,
+    publicTurnBodyText,
+    onStreamDetailsToggle,
     codexAccessMenuModel,
     countDraftSelections,
     cycleAntigravityComposerMode,
