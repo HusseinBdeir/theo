@@ -568,6 +568,11 @@ async function runTests() {
       for (const f of ['deploy_cf.mjs', '_gate_browser.cjs', '_gate_pass_cache.cjs', 'verify_experience.cjs', 'verify_design_tokens.cjs']) {
         fs.copyFileSync(path.join(__dirname, f), path.join(selfEditScripts, f));
       }
+      for (const dir of [brokenHelperScripts, selfEditScripts]) {
+        fs.mkdirSync(path.join(dir, 'pwa_checks'));
+        const check = 'pwa_checks/143-turn-rendering.cjs';
+        fs.copyFileSync(path.join(__dirname, check), path.join(dir, check));
+      }
       const selfEditHub = makeHubStub(path.join(tmpRoot, 'self-edit-hub'), tokenHub);
       fs.mkdirSync(path.join(selfEditHub, 'test'), { recursive: true });
       fs.writeFileSync(

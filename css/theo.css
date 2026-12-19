@@ -26161,7 +26161,7 @@ summary,
 #view-chat .turn-bubble.assistant > .turn-error {
   margin: 8px 0 0;
   padding: 6px 10px;
-  border-inline-start: 2px solid var(--crimson-line, var(--crimson));
+  border-inline-start: 2px solid var(--crimson-line);
   border-radius: var(--r-sm);
   background: var(--crimson-soft);
   overflow-wrap: anywhere;

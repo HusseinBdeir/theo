@@ -98,6 +98,23 @@ function main() {
       fs.unlinkSync(installer);
     });
 
+    check('public-turn browser fixtures and contract changes invalidate reuse', () => {
+      const gate = path.join(fx.scripts, 'pwa_checks', '143-turn-rendering.cjs');
+      const sample = path.join(fx.scripts, '../test/turn-fixtures/cases.json');
+      const contract = path.join(fx.scripts, '../test/turn-rendering.test.cjs');
+      write(gate, '// browser parity');
+      write(sample, '[]');
+      write(contract, '// contract');
+      write(path.join(fx.scripts, 'verify_experience.cjs'), EXP_SRC + "require('./pwa_checks/143-turn-rendering.cjs');");
+      const before = inputsOf(fx).key;
+      write(sample, '[{}]');
+      const after = inputsOf(fx).key;
+      assert.notStrictEqual(after, before);
+      write(contract, '// updated contract');
+      assert.notStrictEqual(inputsOf(fx).key, after);
+      write(path.join(fx.scripts, 'verify_experience.cjs'), EXP_SRC);
+    });
+
     check('the key is stable and ignores theo-hub-bundle.zip', () => {
       assert.match(base.key, /^[0-9a-f]{64}$/);
       assert.strictEqual(inputsOf(fx).key, base.key);

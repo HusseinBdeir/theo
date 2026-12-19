@@ -2365,7 +2365,7 @@
     return `<span class="md-inline-img-card is-inline user-attach-img" data-inline-img-src="${S.esc(target)}" data-inline-img-cap="${S.esc(name)}"${sidAttr}${cachedAttrs}><button type="button" class="md-inline-img-btn" data-zoom-inline-img="1" aria-label="${S.esc(`View ${name} full screen`)}"${cachedUrl ? '' : ' hidden'}>${imgHtml}</button><span class="md-inline-img-fallback"${cachedUrl ? ' hidden' : ''}>${chipHtml}</span></span>`;
   }
 
-  function buildUserTurnParts(rawText, turnIdKey, createdAt = '', savedOpenMap = null, sessionId = '') {
+  function buildUserTurnParts(rawText, turnIdKey, createdAt = '', savedOpenMap = null, sessionId = '', structuredAttachments = null) {
     let text = String(rawText || '').trim();
     const tsMs = parseTurnTimestampMs(createdAt);
     const relTime = tsMs > 0 ? S.timeAgo(tsMs) : '';
@@ -2448,13 +2448,31 @@
         </details>`
       : '';
 
-    const attachHtml = attachedFiles.length
+    // Files the message itself lists (m.attachments: name, mime, size), for a source that writes no attach block into
+    // the prompt text. A file the block already shows is not shown twice.
+    const shownAttachNames = new Set(
+      attachedFiles
+        .flatMap((af) => [af.name, String(af.path || '').split(/[\\/]/).pop()])
+        .map((n) => String(n || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const listedAttachNames = [];
+    for (const att of Array.isArray(structuredAttachments) ? structuredAttachments : []) {
+      const name = String((att && typeof att === 'object' ? att.name : att) || '').trim().slice(0, 160);
+      const nameKey = name.toLowerCase();
+      if (!name || shownAttachNames.has(nameKey)) continue;
+      shownAttachNames.add(nameKey);
+      listedAttachNames.push(name);
+    }
+    const attachHtml = attachedFiles.length || listedAttachNames.length
       ? `<div class="user-attach-strip">${attachedFiles
           .map((af) =>
             USER_ATTACH_IMAGE_RE.test(String(af.path || ''))
               ? renderUserAttachImageHtml(af, sessionId)
               : `<span class="user-attach-chip"><span class="mono">${S.esc(af.name)}</span></span>`
           )
+          .join('')}${listedAttachNames
+          .map((name) => `<span class="user-attach-chip" data-user-attachment="1"><span class="mono">${S.esc(name)}</span></span>`)
           .join('')}</div>`
       : '';
 
@@ -7309,7 +7327,10 @@
           const hasSpecialUserMarkup = Boolean(
             /^\/compact\b/i.test(humanText) ||
               /\[LIVE WORKSTATION CONTEXT/i.test(m.text || '') ||
-              /\[Attached Files saved on workstation\]/i.test(m.text || '')
+              /\[Attached Files saved on workstation\]/i.test(m.text || '') ||
+              // A prompt that is only files the message lists (m.attachments) is still a prompt.
+              (Array.isArray(m.attachments) &&
+                m.attachments.some((att) => String((att && typeof att === 'object' ? att.name : att) || '').trim()))
           );
           const tnHtml = notifications.length
             ? `<div class="turn-task-notif-wrap" data-turn-anchor="${S.esc(turnIdKey)}">${renderTaskNotificationsHtml(
@@ -7325,7 +7346,7 @@
             }
             return;
           }
-          const uParts = buildUserTurnParts(humanText, turnIdKey, m.createdAt || '', savedOpenMap, paneTid);
+          const uParts = buildUserTurnParts(humanText, turnIdKey, m.createdAt || '', savedOpenMap, paneTid, m.attachments);
           const uMeta = userTurnMetaByIdx.get(msgIdx) || {
             parts: uParts,
             editable: false,

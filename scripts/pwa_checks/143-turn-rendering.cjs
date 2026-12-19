@@ -2,10 +2,14 @@
 
 // Adversarial #143. Keep the release contract and the longer interaction checks on disposable pages.
 function seed(cases, palette) {
+  // Each viewport boots from a clean cache in this disposable browser context.
+  localStorage.clear();
+  sessionStorage.clear();
   const now = Date.now();
-  const rows = cases.map(({ provider, name, capabilities }, index) => ({
+  const rows = cases.map(({ provider, name, capabilities, expected }, index) => ({
     id: 'turn-' + index, provider, title: name, at: now, readOnly: !capabilities.send,
-    status: 'completed', active: false, dot: 'idle', key: provider + ':turn-' + index
+    status: ({ needs_input: 'waiting', error: 'failed', cancelled: 'cancelled', done: 'completed' })[expected.state],
+    pendingQuestion: expected.state === 'needs_input', active: false, dot: 'idle', key: provider + ':turn-' + index
   }));
   const threads = Object.fromEntries(rows.map((row, i) => [row.id, { ...row, messages: cases[i].messages }]));
   // A named question is actionable only while its matching request is pending.
@@ -81,7 +85,7 @@ function replay(cases, phase) {
     const expectedText = normalize(expectedBody.content.textContent);
     const inspect = live => {
       const turns = stream.querySelectorAll('.turn-bubble.assistant');
-      check(turns.length === 1, 'assistant count ' + turns.length);
+      check(turns.length === 1, 'assistant count ' + turns.length + ' ' + stream.innerText.slice(0, 120));
       const turn = turns[0];
       const all = selector => Array.from(turn.querySelectorAll(selector));
       const bodies = all(body);
@@ -112,8 +116,12 @@ function replay(cases, phase) {
         check(visible(copy[0]) && copy[0].ariaLabel === 'Copy response' &&
           (answer.compareDocumentPosition(copy[0]) & Node.DOCUMENT_POSITION_FOLLOWING), 'Copy name or order');
       }
-      for (const text of [exp.error, ...(exp.questions || [])].filter(Boolean)) {
-        check(stream.innerText.includes(text), 'missing visible blocker ' + text);
+      if (exp.error) check(stream.innerText.includes(exp.error), 'missing visible error ' + exp.error);
+      for (const text of exp.questions || []) {
+        const dock = document.querySelector('#chat-question-dock');
+        const surface = visible(dock) && dock.innerText.includes(text) ? dock : stream;
+        check(surface.innerText.includes(text) && visible(surface.querySelector('[data-q-opt-toggle]')),
+          'missing visible question or options ' + text);
       }
       for (const text of exp.excluded || []) check(!answer?.textContent.includes(text), 'leaked summary');
       for (const file of exp.attachments || []) check(stream.textContent.includes(file), 'missing ' + file);
@@ -282,8 +290,9 @@ function scrollProbe(id) {
   const ws = window.__theoTestWs;
   const thread = ws.getThreadsCache()[id];
   const long = 'route'.repeat(100);
+  const row = value => '| ' + Array(24).fill(value).join(' | ') + ' |';
   thread.messages = [thread.messages[0], { id: 'wide', role: 'assistant',
-    text: ['```js', long, '```', '', '| Route | Status |', '| --- | --- |', '| ' + long + ' | OK |'].join('\n') }];
+    text: ['```js', long, '```', '', row('Route'), row('---'), row('OK')].join('\n') }];
   ws.getModelRecommenderApi().getPrefs().selectedThreadId = id;
   ws.renderChatView(false);
   const body = document.querySelector('#chat-stream [data-dp-key="turn-body"]');
@@ -314,8 +323,12 @@ async function interactions({ load, evaluate, send, wait, runCases, assert, case
   for (const width of [390, 320]) {
     await load(width, width === 390 ? 'daylight' : 'graphite');
     assert.ok(await evaluate('matchMedia("(prefers-reduced-motion: reduce)").matches && navigator.maxTouchPoints'));
+    // Touch can leave the summary hovered. Compare styles before any interaction.
+    await runCases('phone-' + width);
     const selector = '#chat-stream details[data-turn-activity] > summary';
     const point = await evaluate(`(() => {
+      __theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId = 'turn-${left}';
+      __theoTestWs.renderChatView(false);
       const summary = document.querySelector('${selector}');
       summary.scrollIntoView({block: 'center'});
       const r = summary.getBoundingClientRect();
@@ -326,7 +339,6 @@ async function interactions({ load, evaluate, send, wait, runCases, assert, case
       await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await wait(`document.querySelector('${selector}').parentElement.open === ${open}`);
     }
-    await runCases('phone-' + width);
     assert.ok(await invoke(scrollProbe, left), 'wide content overflows ' + width);
   }
 }

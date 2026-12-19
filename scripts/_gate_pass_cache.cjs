@@ -250,6 +250,13 @@ function computeGateInputs({ distDir, stagedFiles = null, scriptsDir, browserExe
     pwa: hashFiles(distDir, pwaRels),
     gates: hashFiles(scriptsDir, collectGateScripts(scriptsDir, entries))
   };
+  // The browser consumes the reviewed turn fixtures outside scripts/. A changed test or
+  // sample must invalidate a remembered pass even if the public assets are identical.
+  if (Object.hasOwn(files.gates, 'pwa_checks/143-turn-rendering.cjs')) {
+    Object.assign(files.gates, hashFiles(scriptsDir, [
+      '../test/turn-fixtures/cases.json', '../test/turn-rendering.test.cjs'
+    ]));
+  }
   const browser = browserIdentity(browserExe);
   const sys = system && typeof system === 'object' ? system : systemIdentity();
   const parts = {

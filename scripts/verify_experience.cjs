@@ -2764,6 +2764,26 @@ async function seedAndLoadPage(cdp, sessionId, baseUrl, { cachePayload, prefs })
   await sleep(200);
 }
 
+async function checkTurnRendering(cdp, baseUrl) {
+  const page = await openIsolatedPageTarget(cdp);
+  const { sessionId } = page;
+  try {
+    await cdp.send('Page.enable', {}, sessionId);
+    await cdp.send('Runtime.enable', {}, sessionId);
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__THEO_HEADLESS_TEST = true;' }, sessionId);
+    await cdp.send('Page.navigate', { url: baseUrl + '/manifest.json' }, sessionId);
+    const evalJs = async (expression) => {
+      const r = await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+      return r.result.value;
+    };
+    await require('./pwa_checks/143-turn-rendering.cjs').runParity({ cdp, sessionId, baseUrl, evalJs, sleep, assert });
+    console.log('[PASS] Shared conversation rendering across providers');
+  } finally {
+    await page.close();
+  }
+}
+
 async function runExperienceGate(opts = {}) {
   const cliRoot = opts.fromCli ? parseArg('--root') : '';
   const repoRoot = opts.rootDir
@@ -3973,6 +3993,7 @@ async function runExperienceGate(opts = {}) {
       staticMetrics.innerHtmlWrites <= STATIC_INNER_HTML_BUDGET,
       `B13 static innerHTML = writes in js/ grew to ${staticMetrics.innerHtmlWrites} (budget ${STATIC_INNER_HTML_BUDGET})`
     );
+    await checkTurnRendering(cdp, baseUrl);
     console.log('[PASS] Experience gate: 8/8 viewport-palette cells, Phase 1 (B5/B6/B10), Phase 2 (B1/B2/B3/B4/B11/B13, Inbox, press during a frame), Phase 4 (reading-pane metrics, syntax colours, B9 hover/focus/touch), Phase 5 (turn anatomy, 26px steps, folded udiff/ANSI, 60-delta stream + O(1) tail append), and Phase 6 (B7<=25%/B8<=40/4-ctrl composer/motion/states/planted) verified.');
     // No timing reading any more (render-200 retired from the gate 2026-12-18); a caller from before reads null.
     return { render200: null };

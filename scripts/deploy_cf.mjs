@@ -284,6 +284,7 @@ function runStaticGate(args) {
 }
 const providerGuard = resolveProviderParityGuard();
 const staticResults = await Promise.allSettled([
+  runStaticGate([path.join(REPO_ROOT, 'test', 'turn-rendering.test.cjs')]),
   runStaticGate([path.join(__dirname, 'verify_design_tokens.cjs'), '--root', REPO_ROOT]),
   runStaticGate([providerGuard, '--pwa-root', REPO_ROOT, '--require-clean-hub'])
 ]);
