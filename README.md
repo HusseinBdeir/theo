@@ -31,3 +31,7 @@ Run these commands from this checkout with Python 3.11+ and Node. They need no e
 - Measure local top-level session usage with `python scripts/efficiency/usage.py --start 2026-12-13T00:00Z --end 2026-12-14T00:00Z`. Supply an exclusive end time. Add `--json` for model details. Compare equivalent work. Claude cache writes count as fresh input. A possible reset means cached tokens dropped by at least half after a warm request with similar or larger input. This signal cannot determine cause or cost.
 - A new, self-contained linked task sent through the updated hub can include `sessionContext: "explicit"` alongside `parentId`. This skips automatic context from the parent and latest sibling. Explicit conversation links still expand. Omit the option for the normal family brief.
 - Run regression tests with `python -B -m unittest discover -s scripts/efficiency`. The local memory contract test also checks rule retention and size against the installed memory files when available.
+
+## Conversation rendering
+
+All session providers use the [shared turn renderer](docs/turn-rendering.md). Run `node --test test/turn-rendering.test.cjs` when changing messages, adapters or presentation. Deployments run this test and exercise the same examples in the browser.
