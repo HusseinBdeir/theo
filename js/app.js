@@ -2131,30 +2131,6 @@
   }
 
   // ---------- Unchecked Notifications Ledger & Home Screen App Badge ----------
-  // Classify the whole snapshot before filtering it. A child may be closed, on a
-  // different host, or outside the current sidebar view. Keep the role on cached alerts too.
-  function sessionAlerts(rows = appState?.rows || []) {
-    const roles = new Map();
-    for (const r of rows) {
-      if (!r?.id) continue;
-      if (r.parentId && r.parentId !== r.id) {
-        roles.set(r.id, 'sub');
-        if (!r.archived && roles.get(r.parentId) !== 'sub') roles.set(r.parentId, 'parent');
-      } else if (!roles.has(r.id)) roles.set(r.id, 'standalone');
-    }
-    const role = (id, fallback) => roles.get(id) || fallback || 'standalone';
-    const allows = (id, fallback) => {
-      if (!id) return true;
-      switch (role(id, fallback)) {
-        case 'sub': return prefs.notif.subSessions === true;
-        case 'parent': return prefs.notif.parentSessions !== false;
-        default: return prefs.notif.standaloneSessions !== false;
-      }
-    };
-    const visible = item => allows(item?.threadId || item?.sessionId, item?.sessionRole);
-    return { role, allows, visible };
-  }
-
   function loadNotifLog() {
     const raw = loadJson(STORAGE_KEYS.NOTIFS, []);
     return Array.isArray(raw) ? raw : [];
@@ -2257,7 +2233,7 @@
   // opts.excludeLiveApprovals (Upgrade Plan Phase 2): the desktop sidebar's Alerts bell leaves out requests that are
   // still waiting, because the Inbox ("Needs you") is their home; the title, phone badge and app badge keep them.
   function computeTheoUnreadBadgeCount(items = null, opts = {}) {
-    const alerts = opts.alerts || sessionAlerts();
+    const alerts = opts.alerts || S.sessionAlerts();
     const excludeLiveApprovals = Boolean(opts.excludeLiveApprovals);
     const liveApprovalTags = excludeLiveApprovals
       ? new Set((appState?.approvals || []).filter((a) => a && a.id).map((a) => `theo-app-${a.id}`))
@@ -2347,7 +2323,7 @@
   }
 
   function updateAppBadgeCount(closeOsNotifications = false, checkedTags = []) {
-    const alerts = sessionAlerts();
+    const alerts = S.sessionAlerts();
     const items = loadNotifLog().filter(alerts.visible);
     const count = computeTheoUnreadBadgeCount(items, { alerts });
 
@@ -2487,7 +2463,7 @@
     let changed = false;
     const next = [...existing];
 
-    const alerts = sessionAlerts(rows);
+    const alerts = S.sessionAlerts(rows);
     const activeApprovalTags = new Set();
     for (const a of approvals) {
       if (!a || !a.id) continue;
@@ -3389,7 +3365,7 @@
     const approvals = Array.isArray(nextState.approvals) ? nextState.approvals : [];
     const rows = Array.isArray(nextState.rows) ? nextState.rows : [];
 
-    const alerts = sessionAlerts(rows);
+    const alerts = S.sessionAlerts(rows);
     checkServerLastNotificationOnResume(nextState, alerts);
 
     // Evaluate live usage rate >= 90% alerts across Antigravity & Claude Code (even on initial load if not yet seen in this reset window)
@@ -4204,7 +4180,6 @@
     isThirdPartyQuotaBar,
     isThirdPartyQuotaHidden,
     loadNotifLog,
-    sessionAlerts,
     markNotificationsCheckedForSession,
     notifPerm,
     playChime,
@@ -4643,21 +4618,6 @@
   // Event Wiring
   function bindEvents() {
     bindComposerOrchestrationNavigation();
-
-    // A second tab periodically renews the same push subscription. Keep it from
-    // restoring its older session choices on the next renewal or preference save.
-    window.addEventListener('storage', (e) => {
-      if (e.key !== STORAGE_KEYS.PREFS || !e.newValue) return;
-      const saved = loadJson(STORAGE_KEYS.PREFS, null)?.notif;
-      if (!saved) return;
-      let changed = false;
-      for (const key of ['standaloneSessions', 'parentSessions', 'subSessions']) {
-        if (typeof saved[key] !== 'boolean' || saved[key] === prefs.notif[key]) continue;
-        prefs.notif[key] = saved[key];
-        changed = true;
-      }
-      if (changed) renderAll();
-    });
 
     document.addEventListener('change', (e) => {
       if (isPinLocked() && !e.target?.closest?.('#pin-overlay')) return;
@@ -8028,7 +7988,7 @@
         explicitAppId
     );
     if (!threadId && !reminderId && !tab && !isInboxNav) return false;
-    if (!nav.clicked && threadId && !sessionAlerts().visible(nav)) return false;
+    if (!nav.clicked && threadId && !S.sessionAlerts().visible(nav)) return false;
     // Opened without a tap (resume, the server's last push): the session it replaces was not left by the owner.
     if (!nav.clicked) S.forgetShownSessionForRead?.();
 
@@ -8432,7 +8392,7 @@
         if (m.type === 'theo-nav') {
           applyNotificationNav(m);
         } else if (m.type === 'theo-push') {
-          if (!sessionAlerts().visible(m.item || m.payload)) return;
+          if (!S.sessionAlerts().visible(m.item || m.payload)) return;
           if (m.item && typeof m.item === 'object') {
             recordTheoNotification(m.item, { force: true, checked: false });
           } else if (m.payload && m.payload.title) {

@@ -606,6 +606,45 @@
     return `<div class="notif-item-sub">${S.esc(body)}</div>`;
   }
 
+  // Classify the whole snapshot before filtering it. A child may be closed, on a
+  // different host, or outside the current sidebar view. Keep the role on cached alerts too.
+  function sessionAlerts(rows = S.appState?.rows || []) {
+    const roles = new Map();
+    for (const r of rows) {
+      if (!r?.id) continue;
+      if (r.parentId && r.parentId !== r.id) {
+        roles.set(r.id, 'sub');
+        if (!r.archived && roles.get(r.parentId) !== 'sub') roles.set(r.parentId, 'parent');
+      } else if (!roles.has(r.id)) roles.set(r.id, 'standalone');
+    }
+    const role = (id, fallback) => roles.get(id) || fallback || 'standalone';
+    const allows = (id, fallback) => {
+      if (!id) return true;
+      switch (role(id, fallback)) {
+        case 'sub': return S.prefs.notif.subSessions === true;
+        case 'parent': return S.prefs.notif.parentSessions !== false;
+        default: return S.prefs.notif.standaloneSessions !== false;
+      }
+    };
+    const visible = item => allows(item?.threadId || item?.sessionId, item?.sessionRole);
+    return { role, allows, visible };
+  }
+
+  // A second tab periodically renews the same push subscription. Keep it from
+  // restoring its older session choices on the next renewal or preference save.
+  window.addEventListener('storage', (e) => {
+    if (e.key !== S.STORAGE_KEYS.PREFS || !e.newValue) return;
+    const saved = S.loadJson(S.STORAGE_KEYS.PREFS, null)?.notif;
+    if (!saved) return;
+    let changed = false;
+    for (const key of ['standaloneSessions', 'parentSessions', 'subSessions']) {
+      if (typeof saved[key] !== 'boolean' || saved[key] === S.prefs.notif[key]) continue;
+      S.prefs.notif[key] = saved[key];
+      changed = true;
+    }
+    if (changed) S.renderAll();
+  });
+
   function sessionAlertChoices(nf) {
     const choices = [
       ['standaloneSessions', 'Standalone sessions'],
@@ -9125,6 +9164,7 @@
     toggleShortcutsModal,
     renderChatBgTasks,
     renderCommandPaletteResults,
+    sessionAlerts,
     renderNotifModal,
     renderPulseView,
     renderSessionsView,
