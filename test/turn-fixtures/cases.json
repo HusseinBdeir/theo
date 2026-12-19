@@ -1,0 +1,446 @@
+[
+ {"name":"progress-tools-final","provider":"claude","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cl-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"cl-s1","kind":"progress","text":"I'll check the routes configuration first."}],"thinking":"Synthetic summary note: compare the cache keys before editing."},
+   {"id":"cl-m2","role":"assistant","status":"DONE","text":"Found a stale base path. Correcting it now.","publicSegments":[{"id":"cl-s2","kind":"progress","text":"Found a stale base path. Correcting it now."}],"toolCalls":[{"id":"cl-t1","name":"Read","kind":"read","label":"Read","summary":"routes.json"}]},
+   {"id":"cl-m3","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"cl-t2","name":"Edit","kind":"edit","label":"Edited","summary":"routes.json"},{"id":"cl-t3","name":"Bash","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"cl-m4","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"cl-s3","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}],"turnDurationSec":142}
+  ],
+  "expected":{"answer":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","progress":["I'll check the routes configuration first.","Found a stale base path. Correcting it now."],"source":"segments","history":["cl-s1","cl-s2","cl-t1","cl-t2","cl-t3"],"state":"done","durationSec":142,"excluded":["Synthetic summary note: compare the cache keys before editing."]}},
+ {"name":"progress-tools-final","provider":"codex","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cx-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"cx-s1","kind":"progress","text":"I'll check the routes configuration first."}],"thinking":"Synthetic summary note: compare the cache keys before editing."},
+   {"id":"cx-m2","role":"assistant","status":"DONE","text":"Found a stale base path. Correcting it now.","publicSegments":[{"id":"cx-s2","kind":"progress","text":"Found a stale base path. Correcting it now."}],"toolCalls":[{"id":"cx-t1","name":"run_command","kind":"command","label":"Ran","summary":"cat routes.json"}]},
+   {"id":"cx-m3","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"cx-t2","name":"apply_patch","kind":"edit","label":"Edited","summary":"routes.json"},{"id":"cx-t3","name":"run_command","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"cx-m4","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"cx-s3","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}],"turnDurationSec":142}
+  ],
+  "expected":{"answer":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","progress":["I'll check the routes configuration first.","Found a stale base path. Correcting it now."],"source":"segments","history":["cx-s1","cx-s2","cx-t1","cx-t2","cx-t3"],"state":"done","durationSec":142,"excluded":["Synthetic summary note: compare the cache keys before editing."]}},
+ {"name":"progress-tools-final","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"ag-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"ag-s1","kind":"progress","text":"I'll check the routes configuration first."}],"thinking":"Synthetic summary note: compare the cache keys before editing."},
+   {"id":"ag-m2","role":"assistant","status":"DONE","text":"Found a stale base path. Correcting it now.","publicSegments":[{"id":"ag-s2","kind":"progress","text":"Found a stale base path. Correcting it now."}],"toolCalls":[{"id":"ag-t1","name":"view_file","kind":"read","label":"Viewed","summary":"routes.json"}]},
+   {"id":"ag-m3","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"ag-t2","name":"replace_file_content","kind":"edit","label":"Edited","summary":"routes.json"},{"id":"ag-t3","name":"run_command","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"ag-m4","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"ag-s3","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}],"turnDurationSec":142}
+  ],
+  "expected":{"answer":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","progress":["I'll check the routes configuration first.","Found a stale base path. Correcting it now."],"source":"segments","history":["ag-s1","ag-s2","ag-t1","ag-t2","ag-t3"],"state":"done","durationSec":142,"excluded":["Synthetic summary note: compare the cache keys before editing."]}},
+ {"name":"progress-tools-final","provider":"future-test","capabilities":{"known":false,"send":false,"segments":true},
+  "messages":[
+   {"id":"ft-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"ft-s1","kind":"progress","text":"I'll check the routes configuration first."}],"thinking":"Synthetic summary note: compare the cache keys before editing."},
+   {"id":"ft-m2","role":"assistant","status":"DONE","text":"Found a stale base path. Correcting it now.","publicSegments":[{"id":"ft-s2","kind":"progress","text":"Found a stale base path. Correcting it now."}],"toolCalls":[{"id":"ft-t1","name":"ft.inspect","kind":"probe","label":"Inspected","summary":"routes.json"}]},
+   {"id":"ft-m3","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"ft-t2","name":"ft.rewrite","kind":"mutate","label":"Rewrote","summary":"routes.json"},{"id":"ft-t3","name":"ft.exec","kind":"probe","label":"Executed","summary":"npm test"}]},
+   {"id":"ft-m4","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"ft-s3","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}],"turnDurationSec":142}
+  ],
+  "expected":{"answer":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","progress":["I'll check the routes configuration first.","Found a stale base path. Correcting it now."],"source":"segments","history":["ft-s1","ft-s2","ft-t1","ft-t2","ft-t3"],"state":"done","durationSec":142,"excluded":["Synthetic summary note: compare the cache keys before editing."]}},
+ {"name":"pre-tool-answer-fragment","provider":"claude","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cl-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"The base path is wrong in two places.","publicSegments":[{"id":"cl-s1","kind":"answer","text":"The base path is wrong in two places."}],"toolCalls":[{"id":"cl-t1","name":"Edit","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"cl-m2","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"cl-t2","name":"Bash","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"cl-m3","role":"assistant","status":"DONE","text":"Both are corrected and the five routes pass.","publicSegments":[{"id":"cl-s2","kind":"answer","text":"Both are corrected and the five routes pass."}],"turnDurationSec":31}
+  ],
+  "expected":{"answer":"The base path is wrong in two places.\n\nBoth are corrected and the five routes pass.","progress":[],"source":"segments","history":["cl-t1","cl-t2"],"state":"done","durationSec":31}},
+ {"name":"pre-tool-answer-fragment","provider":"codex","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cx-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"The base path is wrong in two places.","publicSegments":[{"id":"cx-s1","kind":"answer","text":"The base path is wrong in two places."}],"toolCalls":[{"id":"cx-t1","name":"apply_patch","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"cx-m2","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"cx-t2","name":"run_command","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"cx-m3","role":"assistant","status":"DONE","text":"Both are corrected and the five routes pass.","publicSegments":[{"id":"cx-s2","kind":"answer","text":"Both are corrected and the five routes pass."}],"turnDurationSec":31}
+  ],
+  "expected":{"answer":"The base path is wrong in two places.\n\nBoth are corrected and the five routes pass.","progress":[],"source":"segments","history":["cx-t1","cx-t2"],"state":"done","durationSec":31}},
+ {"name":"pre-tool-answer-fragment","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"ag-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"The base path is wrong in two places.","publicSegments":[{"id":"ag-s1","kind":"answer","text":"The base path is wrong in two places."}],"toolCalls":[{"id":"ag-t1","name":"replace_file_content","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"ag-m2","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"ag-t2","name":"run_command","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"ag-m3","role":"assistant","status":"DONE","text":"Both are corrected and the five routes pass.","publicSegments":[{"id":"ag-s2","kind":"answer","text":"Both are corrected and the five routes pass."}],"turnDurationSec":31}
+  ],
+  "expected":{"answer":"The base path is wrong in two places.\n\nBoth are corrected and the five routes pass.","progress":[],"source":"segments","history":["ag-t1","ag-t2"],"state":"done","durationSec":31}},
+ {"name":"pre-tool-answer-fragment","provider":"future-test","capabilities":{"known":false,"send":false,"segments":true},
+  "messages":[
+   {"id":"ft-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"The base path is wrong in two places.","publicSegments":[{"id":"ft-s1","kind":"answer","text":"The base path is wrong in two places."}],"toolCalls":[{"id":"ft-t1","name":"ft.rewrite","kind":"mutate","label":"Rewrote","summary":"routes.json"}]},
+   {"id":"ft-m2","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"ft-t2","name":"ft.exec","kind":"probe","label":"Executed","summary":"npm test"}]},
+   {"id":"ft-m3","role":"assistant","status":"DONE","text":"Both are corrected and the five routes pass.","publicSegments":[{"id":"ft-s2","kind":"answer","text":"Both are corrected and the five routes pass."}],"turnDurationSec":31}
+  ],
+  "expected":{"answer":"The base path is wrong in two places.\n\nBoth are corrected and the five routes pass.","progress":[],"source":"segments","history":["ft-t1","ft-t2"],"state":"done","durationSec":31}},
+ {"name":"late-tool-after-answer","provider":"claude","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cl-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"cl-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"cl-t1","name":"Edit","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"cl-m2","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"cl-s2","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}]},
+   {"id":"cl-m3","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"cl-t2","name":"Bash","kind":"command","label":"Ran","summary":"npm test"}],"turnDurationSec":48}
+  ],
+  "expected":{"answer":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","progress":["I'll check the routes configuration first."],"source":"segments","history":["cl-s1","cl-t1","cl-t2"],"state":"done","durationSec":48}},
+ {"name":"late-tool-after-answer","provider":"codex","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cx-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"cx-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"cx-t1","name":"apply_patch","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"cx-m2","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"cx-s2","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}]},
+   {"id":"cx-m3","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"cx-t2","name":"run_command","kind":"command","label":"Ran","summary":"npm test"}],"turnDurationSec":48}
+  ],
+  "expected":{"answer":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","progress":["I'll check the routes configuration first."],"source":"segments","history":["cx-s1","cx-t1","cx-t2"],"state":"done","durationSec":48}},
+ {"name":"late-tool-after-answer","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"ag-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"ag-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"ag-t1","name":"replace_file_content","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"ag-m2","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"ag-s2","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}]},
+   {"id":"ag-m3","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"ag-t2","name":"run_command","kind":"command","label":"Ran","summary":"npm test"}],"turnDurationSec":48}
+  ],
+  "expected":{"answer":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","progress":["I'll check the routes configuration first."],"source":"segments","history":["ag-s1","ag-t1","ag-t2"],"state":"done","durationSec":48}},
+ {"name":"late-tool-after-answer","provider":"future-test","capabilities":{"known":false,"send":false,"segments":true},
+  "messages":[
+   {"id":"ft-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"ft-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"ft-t1","name":"ft.rewrite","kind":"mutate","label":"Rewrote","summary":"routes.json"}]},
+   {"id":"ft-m2","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"ft-s2","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}]},
+   {"id":"ft-m3","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"ft-t2","name":"ft.exec","kind":"probe","label":"Executed","summary":"npm test"}],"turnDurationSec":48}
+  ],
+  "expected":{"answer":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","progress":["I'll check the routes configuration first."],"source":"segments","history":["ft-s1","ft-t1","ft-t2"],"state":"done","durationSec":48}},
+ {"name":"plain-text","provider":"claude","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"cl-u1","role":"user","status":"DONE","text":"What does the route check cover?"},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"It loads each of the five routes and expects a 200 response.","turnDurationSec":3}
+  ],
+  "expected":{"answer":"It loads each of the five routes and expects a 200 response.","progress":[],"source":"text","history":[],"state":"done","durationSec":3}},
+ {"name":"plain-text","provider":"codex","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"cx-u1","role":"user","status":"DONE","text":"What does the route check cover?"},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"It loads each of the five routes and expects a 200 response.","turnDurationSec":3}
+  ],
+  "expected":{"answer":"It loads each of the five routes and expects a 200 response.","progress":[],"source":"text","history":[],"state":"done","durationSec":3}},
+ {"name":"plain-text","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"ag-u1","role":"user","status":"DONE","text":"What does the route check cover?"},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"It loads each of the five routes and expects a 200 response.","turnDurationSec":3}
+  ],
+  "expected":{"answer":"It loads each of the five routes and expects a 200 response.","progress":[],"source":"text","history":[],"state":"done","durationSec":3}},
+ {"name":"plain-text","provider":"future-test","capabilities":{"known":false,"send":false,"segments":false},
+  "messages":[
+   {"id":"ft-u1","role":"user","status":"DONE","text":"What does the route check cover?"},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"It loads each of the five routes and expects a 200 response.","turnDurationSec":3}
+  ],
+  "expected":{"answer":"It loads each of the five routes and expects a 200 response.","progress":[],"source":"text","history":[],"state":"done","durationSec":3}},
+ {"name":"legacy-mixed-text","provider":"claude","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"cl-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"Checking the routes file.","toolCalls":[{"id":"cl-t1","name":"Read","kind":"read","label":"Read","summary":"routes.json"}]},
+   {"id":"cl-m2","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"cl-t2","name":"Edit","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"cl-m3","role":"assistant","status":"DONE","text":"Fixed. All five routes pass.","turnDurationSec":40}
+  ],
+  "expected":{"answer":"Checking the routes file.\n\nFixed. All five routes pass.","progress":[],"source":"text","history":["cl-t1","cl-t2"],"state":"done","durationSec":40}},
+ {"name":"legacy-mixed-text","provider":"codex","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"cx-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"Checking the routes file.","toolCalls":[{"id":"cx-t1","name":"run_command","kind":"command","label":"Ran","summary":"cat routes.json"}]},
+   {"id":"cx-m2","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"cx-t2","name":"apply_patch","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"cx-m3","role":"assistant","status":"DONE","text":"Fixed. All five routes pass.","turnDurationSec":40}
+  ],
+  "expected":{"answer":"Checking the routes file.\n\nFixed. All five routes pass.","progress":[],"source":"text","history":["cx-t1","cx-t2"],"state":"done","durationSec":40}},
+ {"name":"legacy-mixed-text","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"ag-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"Checking the routes file.","toolCalls":[{"id":"ag-t1","name":"view_file","kind":"read","label":"Viewed","summary":"routes.json"}]},
+   {"id":"ag-m2","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"ag-t2","name":"replace_file_content","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"ag-m3","role":"assistant","status":"DONE","text":"Fixed. All five routes pass.","turnDurationSec":40}
+  ],
+  "expected":{"answer":"Checking the routes file.\n\nFixed. All five routes pass.","progress":[],"source":"text","history":["ag-t1","ag-t2"],"state":"done","durationSec":40}},
+ {"name":"legacy-mixed-text","provider":"future-test","capabilities":{"known":false,"send":false,"segments":false},
+  "messages":[
+   {"id":"ft-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"Checking the routes file.","toolCalls":[{"id":"ft-t1","name":"ft.inspect","kind":"probe","label":"Inspected","summary":"routes.json"}]},
+   {"id":"ft-m2","role":"assistant","status":"DONE","text":"","toolCalls":[{"id":"ft-t2","name":"ft.rewrite","kind":"mutate","label":"Rewrote","summary":"routes.json"}]},
+   {"id":"ft-m3","role":"assistant","status":"DONE","text":"Fixed. All five routes pass.","turnDurationSec":40}
+  ],
+  "expected":{"answer":"Checking the routes file.\n\nFixed. All five routes pass.","progress":[],"source":"text","history":["ft-t1","ft-t2"],"state":"done","durationSec":40}},
+ {"name":"partial-segment-coverage","provider":"claude","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"cl-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"cl-s1","kind":"progress","text":"I'll check the routes configuration first."}]},
+   {"id":"cl-m2","role":"assistant","status":"DONE","text":"The base path looks stale.","toolCalls":[{"id":"cl-t1","name":"Edit","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"cl-m3","role":"assistant","status":"DONE","text":"Fixed. All five routes pass.","publicSegments":[{"id":"cl-s2","kind":"answer","text":"Fixed. All five routes pass."}],"turnDurationSec":22}
+  ],
+  "expected":{"answer":"I'll check the routes configuration first.\n\nThe base path looks stale.\n\nFixed. All five routes pass.","progress":[],"source":"text","history":["cl-t1"],"state":"done","durationSec":22}},
+ {"name":"partial-segment-coverage","provider":"codex","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"cx-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"cx-s1","kind":"progress","text":"I'll check the routes configuration first."}]},
+   {"id":"cx-m2","role":"assistant","status":"DONE","text":"The base path looks stale.","toolCalls":[{"id":"cx-t1","name":"apply_patch","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"cx-m3","role":"assistant","status":"DONE","text":"Fixed. All five routes pass.","publicSegments":[{"id":"cx-s2","kind":"answer","text":"Fixed. All five routes pass."}],"turnDurationSec":22}
+  ],
+  "expected":{"answer":"I'll check the routes configuration first.\n\nThe base path looks stale.\n\nFixed. All five routes pass.","progress":[],"source":"text","history":["cx-t1"],"state":"done","durationSec":22}},
+ {"name":"partial-segment-coverage","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"ag-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"ag-s1","kind":"progress","text":"I'll check the routes configuration first."}]},
+   {"id":"ag-m2","role":"assistant","status":"DONE","text":"The base path looks stale.","toolCalls":[{"id":"ag-t1","name":"replace_file_content","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"ag-m3","role":"assistant","status":"DONE","text":"Fixed. All five routes pass.","publicSegments":[{"id":"ag-s2","kind":"answer","text":"Fixed. All five routes pass."}],"turnDurationSec":22}
+  ],
+  "expected":{"answer":"I'll check the routes configuration first.\n\nThe base path looks stale.\n\nFixed. All five routes pass.","progress":[],"source":"text","history":["ag-t1"],"state":"done","durationSec":22}},
+ {"name":"partial-segment-coverage","provider":"future-test","capabilities":{"known":false,"send":false,"segments":false},
+  "messages":[
+   {"id":"ft-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"ft-s1","kind":"progress","text":"I'll check the routes configuration first."}]},
+   {"id":"ft-m2","role":"assistant","status":"DONE","text":"The base path looks stale.","toolCalls":[{"id":"ft-t1","name":"ft.rewrite","kind":"mutate","label":"Rewrote","summary":"routes.json"}]},
+   {"id":"ft-m3","role":"assistant","status":"DONE","text":"Fixed. All five routes pass.","publicSegments":[{"id":"ft-s2","kind":"answer","text":"Fixed. All five routes pass."}],"turnDurationSec":22}
+  ],
+  "expected":{"answer":"I'll check the routes configuration first.\n\nThe base path looks stale.\n\nFixed. All five routes pass.","progress":[],"source":"text","history":["ft-t1"],"state":"done","durationSec":22}},
+ {"name":"unknown-segment-kind","provider":"claude","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"cl-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"Plan: correct the base path.","publicSegments":[{"id":"cl-s1","kind":"summary","text":"Plan: correct the base path."}],"toolCalls":[{"id":"cl-t1","name":"Edit","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"cl-m2","role":"assistant","status":"DONE","text":"Fixed. All five routes pass.","publicSegments":[{"id":"cl-s2","kind":"answer","text":"Fixed. All five routes pass."}],"turnDurationSec":19}
+  ],
+  "expected":{"answer":"Plan: correct the base path.\n\nFixed. All five routes pass.","progress":[],"source":"text","history":["cl-t1"],"state":"done","durationSec":19}},
+ {"name":"unknown-segment-kind","provider":"codex","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"cx-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"Plan: correct the base path.","publicSegments":[{"id":"cx-s1","kind":"summary","text":"Plan: correct the base path."}],"toolCalls":[{"id":"cx-t1","name":"apply_patch","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"cx-m2","role":"assistant","status":"DONE","text":"Fixed. All five routes pass.","publicSegments":[{"id":"cx-s2","kind":"answer","text":"Fixed. All five routes pass."}],"turnDurationSec":19}
+  ],
+  "expected":{"answer":"Plan: correct the base path.\n\nFixed. All five routes pass.","progress":[],"source":"text","history":["cx-t1"],"state":"done","durationSec":19}},
+ {"name":"unknown-segment-kind","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"ag-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"Plan: correct the base path.","publicSegments":[{"id":"ag-s1","kind":"summary","text":"Plan: correct the base path."}],"toolCalls":[{"id":"ag-t1","name":"replace_file_content","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"ag-m2","role":"assistant","status":"DONE","text":"Fixed. All five routes pass.","publicSegments":[{"id":"ag-s2","kind":"answer","text":"Fixed. All five routes pass."}],"turnDurationSec":19}
+  ],
+  "expected":{"answer":"Plan: correct the base path.\n\nFixed. All five routes pass.","progress":[],"source":"text","history":["ag-t1"],"state":"done","durationSec":19}},
+ {"name":"unknown-segment-kind","provider":"future-test","capabilities":{"known":false,"send":false,"segments":false},
+  "messages":[
+   {"id":"ft-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"Plan: correct the base path.","publicSegments":[{"id":"ft-s1","kind":"summary","text":"Plan: correct the base path."}],"toolCalls":[{"id":"ft-t1","name":"ft.rewrite","kind":"mutate","label":"Rewrote","summary":"routes.json"}]},
+   {"id":"ft-m2","role":"assistant","status":"DONE","text":"Fixed. All five routes pass.","publicSegments":[{"id":"ft-s2","kind":"answer","text":"Fixed. All five routes pass."}],"turnDurationSec":19}
+  ],
+  "expected":{"answer":"Plan: correct the base path.\n\nFixed. All five routes pass.","progress":[],"source":"text","history":["ft-t1"],"state":"done","durationSec":19}},
+ {"name":"missing-metadata","provider":"claude","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"role":"user","text":"Are the routes fine?"},
+   {"role":"assistant","text":"The five routes respond."}
+  ],
+  "expected":{"answer":"The five routes respond.","progress":[],"source":"text","history":[],"state":"unknown"}},
+ {"name":"missing-metadata","provider":"codex","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"role":"user","text":"Are the routes fine?"},
+   {"role":"assistant","text":"The five routes respond."}
+  ],
+  "expected":{"answer":"The five routes respond.","progress":[],"source":"text","history":[],"state":"unknown"}},
+ {"name":"missing-metadata","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"role":"user","text":"Are the routes fine?"},
+   {"role":"assistant","text":"The five routes respond."}
+  ],
+  "expected":{"answer":"The five routes respond.","progress":[],"source":"text","history":[],"state":"unknown"}},
+ {"name":"missing-metadata","provider":"future-test","capabilities":{"known":false,"send":false,"segments":false},
+  "messages":[
+   {"role":"user","text":"Are the routes fine?"},
+   {"role":"assistant","text":"The five routes respond."}
+  ],
+  "expected":{"answer":"The five routes respond.","progress":[],"source":"text","history":[],"state":"unknown"}},
+ {"name":"cancelled-partial-answer","provider":"claude","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cl-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"cl-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"cl-t1","name":"Bash","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"cl-m2","role":"assistant","status":"CANCELLED","text":"The first two routes pass. The third","publicSegments":[{"id":"cl-s2","kind":"answer","text":"The first two routes pass. The third"}]}
+  ],
+  "expected":{"answer":"The first two routes pass. The third","progress":["I'll check the routes configuration first."],"source":"segments","history":["cl-s1","cl-t1"],"state":"cancelled"}},
+ {"name":"cancelled-partial-answer","provider":"codex","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cx-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"cx-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"cx-t1","name":"run_command","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"cx-m2","role":"assistant","status":"CANCELLED","text":"The first two routes pass. The third","publicSegments":[{"id":"cx-s2","kind":"answer","text":"The first two routes pass. The third"}]}
+  ],
+  "expected":{"answer":"The first two routes pass. The third","progress":["I'll check the routes configuration first."],"source":"segments","history":["cx-s1","cx-t1"],"state":"cancelled"}},
+ {"name":"cancelled-partial-answer","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"ag-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"ag-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"ag-t1","name":"run_command","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"ag-m2","role":"assistant","status":"CANCELLED","text":"The first two routes pass. The third","publicSegments":[{"id":"ag-s2","kind":"answer","text":"The first two routes pass. The third"}]}
+  ],
+  "expected":{"answer":"The first two routes pass. The third","progress":["I'll check the routes configuration first."],"source":"segments","history":["ag-s1","ag-t1"],"state":"cancelled"}},
+ {"name":"cancelled-partial-answer","provider":"future-test","capabilities":{"known":false,"send":false,"segments":true},
+  "messages":[
+   {"id":"ft-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"ft-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"ft-t1","name":"ft.exec","kind":"probe","label":"Executed","summary":"npm test"}]},
+   {"id":"ft-m2","role":"assistant","status":"CANCELLED","text":"The first two routes pass. The third","publicSegments":[{"id":"ft-s2","kind":"answer","text":"The first two routes pass. The third"}]}
+  ],
+  "expected":{"answer":"The first two routes pass. The third","progress":["I'll check the routes configuration first."],"source":"segments","history":["ft-s1","ft-t1"],"state":"cancelled"}},
+ {"name":"error-after-tool","provider":"claude","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"cl-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"Applying the fix.","toolCalls":[{"id":"cl-t1","name":"Edit","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"cl-m2","role":"assistant","status":"ERROR","text":"The run stopped: write to routes.json was denied."}
+  ],
+  "expected":{"answer":"Applying the fix.","progress":[],"source":"text","history":["cl-t1"],"state":"error","error":"The run stopped: write to routes.json was denied."}},
+ {"name":"error-after-tool","provider":"codex","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"cx-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"Applying the fix.","toolCalls":[{"id":"cx-t1","name":"apply_patch","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"cx-m2","role":"assistant","status":"ERROR","text":"The run stopped: write to routes.json was denied."}
+  ],
+  "expected":{"answer":"Applying the fix.","progress":[],"source":"text","history":["cx-t1"],"state":"error","error":"The run stopped: write to routes.json was denied."}},
+ {"name":"error-after-tool","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":false},
+  "messages":[
+   {"id":"ag-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"Applying the fix.","toolCalls":[{"id":"ag-t1","name":"replace_file_content","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"ag-m2","role":"assistant","status":"ERROR","text":"The run stopped: write to routes.json was denied."}
+  ],
+  "expected":{"answer":"Applying the fix.","progress":[],"source":"text","history":["ag-t1"],"state":"error","error":"The run stopped: write to routes.json was denied."}},
+ {"name":"error-after-tool","provider":"future-test","capabilities":{"known":false,"send":false,"segments":false},
+  "messages":[
+   {"id":"ft-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"Applying the fix.","toolCalls":[{"id":"ft-t1","name":"ft.rewrite","kind":"mutate","label":"Rewrote","summary":"routes.json"}]},
+   {"id":"ft-m2","role":"assistant","status":"ERROR","text":"The run stopped: write to routes.json was denied."}
+  ],
+  "expected":{"answer":"Applying the fix.","progress":[],"source":"text","history":["ft-t1"],"state":"error","error":"The run stopped: write to routes.json was denied."}},
+ {"name":"open-question","provider":"claude","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cl-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"Two base paths are possible.","publicSegments":[{"id":"cl-s1","kind":"progress","text":"Two base paths are possible."}],"toolCalls":[{"id":"cl-t1","name":"Read","kind":"read","label":"Read","summary":"routes.json"}]},
+   {"id":"cl-m2","role":"assistant","status":"DONE","text":"","questions":[{"question":"Which base path should the routes use?","header":"Base path","isMultiSelect":false,"options":[{"id":"1","text":"/app","description":"Keep the current prefix"},{"id":"2","text":"/","description":"Serve from the root"}],"answered":false,"skipped":false,"answerSummary":""}],"questionsRequestId":"cl-q1"}
+  ],
+  "expected":{"answer":"","progress":["Two base paths are possible."],"source":"segments","history":["cl-s1","cl-t1"],"state":"needs_input","questions":["Which base path should the routes use?"]}},
+ {"name":"open-question","provider":"codex","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cx-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"Two base paths are possible.","publicSegments":[{"id":"cx-s1","kind":"progress","text":"Two base paths are possible."}],"toolCalls":[{"id":"cx-t1","name":"run_command","kind":"command","label":"Ran","summary":"cat routes.json"}]},
+   {"id":"cx-m2","role":"assistant","status":"DONE","text":"","questions":[{"question":"Which base path should the routes use?","header":"Base path","isMultiSelect":false,"options":[{"id":"1","text":"/app","description":"Keep the current prefix"},{"id":"2","text":"/","description":"Serve from the root"}],"answered":false,"skipped":false,"answerSummary":""}],"questionsRequestId":"cx-q1"}
+  ],
+  "expected":{"answer":"","progress":["Two base paths are possible."],"source":"segments","history":["cx-s1","cx-t1"],"state":"needs_input","questions":["Which base path should the routes use?"]}},
+ {"name":"open-question","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"ag-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"Two base paths are possible.","publicSegments":[{"id":"ag-s1","kind":"progress","text":"Two base paths are possible."}],"toolCalls":[{"id":"ag-t1","name":"view_file","kind":"read","label":"Viewed","summary":"routes.json"}]},
+   {"id":"ag-m2","role":"assistant","status":"DONE","text":"","questions":[{"question":"Which base path should the routes use?","header":"Base path","isMultiSelect":false,"options":[{"id":"1","text":"/app","description":"Keep the current prefix"},{"id":"2","text":"/","description":"Serve from the root"}],"answered":false,"skipped":false,"answerSummary":""}],"questionsRequestId":"ag-q1"}
+  ],
+  "expected":{"answer":"","progress":["Two base paths are possible."],"source":"segments","history":["ag-s1","ag-t1"],"state":"needs_input","questions":["Which base path should the routes use?"]}},
+ {"name":"open-question","provider":"future-test","capabilities":{"known":false,"send":false,"segments":true},
+  "messages":[
+   {"id":"ft-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"Two base paths are possible.","publicSegments":[{"id":"ft-s1","kind":"progress","text":"Two base paths are possible."}],"toolCalls":[{"id":"ft-t1","name":"ft.inspect","kind":"probe","label":"Inspected","summary":"routes.json"}]},
+   {"id":"ft-m2","role":"assistant","status":"DONE","text":"","questions":[{"question":"Which base path should the routes use?","header":"Base path","isMultiSelect":false,"options":[{"id":"1","text":"/app","description":"Keep the current prefix"},{"id":"2","text":"/","description":"Serve from the root"}],"answered":false,"skipped":false,"answerSummary":""}],"questionsRequestId":"ft-q1"}
+  ],
+  "expected":{"answer":"","progress":["Two base paths are possible."],"source":"segments","history":["ft-s1","ft-t1"],"state":"needs_input","questions":["Which base path should the routes use?"]}},
+ {"name":"code-and-table","provider":"claude","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cl-u1","role":"user","status":"DONE","text":"Show the fix and the route timings."},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"Reading `routes.json` and timing <each> route.","publicSegments":[{"id":"cl-s1","kind":"progress","text":"Reading `routes.json` and timing <each> route."}],"toolCalls":[{"id":"cl-t1","name":"Read","kind":"read","label":"Read","summary":"routes.json"},{"id":"cl-t2","name":"Bash","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"cl-m2","role":"assistant","status":"DONE","text":"## Route check\n\nThe fix is one line in `routes.json`:\n\n```json\n{\n  \"basePath\": \"/app\",\n\n  \"routes\": 5\n}\n```\n\n| Route | Status | Time |\n| --- | :---: | ---: |\n| /home | 200 | 12 ms |\n| /a\\|b | 200 | 9 ms |\n\n1. Reload the app.\n2. See [the guide](https://example.test/routes?x=1&y=2).","publicSegments":[{"id":"cl-s2","kind":"answer","text":"## Route check\n\nThe fix is one line in `routes.json`:\n\n```json\n{\n  \"basePath\": \"/app\",\n\n  \"routes\": 5\n}\n```\n\n| Route | Status | Time |\n| --- | :---: | ---: |\n| /home | 200 | 12 ms |\n| /a\\|b | 200 | 9 ms |\n\n1. Reload the app.\n2. See [the guide](https://example.test/routes?x=1&y=2)."}],"turnDurationSec":57}
+  ],
+  "expected":{"answer":"## Route check\n\nThe fix is one line in `routes.json`:\n\n```json\n{\n  \"basePath\": \"/app\",\n\n  \"routes\": 5\n}\n```\n\n| Route | Status | Time |\n| --- | :---: | ---: |\n| /home | 200 | 12 ms |\n| /a\\|b | 200 | 9 ms |\n\n1. Reload the app.\n2. See [the guide](https://example.test/routes?x=1&y=2).","progress":["Reading `routes.json` and timing <each> route."],"source":"segments","history":["cl-s1","cl-t1","cl-t2"],"state":"done","durationSec":57}},
+ {"name":"code-and-table","provider":"codex","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cx-u1","role":"user","status":"DONE","text":"Show the fix and the route timings."},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"Reading `routes.json` and timing <each> route.","publicSegments":[{"id":"cx-s1","kind":"progress","text":"Reading `routes.json` and timing <each> route."}],"toolCalls":[{"id":"cx-t1","name":"run_command","kind":"command","label":"Ran","summary":"cat routes.json"},{"id":"cx-t2","name":"run_command","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"cx-m2","role":"assistant","status":"DONE","text":"## Route check\n\nThe fix is one line in `routes.json`:\n\n```json\n{\n  \"basePath\": \"/app\",\n\n  \"routes\": 5\n}\n```\n\n| Route | Status | Time |\n| --- | :---: | ---: |\n| /home | 200 | 12 ms |\n| /a\\|b | 200 | 9 ms |\n\n1. Reload the app.\n2. See [the guide](https://example.test/routes?x=1&y=2).","publicSegments":[{"id":"cx-s2","kind":"answer","text":"## Route check\n\nThe fix is one line in `routes.json`:\n\n```json\n{\n  \"basePath\": \"/app\",\n\n  \"routes\": 5\n}\n```\n\n| Route | Status | Time |\n| --- | :---: | ---: |\n| /home | 200 | 12 ms |\n| /a\\|b | 200 | 9 ms |\n\n1. Reload the app.\n2. See [the guide](https://example.test/routes?x=1&y=2)."}],"turnDurationSec":57}
+  ],
+  "expected":{"answer":"## Route check\n\nThe fix is one line in `routes.json`:\n\n```json\n{\n  \"basePath\": \"/app\",\n\n  \"routes\": 5\n}\n```\n\n| Route | Status | Time |\n| --- | :---: | ---: |\n| /home | 200 | 12 ms |\n| /a\\|b | 200 | 9 ms |\n\n1. Reload the app.\n2. See [the guide](https://example.test/routes?x=1&y=2).","progress":["Reading `routes.json` and timing <each> route."],"source":"segments","history":["cx-s1","cx-t1","cx-t2"],"state":"done","durationSec":57}},
+ {"name":"code-and-table","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"ag-u1","role":"user","status":"DONE","text":"Show the fix and the route timings."},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"Reading `routes.json` and timing <each> route.","publicSegments":[{"id":"ag-s1","kind":"progress","text":"Reading `routes.json` and timing <each> route."}],"toolCalls":[{"id":"ag-t1","name":"view_file","kind":"read","label":"Viewed","summary":"routes.json"},{"id":"ag-t2","name":"run_command","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"ag-m2","role":"assistant","status":"DONE","text":"## Route check\n\nThe fix is one line in `routes.json`:\n\n```json\n{\n  \"basePath\": \"/app\",\n\n  \"routes\": 5\n}\n```\n\n| Route | Status | Time |\n| --- | :---: | ---: |\n| /home | 200 | 12 ms |\n| /a\\|b | 200 | 9 ms |\n\n1. Reload the app.\n2. See [the guide](https://example.test/routes?x=1&y=2).","publicSegments":[{"id":"ag-s2","kind":"answer","text":"## Route check\n\nThe fix is one line in `routes.json`:\n\n```json\n{\n  \"basePath\": \"/app\",\n\n  \"routes\": 5\n}\n```\n\n| Route | Status | Time |\n| --- | :---: | ---: |\n| /home | 200 | 12 ms |\n| /a\\|b | 200 | 9 ms |\n\n1. Reload the app.\n2. See [the guide](https://example.test/routes?x=1&y=2)."}],"turnDurationSec":57}
+  ],
+  "expected":{"answer":"## Route check\n\nThe fix is one line in `routes.json`:\n\n```json\n{\n  \"basePath\": \"/app\",\n\n  \"routes\": 5\n}\n```\n\n| Route | Status | Time |\n| --- | :---: | ---: |\n| /home | 200 | 12 ms |\n| /a\\|b | 200 | 9 ms |\n\n1. Reload the app.\n2. See [the guide](https://example.test/routes?x=1&y=2).","progress":["Reading `routes.json` and timing <each> route."],"source":"segments","history":["ag-s1","ag-t1","ag-t2"],"state":"done","durationSec":57}},
+ {"name":"code-and-table","provider":"future-test","capabilities":{"known":false,"send":false,"segments":true},
+  "messages":[
+   {"id":"ft-u1","role":"user","status":"DONE","text":"Show the fix and the route timings."},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"Reading `routes.json` and timing <each> route.","publicSegments":[{"id":"ft-s1","kind":"progress","text":"Reading `routes.json` and timing <each> route."}],"toolCalls":[{"id":"ft-t1","name":"ft.inspect","kind":"probe","label":"Inspected","summary":"routes.json"},{"id":"ft-t2","name":"ft.exec","kind":"probe","label":"Executed","summary":"npm test"}]},
+   {"id":"ft-m2","role":"assistant","status":"DONE","text":"## Route check\n\nThe fix is one line in `routes.json`:\n\n```json\n{\n  \"basePath\": \"/app\",\n\n  \"routes\": 5\n}\n```\n\n| Route | Status | Time |\n| --- | :---: | ---: |\n| /home | 200 | 12 ms |\n| /a\\|b | 200 | 9 ms |\n\n1. Reload the app.\n2. See [the guide](https://example.test/routes?x=1&y=2).","publicSegments":[{"id":"ft-s2","kind":"answer","text":"## Route check\n\nThe fix is one line in `routes.json`:\n\n```json\n{\n  \"basePath\": \"/app\",\n\n  \"routes\": 5\n}\n```\n\n| Route | Status | Time |\n| --- | :---: | ---: |\n| /home | 200 | 12 ms |\n| /a\\|b | 200 | 9 ms |\n\n1. Reload the app.\n2. See [the guide](https://example.test/routes?x=1&y=2)."}],"turnDurationSec":57}
+  ],
+  "expected":{"answer":"## Route check\n\nThe fix is one line in `routes.json`:\n\n```json\n{\n  \"basePath\": \"/app\",\n\n  \"routes\": 5\n}\n```\n\n| Route | Status | Time |\n| --- | :---: | ---: |\n| /home | 200 | 12 ms |\n| /a\\|b | 200 | 9 ms |\n\n1. Reload the app.\n2. See [the guide](https://example.test/routes?x=1&y=2).","progress":["Reading `routes.json` and timing <each> route."],"source":"segments","history":["ft-s1","ft-t1","ft-t2"],"state":"done","durationSec":57}},
+ {"name":"attachments","provider":"claude","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cl-u1","role":"user","status":"DONE","text":"Check this route map against the list.","attachments":[{"name":"route-map.png","mime":"image/png","size":20480},{"name":"routes.csv","mime":"text/csv","size":512}]},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"Comparing the map with the list.","publicSegments":[{"id":"cl-s1","kind":"progress","text":"Comparing the map with the list."}],"toolCalls":[{"id":"cl-t1","name":"Read","kind":"read","label":"Read","summary":"routes.json"}]},
+   {"id":"cl-m2","role":"assistant","status":"DONE","text":"The map and the list agree on all five routes.","publicSegments":[{"id":"cl-s2","kind":"answer","text":"The map and the list agree on all five routes."}],"artifacts":[{"file":"route-report.md","title":"Route report","summary":"Five routes compared."}],"turnDurationSec":26}
+  ],
+  "expected":{"answer":"The map and the list agree on all five routes.","progress":["Comparing the map with the list."],"source":"segments","history":["cl-s1","cl-t1"],"state":"done","durationSec":26,"attachments":["route-map.png","routes.csv"],"artifacts":["route-report.md"]}},
+ {"name":"attachments","provider":"codex","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cx-u1","role":"user","status":"DONE","text":"Check this route map against the list.","attachments":[{"name":"route-map.png","mime":"image/png","size":20480},{"name":"routes.csv","mime":"text/csv","size":512}]},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"Comparing the map with the list.","publicSegments":[{"id":"cx-s1","kind":"progress","text":"Comparing the map with the list."}],"toolCalls":[{"id":"cx-t1","name":"run_command","kind":"command","label":"Ran","summary":"cat routes.json"}]},
+   {"id":"cx-m2","role":"assistant","status":"DONE","text":"The map and the list agree on all five routes.","publicSegments":[{"id":"cx-s2","kind":"answer","text":"The map and the list agree on all five routes."}],"artifacts":[{"file":"route-report.md","title":"Route report","summary":"Five routes compared."}],"turnDurationSec":26}
+  ],
+  "expected":{"answer":"The map and the list agree on all five routes.","progress":["Comparing the map with the list."],"source":"segments","history":["cx-s1","cx-t1"],"state":"done","durationSec":26,"attachments":["route-map.png","routes.csv"],"artifacts":["route-report.md"]}},
+ {"name":"attachments","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"ag-u1","role":"user","status":"DONE","text":"Check this route map against the list.","attachments":[{"name":"route-map.png","mime":"image/png","size":20480},{"name":"routes.csv","mime":"text/csv","size":512}]},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"Comparing the map with the list.","publicSegments":[{"id":"ag-s1","kind":"progress","text":"Comparing the map with the list."}],"toolCalls":[{"id":"ag-t1","name":"view_file","kind":"read","label":"Viewed","summary":"routes.json"}]},
+   {"id":"ag-m2","role":"assistant","status":"DONE","text":"The map and the list agree on all five routes.","publicSegments":[{"id":"ag-s2","kind":"answer","text":"The map and the list agree on all five routes."}],"artifacts":[{"file":"route-report.md","title":"Route report","summary":"Five routes compared."}],"turnDurationSec":26}
+  ],
+  "expected":{"answer":"The map and the list agree on all five routes.","progress":["Comparing the map with the list."],"source":"segments","history":["ag-s1","ag-t1"],"state":"done","durationSec":26,"attachments":["route-map.png","routes.csv"],"artifacts":["route-report.md"]}},
+ {"name":"attachments","provider":"future-test","capabilities":{"known":false,"send":false,"segments":true},
+  "messages":[
+   {"id":"ft-u1","role":"user","status":"DONE","text":"Check this route map against the list.","attachments":[{"name":"route-map.png","mime":"image/png","size":20480},{"name":"routes.csv","mime":"text/csv","size":512}]},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"Comparing the map with the list.","publicSegments":[{"id":"ft-s1","kind":"progress","text":"Comparing the map with the list."}],"toolCalls":[{"id":"ft-t1","name":"ft.inspect","kind":"probe","label":"Inspected","summary":"routes.json"}]},
+   {"id":"ft-m2","role":"assistant","status":"DONE","text":"The map and the list agree on all five routes.","publicSegments":[{"id":"ft-s2","kind":"answer","text":"The map and the list agree on all five routes."}],"artifacts":[{"file":"route-report.md","title":"Route report","summary":"Five routes compared."}],"turnDurationSec":26}
+  ],
+  "expected":{"answer":"The map and the list agree on all five routes.","progress":["Comparing the map with the list."],"source":"segments","history":["ft-s1","ft-t1"],"state":"done","durationSec":26,"attachments":["route-map.png","routes.csv"],"artifacts":["route-report.md"]}},
+ {"name":"mixed-language","provider":"claude","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cl-u1","role":"user","status":"DONE","text":"أصلح إعدادات المسارات وتحقق من المسارات الخمسة."},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"أتحقق من ملف المسارات أولاً.","publicSegments":[{"id":"cl-s1","kind":"progress","text":"أتحقق من ملف المسارات أولاً."}],"toolCalls":[{"id":"cl-t1","name":"Edit","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"cl-m2","role":"assistant","status":"DONE","text":"**تم حل المشكلة.**\n\nJ'ai corrigé la configuration `routes.json` et vérifié les cinq routes.\n\nAll five routes pass.","publicSegments":[{"id":"cl-s2","kind":"answer","text":"**تم حل المشكلة.**\n\nJ'ai corrigé la configuration `routes.json` et vérifié les cinq routes.\n\nAll five routes pass."}],"turnDurationSec":35}
+  ],
+  "expected":{"answer":"**تم حل المشكلة.**\n\nJ'ai corrigé la configuration `routes.json` et vérifié les cinq routes.\n\nAll five routes pass.","progress":["أتحقق من ملف المسارات أولاً."],"source":"segments","history":["cl-s1","cl-t1"],"state":"done","durationSec":35}},
+ {"name":"mixed-language","provider":"codex","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cx-u1","role":"user","status":"DONE","text":"أصلح إعدادات المسارات وتحقق من المسارات الخمسة."},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"أتحقق من ملف المسارات أولاً.","publicSegments":[{"id":"cx-s1","kind":"progress","text":"أتحقق من ملف المسارات أولاً."}],"toolCalls":[{"id":"cx-t1","name":"apply_patch","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"cx-m2","role":"assistant","status":"DONE","text":"**تم حل المشكلة.**\n\nJ'ai corrigé la configuration `routes.json` et vérifié les cinq routes.\n\nAll five routes pass.","publicSegments":[{"id":"cx-s2","kind":"answer","text":"**تم حل المشكلة.**\n\nJ'ai corrigé la configuration `routes.json` et vérifié les cinq routes.\n\nAll five routes pass."}],"turnDurationSec":35}
+  ],
+  "expected":{"answer":"**تم حل المشكلة.**\n\nJ'ai corrigé la configuration `routes.json` et vérifié les cinq routes.\n\nAll five routes pass.","progress":["أتحقق من ملف المسارات أولاً."],"source":"segments","history":["cx-s1","cx-t1"],"state":"done","durationSec":35}},
+ {"name":"mixed-language","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"ag-u1","role":"user","status":"DONE","text":"أصلح إعدادات المسارات وتحقق من المسارات الخمسة."},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"أتحقق من ملف المسارات أولاً.","publicSegments":[{"id":"ag-s1","kind":"progress","text":"أتحقق من ملف المسارات أولاً."}],"toolCalls":[{"id":"ag-t1","name":"replace_file_content","kind":"edit","label":"Edited","summary":"routes.json"}]},
+   {"id":"ag-m2","role":"assistant","status":"DONE","text":"**تم حل المشكلة.**\n\nJ'ai corrigé la configuration `routes.json` et vérifié les cinq routes.\n\nAll five routes pass.","publicSegments":[{"id":"ag-s2","kind":"answer","text":"**تم حل المشكلة.**\n\nJ'ai corrigé la configuration `routes.json` et vérifié les cinq routes.\n\nAll five routes pass."}],"turnDurationSec":35}
+  ],
+  "expected":{"answer":"**تم حل المشكلة.**\n\nJ'ai corrigé la configuration `routes.json` et vérifié les cinq routes.\n\nAll five routes pass.","progress":["أتحقق من ملف المسارات أولاً."],"source":"segments","history":["ag-s1","ag-t1"],"state":"done","durationSec":35}},
+ {"name":"mixed-language","provider":"future-test","capabilities":{"known":false,"send":false,"segments":true},
+  "messages":[
+   {"id":"ft-u1","role":"user","status":"DONE","text":"أصلح إعدادات المسارات وتحقق من المسارات الخمسة."},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"أتحقق من ملف المسارات أولاً.","publicSegments":[{"id":"ft-s1","kind":"progress","text":"أتحقق من ملف المسارات أولاً."}],"toolCalls":[{"id":"ft-t1","name":"ft.rewrite","kind":"mutate","label":"Rewrote","summary":"routes.json"}]},
+   {"id":"ft-m2","role":"assistant","status":"DONE","text":"**تم حل المشكلة.**\n\nJ'ai corrigé la configuration `routes.json` et vérifié les cinq routes.\n\nAll five routes pass.","publicSegments":[{"id":"ft-s2","kind":"answer","text":"**تم حل المشكلة.**\n\nJ'ai corrigé la configuration `routes.json` et vérifié les cinq routes.\n\nAll five routes pass."}],"turnDurationSec":35}
+  ],
+  "expected":{"answer":"**تم حل المشكلة.**\n\nJ'ai corrigé la configuration `routes.json` et vérifié les cinq routes.\n\nAll five routes pass.","progress":["أتحقق من ملف المسارات أولاً."],"source":"segments","history":["ft-s1","ft-t1"],"state":"done","durationSec":35}},
+ {"name":"duplicate-delivery","provider":"claude","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cl-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"cl-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"cl-t1","name":"Bash","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"cl-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"cl-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"cl-t1","name":"Bash","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"cl-m2","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"cl-s2","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}],"turnDurationSec":20},
+   {"id":"cl-m2","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"cl-s2","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}],"turnDurationSec":20}
+  ],
+  "expected":{"answer":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","progress":["I'll check the routes configuration first."],"source":"segments","history":["cl-s1","cl-t1"],"state":"done","durationSec":20}},
+ {"name":"duplicate-delivery","provider":"codex","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"cx-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"cx-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"cx-t1","name":"run_command","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"cx-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"cx-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"cx-t1","name":"run_command","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"cx-m2","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"cx-s2","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}],"turnDurationSec":20},
+   {"id":"cx-m2","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"cx-s2","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}],"turnDurationSec":20}
+  ],
+  "expected":{"answer":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","progress":["I'll check the routes configuration first."],"source":"segments","history":["cx-s1","cx-t1"],"state":"done","durationSec":20}},
+ {"name":"duplicate-delivery","provider":"antigravity","capabilities":{"known":true,"send":true,"segments":true},
+  "messages":[
+   {"id":"ag-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"ag-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"ag-t1","name":"run_command","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"ag-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"ag-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"ag-t1","name":"run_command","kind":"command","label":"Ran","summary":"npm test"}]},
+   {"id":"ag-m2","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"ag-s2","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}],"turnDurationSec":20},
+   {"id":"ag-m2","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"ag-s2","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}],"turnDurationSec":20}
+  ],
+  "expected":{"answer":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","progress":["I'll check the routes configuration first."],"source":"segments","history":["ag-s1","ag-t1"],"state":"done","durationSec":20}},
+ {"name":"duplicate-delivery","provider":"future-test","capabilities":{"known":false,"send":false,"segments":true},
+  "messages":[
+   {"id":"ft-u1","role":"user","status":"DONE","text":"Fix the routes config and verify all five routes."},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"ft-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"ft-t1","name":"ft.exec","kind":"probe","label":"Executed","summary":"npm test"}]},
+   {"id":"ft-m1","role":"assistant","status":"DONE","text":"I'll check the routes configuration first.","publicSegments":[{"id":"ft-s1","kind":"progress","text":"I'll check the routes configuration first."}],"toolCalls":[{"id":"ft-t1","name":"ft.exec","kind":"probe","label":"Executed","summary":"npm test"}]},
+   {"id":"ft-m2","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"ft-s2","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}],"turnDurationSec":20},
+   {"id":"ft-m2","role":"assistant","status":"DONE","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","publicSegments":[{"id":"ft-s2","kind":"answer","text":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes."}],"turnDurationSec":20}
+  ],
+  "expected":{"answer":"**The issue is resolved.**\n\nI corrected the configuration and verified all five routes.","progress":["I'll check the routes configuration first."],"source":"segments","history":["ft-s1","ft-t1"],"state":"done","durationSec":20}}
+]
