@@ -26,6 +26,21 @@ const app = loadModules();
 const providers = [...app.PROVIDERS, 'future-test'];
 const scenarios = [...new Set(cases.map(f => f.name))];
 
+test('only an exact publicErrorText suffix separated from the answer is excluded', () => {
+  const answer = 'Partial result';
+  const error = 'The workspace is offline.';
+  const project = text => {
+    const [turn] = app.coalesceThreadMessages([{
+      role: 'assistant', turnStatus: 'failed', text, publicErrorText: error
+    }]);
+    return app.projectPublicTurn(turn).answer;
+  };
+  assert.equal(project(answer + '\n\n' + error), answer);
+  for (const text of [answer + '\n\n' + error + ' More text', answer + ' ' + error, answer + '\n\nAnother error']) {
+    assert.equal(project(text), text);
+  }
+});
+
 test('every registered provider (including read-only) and one unknown have the full fixture matrix', () => {
   assert(!app.PROVIDERS.includes('future-test'));
   assert(scenarios.includes('progress-tools-final'));

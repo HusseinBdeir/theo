@@ -2847,12 +2847,29 @@
       let start = messages.length - 1;
       while (start > 0 && messages[start - 1]?.role === 'assistant') start--;
       // The body the full render draws (js/chat.js projectPublicTurn): a reply whose source labels its parts shows
-      // its answer, any other keeps the whole live text.
-      if (start < messages.length - 1) {
-        const turn = S.coalesceThreadMessages(messages.slice(start)).at(-1);
+      // its answer, any other keeps the whole live text. A lone live message with no labels and no error line stays
+      // on the short path.
+      let turn = last;
+      if (
+        start < messages.length - 1 ||
+        Array.isArray(last.publicSegments) ||
+        last.publicErrorText ||
+        String(last.status || '').toUpperCase() === 'ERROR'
+      ) {
+        turn = S.coalesceThreadMessages(messages.slice(start)).at(-1);
         nextText = S.publicTurnBodyText(turn);
-      } else if (Array.isArray(last.publicSegments) && S.projectPublicTurn(last).source === 'segments') {
-        nextText = S.publicTurnBodyText(last);
+      }
+      // This patch redraws text and steps only. The fold's updates and the error block come from the full render, so
+      // when what they were built from changes (the labels went with a changed text, another update arrived, an
+      // error line) the turn is drawn again: an update never stays in the fold while its words show in the body.
+      const publicSig = S.publicTurnSig(turn);
+      if (
+        containers.some(
+          (c) => c.streamEl.querySelector('[data-streaming-turn="1"]')?.getAttribute('data-public-sig') !== publicSig
+        )
+      ) {
+        S.renderChatView(false);
+        return;
       }
     }
     const liveTools = Array.isArray(live.toolSteps) ? live.toolSteps : [];
@@ -3238,8 +3255,14 @@
       };
       msgs.push(streamMsg);
     } else if (streamMsg) {
+      const textBeforeFrame = streamMsg.text;
       if (displayStreamText) streamMsg.text = displayStreamText;
       else if (mergedDelta.fullText !== undefined) streamMsg.text = mergedDelta.fullText;
+      // Labels and a named error line describe the text they came with: a frame that changes it leaves neither.
+      if (streamMsg.text !== textBeforeFrame) {
+        delete streamMsg.publicSegments;
+        delete streamMsg.publicErrorText;
+      }
       if (mergedDelta.fullThinking !== undefined) streamMsg.thinking = mergedDelta.fullThinking;
       if (Array.isArray(mergedDelta.toolSteps)) streamMsg.toolCalls = mergedDelta.toolSteps;
       // Every step the run has made (the frame carries the latest 12): the live line and Worked for count them all.

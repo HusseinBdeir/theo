@@ -1877,15 +1877,23 @@
   // What one merged reply (coalesceThreadMessages) shows: the answer, the public updates that led to it, and whether
   // the source labelled them ('segments') or the whole text stands as the answer ('text'). The body, Copy, the
   // suggestions and the live patch all read this one result. It never reads the provider, a phrase or the last tool.
-  function projectPublicTurn(message) {
+  // opts.settled: the caller knows the turn is over and waits for nothing (not live, no question or request held).
+  // A labelled turn that stopped with updates only (cancelled, cut off) then has no answer to stand under: its text is
+  // shown once as the body, readable and copyable, never left folded away. A question it asked or an error line it
+  // ended on keeps the updates in the fold, as while it worked.
+  function projectPublicTurn(message, opts) {
     const m = message && typeof message === 'object' ? message : null;
     const whole = typeof m?.text === 'string' ? m.text : '';
     // A run's error line is drawn as its own block under the body (errorText), so it is not answer text.
     const body = typeof m?.publicText === 'string' ? m.publicText : whole;
     const segments = m && m.role !== 'user' ? m.publicSegments : null;
     if (validPublicSegments(segments, body)) {
+      const answer = segments.filter((s) => s.kind === 'answer').map((s) => s.text).join('\n\n');
+      if (opts?.settled && !answer && !m.errorText && !(Array.isArray(m.questions) && m.questions.length)) {
+        return { answer: body, progress: [], source: 'text' };
+      }
       return {
-        answer: segments.filter((s) => s.kind === 'answer').map((s) => s.text).join('\n\n'),
+        answer,
         progress: segments.filter((s) => s.kind === 'progress').map((s) => s.text),
         source: 'segments'
       };
@@ -1894,8 +1902,21 @@
   }
 
   // The reply body as drawn: the answer without the question block its card shows.
-  function publicTurnBodyText(message) {
-    return extractStructuredQuestionsFromText(projectPublicTurn(message).answer).cleanedText;
+  function publicTurnBodyText(message, opts) {
+    return extractStructuredQuestionsFromText(projectPublicTurn(message, opts).answer).cleanedText;
+  }
+
+  // What the fold and the error block of a drawn turn were built from. The stream patch redraws text and steps only:
+  // when this changes (labels lost or gained, another update, an error line) the whole turn is drawn again, so an
+  // update is never left in the fold while the same words show in the body.
+  function publicTurnSig(message, opts) {
+    const p = projectPublicTurn(message, opts);
+    const hash = S.fastHashStr || ((v) => String(v ?? '').length);
+    const progressIds =
+      p.source === 'segments' ? message.publicSegments.filter((s) => s.kind === 'progress').map((s) => s.id).join('\u0001') : '';
+    return `${p.source}|${p.progress.length ? `${p.progress.length}:${hash(`${progressIds}\u0002${p.progress.join('\u0001')}`)}` : ''}|${
+      message?.errorText ? hash(message.errorText) : ''
+    }`;
   }
 
   // The reply an action reads when it must not see running commentary (phase handoff's open items): the labelled
@@ -1922,11 +1943,25 @@
         return false;
       }
     };
-    const ownSegments = (msg) =>
-      validPublicSegments(msg.publicSegments, msg.text)
+    // A message's reply text apart from the run's error line. The source names that line two ways: the message is the
+    // error (status ERROR), or publicErrorText repeats exactly the end of its text after a blank line. The text itself
+    // is never changed; anything that does not match exactly is plain reply text.
+    const publicParts = (msg) => {
+      const text = typeof msg.text === 'string' ? msg.text : '';
+      if (!text) return { body: '', err: '' };
+      const named = typeof msg.publicErrorText === 'string' ? msg.publicErrorText : '';
+      if (named.trim()) {
+        if (text === named) return { body: '', err: named };
+        if (text.endsWith(`\n\n${named}`)) return { body: text.slice(0, -(named.length + 2)), err: named };
+      }
+      const alreadyMerged = Array.isArray(msg.mergedIds) && msg.mergedIds.length > 1;
+      if (!alreadyMerged && String(msg.status || '').toUpperCase() === 'ERROR') return { body: '', err: text };
+      return { body: text, err: '' };
+    };
+    const ownSegments = (msg, body) =>
+      body && validPublicSegments(msg.publicSegments, body)
         ? msg.publicSegments.map(({ id, kind, text }) => ({ id, kind, text }))
         : null;
-    const isErrorPart = (msg) => String(msg.status || '').toUpperCase() === 'ERROR' && Boolean(msg.text);
     const merged = [];
     // The same event delivered twice (a reconnect, a replay) is one event: same id and same content, inside one turn.
     // Matching prose alone, or a reused id with other content, proves nothing.
@@ -1974,25 +2009,29 @@
           // A live run can already include the commentary persisted above its tool steps.
           // A transcript refresh can also be ahead of the last frame in that same reply.
           const overlay = m.isStreaming || String(m.id || '').startsWith('stream-');
-          const isErr = isErrorPart(m);
-          const segs = isErr ? null : ownSegments(m);
+          const { body, err } = publicParts(m);
+          const segs = ownSegments(m, body);
           if (!prev.text || (overlay && m.text.startsWith(prev.text))) {
             // The newer copy stands for the text so far, so its labels (or their absence) stand for it too.
-            if (!isErr) {
-              prev._pubOk = Boolean(segs);
-              prev._pubSegs = segs || [];
-            }
+            prev._pubOk = body ? Boolean(segs) : true;
+            prev._pubSegs = segs || [];
             prev.text = m.text;
-            if (isErr) prev._errText = m.text;
+            if (err) prev._errText = err;
             else delete prev._errText;
           } else if (!overlay || !prev.text.startsWith(m.text)) {
-            if (!isErr) {
+            if (body) {
               prev._pubOk = Boolean(segs) && prev._pubOk !== false;
               if (segs) prev._pubSegs = [...(prev._pubSegs || []), ...segs];
             }
             prev.text += `\n\n${m.text}`;
-            if (isErr) prev._errText = prev._errText ? `${prev._errText}\n\n${m.text}` : m.text;
-            else delete prev._errText;
+            // Reply text after an error line leaves that line where it is in the text; only the lines that end the
+            // reply are its error block.
+            if (body) {
+              if (err) prev._errText = err;
+              else delete prev._errText;
+            } else if (err) {
+              prev._errText = prev._errText ? `${prev._errText}\n\n${err}` : err;
+            }
           }
         }
         if (m.thinking) {
@@ -2056,6 +2095,8 @@
         }
         if (m.createdAt) prev.createdAt = m.createdAt;
       } else {
+        const first = m.role === 'assistant' ? publicParts(m) : null;
+        const firstSegs = first ? ownSegments(m, first.body) : null;
         merged.push({
           ...m,
           mergedIds: m.id ? [String(m.id)] : [],
@@ -2072,9 +2113,9 @@
           ...(m.role === 'assistant'
             ? {
                 _postToolText: hasSubstantiveTools(m.toolCalls) ? '' : (m.text || ''),
-                _pubSegs: (!isErrorPart(m) && ownSegments(m)) || [],
-                _pubOk: !m.text || isErrorPart(m) || Boolean(ownSegments(m)),
-                ...(isErrorPart(m) ? { _errText: m.text } : {})
+                _pubSegs: firstSegs || [],
+                _pubOk: !first.body || Boolean(firstSegs),
+                ...(first.err ? { _errText: first.err } : {})
               }
             : {})
         });
@@ -2095,6 +2136,9 @@
           entry.errorText = errText;
           entry.publicText = wholeText.slice(0, -(errText.length + 2));
         }
+        // The merged reply names its own error line the way the source does, so merging it again decides the same.
+        if (entry.errorText) entry.publicErrorText = entry.errorText;
+        else delete entry.publicErrorText;
         // Never a partial partition: one part with no label and the whole reply falls back to its readable text.
         const bodyText = typeof entry.publicText === 'string' ? entry.publicText : wholeText;
         if (entry._pubOk !== false && validPublicSegments(entry._pubSegs, bodyText)) entry.publicSegments = entry._pubSegs;
@@ -5498,7 +5542,10 @@
   function renderPublicProgressListHtml(progressSegments) {
     if (!Array.isArray(progressSegments) || !progressSegments.length) return '';
     return `<div class="turn-progress-list" data-turn-progress-list="1">${progressSegments
-      .map((s) => `<div class="turn-progress-item" data-public-progress="${S.esc(s.id)}" dir="auto">${S.esc(s.text)}</div>`)
+      .map(
+        (s) =>
+          `<div class="turn-progress-item turn-text md-rich" data-public-progress="${S.esc(s.id)}" dir="auto">${formatTurnMarkdown(s.text)}</div>`
+      )
       .join('')}</div>`;
   }
 
@@ -7528,14 +7575,6 @@
         const effectiveTurnApproval =
           isLastTurn && !turnQuestionsAlreadyServerAnswered ? matchingQuestionApproval : null;
         const resolvedTurnQs = resolveQuestionsForTurn(m, effectiveTurnApproval);
-        // One decision for the body, Copy, the grouping buttons and the history fold (projectPublicTurn).
-        const publicTurn = projectPublicTurn(m);
-        const cleanedText =
-          publicTurn.answer === String(m.text || '')
-            ? resolvedTurnQs.cleanedText
-            : extractStructuredQuestionsFromText(publicTurn.answer).cleanedText;
-        const progressSegments =
-          publicTurn.source === 'segments' ? m.publicSegments.filter((s) => s.kind === 'progress') : [];
         // The request the PC names for the last reply's questions while this device does not list it: answered here (its
         // copy stays as that request's locked card) or not on the list yet (not drawn until it is).
         const turnNamedReqUnlisted =
@@ -7589,6 +7628,24 @@
         // shows the latest steps (resolveTurnWorkLogState).
         const isLiveWorkTurn = Boolean(isLastTurn && isTurnWorkLive);
         const liveAct = deriveClientLiveActivity(m, stepToolCalls, threadDetail, isLiveWorkTurn);
+        // Over and waiting for nothing: not live, and its session holds no question or request for the owner.
+        const turnSettled = Boolean(
+          !isLiveStreamingTurn &&
+            !liveAct &&
+            !(isLastTurn && isThreadActivelyWorking) &&
+            !hasTurnQuestions &&
+            !resolvedTurnQs.questions.length &&
+            !(isLastTurn && (matchingQuestionApproval || (Array.isArray(sessionApprovals) && sessionApprovals.length > 0)))
+        );
+        // One decision for the body, Copy, the grouping buttons and the history fold (projectPublicTurn).
+        const publicTurnOpts = { settled: turnSettled };
+        const publicTurn = projectPublicTurn(m, publicTurnOpts);
+        const cleanedText =
+          publicTurn.answer === String(m.text || '')
+            ? resolvedTurnQs.cleanedText
+            : extractStructuredQuestionsFromText(publicTurn.answer).cleanedText;
+        const progressSegments =
+          publicTurn.source === 'segments' ? m.publicSegments.filter((s) => s.kind === 'progress') : [];
         const turnWork = resolveTurnWorkLogState(Boolean(liveAct), savedOpenMap, toolsKey);
         // Updates with no answer under them yet (a question, a stopped run): the fold starts open so the question has
         // its context. The reader's own choice still wins.
@@ -7741,7 +7798,7 @@
         const showTurnFoot = Boolean(!isLiveStreamingTurn && (timeLabel || turnCopyPayload) && !(liveAct && !cleanedText));
 
         const turnHtml = `
-          <div class="turn-bubble assistant ${isLiveStreamingTurn ? 'is-streaming' : ''}${liveAct ? ' is-live-working' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" data-public-source="${publicTurn.source}" ${isLiveStreamingTurn ? 'data-streaming-turn="1"' : ''}>
+          <div class="turn-bubble assistant ${isLiveStreamingTurn ? 'is-streaming' : ''}${liveAct ? ' is-live-working' : ''}" data-turn-anchor="${S.esc(turnIdKey)}" data-turn-merged-ids="${S.esc((m.mergedIds || []).join(' '))}" data-public-source="${publicTurn.source}" data-public-sig="${S.esc(publicTurnSig(m, publicTurnOpts))}" ${isLiveStreamingTurn ? 'data-streaming-turn="1"' : ''}>
             ${liveFocusSlotHtml}
             ${stepsCardHtml}
             ${streamThinkHtml}
@@ -13132,7 +13189,7 @@
     if (!lastMsg || lastMsg.role !== 'assistant') return '';
     if (lastMsg.isStreaming || lastMsg.isError || lastMsg.isApiErrorMessage) return '';
     // The answer as shown, the same text Copy takes.
-    const raw = String(projectPublicTurn(lastMsg).answer || '').trim();
+    const raw = String(projectPublicTurn(lastMsg, { settled: true }).answer || '').trim();
     if (!raw || raw.length < 18) return '';
     let hash = 2166136261;
     const tail = raw.slice(-240);
@@ -13364,7 +13421,7 @@
   function extractDeterministicPromptSuggestions(messages, activeRow, threadDetail) {
     const cleanMessages = Array.isArray(messages) ? messages : [];
     const lastAssistant = [...cleanMessages].reverse().find((m) => m && m.role === 'assistant');
-    const rawAssistantText = String(projectPublicTurn(lastAssistant).answer || '').trim();
+    const rawAssistantText = String(projectPublicTurn(lastAssistant, { settled: !lastAssistant?.isStreaming }).answer || '').trim();
     const cleanBody = stripCodeAndFootersForSuggestion(rawAssistantText);
     const chips = [];
     const pushChip = (cand) => {
@@ -21280,6 +21337,7 @@
     coalesceThreadMessages,
     projectPublicTurn,
     publicTurnBodyText,
+    publicTurnSig,
     onStreamDetailsToggle,
     codexAccessMenuModel,
     countDraftSelections,

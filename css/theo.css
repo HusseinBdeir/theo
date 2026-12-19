@@ -26135,13 +26135,21 @@ summary,
   border-inline-start: 2px solid var(--border-subtle);
 }
 
+/* An update is prose like the answer (same formatter, same type): inline code, file links, lists and code blocks
+   read as they do in the body, in the quieter text colour. */
 #view-chat .tools-details .turn-progress-item {
   min-width: 0;
+  max-width: 100%;
   color: var(--text-secondary);
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+#view-chat .tools-details .turn-progress-item > :first-child {
+  margin-top: 0;
+}
+
+#view-chat .tools-details .turn-progress-item > :last-child {
+  margin-bottom: 0;
 }
 
 #view-chat .tools-details.is-progress-only .turn-progress-list {

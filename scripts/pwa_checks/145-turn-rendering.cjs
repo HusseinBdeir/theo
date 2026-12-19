@@ -80,9 +80,12 @@ function replay(cases, phase) {
     const stream = document.querySelector('#chat-stream');
     const body = '[data-dp-key="turn-body"]';
     const history = 'details[data-turn-activity]';
-    const expectedBody = document.createElement('template');
-    expectedBody.innerHTML = ws.formatTurnMarkdown(exp.answer);
-    const expectedText = normalize(expectedBody.content.textContent);
+    const renderedText = raw => {
+      const template = document.createElement('template');
+      template.innerHTML = ws.formatTurnMarkdown(raw);
+      return normalize(template.content.textContent);
+    };
+    const expectedText = renderedText(exp.answer);
     const inspect = live => {
       const turns = stream.querySelectorAll('.turn-bubble.assistant');
       check(turns.length === 1, 'assistant count ' + turns.length + ' ' + stream.innerText.slice(0, 120));
@@ -95,7 +98,7 @@ function replay(cases, phase) {
       const activity = turn.querySelector(history);
       check(all(history).length === Number(!!exp.history.length), 'activity count');
       const progress = all('[data-public-progress]');
-      check(JSON.stringify(progress.map(el => el.textContent)) === JSON.stringify(exp.progress) &&
+      check(JSON.stringify(progress.map(el => normalize(el.textContent))) === JSON.stringify(exp.progress.map(renderedText)) &&
         progress.every(el => activity?.contains(el)), 'public update order or duplication');
       const summary = activity?.querySelector(':scope > summary');
       if (activity) {
@@ -169,6 +172,57 @@ function replay(cases, phase) {
   return styles;
 }
 
+async function checkProgressTransitions(id) {
+  const ws = window.__theoTestWs;
+  const thread = ws.getThreadsCache()[id];
+  const row = ws.getState().rows.find(r => r.id === id);
+  const stream = document.querySelector('#chat-stream');
+  const check = (ok, message) => { if (!ok) throw new Error(message); };
+  ws.getModelRecommenderApi().getPrefs().selectedThreadId = id;
+  const show = (status, message) => {
+    row.status = thread.status = status;
+    thread.messages = [thread.messages[0], { role: 'assistant', ...message }];
+    ws.renderChatView(false);
+    return stream.querySelector('.turn-bubble.assistant');
+  };
+  const note = '**Checking** [the guide](https://example.test/guide)';
+  const finished = show('completed', {
+    id: 'linked', text: note + '\n\nComplete', publicSegments: [
+      { id: 'link', kind: 'progress', text: note }, { id: 'done', kind: 'answer', text: 'Complete' }
+    ]
+  });
+  const progress = finished.querySelector('[data-public-progress]');
+  check(progress?.querySelector('strong')?.textContent === 'Checking' &&
+    progress.querySelector('a[href="https://example.test/guide"]')?.textContent === 'the guide',
+    'Progress lost Markdown emphasis or link');
+
+  const labelled = {
+    text: 'p1\n\np2',
+    publicSegments: ['p1', 'p2'].map(text => ({ id: text, kind: 'progress', text }))
+  };
+  const stopped = show('cancelled', { ...labelled, id: 'stopped', turnStatus: 'cancelled' });
+  check(['p1', 'p2'].every(s => stopped.innerText.includes(s)), 'Cancelled progress is hidden');
+  window.turnCopies.length = 0;
+  stopped.querySelector('[data-copy-turn]')?.click();
+  check(window.turnCopies.length === 1 && window.turnCopies[0] === labelled.text, 'Cancelled progress Copy');
+
+  // Start with a real streaming DOM node. Only the delta handler may update it.
+  const live = show('working', { ...labelled, id: 'stream-flat', isStreaming: true });
+  check(live.matches('[data-streaming-turn]') && live.querySelectorAll('[data-public-progress]').length === 2 &&
+    !live.querySelector('[data-stream-text-body]').textContent.trim(), 'Expected only labelled progress before patch');
+  ws.handleStreamDelta({
+    type: 'stream_delta', provider: thread.provider, threadId: id, runKey: 'flat', seq: 1,
+    status: 'working', textDelta: '\n\nTotal', fullText: labelled.text + '\n\nTotal'
+  });
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const patched = stream.querySelectorAll('.turn-bubble.assistant');
+  check(patched.length === 1 && patched[0].querySelector('[data-stream-text-body]')?.innerText.includes('Total'),
+    'Flattened delta never reached the answer');
+  for (const token of ['p1', 'p2', 'Total']) {
+    check(patched[0].textContent.split(token).length === 2, 'Missing or duplicated after stream patch: ' + token);
+  }
+}
+
 async function exercise({ cdp, sessionId, baseUrl, evalJs, sleep, assert }, broad) {
   const cases = require('../../test/turn-fixtures/cases.json');
   const send = (method, params = {}) => cdp.send(method, params, sessionId);
@@ -212,6 +266,8 @@ async function exercise({ cdp, sessionId, baseUrl, evalJs, sleep, assert }, broa
     await wait('!window.beforeTurnReload');
     await ready();
     assert.deepStrictEqual(await runCases('reload'), completed, 'turn styles/actions changed on reload');
+    const writable = cases.findIndex(f => f.capabilities.send);
+    await evaluate('(' + checkProgressTransitions + ')("turn-' + writable + '")');
     if (broad) await interactions({ load, evaluate, send, wait, runCases, assert, cases });
   } finally {
     await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
