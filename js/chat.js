@@ -2933,6 +2933,171 @@
     syncComposerKeyboardMoreBtn();
   }
 
+  // Phone keyboard under Search sessions (owner 2026-12-19, iPhone screenshots: the field clipped by the keyboard and
+  // its arrows / checkmark bar; docs/mobile-sessions-polish.md). The field is the last row of the phone's Sessions
+  // screen, so the keyboard covered it, or iOS slid the app up to show it and the heading left the screen. While the
+  // field has focus, shows, and a keyboard covers the screen, html.sessions-kb-open is set with what still shows
+  // (--sessions-vv-h from its top --sessions-vv-top) and css/theo.css fits the app to that; all three are cleared the
+  // moment any of it stops being true. Focus and the keyboard only: search mode, Cancel and the query belong to
+  // js/views.js. One field owns the fit at a time: the message box (composer-kb-open) and the question panel
+  // (is-kb-lifted) read their own focus the same way, so focus moving from this field to the message box (New, tapped
+  // while searching) hands the fit over in one frame. Nothing is listened to while the field is not focused, so open
+  // and close cycles leave nothing behind; the phone's own zoom and scroll are never touched.
+  const SESSIONS_KB_PROPS = ['--sessions-vv-h', '--sessions-vv-top'];
+  // iOS reports the slide and the shrink up to about half a second after focus, and can move what shows with no event
+  // at all: a few measured re-reads after focus (and after the app comes back to the front), never a timer that stays
+  const SESSIONS_KB_SETTLE_MS = [120, 400, 900];
+  let sessionsKbBound = false;
+  let sessionsKbViewport = null; // the visualViewport followed while the field has focus (read fresh on every focus)
+  let sessionsKbFollowing = false;
+  let sessionsKbRaf = 0;
+  let sessionsKbTimers = [];
+
+  function bindSessionsKeyboard() {
+    if (sessionsKbBound || typeof document === 'undefined') return;
+    sessionsKbBound = true;
+    // On the document, by id: the one pair of listeners that stays, whatever the Sessions layout does with the row
+    document.addEventListener('focusin', (e) => {
+      if (e.target?.id !== 'sess-search-input') return;
+      followSessionsKeyboardViewport(true);
+      settleSessionsKeyboard();
+      scheduleSessionsKeyboardSync();
+    });
+    document.addEventListener('focusout', (e) => {
+      if (e.target?.id === 'sess-search-input') scheduleSessionsKeyboardSync();
+    });
+  }
+
+  function onSessionsKeyboardReturn() {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    settleSessionsKeyboard();
+    scheduleSessionsKeyboardSync();
+  }
+
+  function followSessionsKeyboardViewport(on) {
+    const vv = on && typeof window !== 'undefined' ? window.visualViewport || null : null;
+    if (on === sessionsKbFollowing && vv === sessionsKbViewport) return;
+    if (sessionsKbViewport) {
+      sessionsKbViewport.removeEventListener('resize', scheduleSessionsKeyboardSync);
+      sessionsKbViewport.removeEventListener('scroll', scheduleSessionsKeyboardSync);
+    }
+    if (sessionsKbFollowing) {
+      window.removeEventListener('resize', scheduleSessionsKeyboardSync);
+      window.removeEventListener('orientationchange', onSessionsKeyboardReturn);
+      window.removeEventListener('pageshow', onSessionsKeyboardReturn);
+      document.removeEventListener('visibilitychange', onSessionsKeyboardReturn);
+    }
+    sessionsKbViewport = vv;
+    sessionsKbFollowing = Boolean(on);
+    if (vv) {
+      vv.addEventListener('resize', scheduleSessionsKeyboardSync);
+      vv.addEventListener('scroll', scheduleSessionsKeyboardSync);
+    }
+    if (sessionsKbFollowing) {
+      // A turn of the phone and the app coming back to the front are read like a keyboard moving: one measured update
+      window.addEventListener('resize', scheduleSessionsKeyboardSync);
+      window.addEventListener('orientationchange', onSessionsKeyboardReturn);
+      window.addEventListener('pageshow', onSessionsKeyboardReturn);
+      document.addEventListener('visibilitychange', onSessionsKeyboardReturn);
+    } else {
+      sessionsKbTimers.forEach((t) => clearTimeout(t));
+      sessionsKbTimers = [];
+    }
+  }
+
+  function settleSessionsKeyboard() {
+    sessionsKbTimers.forEach((t) => clearTimeout(t));
+    sessionsKbTimers = SESSIONS_KB_SETTLE_MS.map((ms) => setTimeout(scheduleSessionsKeyboardSync, ms));
+  }
+
+  function scheduleSessionsKeyboardSync() {
+    if (sessionsKbRaf) return;
+    sessionsKbRaf = requestAnimationFrame(() => {
+      sessionsKbRaf = 0;
+      syncSessionsKeyboard();
+    });
+  }
+
+  function dropSessionsKeyboard() {
+    const root = document.documentElement;
+    root.classList.remove('sessions-kb-open');
+    SESSIONS_KB_PROPS.forEach((p) => root.style.removeProperty(p));
+  }
+
+  function syncSessionsKeyboard() {
+    if (typeof document === 'undefined') return;
+    const input = S.$('sess-search-input');
+    const focused = Boolean(input && document.activeElement === input);
+    const showing = Boolean(focused && input.getClientRects().length > 0);
+    if (focused && !showing && S.isPhoneHome?.()) {
+      // The Sessions screen left with the caret still in its field (a result opened, Select mode): a field that does
+      // not show must not hold the phone's keyboard over the next screen
+      input.blur();
+    }
+    if (!showing || !S.isPhoneHome?.()) {
+      if (!showing) followSessionsKeyboardViewport(false);
+      dropSessionsKeyboard();
+      return;
+    }
+    if (!sessionsKbFollowing) followSessionsKeyboardViewport(true);
+    // The same band the message box and the question panel read: no keyboard, a pinch zoom or a hardware keyboard's
+    // shortcut bar is none
+    const vv = sessionsKbViewport;
+    const scale = Number(vv?.scale) || 1;
+    const layoutH = Number(window.innerHeight) || 0;
+    const height = Number(vv?.height) || 0;
+    const covered = Boolean(vv) && Math.abs(scale - 1) <= 0.05 && layoutH > 0 && height > 0 && layoutH - height > Q_DOCK_KB_MIN_COVER;
+    if (!covered) {
+      dropSessionsKeyboard();
+      return;
+    }
+    const root = document.documentElement;
+    const fitH = `${Math.round(height)}px`;
+    const top = `${Math.max(0, Math.round(Number(vv.offsetTop) || 0))}px`;
+    // Written only when a number moved: a re-read that finds the same band changes nothing
+    if (root.style.getPropertyValue('--sessions-vv-top') !== top) root.style.setProperty('--sessions-vv-top', top);
+    if (root.style.getPropertyValue('--sessions-vv-h') !== fitH) root.style.setProperty('--sessions-vv-h', fitH);
+    root.classList.add('sessions-kb-open');
+  }
+
+  // A change of screen is read at once (js/app.js switchTab): nothing to do unless the field is being followed
+  function resyncSessionsKeyboard() {
+    if (sessionsKbFollowing || document.documentElement.classList.contains('sessions-kb-open')) scheduleSessionsKeyboardSync();
+  }
+
+  // Inline chat session title rename (header). Bound once from js/app.js, at the point its listeners used to be added.
+  function bindChatTitleRename() {
+    const chatTitleEl = S.$('chat-session-title');
+    chatTitleEl?.addEventListener('dblclick', (e) => {
+      if (S.isPinLocked() || S.isNewSessionMode()) return;
+      if (S.activeIdeRename && S.activeIdeRename.kind === 'chat-session') return;
+      const tid = S.cleanTargetThreadId(S.prefs.selectedThreadId);
+      if (!tid) return;
+      e.preventDefault();
+      e.stopPropagation();
+      S.beginIdeInlineRename('chat-session', tid);
+    });
+    chatTitleEl?.addEventListener('keydown', (e) => {
+      if (!S.activeIdeRename || S.activeIdeRename.kind !== 'chat-session') return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        S.finishIdeInlineRename(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        S.finishIdeInlineRename(false);
+      }
+    });
+    chatTitleEl?.addEventListener('focusout', (e) => {
+      // Touch release focuses the phone switcher just before the click handler restores title focus.
+      if (e.relatedTarget?.id === 'phone-thread' && e.relatedTarget.contains(chatTitleEl)) return;
+      if (S.activeIdeRename && S.activeIdeRename.kind === 'chat-session') {
+        S.finishIdeInlineRename(true);
+      }
+    });
+  }
+
   // Phone message box (html.phone-home; mobile typing wave 1, docs/mobile-typing.md). New and Reply share one layout,
   // keyboard up or down: a tools row (#phone-tools: Auto or the chosen model, the destination of a new draft, @, /,
   // More) above one row with +, the rounded field and the voice or Send button (css/theo.css). Nothing of THEO's sits
@@ -3359,6 +3524,7 @@
   }
 
   function bindComposerKeyboard() {
+    bindSessionsKeyboard();
     const box = S.$('composer-box');
     if (!box || box.dataset.kbBound === '1') return;
     box.dataset.kbBound = '1';
@@ -20873,6 +21039,8 @@
     attachMentionItemToComposer,
     bgTaskLogsCache,
     bindComposerControls,
+    bindChatTitleRename,
+    resyncSessionsKeyboard,
     bindEditorTabTouchRename,
     cancelUserTurnEdit,
     cleanCheckpointPreview,

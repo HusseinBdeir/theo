@@ -4272,6 +4272,8 @@
     document.querySelectorAll('.view-pane').forEach((pane) => {
       pane.classList.toggle('active', pane.dataset.view === target);
     });
+    // The phone's Search sessions field may have just left the screen with the keyboard fitted to it (js/chat.js)
+    S.resyncSessionsKeyboard?.();
     document.querySelectorAll('[data-sidebar-nav]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.sidebarNav === target);
     });
@@ -7516,36 +7518,7 @@
       }
     });
 
-    // Inline chat session title rename (header)
-    const chatTitleEl = $('chat-session-title');
-    chatTitleEl?.addEventListener('dblclick', (e) => {
-      if (isPinLocked() || S.isNewSessionMode()) return;
-      if (S.activeIdeRename && S.activeIdeRename.kind === 'chat-session') return;
-      const tid = S.cleanTargetThreadId(prefs.selectedThreadId);
-      if (!tid) return;
-      e.preventDefault();
-      e.stopPropagation();
-      S.beginIdeInlineRename('chat-session', tid);
-    });
-    chatTitleEl?.addEventListener('keydown', (e) => {
-      if (!S.activeIdeRename || S.activeIdeRename.kind !== 'chat-session') return;
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        e.stopPropagation();
-        S.finishIdeInlineRename(true);
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        S.finishIdeInlineRename(false);
-      }
-    });
-    chatTitleEl?.addEventListener('focusout', (e) => {
-      // Touch release focuses the phone switcher just before the click handler restores title focus.
-      if (e.relatedTarget?.id === 'phone-thread' && e.relatedTarget.contains(chatTitleEl)) return;
-      if (S.activeIdeRename && S.activeIdeRename.kind === 'chat-session') {
-        S.finishIdeInlineRename(true);
-      }
-    });
+    S.bindChatTitleRename();
 
     // Search in Sessions & IDE Explorer Sidebar
     $('link-parent-search')?.addEventListener('input', (e) => {

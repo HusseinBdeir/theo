@@ -5691,6 +5691,11 @@
   const phoneMedia = matchMedia('(max-width: 699px), (max-width: 1024px) and (max-height: 540px) and (orientation: landscape)');
   S.isPhoneHome = () => phoneMedia.matches;
   let phoneAnchor;
+  let beforeSearch;
+  function resetPhoneSearch() {
+    beforeSearch = null;
+    S.$('phone-toolbar').classList.remove('is-searching');
+  }
 
   function phoneSheetHead(title, label) {
     return `<div class="ctx-sheet-head">
@@ -5924,6 +5929,54 @@
       if (gate) closeOnLock.observe(gate, {attributes:true, attributeFilter:['hidden']});
     }
     const toolbar = S.$('phone-toolbar');
+    const search = S.$('sess-search-input');
+    const cancel = S.$('phone-search-cancel');
+    const list = S.$('view-container');
+    // Native keyboard dismissal and leaving a result both keep this search alive.
+    // Only Cancel or Escape restores the pre-search list.
+    function startSearch() {
+      if (!phoneMedia.matches || beforeSearch) return;
+      const {phoneProject, phoneScopes, sessProvider, selectedDeviceFilter, sessStatus,
+        sessDraftsOnly, sessActiveOnly} = S.prefs;
+      beforeSearch = {scroll: list.scrollTop, prefs: {phoneProject, phoneScopes, sessProvider,
+        selectedDeviceFilter, sessStatus, sessDraftsOnly, sessActiveOnly}};
+      toolbar.classList.add('is-searching');
+    }
+    function endSearch() {
+      if (!beforeSearch) return;
+      const {scroll, prefs} = beforeSearch;
+      resetPhoneSearch();
+      search.blur();
+      search.value = '';
+      Object.assign(S.prefs, prefs);
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      S.scheduleTranscriptSearch('', {immediate:true, provider:prefs.sessProvider || 'all'});
+      S.renderSessionsView();
+      list.scrollTop = scroll;
+    }
+    search.addEventListener('focus', startSearch);
+    // An empty, untouched search can return to New on Done. Preserve the
+    // snapshot when there is still a query or a filter change to undo.
+    function leaveEmptySearch() {
+      if (!beforeSearch || search.value) return;
+      if (Object.entries(beforeSearch.prefs).every(([key, value]) => S.prefs[key] === value)) resetPhoneSearch();
+    }
+    search.addEventListener('blur', e => {
+      if (e.relatedTarget !== cancel) leaveEmptySearch();
+    });
+    cancel.addEventListener('pointerdown', e => e.preventDefault());
+    search.addEventListener('keydown', e => {
+      // Restore New before the browser chooses the next tab stop.
+      if (e.key === 'Tab' && !e.shiftKey) leaveEmptySearch();
+      if (e.key === 'Escape' && beforeSearch && !e.isComposing) {
+        e.preventDefault();
+        endSearch();
+      }
+    });
+    cancel.addEventListener('click', endSearch);
+    S.$('sess-search-clear').addEventListener('pointerdown', e => {
+      if (phoneMedia.matches) e.preventDefault();
+    });
     S.bindEditorTabTouchRename(S.$('phone-thread'));
     const moves = [
       [S.$('chat-session-title'), S.$('phone-thread').querySelector('small')],
@@ -5959,7 +6012,20 @@
         else if (before) before.before(node);
         else filters.append(node);
       }
-      S.$('sess-search-input').placeholder = phone ? 'Search sessions' : 'Search all sessions';
+      // Keep keyboard and screen reader order aligned with the visible controls.
+      const split = toolbar.querySelector('.sess-top-split');
+      const newButton = S.$('btn-sess-new-session');
+      if (phone) {
+        toolbar.append(split);
+        newButton.setAttribute('aria-label', 'New session');
+        if (search.value) startSearch();
+        else resetPhoneSearch();
+      } else {
+        toolbar.prepend(split);
+        newButton.removeAttribute('aria-label');
+        if (!search.value) resetPhoneSearch();
+      }
+      search.placeholder = phone ? 'Search sessions' : 'Search all sessions';
       S.$('btn-sess-new-session').querySelector('span').textContent = phone ? 'New' : 'New Session';
     }
     layout();
@@ -6141,6 +6207,7 @@
 
   function routePhoneInbox(isInboxNav, threadId) {
     if (!phoneMedia.matches || !isInboxNav || threadId) return false;
+    resetPhoneSearch();
     S.prefs.phoneProject = '';
     S.$('sess-search-input').value = '';
     Object.assign(S.prefs, {sessStatus:'needs_input', sessProvider:'all', selectedDeviceFilter:'all', sessDraftsOnly:false, sessActiveOnly:false});
@@ -6249,12 +6316,28 @@
     return r.statusLabel || r.status || '';
   }
 
+  // The Hub may shorten a generated link mid-UUID. Only unwrap this known
+  // whole-title envelope. Keep the original for search, rename and export.
+  function phoneSessionTitle(row) {
+    const raw = row.customTitle || row.title || 'Untitled Session';
+    if (row.customTitle || row.titleSource === 'user') return raw;
+    const match = /^Context:\s*\[(?:Plan:\s*)?([^\]\n]+)\]\(conversation:\/\/(.+)$/i.exec(raw);
+    if (!match || !match[1].trim()) return raw;
+    const subject = match[1].trim();
+    const target = match[2];
+    // The 120-character preview can cut off even the first UUID component.
+    if (/^[a-f0-9]{7,8}[-a-f0-9]*(?:…|\.{3})$/i.test(target)) return subject;
+    const complete = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\)(?:\s+(.+))?$/i.exec(target);
+    if (!complete) return raw;
+    return complete[1] ? subject + ' · ' + complete[1] : subject;
+  }
+
   // Resolve collisions once per filtered list, including rows split across groups.
   function phoneTitleHints(rows) {
     const titles = new Map();
     const hints = new Map();
     for (const row of rows) {
-      const key = String(row.title || 'Untitled Session').trim().replace(/\s+/g, ' ').toLowerCase();
+      const key = phoneSessionTitle(row).trim().replace(/\s+/g, ' ').toLowerCase();
       if (!titles.has(key)) titles.set(key, []);
       titles.get(key).push(row);
     }
@@ -6389,10 +6472,14 @@
       String(r.statusLabel || '').trim().slice(0, 60);
     const wait = waitWatchHtml(r);
     const state = phone && (activity || phoneState(r, phoneRequests, sessBgRunning > 0 || S.isSessionActivelyRunning?.(r.id)) || 'Idle');
-    const context = titleHint || subMeta?.orphanParentTitle || (isSubCard ? 'Linked' : r.folder);
+    const subject = phone ? phoneSessionTitle(r) : r.title || 'Untitled Session';
+    const context = isSubCard ? ['Linked', titleHint || subMeta?.orphanParentTitle].filter(Boolean).join(' ') :
+      titleHint?.startsWith('#') ? [titleHint, r.folder].filter(Boolean).join(' · ') : titleHint || r.folder;
+    const statusText = context && /^(idle|done|completed)$/i.test(state) ? '' : S.esc(state || '');
+    const phoneMeta = phone && [wait && !request ? wait : statusText, context && S.esc(context)].filter(Boolean).join(' · ');
     const ageHtml = ageStr ? `<span class="sess-meta-item sess-age">${S.esc(ageStr)}</span>` : '';
     const metaItems = phone ? [
-      `<span class="sess-meta-item phone-state${request ? ' is-request' : ''}">${wait && !request ? wait : S.esc(state)}${context ? ' · ' + S.esc(context) : ''}</span>`
+      `<span class="sess-meta-item phone-state${request ? ' is-request' : ''}">${phoneMeta}</span>`
     ] : [
       r.folder ? `<span class="sess-meta-item">${S.esc(r.folder)}</span>` : '',
       nonDefaultBranch ? `<span class="sess-meta-item">⎇ ${S.esc(nonDefaultBranch)}</span>` : '',
@@ -6448,7 +6535,7 @@
             <div class="sess-title-row">
               ${isPinnedCard ? `<span class="sess-pin-glyph" aria-label="Pinned chat">${S.PIN_FILLED_SVG}</span>` : ''}
               ${r.id && S.sessionHasComposerDraft?.(r.id) ? `<span class="ide-draft-mark" role="img" aria-label="Unsent draft" data-micro-tip="Unsent draft">${S.UI_ICONS.pencil}</span>` : ''}
-              <span class="sess-title">${S.esc(r.title || 'Untitled Session')}</span>
+              <span class="sess-title">${S.esc(subject)}</span>
               ${
                 !phone && subMeta?.orphanParentTitle
                   ? `<span class="ide-orphan-parent-pill">↳ ${S.esc(subMeta.orphanParentTitle)}</span>`
@@ -6471,7 +6558,7 @@
             }
             ${
               r.id
-                ? `<button type="button" class="sess-icon-btn sess-more-btn" data-sess-ctx-menu="${S.esc(r.id)}" ${phone ? `aria-haspopup="dialog" aria-label="Actions for ${S.esc(r.title || 'Untitled Session')}"` : 'aria-label="Session actions"'}>${S.UI_ICONS.more}</button>`
+                ? `<button type="button" class="sess-icon-btn sess-more-btn" data-sess-ctx-menu="${S.esc(r.id)}" ${phone ? `aria-haspopup="dialog" aria-label="Actions for ${S.esc([subject, titleHint].filter(Boolean).join(', '))}"` : 'aria-label="Session actions"'}>${S.UI_ICONS.more}</button>`
                 : ''
             }
           </div>
@@ -8642,6 +8729,7 @@
       return true;
     }
     if (e.target.closest('#btn-reset-sess-filters')) {
+      resetPhoneSearch();
       S.prefs.phoneProject = '';
       S.prefs.sessProvider = 'all';
       S.prefs.sessStatus = 'all';

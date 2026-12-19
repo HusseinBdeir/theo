@@ -373,7 +373,7 @@
           </div>
         </div>
         <div class="mobile-actions">
-          <button type="button" class="icon-btn" id="mobile-push-btn" data-push-act="header-bell" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false" aria-controls="notif-modal" style="position:relative">
+          <button type="button" class="icon-btn" id="mobile-push-btn" aria-describedby="mobile-push-badge" data-push-act="header-bell" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false" aria-controls="notif-modal" style="position:relative">
             <svg viewBox="0 0 20 20"><path d="M10 3a4.5 4.5 0 0 0-4.5 4.5v2.8c0 .7-.25 1.38-.7 1.9L3.8 13.4h12.4l-1-1.2a3 3 0 0 1-.7-1.9V7.5A4.5 4.5 0 0 0 10 3zm-1.8 12.2a1.8 1.8 0 0 0 3.6 0" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span class="conn-dot" id="mobile-push-dot" style="position:absolute;top:5px;right:5px;width:6px;height:6px;box-shadow:none"></span>
             <span class="push-count-badge tabular" id="mobile-push-badge" hidden>0</span>
@@ -390,7 +390,9 @@
           <button type="button" class="icon-btn" id="mobile-theme-btn" aria-label="Toggle Theme">
             <svg viewBox="0 0 20 20"><path d="M10 3a7 7 0 1 0 7 7c0-.4-.04-.8-.1-1.2A5.5 5.5 0 0 1 11.2 3.1C10.8 3.04 10.4 3 10 3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
           </button>
-          <button type="button" class="phone-only phone-menu-trigger" aria-haspopup="dialog">Menu</button>
+          <button type="button" class="phone-only phone-menu-trigger" aria-haspopup="dialog" aria-label="Menu">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+          </button>
         </div>
       </header>
 
@@ -536,7 +538,9 @@
             <button data-phone-status="all">All</button>
             <button data-phone-status="needs_input">Needs you <b id="phone-waiting"></b></button>
             <button data-phone-status="working">Running <b id="phone-running"></b></button>
-            <button id="phone-more" aria-haspopup="dialog">Filters</button>
+            <button id="phone-more" aria-haspopup="dialog" aria-label="Filters">
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 7h10m4 0h4M3 17h4m4 0h10M15 4v6M9 14v6"/></svg>
+            </button>
           </nav>
           <button class="phone-only" id="phone-clear" hidden></button>
           <div class="sessions-toolbar" id="phone-toolbar">
@@ -550,6 +554,7 @@
                   <span>New Session</span>
                 </button>
               </div>
+              <button type="button" class="phone-only" id="phone-search-cancel">Cancel</button>
             </div>
 
             <div class="seg-control sess-provider-bar" id="sess-provider-seg" role="group" aria-label="Filter by provider">
@@ -747,7 +752,9 @@
                 </div>
               </div>
             </div>
-            <button type="button" class="phone-only phone-menu-trigger" aria-haspopup="dialog">Menu</button>
+            <button type="button" class="phone-only phone-menu-trigger" aria-haspopup="dialog" aria-label="Menu">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+          </button>
           </div>
 
           <!-- Compact VS Code Native Model & Thinking Menu Popover -->

@@ -1702,7 +1702,7 @@
     }
     toggle.textContent = history ? 'Back' : 'History';
     toggle.setAttribute('aria-label', history ? 'Back from History' : 'History');
-    if (input) input.placeholder = history ? 'Search history' : 'Search all sessions';
+    if (input) input.placeholder = history ? 'Search history' : phone && S.isPhoneHome() ? 'Search sessions' : 'Search all sessions';
     toggle.onclick = () => {
       const prop = phone ? 'sessStatus' : 'sidebarFilter';
       if (!history) view.back = { mode, query: input?.value || '', scroll:list?.scrollTop || 0,
