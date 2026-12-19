@@ -16,8 +16,7 @@ async function shot118(cdp, sessionId, name) {
 // row"; the owner will hold several ChatGPT subscriptions, so several Codex accounts must work). Since #114 the app knew
 // the name 'codex' and refused it everywhere. Now the account features alone open for it, and nothing else does:
 //   (a) a PC that sends providers.codex gets a Codex row in the sidebar and a Codex card on Pulse (label Codex, its plan,
-//       its own bar tone, a codex:default "+ Sign in" row when nothing is signed in), and a Codex card is never counted
-//       as Antigravity in the standby notice; a PC on an older build (no providers.codex) shows no Codex row at all;
+//       its own bar tone, a codex:default sign-in row). Older PCs without providers.codex show no Codex row.
 //   (b) the add tray offers a Codex tab only when the chosen PC's own state lists providers.codex, and signs in there
 //       with a live-only, code-taking accountAdd naming codex;
 //   (c) the sign-in sheet for a device-code sign-in shows the code to type on OpenAI's page and the page's link (only
@@ -193,7 +192,6 @@ module.exports = {
         const a = q(${JSON.stringify(CODEX_A)});
         const b = q(${JSON.stringify(CODEX_B)});
         const agy = q(${JSON.stringify(AGY)});
-        const standby = document.getElementById('ide-acct-standby-note');
         return {
           ids: Array.from(document.querySelectorAll('#ide-sidebar-accounts [data-quota-card-id]')).map((el) => el.getAttribute('data-quota-card-id')),
           aProv: a ? a.getAttribute('data-account-prov') : '',
@@ -208,8 +206,6 @@ module.exports = {
           a2Use: q(${JSON.stringify(CODEX_A2)})?.querySelector('[data-account-switch]')?.getAttribute('data-account-switch') || '',
           a2Menu: q(${JSON.stringify(CODEX_A2)})?.querySelector('[data-acct-ctx-menu]')?.getAttribute('data-acct-ctx-menu') || '',
           menuProvs: Array.from(document.querySelectorAll('#ide-sidebar-accounts [data-acct-ctx-menu]')).map((el) => [el.getAttribute('data-acct-ctx-menu'), el.getAttribute('data-acct-prov')]),
-          standbyExists: Boolean(standby),
-          standbyHidden: Boolean(standby && standby.hidden),
           banner: document.getElementById('ide-pending-login-slot')?.textContent.replace(/\\s+/g, ' ').trim() || '',
           stateLogin: window.__theoTestWs.getState()?.pendingAccountLogin?.provider || null
         };
@@ -231,11 +227,6 @@ module.exports = {
         `#118 the Codex group has its own mark and the row shows both windows: ${JSON.stringify(side118)}`
       );
       assert.ok(side118.menuProvs.every(([id, prov]) => prov === id.split(':')[0]), `#118 every row's menu button names its own provider: ${JSON.stringify(side118.menuProvs)}`);
-      assert.deepStrictEqual(
-        [side118.standbyExists, side118.standbyHidden],
-        [true, true],
-        '#118 one Antigravity and one Claude account: no standby notice, whatever the three Codex accounts (counted as Antigravity they would make four)'
-      );
       assert.deepStrictEqual(
         [side118.stateLogin, /Signing in: Codex \(Work\)/.test(side118.banner), /Antigravity/.test(side118.banner)],
         ['codex', true, false],
@@ -267,7 +258,6 @@ module.exports = {
         const a = c(${JSON.stringify(CODEX_A)});
         const b = c(${JSON.stringify(CODEX_B)});
         const agyFill = c(${JSON.stringify(AGY)})?.querySelector('.q-fill');
-        const note = document.getElementById('pulse-standby-note');
         return {
           ids: Array.from(grid?.querySelectorAll('[data-quota-card-id]') || []).map((el) => el.getAttribute('data-quota-card-id')),
           title: a?.querySelector('.quota-title-name')?.textContent.trim() || '',
@@ -279,9 +269,7 @@ module.exports = {
           bTitle: b?.querySelector('.quota-title-name')?.textContent.trim() || '',
           bUseProv: b?.querySelector('[data-account-switch]')?.getAttribute('data-account-prov') || '',
           a2Use: c(${JSON.stringify(CODEX_A2)})?.querySelector('[data-account-switch]')?.getAttribute('data-account-switch') || '',
-          provAttrs: Array.from(a?.querySelectorAll('[data-account-prov]') || []).map((el) => el.getAttribute('data-account-prov')),
-          noteExists: Boolean(note),
-          noteHidden: Boolean(note && note.hidden)
+          provAttrs: Array.from(a?.querySelectorAll('[data-account-prov]') || []).map((el) => el.getAttribute('data-account-prov'))
         };
       })()`);
       assert.deepStrictEqual(pulse118.ids, [AGY, CLAUDE, CODEX_A, CODEX_B, CODEX_A2], `#118 Pulse lists every Codex account: ${JSON.stringify(pulse118.ids)}`);
@@ -292,30 +280,8 @@ module.exports = {
       );
       assert.ok(pulse118.provAttrs.length > 0 && pulse118.provAttrs.every((p) => p === 'codex'), `#118 every button on a Codex card names codex: ${JSON.stringify(pulse118.provAttrs)}`);
       assert.ok(pulse118.codexBg && pulse118.agyBg && pulse118.codexBg !== pulse118.agyBg, `#118 Pulse's Codex bar is not Antigravity's blue: ${pulse118.codexBg} vs ${pulse118.agyBg}`);
-      assert.deepStrictEqual([pulse118.noteExists, pulse118.noteHidden], [true, true], '#118 no standby notice on Pulse either');
+
       await shot118(cdp, sessionId, 'codex-accounts-1440');
-      // Positive control: the notice itself works here: a second Antigravity account brings it up.
-      const control118 = await evalJs(`(async () => {
-        const st = window.__theoTestWs.getState();
-        const agy = st.providers.antigravity;
-        const extra = JSON.parse(JSON.stringify(agy.accounts[0]));
-        extra.id = 'antigravity:agy118b@example.com'; extra.active = false; extra.account.email = 'agy118b@example.com';
-        agy.accounts.push(extra);
-        window.__theoTestWs.renderAll();
-        await new Promise((r) => setTimeout(r, 80));
-        const note = document.getElementById('ide-acct-standby-note');
-        const out = { hidden: Boolean(note && note.hidden), text: note ? note.textContent : '' };
-        agy.accounts.pop();
-        window.__theoTestWs.renderAll();
-        await new Promise((r) => setTimeout(r, 80));
-        out.hiddenAgain = Boolean(note && note.hidden);
-        return out;
-      })()`);
-      assert.deepStrictEqual(
-        [control118.hidden, /Claude has no standby account/.test(control118.text), control118.hiddenAgain],
-        [false, true, true],
-        `#118 positive control: two Antigravity accounts against one Claude bring the notice up: ${JSON.stringify(control118)}`
-      );
 
       // From here every command that gets past the door is caught at the app's own send point.
       await evalJs(`(() => {
@@ -1062,8 +1028,7 @@ module.exports = {
       console.log(
         '[PASS] Adversarial #118: Codex accounts on the phone (Codex plan Phase 3): a PC that sends providers.codex gets ' +
           'Codex rows in the sidebar and cards on Pulse (label Codex, plan, two bars in the Codex tone, its own mark; a ' +
-          'codex:default + Sign in row when nothing is signed in) and two Codex accounts never count as Antigravity in the ' +
-          'standby notice; a waiting Codex sign-in is offered as Codex; the add tray offers a Codex tab only on a PC that ' +
+          'codex:default + Sign in row when nothing is signed in). A waiting Codex sign-in is offered as Codex. The add tray offers a Codex tab only on a PC that ' +
           'lists Codex and starts a live-only code sign-in there; the device-code sheet shows the code and a safe https ' +
           'link only, no code field, and closes on the PC\'s success; Use, Rename, Move, Refresh and Remove name codex ' +
           'while a Codex send, a new session on a Codex account and any other step stay refused at the door; a Codex ' +

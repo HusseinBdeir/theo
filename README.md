@@ -9,6 +9,12 @@ THEO manages Codex, Claude Code and Google Antigravity sessions across paired co
   - The browser gate is the experience gate (`scripts/verify_experience.cjs`). The VS Code sidebar parity gate (`verify_vscode_parity.cjs`) was retired on 2026-12-12, when the owner stopped using VS Code: the PWA is no longer compared with the sidebar.
   - When the experience gate passes, the deploy records what it was shown in `~/.theo/deploy-gate-passes/`. A later `--redeploy` on the same inputs skips the gate and says so. The inputs are the staged PWA files apart from `theo-hub-bundle.zip`, the gate scripts, the browser, the OS build and revision, fonts and text engine, the locale and time zone, and the Node runtime. A gate failure forgets any pass for its inputs. A pass is recorded only if those inputs are unchanged after the gate has run, and it counts for 7 days. Theo-hub bundle releases use `--redeploy`. Pass `--force-browser-gates` (or set `THEO_FORCE_BROWSER_GATES=1`) to run the gate anyway. The token, provider-parity and shell checks always run. Tests: `node scripts/verify_gate_pass_cache.cjs` and `node scripts/verify_deploy_gate_sharing.cjs`.
 
+## Accounts & Usage
+
+Open **•••** for **Details** and **Sort by quota**. Sorting is available when a provider has multiple accounts. Turn it off to restore manual order. In compact rows, ★ marks the default login only when the provider has multiple accounts. Open another account and choose **Set as default** to change it.
+
+When one provider has a backup and the other has a single signed-in account, **Details** labels the latter **Only login**. Use **Details** to toggle **Quiet** for a connected computer. Open an Antigravity account to hide or show its Claude and GPT quota bars. Use **Add** to connect another account at any time.
+
 ## Windows setup and checks
 
 Use the Windows installer from THEO to set up the standalone Node Hub. A registered installation can pair again without reinstalling. If setup stops, check the failed step and request a fresh pairing code when necessary. The signed updater maintains the installed Hub. The PWA works independently of VS Code.

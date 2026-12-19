@@ -5110,10 +5110,11 @@ async function main() {
       const agyButton = document.querySelector('#ide-sidebar-accounts [data-account-prov="antigravity"] [data-side-acct-toggle]');
       if (agyButton?.getAttribute('aria-expanded') === 'false') agyButton.click();
       const hiddenSideLabels = Array.from(document.querySelectorAll('#ide-sidebar-accounts .ide-qlbl')).map((el) => el.textContent?.trim() || '');
-      const sideShowPillText = document.getElementById('ide-toggle-3p-pill')?.textContent?.trim() || '';
+      const showPool = document.querySelector('#ide-sidebar-accounts [data-toggle-3p-quota="show"]');
+      const sideShowPillText = showPool?.getAttribute('aria-label');
       const sidePoolBeforeRestore = document.querySelectorAll('#ide-sidebar-accounts .ide-qpool-3p').length;
       const badgeBeforeSideRestore = document.getElementById('mobile-push-badge')?.textContent?.trim() || '';
-      document.getElementById('ide-toggle-3p-pill')?.click();
+      showPool?.click();
       await new Promise((r) => setTimeout(r, 40));
       const restoredSideLabels = Array.from(document.querySelectorAll('#ide-sidebar-accounts .ide-qlbl')).map((el) => el.textContent?.trim() || '');
       const restoredSidePoolCount = document.querySelectorAll('#ide-sidebar-accounts .ide-qpool-3p').length;
@@ -5153,7 +5154,7 @@ async function main() {
     assert.strictEqual(togglePoolVerify.showBtnText, 'Show Claude & GPT', 'Pulse header button must switch to Show Claude & GPT when hidden');
     assert.strictEqual(togglePoolVerify.hiddenSideLabels.some((l) => /Claude\s*&\s*GPT/i.test(l)), false, 'Hiding 3P must remove Claude & GPT bars from Desktop IDE sidebar');
     assert.strictEqual(togglePoolVerify.sidePoolBeforeRestore, 0, 'Desktop IDE sidebar must not render .ide-qpool-3p while hidden');
-    assert.strictEqual(togglePoolVerify.sideShowPillText, 'Show Claude & GPT', 'The sidebar names the hidden Claude & GPT pool');
+    assert.strictEqual(togglePoolVerify.sideShowPillText, 'Show Claude and GPT quota bars', 'The account can restore the hidden pool');
     assert.ok(togglePoolVerify.restoredSideLabels.includes('Claude & GPT (5hr)') && togglePoolVerify.restoredSideLabels.includes('Claude & GPT (7 day)'), 'Clicking + 3P must restore Claude & GPT bars');
     assert.ok(togglePoolVerify.restoredSidePoolCount >= 1, 'Restoring 3P must re-render .ide-qpool-3p in Desktop IDE sidebar');
     assert.strictEqual(Number(togglePoolVerify.badgeAfterRestore || 0), Number(togglePoolVerify.badgeBeforeSideRestore || 0) + 1, 'Restoring 3P >= 90% bar must increment the quota alert badge count by 1');
@@ -35000,8 +35001,7 @@ async function main() {
       }
     }
 
-    // Adversarial #82: Phase 2 standby account notice (hidden on 1/1, 2/2, and 2/0; visible on 2/1 and 1/2 across
-    // desktop sidebar + mobile Pulse with + Add pre-selecting missing provider) + Idea #2 parityDue cards
+    // Adversarial #82: Compact account defaults, no standby prompts, and parityDue cards
     // (deduplicated across 2 online hosts, blocking overdue styling, zero overflow on mobile Pulse).
     {
       const now79 = Date.now();
@@ -35119,15 +35119,15 @@ async function main() {
           height: 900
         });
         const res11 = await evalJs(`(() => ({
-          sideHidden: document.getElementById('ide-acct-standby-note')?.hidden,
+          stars: document.querySelectorAll('#ide-sidebar-accounts .acct-name [data-acct-badge="default"]').length,
           parityCards: document.querySelectorAll('#ide-host-health-stack [data-health-kind="parity-due"]').length,
           parityHead: document.querySelector('#ide-host-health-stack [data-health-kind="parity-due"] .ide-health-head')?.textContent?.trim() || ''
         }))()`);
-        assert.strictEqual(res11.sideHidden, true, '1/1 accounts must hide sidebar standby notice');
+        assert.strictEqual(res11.stars, 0, 'Single-account providers need no star');
         assert.strictEqual(res11.parityCards, 1, 'parityDue must render once even with 2 online hosts');
         assert.ok(/1 gap due in 6 days/.test(res11.parityHead), res11.parityHead);
 
-        // 2 Antigravity / 1 Claude -> "Claude has no standby account" + "+ Add" opens Claude tray
+        // Only the provider with multiple accounts needs a default marker.
         await seed79({
           snap: buildState79({
             agyList: [mkAcct79('antigravity', 'agy1@example.com', true), mkAcct79('antigravity', 'agy2@example.com', false)],
@@ -35137,46 +35137,23 @@ async function main() {
           width: 1440,
           height: 900
         });
-        const res21 = await evalJs(`(() => {
-          const el = document.getElementById('ide-acct-standby-note');
-          const btn = el?.querySelector('[data-account-add-remote]');
-          if (btn) btn.click();
-          const clBtn = document.querySelector('#ide-add-account-tray [data-add-tray-prov="claude"]');
-          const clSelected = Boolean(clBtn?.classList?.contains('active'));
-          document.querySelector('#ide-add-account-tray [data-add-tray-cancel]')?.click();
+        const res21 = await evalJs(`(() => ({
+          stars: Array.from(document.querySelectorAll('#ide-sidebar-accounts .acct-name [data-acct-badge="default"]'),
+            star => star.closest('[data-quota-card-id]').dataset.accountProv),
+          prompt: /no standby account/.test(document.getElementById('ide-sec-accounts').textContent)
+        }))()`);
+        assert.deepStrictEqual(res21.stars, ['antigravity']);
+        assert.strictEqual(res21.prompt, false);
+        const details21 = await evalJs(`(() => {
+          document.getElementById('ide-acct-details-btn').click();
+          const body = document.getElementById('acct-details-body');
           return {
-            hidden: el?.hidden,
-            text: el?.textContent?.trim() || '',
-            addProv: btn?.getAttribute('data-account-add-remote') || '',
-            claudeSelected: clSelected
+            quiet: !!body.querySelector('[data-quiet-toggle]'),
+            only: Array.from(body.querySelectorAll('[data-details-account-id]'))
+              .filter(row => row.textContent.includes('Only login')).map(row => row.dataset.detailsAccountId.split(':')[0])
           };
         })()`);
-        assert.strictEqual(res21.hidden, false, '2/1 accounts must show standby notice');
-        assert.ok(/Claude has no standby account/.test(res21.text), res21.text);
-        assert.strictEqual(res21.addProv, 'claude');
-        assert.strictEqual(res21.claudeSelected, true, '+ Add on standby notice must pre-select Claude');
-
-        // 2/2 and 2/0 must hide standby notice on desktop sidebar
-        await seed79({
-          snap: buildState79({
-            agyList: [mkAcct79('antigravity', 'agy1@example.com', true), mkAcct79('antigravity', 'agy2@example.com', false)],
-            claudeList: [mkAcct79('claude', 'cl1@example.com', true), mkAcct79('claude', 'cl2@example.com', false)]
-          }),
-          tab: 'chat',
-          width: 1440,
-          height: 900
-        });
-        assert.strictEqual(await evalJs(`document.getElementById('ide-acct-standby-note')?.hidden`), true, '2/2 accounts must hide standby notice');
-        await seed79({
-          snap: buildState79({
-            agyList: [mkAcct79('antigravity', 'agy1@example.com', true), mkAcct79('antigravity', 'agy2@example.com', false)],
-            claudeList: []
-          }),
-          tab: 'chat',
-          width: 1440,
-          height: 900
-        });
-        assert.strictEqual(await evalJs(`document.getElementById('ide-acct-standby-note')?.hidden`), true, '2/0 accounts must hide standby notice');
+        assert.deepStrictEqual(details21, { quiet: true, only: ['claude'] });
 
         // 1 Antigravity / 2 Claude on mobile Pulse + blocking overdue parityDue styling -> 0px overflow
         const blockingSnap = buildState79({
@@ -35215,19 +35192,17 @@ async function main() {
           document.querySelector('[data-phone-go="pulse"]').click();
         })()`);
         const resMobile12 = await evalJs(`(() => ({
-          standbyHidden: document.getElementById('pulse-standby-note')?.hidden,
-          standbyText: document.getElementById('pulse-standby-note')?.textContent?.trim() || '',
+          prompt: /no standby account/.test(document.body.textContent),
           parityText: document.getElementById('pulse-parity-due-card')?.textContent?.trim() || '',
           parityCrit: document.getElementById('pulse-parity-due-card')?.classList?.contains('is-off') || false,
           overflowPx: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
         }))()`);
-        assert.strictEqual(resMobile12.standbyHidden, false, '1/2 accounts must show Pulse standby notice');
-        assert.ok(/Antigravity has no standby account/.test(resMobile12.standbyText), resMobile12.standbyText);
+        assert.strictEqual(resMobile12.prompt, false, 'No Pulse standby prompt');
         assert.ok(/1 gap overdue by 2 days/.test(resMobile12.parityText), resMobile12.parityText);
         assert.strictEqual(resMobile12.parityCrit, true, 'Overdue parityDue must render is-off alert styling on Pulse');
-        assert.strictEqual(resMobile12.overflowPx, 0, 'Mobile Pulse with standby + parity card must have 0px horizontal overflow');
+        assert.strictEqual(resMobile12.overflowPx, 0, 'Mobile Pulse with parity card must have 0px horizontal overflow');
 
-        console.log('[PASS] Adversarial #82: Phase 2 standby account notice (1/1, 2/2 & 2/0 hidden, 2/1 & 1/2 across sidebar + Pulse + Add pre-select) & Idea #2 parityDue cards verified!');
+        console.log('[PASS] Adversarial #82: Compact defaults, no standby prompts and parityDue cards verified!');
       } finally {
         await cdp.send(
           'Emulation.setDeviceMetricsOverride',

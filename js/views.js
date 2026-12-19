@@ -3024,31 +3024,10 @@
     }
   }
 
-  function computeProviderStandbyNotice(counts) {
-    const agyCount = Number(counts?.antigravity || 0);
-    const claudeCount = Number(counts?.claude || 0);
-    if (!(agyCount >= 1 && claudeCount >= 1)) return null;
-    if (agyCount >= 2 && claudeCount === 1) {
-      return {
-        missingProvider: /*parity:provider_standby_notice*/ 'claude',
-        missingLabel: 'Claude Code',
-        shortLabel: 'Claude',
-        otherLabel: 'Antigravity',
-        headline: 'Claude has no standby account',
-        detail: 'Limits wait for reset while Antigravity can switch.'
-      };
-    }
-    if (claudeCount >= 2 && agyCount === 1) {
-      return {
-        missingProvider: /*parity:provider_standby_notice*/ 'antigravity',
-        missingLabel: 'Antigravity',
-        shortLabel: 'Antigravity',
-        otherLabel: 'Claude Code',
-        headline: 'Antigravity has no standby account',
-        detail: 'Limits wait for reset while Claude Code can switch.'
-      };
-    }
-    return null;
+  function computeProviderStandbyNotice({ antigravity, claude }) {
+    if (antigravity > 1 && claude === 1) return /*parity:provider_standby_notice*/ 'claude';
+    if (claude > 1 && antigravity === 1) return /*parity:provider_standby_notice*/ 'antigravity';
+    return '';
   }
 
   function resolveFleetParityDue() {
@@ -4377,18 +4356,12 @@
         : 'Live telemetry';
     }
     if (quotaGrid && !(S.activeInlineAcctEdit && document.activeElement && quotaGrid.contains(document.activeElement) && document.activeElement.matches('.ide-acct-inline-edit'))) {
-      const signedInCounts = { antigravity: 0, claude: 0 };
       const phone = window.matchMedia('(max-width: 760px)').matches;
       if (S.phoneAccount && (!phone || S.phoneAccount.host !== S.getContextualProviders({ surface: 'accounts' }).deviceId ||
           !ordered.some(({acct, provKey}) => (acct.id || `${provKey}:default`) === S.phoneAccount.id && isSignedInQuotaCard(acct)))) {
         S.phoneAccount = null;
       }
       const htmlCards = ordered.map(({ acct, provKey, isArraySource, snapshotStale, snapshotAt }, index) => {
-        // The standby notice weighs Antigravity against Claude Code only: a Codex card counts for neither.
-        if (isSignedInQuotaCard(acct)) {
-          if (/*parity:provider_standby_notice*/ provKey === 'claude') signedInCounts.claude += 1;
-          else if (/*parity:provider_standby_notice*/ provKey === 'antigravity') signedInCounts.antigravity += 1;
-        }
         const sameProvEntries = ordered.filter((x) => x.provKey === provKey);
         const sameCnt = sameProvEntries.length;
         const header = ordered[index - 1]?.provKey !== provKey ? accountGroupHeader(provKey, sameCnt) : '';
@@ -4411,21 +4384,6 @@
       if (focusCard && focusKey && !previous.isConnected) {
         Array.from(quotaGrid.children).find(c => c.dataset.quotaCardId === focusCard)
           ?.querySelector(`[${focusKey}]`)?.focus({ preventScroll: true });
-      }
-      const standbyEl = S.$('pulse-standby-note');
-      if (standbyEl) {
-        const notice = computeProviderStandbyNotice(signedInCounts);
-        if (!notice) {
-          standbyEl.hidden = true;
-          S.domPatch.setHtml(standbyEl, '');
-        } else {
-          standbyEl.hidden = false;
-          S.domPatch.setHtml(
-            standbyEl,
-            `<span class="pulse-standby-copy"><strong>${S.esc(notice.headline)}</strong> <span class="meta-timestamp">${S.esc(notice.detail)}</span></span>`
-            + `<button type="button" class="quota-add-btn" data-account-add-remote="${notice.missingProvider}">+ Add ${S.esc(notice.shortLabel)}</button>`
-          );
-        }
       }
     }
 
@@ -4751,7 +4709,7 @@
   }
 
   // Keep time windows in fixed slots. A model pool can fill an unused top slot.
-  function compactAccount(info) {
+  function compactAccount(info, multi) {
     const [primary, ...extra] = info.pools;
     const stale = primary?.stale || info.accountUsageStale;
     const status = !info.eligible || !primary?.eligible ? 'Off'
@@ -4789,7 +4747,7 @@
     const html = `<span class="acct-summary">
       <span class="acct-name">
         <span class="ide-acct-role"><span class="ide-acct-role-text">${nameHtml}</span></span>
-        ${info.isDefault ? '<span data-acct-badge="default" aria-label="Default account">★</span>' : ''}
+        ${multi && info.isDefault ? '<span data-acct-badge="default" data-micro-tip="Default account" aria-label="Default account">★</span>' : ''}
         ${warning ? `<span class="acct-alert" title="${S.esc(warning)}" aria-label="${S.esc(warning)}">⚠</span>` : ''}
       </span>
       <span class="acct-meta"><span class="ide-acct-plan">${S.esc(info.shortPlan)}</span>
@@ -5364,7 +5322,7 @@
       ? `<button type="button" class="quota-switch-btn" data-account-switch="${S.esc(acctId)}" data-account-prov="${key}" aria-label="Set default ${S.esc(label)} login to ${S.esc(info.identityFull)}">${S.UI_ICONS.swap}<span>Set default</span></button>`
       : '';
 
-    const compact = phone && isCollapsed ? compactAccount(info) : null;
+    const compact = phone && isCollapsed ? compactAccount(info, multi) : null;
     const collapsedPoolsSummaryHtml = isCollapsed && !phone && !info.quotaNotice
       ? `<div class="quota-collapsed-summary tabular"><span class="quota-collapsed-ident">${S.esc(info.identityFull)}</span><span class="quota-collapsed-pools">${info.pools
           .map((p) => {

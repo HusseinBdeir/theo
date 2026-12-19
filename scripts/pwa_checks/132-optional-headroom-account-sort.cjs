@@ -237,7 +237,7 @@ module.exports = {
         return { ids: actions.map(b => b.id), aligned };
       })()`);
       assert.ok(options.aligned, '#132 account option icons must center alongside their labels without overflow');
-      assert.deepStrictEqual(options.ids, ['ide-acct-details-btn', 'ide-acct-sort-btn', 'ide-toggle-3p-pill', 'ide-quiet-host-btn']);
+      assert.deepStrictEqual(options.ids, ['ide-acct-details-btn', 'ide-acct-sort-btn']);
       // 2b. Minimum-width narrow sidebar (240px / html.sidebar-narrow) with primary header controls visible.
       const narrowCheck = await evalJs(`(() => {
         document.documentElement.style.setProperty('--ide-sidebar-w', '240px');
@@ -261,22 +261,7 @@ module.exports = {
       assert.strictEqual(narrowCheck.rowOverflow, false, '#132 240px narrow header row must not overflow');
       assert.ok(narrowCheck.rightEdge <= narrowCheck.sideRight - 8, `#132 240px narrow header actions must fit inside sidebar (${narrowCheck.rightEdge} > ${narrowCheck.sideRight - 8})`);
 
-      // Also check 240px narrow header when 3P pill is hidden (common case): label must not clip at all.
-      const narrowNo3pCheck = await evalJs(`(() => {
-        document.documentElement.style.setProperty('--ide-sidebar-w', '240px');
-        document.documentElement.classList.add('sidebar-narrow');
-        const pill3p = document.getElementById('ide-toggle-3p-pill');
-        const wasHidden = pill3p ? pill3p.hidden : true;
-        if (pill3p) pill3p.hidden = true;
-        const hdr = document.querySelector('#ide-sec-accounts > .ide-side-summary');
-        const label = hdr?.querySelector('.ide-side-summary-left > span:not(.ide-chevron):not(.ide-side-count)');
-        const res = { labelClipped: label.scrollWidth > label.clientWidth, rowOverflow: hdr.scrollWidth > hdr.clientWidth };
-        if (pill3p) pill3p.hidden = wasHidden;
-        document.documentElement.style.removeProperty('--ide-sidebar-w');
-        document.documentElement.classList.remove('sidebar-narrow');
-        return res;
-      })()`);
-      assert.deepStrictEqual(narrowNo3pCheck, { labelClipped: false, rowOverflow: false }, '#132 240px narrow header without 3P pill must not clip label');
+      assert.strictEqual(narrowCheck.labelClipped, false, '#132 narrow header label fits');
 
       // 3. Click #ide-acct-sort-btn: per-provider headroom order applied; a passed reset needs a new reading,
       //    3P bars ignored, ties keep manual order, unprobed before exhausted 100%.

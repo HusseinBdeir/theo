@@ -3291,6 +3291,15 @@
         '<div>Auto uses current balances and reset times while it learns.</div>') + '</details>';
   }
 
+  // Keep standby information inside Details, without prompting to add an account.
+  function syncAccountStandbyNotice(rows) {
+    const counts = { antigravity: 0, claude: 0 };
+    for (const { acct, provKey } of rows) {
+      if (S.isSignedInQuotaCard(acct) && Object.hasOwn(counts, provKey)) counts[provKey]++;
+    }
+    return S.computeProviderStandbyNotice(counts);
+  }
+
   function renderAccountDetailsModal() {
     const bodyEl = S.$('acct-details-body');
     if (!bodyEl) return;
@@ -3318,6 +3327,7 @@
     const nowMs = Date.now();
     const expanded = new Set(Array.from(bodyEl.querySelectorAll('.acct-capacity[open]'),
       el => el.closest('[data-details-account-id]')?.dataset.detailsAccountId));
+    const onlyLogin = syncAccountStandbyNotice(visibleRows);
     const acctsHtml = visibleRows.length
       ? visibleRows
           .map(({ acct, provKey, isArraySource, snapshotStale, snapshotAt }) => {
@@ -3331,6 +3341,7 @@
               snapshotAt: Number(snapshotAt || 0)
             });
             const statusTags = [
+              info.signedIn && provKey === onlyLogin ? '<span class="ide-plan-tag">Only login</span>' : '',
               info.isDefault ? '<span class="ide-acct-live-pill">Default</span>' : '',
               info.runningCount > 0 ? `<span class="ide-plan-tag tabular">Running ${info.runningCount}</span>` : '',
               `<span class="ide-plan-tag">${S.esc(info.eligibilityLabel)}</span>`
@@ -3516,34 +3527,6 @@
       stackEl.hidden = false;
       stackEl.innerHTML = cards.join('');
     }
-  }
-
-  function syncAccountStandbyNotice(signedInCards) {
-    const el = S.$('ide-acct-standby-note');
-    if (!el) return;
-    // Antigravity against Claude Code only: a Codex card counts for neither.
-    const counts = { antigravity: 0, claude: 0 };
-    for (const entry of Array.isArray(signedInCards) ? signedInCards : []) {
-      if (/*parity:provider_standby_notice*/ entry?.provKey === 'claude') counts.claude += 1;
-      else if (/*parity:provider_standby_notice*/ entry?.provKey === 'antigravity') counts.antigravity += 1;
-    }
-    const notice = S.computeProviderStandbyNotice?.(counts) || null;
-    if (!notice) {
-      el.hidden = true;
-      el.dataset.sig = '';
-      S.domPatch.setHtml(el, '');
-      return;
-    }
-    const sig = `${notice.missingProvider}:${notice.headline}`;
-    el.hidden = false;
-    if (el.dataset.sig === sig) return;
-    el.dataset.sig = sig;
-    const tip = `${notice.detail} Use + Add to pair a backup.`;
-    S.domPatch.setHtml(
-      el,
-      `<span class="ide-acct-standby-copy" data-micro-tip="${S.esc(tip)}">${S.esc(notice.headline)}</span>`
-      + `<button type="button" class="ide-link-pill ide-acct-standby-btn" data-account-add-remote="${notice.missingProvider}" data-micro-tip="Add a standby ${S.esc(notice.missingLabel)} account">+ Add</button>`
-    );
   }
 
   function finishIdeInlineRename(commit = true) {
@@ -7860,41 +7843,6 @@
     renderIdePendingLoginBanner();
     renderIdeHostHealthCards();
     const hide3pSide = S.isThirdPartyQuotaHidden();
-    const has3pSide = S.hasAnyAntigravityThirdPartyBars();
-    const side3pPill = S.$('ide-toggle-3p-pill');
-    const sideQuietBtn = S.$('ide-quiet-host-btn');
-    if (sideQuietBtn) {
-      const fleet = S.getUnifiedFleetDevices ? S.getUnifiedFleetDevices() : [];
-      const devFilter =
-        S.prefs?.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
-          ? S.prefs.selectedDeviceFilter
-          : '';
-      const targetHost =
-        (devFilter ? fleet.find((d) => d && d.id === devFilter) : null) ||
-        fleet.find((d) => d && d.local && d.hostPower) ||
-        fleet.find((d) => d && d.online && d.hostPower) ||
-        fleet.find((d) => d && d.hostPower) ||
-        null;
-      if (targetHost?.id && targetHost?.hostPower) {
-        const qOn = Boolean(S.getEffectiveQuietHostInfo?.(targetHost)?.quietHost);
-        const onBatt = Boolean(targetHost.hostPower?.onBattery);
-        const qLabel = S.quietPillLabel ? S.quietPillLabel(targetHost, 'sidebar') : 'Quiet';
-        sideQuietBtn.hidden = false;
-        sideQuietBtn.dataset.quietToggle = targetHost.id;
-        sideQuietBtn.setAttribute('aria-pressed', qOn ? 'true' : 'false');
-        sideQuietBtn.classList.toggle('active', qOn);
-        sideQuietBtn.classList.toggle('is-battery', onBatt);
-        sideQuietBtn.setAttribute('aria-label', S.quietPillAria ? S.quietPillAria(targetHost) : 'Toggle Quiet Host');
-        sideQuietBtn.dataset.microTip = S.quietSidebarTip ? S.quietSidebarTip(targetHost) : '';
-        const qTxtEl = sideQuietBtn.querySelector?.('.quiet-pill-text');
-        if (qTxtEl) qTxtEl.textContent = qLabel;
-        else sideQuietBtn.textContent = qLabel;
-      } else {
-        sideQuietBtn.hidden = true;
-        sideQuietBtn.dataset.quietToggle = '';
-        delete sideQuietBtn.dataset.microTip;
-      }
-    }
     const sideSortBtn = S.$('ide-acct-sort-btn');
     const syncSideSortBtn = (sortByHeadroom, hasMultiPerProvider) => {
       if (!sideSortBtn) return;
@@ -7926,19 +7874,7 @@
         accountRefreshState = null;
       }
       accountViewHost = currentHost;
-      const optionsBtn = S.$('acct-options-btn');
-      if (optionsBtn) {
-        const quiet = sideQuietBtn && !sideQuietBtn.hidden && sideQuietBtn.classList.contains('active');
-        optionsBtn.textContent = quiet ? sideQuietBtn.textContent.trim() + ' ⋯' : '•••';
-      }
       const selected = signedInCards.find(entry => entry.id === previewAccount);
-      const anyAgyExpanded = /*parity:third_party_quota_toggle*/ selected?.provKey === 'antigravity';
-      if (side3pPill) {
-        side3pPill.hidden = !((has3pSide || hide3pSide) && !anyAgyExpanded);
-        side3pPill.setAttribute('data-toggle-3p-quota', hide3pSide ? 'show' : 'hide');
-        side3pPill.querySelector('span').textContent = hide3pSide ? 'Show Claude & GPT' : 'Hide Claude & GPT';
-        side3pPill.setAttribute('aria-pressed', hide3pSide ? 'true' : 'false');
-      }
       if (acctsCountEl) {
         acctsCountEl.hidden = configuredCards.length === 0;
         acctsCountEl.textContent = String(configuredCards.length);
@@ -8040,7 +7976,7 @@
         const nick = info.nickname;
         const badgeTxt = info.identityShort;
         const limits = info.limits;
-        const compact = S.compactAccount(info);
+        const compact = S.compactAccount(info, multi);
         const allStale = info.pools.length > 0 && info.pools.every((p) => p.stale);
         const refresh = accountRefreshState?.id === acctId ? accountRefreshState : null;
         const renderSideRow = (bEval, isThirdParty) => {
@@ -8189,17 +8125,10 @@
             ?.querySelector(`[${focusAttr}]`)?.focus({ preventScroll: true });
         }
       }
-      syncAccountStandbyNotice(signedInCards);
     } else {
       if (sideSortBtn) {
         const { sortByHeadroom, hasMultiPerProvider } = S.getOrderedPulseQuotaCards();
         syncSideSortBtn(sortByHeadroom, hasMultiPerProvider);
-      }
-      if (side3pPill) {
-        side3pPill.hidden = !(has3pSide || hide3pSide);
-        side3pPill.setAttribute('data-toggle-3p-quota', hide3pSide ? 'show' : 'hide');
-        side3pPill.querySelector('span').textContent = hide3pSide ? 'Show Claude & GPT' : 'Hide Claude & GPT';
-        side3pPill.setAttribute('aria-pressed', hide3pSide ? 'true' : 'false');
       }
     }
 
@@ -10787,7 +10716,6 @@
     renderCollapsedGroupWorkingBadgeHtml,
     renderIdeHostHealthCards,
     renderIdePendingLoginBanner,
-    syncAccountStandbyNotice,
     renderIdeSidebar,
     renderLinkParentModalList,
     reorderSessionGroup,
