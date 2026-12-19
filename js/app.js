@@ -41,6 +41,7 @@
 
   const DEFAULT_NOTIF = {
     enabled: false, approvals: true, completed: true, quota: true,
+    standaloneSessions: true, parentSessions: true, subSessions: false,
     paymentHolds: true, dailyScorecard: true,
     morning: true, morningHour: 8, evening: true, eveningHour: 21
   };
@@ -2130,6 +2131,30 @@
   }
 
   // ---------- Unchecked Notifications Ledger & Home Screen App Badge ----------
+  // Classify the whole snapshot before filtering it. A child may be closed, on a
+  // different host, or outside the current sidebar view. Keep the role on cached alerts too.
+  function sessionAlerts(rows = appState?.rows || []) {
+    const roles = new Map();
+    for (const r of rows) {
+      if (!r?.id) continue;
+      if (r.parentId && r.parentId !== r.id) {
+        roles.set(r.id, 'sub');
+        if (!r.archived && roles.get(r.parentId) !== 'sub') roles.set(r.parentId, 'parent');
+      } else if (!roles.has(r.id)) roles.set(r.id, 'standalone');
+    }
+    const role = (id, fallback) => roles.get(id) || fallback || 'standalone';
+    const allows = (id, fallback) => {
+      if (!id) return true;
+      switch (role(id, fallback)) {
+        case 'sub': return prefs.notif.subSessions === true;
+        case 'parent': return prefs.notif.parentSessions !== false;
+        default: return prefs.notif.standaloneSessions !== false;
+      }
+    };
+    const visible = item => allows(item?.threadId || item?.sessionId, item?.sessionRole);
+    return { role, allows, visible };
+  }
+
   function loadNotifLog() {
     const raw = loadJson(STORAGE_KEYS.NOTIFS, []);
     return Array.isArray(raw) ? raw : [];
@@ -2232,6 +2257,7 @@
   // opts.excludeLiveApprovals (Upgrade Plan Phase 2): the desktop sidebar's Alerts bell leaves out requests that are
   // still waiting, because the Inbox ("Needs you") is their home; the title, phone badge and app badge keep them.
   function computeTheoUnreadBadgeCount(items = null, opts = {}) {
+    const alerts = opts.alerts || sessionAlerts();
     const excludeLiveApprovals = Boolean(opts.excludeLiveApprovals);
     const liveApprovalTags = excludeLiveApprovals
       ? new Set((appState?.approvals || []).filter((a) => a && a.id).map((a) => `theo-app-${a.id}`))
@@ -2252,7 +2278,7 @@
           )
         : null;
     const uncheckedNotifs = list.filter((x) => {
-      if (!x || x.checked || isHiddenThirdPartyNotifItem(x)) return false;
+      if (!x || x.checked || !alerts.visible(x) || isHiddenThirdPartyNotifItem(x)) return false;
       if (liveUnreadIds) {
         const tag = String(x.tag || '');
         const isUnreadNotif =
@@ -2282,7 +2308,7 @@
     const checkedSet = loadCheckedNotifKeys();
     let liveExtra = 0;
     for (const a of excludeLiveApprovals ? [] : appState?.approvals || []) {
-      if (!a || !a.id) continue;
+      if (!a || !a.id || !alerts.allows(a.sessionId)) continue;
       const appTag = `theo-app-${a.id}`;
       if (!seenApprovalTags.has(appTag) && !checkedSet.has(appTag)) {
         liveExtra++;
@@ -2290,7 +2316,7 @@
     }
     for (const r of appState?.rows || []) {
       if (!r || !r.id || r.archived || !r.unread) continue;
-      if (activeChatSelectedId && r.id === activeChatSelectedId) continue;
+      if (!alerts.allows(r.id) || (activeChatSelectedId && r.id === activeChatSelectedId)) continue;
       const unreadKey = `theo-unread-${r.id}`;
       const versionKey = getUnreadRowVersionKey(r, r.at || 0);
       const legacyUnreadKey = `theo-unread-${r.id}-${r.stepCount || r.at || 0}`;
@@ -2321,8 +2347,9 @@
   }
 
   function updateAppBadgeCount(closeOsNotifications = false, checkedTags = []) {
-    const items = loadNotifLog();
-    const count = computeTheoUnreadBadgeCount(items);
+    const alerts = sessionAlerts();
+    const items = loadNotifLog().filter(alerts.visible);
+    const count = computeTheoUnreadBadgeCount(items, { alerts });
 
     const mobBadge = $('mobile-push-badge');
     if (mobBadge) {
@@ -2335,7 +2362,7 @@
       }
     }
 
-    const railCount = computeTheoUnreadBadgeCount(items, { excludeLiveApprovals: true });
+    const railCount = computeTheoUnreadBadgeCount(items, { excludeLiveApprovals: true, alerts });
     const railBadge = $('rail-push-badge');
     if (railBadge) {
       if (railCount > 0) {
@@ -2428,6 +2455,7 @@
       body: String(rawItem.body || prev?.body || ''),
       tab: String(rawItem.tab || prev?.tab || (rawItem.threadId ? 'chat' : 'pulse')),
       threadId: String(rawItem.threadId || rawItem.sessionId || prev?.threadId || ''),
+      sessionRole: rawItem.sessionRole || prev?.sessionRole || '',
       provider: String(rawItem.provider || prev?.provider || ''),
       reminderId: String(rawItem.reminderId || prev?.reminderId || ''),
       sessionTitle: String(rawItem.sessionTitle || prev?.sessionTitle || ''),
@@ -2459,12 +2487,13 @@
     let changed = false;
     const next = [...existing];
 
+    const alerts = sessionAlerts(rows);
     const activeApprovalTags = new Set();
     for (const a of approvals) {
       if (!a || !a.id) continue;
       const tag = `theo-app-${a.id}`;
       activeApprovalTags.add(tag);
-      if (checkedSet.has(tag)) continue;
+      if (checkedSet.has(tag) || !alerts.allows(a.sessionId)) continue;
       if (!next.some((x) => x && (x.id === tag || x.tag === tag))) {
         const isQ = a.kind === 'question' || /question/i.test(String(a.toolName || ''));
         next.unshift({
@@ -2476,6 +2505,7 @@
           body: String(a.detail || a.toolName || 'Waiting for confirmation'),
           tab: a.sessionId ? 'chat' : 'pulse',
           threadId: String(a.sessionId || ''),
+          sessionRole: alerts.role(a.sessionId),
           provider: String(a.provider || 'antigravity'),
           reminderId: '',
           sessionTitle: String(a.title || 'Session'),
@@ -2574,6 +2604,7 @@
         }
         continue;
       }
+      if (!alerts.allows(r.id)) continue;
       const tag = `theo-unread-${r.id}`;
       const versionKey = getUnreadRowVersionKey(r, r.at || 0);
       const legacyVersionKey = `theo-unread-${r.id}-${r.stepCount || r.at || 0}`;
@@ -2603,6 +2634,7 @@
           id: tag,
           tag,
           turnKey: versionKey,
+          sessionRole: alerts.role(r.id),
           title: `● Unread Session · ${r.title || 'Session'}`,
           body: lastTxt
             ? lastTxt.slice(0, 140)
@@ -3244,7 +3276,7 @@
     }
   }
 
-  function checkServerLastNotificationOnResume(nextState) {
+  function checkServerLastNotificationOnResume(nextState, alerts) {
     if (!nextState || typeof nextState !== 'object') return;
     const rawList = [
       ...(Array.isArray(nextState.recentNotifications) ? nextState.recentNotifications : []),
@@ -3268,7 +3300,7 @@
       if (isNotifConsumed(notifId, notifTag)) continue;
 
       const ageMs = Date.now() - Number(item.at || item.ts || 0);
-      if (ageMs < 0 || ageMs > 25 * 60 * 1000) {
+      if (!alerts.visible(item) || ageMs < 0 || ageMs > 25 * 60 * 1000) {
         markNotifConsumed(notifId, notifTag);
         continue;
       }
@@ -3312,6 +3344,7 @@
         tag: notifTag,
         tab: ln.tab || (ln.threadId ? 'chat' : 'discipline'),
         threadId: ln.threadId || '',
+        sessionRole: ln.sessionRole || '',
         provider: ln.provider || '',
         reminderId: ln.reminderId || '',
         title: ln.title || '',
@@ -3356,7 +3389,8 @@
     const approvals = Array.isArray(nextState.approvals) ? nextState.approvals : [];
     const rows = Array.isArray(nextState.rows) ? nextState.rows : [];
 
-    checkServerLastNotificationOnResume(nextState);
+    const alerts = sessionAlerts(rows);
+    checkServerLastNotificationOnResume(nextState, alerts);
 
     // Evaluate live usage rate >= 90% alerts across Antigravity & Claude Code (even on initial load if not yet seen in this reset window)
     if (nf.quota !== false) {
@@ -3438,6 +3472,7 @@
       if (!a || !a.id || seenApprovalIds.has(a.id)) continue;
       seenApprovalIds.add(a.id);
       if (a.sessionId) newlyNotifiedSessions.add(a.sessionId);
+      if (!alerts.allows(a.sessionId)) continue;
       const isQ = a.kind === 'question' || /question/i.test(String(a.toolName || ''));
       const tag = `theo-app-${a.sessionId || a.id}`;
       const targetTab = a.sessionId ? 'chat' : 'pulse';
@@ -3446,6 +3481,7 @@
         tag,
         tab: targetTab,
         threadId: a.sessionId || '',
+        sessionRole: alerts.role(a.sessionId),
         provider: a.provider || 'antigravity',
         sessionTitle: a.title || 'Session',
         url: a.sessionId
@@ -3500,6 +3536,8 @@
       prevRowStatuses.set(r.id, curStatus);
       if (curStep > 0) prevRowSteps.set(r.id, curStep);
       if (curAt > 0) prevRowAts.set(r.id, curAt);
+      // Muted sessions still advance their baseline so enabling them cannot replay an old turn.
+      if (!alerts.allows(r.id)) continue;
 
       const isDone =
         curStatus === 'completed' || curStatus === 'idle' || curStatus === 'done';
@@ -3533,6 +3571,7 @@
         if (alreadyLoggedSameText) continue;
         const navTarget = {
           id: doneId,
+          sessionRole: alerts.role(r.id),
           tag,
           tab: 'chat',
           threadId: r.id,
@@ -4165,6 +4204,7 @@
     isThirdPartyQuotaBar,
     isThirdPartyQuotaHidden,
     loadNotifLog,
+    sessionAlerts,
     markNotificationsCheckedForSession,
     notifPerm,
     playChime,
@@ -7973,6 +8013,7 @@
         explicitAppId
     );
     if (!threadId && !reminderId && !tab && !isInboxNav) return false;
+    if (!nav.clicked && threadId && !sessionAlerts().visible(nav)) return false;
     // Opened without a tap (resume, the server's last push): the session it replaces was not left by the owner.
     if (!nav.clicked) S.forgetShownSessionForRead?.();
 
@@ -8376,6 +8417,7 @@
         if (m.type === 'theo-nav') {
           applyNotificationNav(m);
         } else if (m.type === 'theo-push') {
+          if (!sessionAlerts().visible(m.item || m.payload)) return;
           if (m.item && typeof m.item === 'object') {
             recordTheoNotification(m.item, { force: true, checked: false });
           } else if (m.payload && m.payload.title) {
@@ -8394,6 +8436,7 @@
                     inbox: Boolean(p.inbox),
                     approvalId: p.approvalId || '',
                     threadId: p.threadId || '',
+                    sessionRole: p.sessionRole || '',
                     provider: p.provider || '',
                     reminderId: p.reminderId || '',
                     sessionTitle: p.sessionTitle || '',

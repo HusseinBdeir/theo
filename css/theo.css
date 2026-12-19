@@ -6219,6 +6219,40 @@ html[data-theme="dark"] .toast-cta {
   color: var(--amber);
 }
 
+.session-alert-choices {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+  color: var(--text-heading);
+  font-size: var(--fs-lg);
+}
+
+.session-alert-choices legend {
+  padding: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.session-alert-choices label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.session-alert-choices input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--brass);
+  cursor: pointer;
+}
+
 .notif-settings-acts {
   display: flex;
   flex-wrap: wrap;

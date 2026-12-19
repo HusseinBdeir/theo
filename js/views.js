@@ -606,6 +606,21 @@
     return `<div class="notif-item-sub">${S.esc(body)}</div>`;
   }
 
+  function sessionAlertChoices(nf) {
+    const choices = [
+      ['standaloneSessions', 'Standalone sessions'],
+      ['parentSessions', 'Parent sessions'],
+      ['subSessions', 'Sub-sessions']
+    ];
+    return `<fieldset class="session-alert-choices">
+      <legend>Session alerts on this device</legend>
+      ${choices.map(([key, label]) => `<label>
+        <span>${label}</span>
+        <input type="checkbox" data-nf="${key}" ${nf[key] ? 'checked' : ''}>
+      </label>`).join('')}
+    </fieldset>`;
+  }
+
   function renderNotifModal() {
     const panel = S.$('notif-modal');
     const bodyEl = S.$('notif-modal-body');
@@ -613,16 +628,17 @@
 
     const nf = Object.assign({ ...S.DEFAULT_NOTIF }, S.prefs.notif || {});
     const pushActive = Boolean(nf.enabled && S.pushSub && S.notifPerm() === 'granted');
-    const items = S.loadNotifLog().filter((x) => x && typeof x === 'object');
-    const popups = loadToastHistory();
-    const badgeCount = S.computeTheoUnreadBadgeCount(items);
+    const alerts = S.sessionAlerts();
+    const items = S.loadNotifLog().filter((x) => x && typeof x === 'object' && alerts.visible(x));
+    const popups = loadToastHistory().filter(p => alerts.visible(p.nav));
+    const badgeCount = S.computeTheoUnreadBadgeCount(items, { alerts });
     const uncheckedCount = items.filter((x) => !x.checked).length;
     // The head counts what the bell it hangs from counts: the desktop sidebar's bell leaves out requests still
     // waiting (the Inbox is their home, app.js updateAppBadgeCount); the phone's bell and the Home Screen badge do not.
     const fromSidebarBell = Boolean(
       firstShownEl(notifAnchorEl, S.$('rail-push-btn'), S.$('mobile-push-btn'), S.$('btn-chat-more'))?.closest?.('#ide-explorer-sidebar')
     );
-    const headCount = fromSidebarBell ? S.computeTheoUnreadBadgeCount(items, { excludeLiveApprovals: true }) : badgeCount;
+    const headCount = fromSidebarBell ? S.computeTheoUnreadBadgeCount(items, { excludeLiveApprovals: true, alerts }) : badgeCount;
 
     const countEl = S.$('notif-panel-count');
     if (countEl) {
@@ -656,6 +672,7 @@
           settingsEl,
           `<div class="notif-settings-row"><span>Push on this device</span><strong class="${pushActive ? 'is-on' : 'is-off'}">${pushActive ? 'On' : 'Off'}</strong></div>
           <div class="notif-settings-row"><span>Home Screen badge</span><strong class="tabular">${badgeCount}</strong></div>
+          ${sessionAlertChoices(nf)}
           <div class="notif-settings-acts">
             ${
               pushActive
@@ -3170,13 +3187,14 @@
           ${statusChip}
         </div>
         <div class="meta-timestamp" style="line-height:1.45">${S.esc(descText)}</div>
+        ${sessionAlertChoices(nf)}
         <div class="push-pref-list">
           <div class="push-pref-row">
             <label class="push-pref-label">
               <input type="checkbox" data-nf="approvals" ${nf.approvals !== false ? 'checked' : ''}>
               <div class="push-pref-text">
                 <strong>Tool approvals &amp; input requests</strong>
-                <span>Alert when Antigravity or Claude Code pauses for permission or input</span>
+                <span>Alert when a selected session needs permission or input</span>
               </div>
             </label>
           </div>
