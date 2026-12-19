@@ -32,6 +32,6 @@ Codex supplies public phase labels on supported records. Claude, Antigravity and
 
 ## Verify a change
 
-Run `node --test test/turn-rendering.test.cjs`, `node scripts/verify_gate_pass_cache.cjs`, `node scripts/verify_experience.cjs` and `node scripts/verify_theo_pwa.cjs` from the PWA checkout. Check 143 exercises all providers and the fictional one, including reload, narrow screens and interactions. Check 94 protects activity order. Check 56 protects draft-only suggestion acceptance. Use isolated headless profiles and mock clipboard writes.
+Run `node --test test/turn-rendering.test.cjs`, `node scripts/verify_gate_pass_cache.cjs`, `node scripts/verify_experience.cjs` and `node scripts/verify_theo_pwa.cjs` from the PWA checkout. Check 145 exercises all providers and the fictional one, including reload, narrow screens and interactions. Check 94 protects activity order. Check 56 protects draft-only suggestion acceptance. Use isolated headless profiles and mock clipboard writes.
 
 Deploy through `node scripts/deploy_cf.mjs` from a clean release branch. The static contract runs for every release. The required experience gate calls the browser comparison. Changes to the renderer, check, contract or cases invalidate a cached browser pass. Ship compatible Hub changes first and check both client generations. If a regression loses content or blocks actions, revert the affected changes in a fresh release and keep the stored text intact.

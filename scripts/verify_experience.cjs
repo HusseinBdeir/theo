@@ -2777,7 +2777,7 @@ async function checkTurnRendering(cdp, baseUrl) {
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
       return r.result.value;
     };
-    await require('./pwa_checks/143-turn-rendering.cjs').runParity({ cdp, sessionId, baseUrl, evalJs, sleep, assert });
+    await require('./pwa_checks/145-turn-rendering.cjs').runParity({ cdp, sessionId, baseUrl, evalJs, sleep, assert });
     console.log('[PASS] Shared conversation rendering across providers');
   } finally {
     await page.close();

@@ -570,7 +570,7 @@ async function runTests() {
       }
       for (const dir of [brokenHelperScripts, selfEditScripts]) {
         fs.mkdirSync(path.join(dir, 'pwa_checks'));
-        const check = 'pwa_checks/143-turn-rendering.cjs';
+        const check = 'pwa_checks/145-turn-rendering.cjs';
         fs.copyFileSync(path.join(__dirname, check), path.join(dir, check));
       }
       const selfEditHub = makeHubStub(path.join(tmpRoot, 'self-edit-hub'), tokenHub);

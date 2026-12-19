@@ -1,6 +1,6 @@
 'use strict';
 
-// Adversarial #143. Keep the release contract and the longer interaction checks on disposable pages.
+// Adversarial #145. Keep the release contract and the longer interaction checks on disposable pages.
 function seed(cases, palette) {
   // Each viewport boots from a clean cache in this disposable browser context.
   localStorage.clear();
@@ -353,7 +353,7 @@ module.exports = {
     const page = await require('../_gate_browser.cjs').openIsolatedPageTarget(cdp);
     try {
       await exercise({ cdp, sessionId: page.sessionId, baseUrl, sleep, assert }, true);
-      console.log('[PASS] Adversarial #143: public turn rendering, provider parity and interactions');
+      console.log('[PASS] Adversarial #145: public turn rendering, provider parity and interactions');
     } finally {
       await page.close();
     }
