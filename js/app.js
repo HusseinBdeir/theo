@@ -5454,8 +5454,9 @@
       const cutOffBtn = e.target.closest('[data-cut-off-resume]'); // "Cut off" pill and notice: resume, never open
       if (cutOffBtn) { e.preventDefault(); e.stopPropagation(); await S.resumeCutOffSession(cutOffBtn.dataset.cutOffResume); return; }
       // Release line (Retry, Check now, Ship next) and the Pulse top-up card: sidebar.js handleReleaseLineClick.
-      if (e.target.closest('[data-open-pwa-speed]')) {
-        S.pwaAudit.open();
+      const speedTrigger = e.target.closest('[data-open-pwa-speed]');
+      if (speedTrigger) {
+        S.pwaAudit.open('', speedTrigger.closest('#ide-pwa-speed') ? $('ide-status-release') : speedTrigger);
         return;
       }
       if (S.handleReleaseLineClick(e)) return;
@@ -7014,7 +7015,7 @@
         } else if (act === 'new-agy' || act === 'new-claude' || act === 'new-codex') {
           S.enterNewSessionMode(S.newSessionProviderOfMode(act) || 'antigravity');
         } else if (act === 'pwa-speed') {
-          S.pwaAudit.open();
+          S.pwaAudit.open('', $('open-cmd-palette'));
         } else if (act === 'recommend') {
           switchTab('chat');
           S.openComposerRecommendCard?.({ source: 'cmd', fromMetaPrompt: false });
@@ -7996,6 +7997,14 @@
   }
   S.hasBlockingModalOpen = hasBlockingModalOpen;
 
+  // A speed push carries the same relative URL in the service worker's
+  // handoff, the in-app alert and a cold launch. Only an explicit tap opens it.
+  function openSpeedDestination(app) {
+    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(app || '') || isShellNavigationBlocked()) return false;
+    S.pwaAudit.open(app);
+    return true;
+  }
+
   function applyNotificationNav(nav) {
     if (!nav || typeof nav !== 'object') return false;
     if (isShellNavigationBlocked()) return false;
@@ -8051,6 +8060,12 @@
         navigator.serviceWorker.controller.postMessage({ type: 'clear-pending-nav' });
       }
     } catch {}
+    if (!isInboxNav && !threadId && tab === 'pulse' && notifTag.startsWith('pwa-speed-') && nav.clicked) {
+      try {
+        const url = new URL(nav.url, location.href);
+        if (url.origin === location.origin && openSpeedDestination(url.searchParams.get('speed'))) return true;
+      } catch {}
+    }
     // A tap on a release tier's ready push is its Say yes: the switch request filled in, never sent (views.js).
     if (!isInboxNav && !threadId && S.handleTierReadyPushNav?.(nav)) return true;
 
@@ -8431,6 +8446,7 @@
                 ? {
                     id: p.id || p.tag || '',
                     tag: p.tag || '',
+                    ...(String(p.tag || '').startsWith('pwa-speed-') ? { url: p.url } : {}),
                     tab: p.tab || (p.threadId || p.inbox ? 'chat' : 'pulse'),
                     inbox: Boolean(p.inbox),
                     approvalId: p.approvalId || '',
@@ -8588,6 +8604,11 @@
     });
     const routeLaunchUrlParams = (searchParams, fromLaunchQueue = false) => {
       if (isShellNavigationBlocked()) return false;
+      if (searchParams.get('tab') === 'pulse' && !searchParams.has('thread') && !searchParams.has('session') &&
+          !searchParams.has('inbox') && openSpeedDestination(searchParams.get('speed'))) {
+        if (!fromLaunchQueue) history.replaceState(history.state, '', location.pathname + location.hash);
+        return true;
+      }
       return Boolean(
         S.routeLaunchUrlParams?.(searchParams, {
           fromLaunchQueue,

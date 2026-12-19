@@ -1680,6 +1680,11 @@
       }
       if (next) hostSnapshotsByDevice.set(devId, next);
     }
+    const stored = hostSnapshotsByDevice.get(devId);
+    if (stored?.pwaAudit && stored.pwaAudit === snap.pwaAudit && snap.pwaAudit.deviceId === devId) {
+      const confirmedAt = hostCopyTimeMs(snap.pwaAudit.confirmedAt) || copyAt || (kind === 'live' ? nowMs : 0);
+      stored.pwaAudit = { ...snap.pwaAudit, confirmedAt };
+    }
     if (kind === 'boot') hostCopyMarksByDevice.delete(devId);
     else hostCopyMarksByDevice.set(devId, marks);
 
@@ -1938,6 +1943,19 @@
       ...rest,
       ...(hasHostModel ? { model: hostModel } : {}),
       ...(restoredOrch ? { orchestratorModel: restoredOrch } : {})
+    };
+  }
+
+  // Keep the age of this PC's actual speed report, even when a peer
+  // updates its own session list or the fleet is restored from storage.
+  function fleetSpeedReport(entries) {
+    const match = entries.find(([id, snap]) => snap?.pwaAudit?.deviceId === id);
+    if (!match) return null;
+    const [id, snap] = match;
+    return {
+      ...snap.pwaAudit,
+      confirmedAt: hostCopyTimeMs(snap.pwaAudit.confirmedAt),
+      offline: fleetDevicesMap.get(id)?.online === false
     };
   }
 
@@ -2391,7 +2409,7 @@
       pendingAccountLogin: activePendingLogin || null,
       releaseQueue: mergedReleaseQueue,
       // Only the designated PC publishes the audit, including in compact snapshots.
-      pwaAudit: entries.find(([id, snap]) => snap?.pwaAudit?.deviceId === id)?.[1].pwaAudit || null,
+      pwaAudit: fleetSpeedReport(entries),
       mfgTopup: bestMfgTopup || null,
       pcSetup: sanitizeFleetPcSetup(primarySnap?.pcSetup),
       ...(bestHide3p
@@ -3463,7 +3481,7 @@
         (reply.rev != null && !(reply.pwaAudit.rev >= reply.rev))) {
       throw Error('Unconfirmed speed request');
     }
-    return reply;
+    return { ...reply, pwaAudit: { ...reply.pwaAudit, confirmedAt: Date.now(), offline: false } };
   }
 
   async function requestAutoQueue(command) {

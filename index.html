@@ -1125,6 +1125,9 @@
             </div>
           </div>
 
+          <button type="button" class="speed-button speed-settings" data-open-pwa-speed aria-haspopup="dialog" aria-controls="pwa-speed">
+            <strong>PWA Speed</strong><span>Automatic checks and app performance</span><span aria-hidden="true">›</span>
+          </button>
           <div id="auto-settings-slot">
             <details class="section-block theo-auto-fleet-picker" id="theo-auto">
               <summary class="settings-appearance-title" id="theo-auto-summary">Orchestration</summary>
@@ -1441,12 +1444,14 @@
 
   <dialog id="pwa-speed" aria-labelledby="pwa-speed-title">
     <header class="speed-line">
+      <button type="button" data-speed="back" hidden>Back</button>
       <strong id="pwa-speed-title">PWA Speed</strong>
-      <button type="button" data-speed="refresh">Refresh</button>
       <button type="button" data-speed="close" aria-label="Close PWA Speed" autofocus>&times;</button>
     </header>
-    <div id="speed-feedback" role="status" aria-live="polite"></div>
-    <div id="speed-body"></div>
+    <div id="speed-scroll">
+      <div id="speed-feedback" role="status" aria-live="polite"></div>
+      <div id="speed-body"></div>
+    </div>
   </dialog>
 
   <div class="ide-hover-card" id="ide-hover-card" aria-hidden="true" hidden></div>

@@ -937,187 +937,484 @@
   function createPwaAuditPanel() {
     const dialog = S.$('pwa-speed');
     const body = S.$('speed-body');
+    const scroll = S.$('speed-scroll');
+    const feedback = S.$('speed-feedback');
     const esc = S.esc;
     const modes = ['auto', 'daily', 'weekly', 'monthly', 'disabled'];
     const symptoms = ['opening', 'updating', 'navigating', 'typing'];
-    const when = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Asia/Beirut', dateStyle: 'medium', timeStyle: 'short'
-    });
-    let audit, lastSnapshot, draft, preview, pending;
-    let busy = false, reading = false, checking = false, error = '', notice = '';
-    let scope = 'due', reportApp = '', symptom = symptoms[0], note = '';
-    const chosen = new Set();
-    const title = word => word.charAt(0).toUpperCase() + word.slice(1);
-    const label = id => audit.apps.find(row => row.app === id)?.label || id;
+    const day = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Beirut', day: 'numeric', month: 'short', year: 'numeric' });
+    const clock = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Beirut', hour: 'numeric', minute: '2-digit' });
+    const freshFor = 120000;
+    let audit, lastSnapshot, pending, pendingBase, draft, preview, opener, staleTimer;
+    let reading = false, busy = false, checking = false, disconnected = false;
+    let previewId = 0, readId = 0, error = '', notice = '';
+    let page = 'home', detail = '', stack = [], reportApp = '', symptom = '', note = '';
+    let chosen = null, includeDisabled = false;
+    const active = row => !row.archived && row.mode !== 'disabled';
+    const eligible = () => audit.apps.filter(active);
+    const rowOf = id => audit.apps.find(row => row.app === id);
+    const label = id => rowOf(id)?.label || id;
     const names = ids => esc(ids.map(label).join(', '));
-    const next = s => s.nextAt ? when.format(s.nextAt) : s.paused ? 'Paused' : 'Choose a time';
+    const title = word => word.charAt(0).toUpperCase() + word.slice(1);
+    const count = n => n + (n === 1 ? ' app' : ' apps');
+    const hour = ms => clock.format(ms).replace(':00', '');
+    const date = ms => ms > 0 && Number.isFinite(+new Date(ms)) ? day.format(ms) + ' at ' + hour(ms) + ' Beirut' : '';
     const timing = ms => Number.isFinite(ms) ? (ms < 1000 ? ms + ' ms' : Number((ms / 1000).toFixed(2)) + ' s') : 'Unmeasured';
+    const v2 = () => audit?.capabilities?.automatic === true;
+    const stale = (a = audit) => disconnected || a?.offline || !a?.confirmedAt || Date.now() - a.confirmedAt >= freshFor;
+    const locked = () => Boolean(pending || stale());
+    const heading = text => `<h2 tabindex="-1">${esc(text)}</h2>`;
     const options = (values, selected, name = title) => values.map(value =>
       `<option value="${esc(value)}" ${value === selected ? 'selected' : ''}>${esc(name(value))}</option>`).join('');
-    const btn = (action, text, app = '', disabled = false) =>
-      `<button type="button" data-speed="${action}" data-app="${esc(app)}" ${busy || disabled ? 'disabled' : ''}>${esc(text)}</button>`;
+    const btn = (action, text, { app = '', disabled = false, primary = false } = {}) =>
+      `<button type="button" data-dp-key="${action}-${esc(app)}" data-speed="${action}" data-app="${esc(app)}"
+        ${primary ? 'class="speed-primary"' : ''} ${disabled ? 'disabled' : ''}>${esc(text)}</button>`;
+    const write = (action, text, app = '', primary = false, disabled = false) =>
+      btn(action, text, { app, primary, disabled: disabled || locked() });
+    const gap = r => r.unchecked || (!('unchecked' in r) && audit.lastRun?.unchecked?.find(m => m.app === r.app)) ||
+      (r.last?.result === 'partial' && { reason: r.last.text });
+    const slow = r => Boolean(r.problems?.length || r.last?.result === 'slow');
+    const blocked = r => r.blocker || r.investigation?.status === 'blocked';
+    const baseline = r => r.baseline === true || (r.baseline == null && r.last?.result === 'healthy' &&
+      r.history?.length === 1 && !r.history[0].actions?.some(a => a.usualMs > 0));
+    const priority = r => blocked(r) ? 0 : slow(r) ? 1 : gap(r) || r.retryAt ? 2 : r.investigation ? 3 : 4;
+    const ordered = rows => rows.sort((a, b) => priority(a) - priority(b));
+    const due = () => v2() && Array.isArray(audit.dueNow) && audit.dueNow.every(id => rowOf(id) && active(rowOf(id)))
+      ? audit.dueNow : null;
 
     function button() {
       const state = audit || S.appState?.pwaAudit;
-      const status = !state?.deviceId ? 'Connect' : pending || draft ? 'Pending' : state.error ? 'Unavailable' : state.status?.text || 'Choose time';
+      const status = !state?.deviceId ? 'Connect' : pending ? 'Pending' : state.error ? 'Unavailable' :
+        stale(state) ? 'Last known' : state.apps?.some(r => !r.archived && blocked(r)) ? 'Needs attention' :
+        state.run ? (state.run.waiting ? 'Waiting' : 'Checking') :
+        state.capabilities?.automatic === true && !state.schedule?.time && !state.counts?.slow ? 'Off' :
+        state.status?.text || 'Choose time';
       return `<button type="button" class="speed-button" data-open-pwa-speed aria-haspopup="dialog" aria-controls="pwa-speed">PWA Speed - ${esc(status)}</button>`;
+    }
+
+    function measuredTime(a) {
+      const usual = a.usualMs > 0 ? ', usually ' + timing(a.usualMs) : '';
+      return timing(a.ms) + usual;
     }
 
     function measurement(a) {
       const kind = { reload: 'Unexpected reload', lost_state: 'Lost state', failed_action: 'Action failed' }[a.kind];
-      const usual = Number.isFinite(a.usualMs) ? ', usually ' + timing(a.usualMs) : '';
       const lost = a.lostMs > 0 ? ' · ' + timing(a.lostMs) + ' lost' : '';
-      return `<div>${esc(a.label || a.id)} · ${esc(a.profile)} · ${kind || timing(a.ms) + usual + lost}</div>`;
+      return `<div>${esc(a.label || a.id)} · ${esc(a.profile)} · ${kind || measuredTime(a) + lost}</div>`;
     }
 
-    function investigation(row) {
-      const item = row.investigation;
-      if (item?.threadId) {
-        return `<button type="button" data-ide-open-session="${esc(item.threadId)}" data-session-prov="codex">Open investigation</button>`;
+    function blockerSummary(text = '') {
+      if (/\b(?:sign[ -]?in|log[ -]?in|authentication|credentials)\b/i.test(text)) return text;
+      if (/\b(?:not found|missing|cannot find|no such file|ENOENT)\b/i.test(text) &&
+          /\bscripts?\b|\.[cm]?js\b|[a-z]:[\\/]|\/[\w.-]+\//i.test(text)) {
+        return 'A file needed for speed checks is missing on this PC. View details to see which file to restore, then check again.';
       }
-      if (item) return `<div>Investigation ${esc(item.status)} · ${esc(item.text)}</div>` +
-        (item.status === 'blocked' ? btn('investigate', 'Retry investigation', row.app) : '');
-      return btn('investigate', 'Start investigation', row.app, !row.last && !row.history?.length);
+      return text;
+    }
+
+    function investigationState(row) {
+      const item = row.investigation;
+      if (!item) return '';
+      return 'Investigation ' + ({ sent: 'sent', queued: 'queued', waiting: 'waiting', blocked: 'blocked' }[item.status] || item.status);
+    }
+
+    // A sent investigation says nothing about delivery of a later report.
+    // The Hub lists reports newest first. Never carry a receipt to a new case.
+    function latestReport(row) {
+      if (!row) return null;
+      const report = audit.reports?.find(r => r.app === row.app);
+      if (!report?.investigationId) return report;
+      if (!row.investigation) return report.followUp?.status === 'closed' ? report : null;
+      if (!row.investigation.id || row.investigation.id === report.investigationId) return report;
+      return null;
+    }
+
+    function reportDelivery(report) {
+      if (!report) return '';
+      if (report.saved) return 'Report saved on the Hub only. It was not forwarded to the investigation.';
+      switch (report.followUp?.status) {
+        case 'queued': return 'Report queued for the existing investigation.';
+        case 'waiting': return 'Report waiting for delivery. THEO will try again.';
+        case 'sent': return 'Report sent to the existing investigation.';
+        case 'blocked': return 'Report delivery blocked.';
+        case 'closed': return 'Report saved. The investigation closed before delivery.';
+      }
+      if (!report.investigationId) return 'Report saved. Replay pending.';
+      // A replay that opened its own investigation has no follow-up.
+      if (report.runId && !report.followUp) return '';
+      return 'Report saved on the Hub. Delivery to the investigation is unconfirmed.';
+    }
+
+    function blockedAddition(row) {
+      const item = row.investigation;
+      if (!item) return false;
+      // An older blocked addition may have fallen outside the ten latest reports.
+      const incident = item.id && audit.investigations?.find(i => i.id === item.id);
+      return incident?.followUps?.some(f => f.status === 'blocked') ||
+        audit.reports?.some(r => r.app === row.app && r.investigationId === item.id && r.followUp?.status === 'blocked');
+    }
+
+    function thread(row, primary = false, text = 'Open investigation') {
+      const id = row.investigation?.threadId;
+      return id ? `<button type="button" ${primary ? 'class="speed-primary"' : ''} data-ide-open-session="${esc(id)}"
+        data-session-prov="codex">${text}</button>` : '';
     }
 
     function history(row) {
       const results = (row.history || []).slice(0, 7);
-      if (!results.length) return '<div>No measurements yet</div>';
-      return `<details><summary>Measured scans (${results.length})</summary>${results.map(h =>
-        `<div class="speed-result"><strong>${esc(h.date)} · ${esc(h.result)}</strong>
+      if (!results.length) return '';
+      return `<details data-dp-key="history"><summary>Measurements (${results.length})</summary>${results.map((h, i) =>
+        `<div class="speed-result"><strong>${esc(h.date)} · ${i === 0 && baseline(row) ? 'Baseline recorded' : esc(h.result)}</strong>
           ${esc([h.fromVersion, h.version].filter(Boolean).join(' → '))}
           ${h.fix ? ` · Fixed ${timing(h.fix.beforeMs)} → ${timing(h.fix.afterMs)}` : ''}
-          ${(h.actions || []).map(measurement).join('') || 'Unmeasured'}
+          ${(h.actions || []).map(measurement).join('')}
           ${(h.unmeasured || []).map(g => `<div>${esc(g.id)} · ${esc(g.profile)} · Unmeasured · ${esc(g.reason)}</div>`).join('')}
         </div>`).join('')}</details>`;
     }
 
-    function dueText(row) {
-      const deferred = row.build?.deferredTo;
-      const update = deferred ? 'Update deferred to ' + deferred :
-        row.build?.changed ? (row.mode === 'disabled' ? 'Update needs a manual scan' : 'Update pending') : '';
-      return esc([row.reason?.text, row.tier !== 'none' && row.tier, row.nextDate && 'Next due ' + row.nextDate, update]
-        .filter(Boolean).join(' · '));
+    function next(s, counts) {
+      if (s.paused) return `Paused · Saved time ${esc(s.time)} Beirut`;
+      if (!s.time) return 'Automatic checks are off';
+      const skip = s.skipDate ? `Skipping ${esc(s.skipDate)} · ` : '';
+      const amount = Number.isInteger(counts?.due) ? ' · ' + count(counts.due) + ' due' : '';
+      return skip + (s.nextAt ? `Next check ${date(s.nextAt)}${amount}` : `Daily at ${esc(s.time)} Beirut`);
     }
 
-    function appRow(row) {
-      const { app, last, archived } = row;
-      const mode = draft?.app === app ? draft.mode : row.mode;
-      return `<article data-dp-key="app-${esc(app)}">
-        <div class="speed-line"><strong>${esc(row.label)}</strong>
-          ${archived ? btn('restore', 'Restore', app) :
-            `<select aria-label="${esc(row.label)} schedule" data-mode="${esc(app)}" ${busy || (draft && draft.app !== app) ? 'disabled' : ''}>${options(modes, mode)}</select>`}
-        </div>
-        <div>${last ? esc([last.date, last.result, last.text].filter(Boolean).join(' · ')) : 'Unchecked'}</div>
-        <div>${dueText(row)}</div>
-        ${row.lastHealthyDate && last?.result !== 'healthy' ? 'Last healthy ' + esc(row.lastHealthyDate) : ''}
-        ${draft?.app === app ? editPreview() : ''}
-        ${history(row)}
-        ${!archived ? `<div class="speed-line">${investigation(row)}
-          ${btn('one', 'Scan once', app, Boolean(audit.run))}
-          ${btn('archive', 'Archive', app, Boolean(draft))}</div>` : ''}
-      </article>`;
+    // The first batch is a Hub choice. A missing preview must never turn an
+    // opt-in into a setTime command on a capable host.
+    function validBatch(batch) {
+      return batch?.nextAt && batch.time && Array.isArray(batch.apps) && Array.isArray(batch.excluded) &&
+        batch.apps.every(id => rowOf(id) && active(rowOf(id)));
+    }
+
+    function batchText(batch) {
+      const first = batch.apps.every(id => !rowOf(id).last && !gap(rowOf(id)));
+      const n = batch.apps.length;
+      const start = n ? `${count(n)} ${n === 1 ? 'is' : 'are'} ready for ${first ? 'a first check' : 'a check'}.` : 'No apps due right now.';
+      return `<p>${start} ${n ? 'THEO will check them when this PC is free. ' : ''}Confirmed slowdowns start an investigation.</p>
+        <p class="speed-next">Daily at ${hour(batch.nextAt)} Beirut from ${day.format(batch.nextAt)}</p>
+        <details data-dp-key="batch"><summary>Review apps${batch.excluded.length ? ' · ' + batch.excluded.length + ' excluded' : ''}</summary>
+          ${names(batch.apps) || 'No immediate check'}${batch.excluded.length ? `<p>Excluded · ${names(batch.excluded)}</p>` : ''}
+          ${page === 'home' ? btn('apps', 'Manage apps') : ''}
+        </details>`;
+    }
+
+    function progress(run) {
+      const nextApp = run.current && run.remaining?.[0];
+      return `<div data-dp-key="progress">
+        <div role="status">${esc(run.current ? 'Checking ' + label(run.current) : run.waiting || 'Preparing check')} · ${esc(run.done)} of ${esc(run.total)} finished</div>
+        <progress aria-label="Apps finished" max="${esc(run.total)}" value="${esc(run.done)}"></progress>
+        ${run.waiting ? `<p>${run.recheckAt ? 'Trying again ' + date(run.recheckAt) : 'THEO will continue when the PC is free.'}</p>` : ''}
+        <p>${nextApp ? 'Next up · ' + esc(label(nextApp)) + '. ' : ''}You can close this panel.</p>
+        <details data-dp-key="remaining"><summary>Remaining apps</summary>${names(run.remaining || []) || 'Finishing'}</details>
+        ${write('cancel', 'Cancel check')}</div>`;
+    }
+
+    function summary(rows) {
+      // Only count comparisons from the latest batch, even when older
+      // problems still need the owner's attention.
+      const problem = rows.find(r => blocked(r) || slow(r));
+      const gaps = rows.filter(r => !slow(r) && (gap(r) || r.retryAt));
+      const retry = rows.filter(r => r.retryAt).sort((a, b) => a.retryAt - b.retryAt)[0];
+      const last = audit.summaryRun || audit.lastRun;
+      const { total, completed, baselines, healthy, slow: slowCount } = last || {};
+      const comparable = Number.isInteger(baselines) && baselines >= 0 && baselines <= healthy &&
+        healthy + slowCount === completed && completed <= total;
+      const complete = completed === total && !slowCount && !last?.unchecked?.length && last?.clean !== false;
+      const passed = comparable ? healthy - baselines : 0;
+      const counts = comparable ? [passed && `${passed} passed`, baselines && `${baselines} baseline${baselines === 1 ? '' : 's'}`,
+        slowCount && `${slowCount} slow`, total > completed && `${total - completed} incomplete`].filter(Boolean).join(' · ') :
+        Number.isInteger(completed) ? `${completed} of ${esc(total)} measured` : '';
+      const at = date(last?.finishedAt) || esc(last?.date);
+      const stats = last ? ['Last check', counts, at].filter(Boolean).join(' · ') : '';
+      const follow = retry ? `<p>${esc(retry.label)} retries ${date(retry.retryAt)}</p>` : '';
+      if (problem) {
+        const p = problem.problems?.[0];
+        const title = blocked(problem) ? `${problem.label} needs attention` : p?.lostMs > 0 ?
+          `${problem.label} · ${p.label || p.id} ${timing(p.lostMs)} slower` : `${problem.label} slowed down`;
+        const evidence = !blocked(problem) && p?.lostMs > 0
+          ? `<div>${esc(p.profile)} · ${measuredTime(p)}</div>` : p ? measurement(p) : '';
+        return { title, info: `<div data-dp-key="issues">${esc(blockerSummary(problem.blocker))}
+          ${evidence}${blockedAddition(problem) ? '' : '<p>' + esc(investigationState(problem)) + '</p>'}</div>`, problem, stats, follow };
+      }
+      if (audit.run) return { title: audit.run.waiting ? 'Check waiting' : 'Check in progress', info: '' };
+      if (audit.failure || gaps.length || audit.counts?.unchecked) {
+        return { title: gaps.length ? `${count(gaps.length)} still to check` : 'Check incomplete',
+          info: esc(audit.failure || (!retry && gaps[0] ? `${gaps[0].label} · ${gap(gaps[0]).reason || 'Incomplete'}` : '')), stats, follow };
+      }
+      if (audit.schedule.paused) return { title: 'Automatic checks paused', info: '', stats };
+      if (!audit.schedule.time) return { title: 'Automatic checks are off', info: '', stats };
+      if (!total || !complete) return { title: 'Automatic checks on', stats,
+        info: last ? '' : rows.length ? 'Waiting for the first check.' : 'No apps enabled.' };
+      const stamp = at ? 'Last check · ' + at : '';
+      if (comparable && baselines === total) return { title: total === 1 ? 'Baseline recorded' : `${total} baselines recorded`,
+        info: 'THEO will compare future checks with these first measurements.', stats: stamp };
+      const all = total === rows.length && rows.every(r => r.last?.result === 'healthy' &&
+        (!last.startedAt || r.last.at >= last.startedAt));
+      const clean = passed === total && !stale();
+      return { title: `${all && rows.length > 1 ? 'All ' : ''}${count(total)} checked`,
+        info: clean ? 'No slowdowns found in this check' : '', stats: clean ? stamp : stats };
+    }
+
+    function home() {
+      const s = audit.schedule, run = audit.run;
+      const rows = ordered(audit.apps.filter(r => !r.archived && (active(r) || blocked(r) || slow(r) || gap(r))));
+      const result = summary(rows);
+      const off = !s.time && !s.paused;
+      const setup = off && v2() && !draft && !run && !result.problem && validBatch(audit.enablePreview);
+      const issue = result.problem;
+      const chooseTime = off && !issue && !run && !setup;
+      const resume = s.paused && !draft && !run && !issue;
+      const viewApps = !issue && !setup && !chooseTime && !resume;
+      const primary = issue ? (!blocked(issue) && thread(issue, true, 'View investigation')) || btn('detail', 'View details', { app: issue.app, primary: true }) :
+        setup ? write('enable', 'Turn on automatic checks', '', true) :
+        chooseTime ? btn('settings', draft ? 'Review settings' : 'Choose time', { primary: true }) :
+        resume ? write('resume', 'Resume checks', '', true) : btn('apps', 'View apps', { primary: true });
+      const status = off ? 'Automatic checks off' : s.paused ? 'Automatic checks paused' : 'Automatic checks on';
+      return `<section>
+        ${result.title.startsWith('Automatic checks') ? '' : `<div class="speed-kicker">${status}</div>`}
+        ${heading(result.title)}
+        ${result.info ? `<div class="speed-summary">${result.info}</div>` : ''}
+        ${result.stats ? `<p>${result.stats}</p>` : ''}${result.follow || ''}
+        ${run ? progress(run) : ''}
+        ${setup ? batchText(audit.enablePreview) : !off ? `<p class="speed-next">${s.paused ? 'Saved time ' + esc(s.time) + ' Beirut' : next(s, audit.counts)}</p>` : ''}
+        ${draft?.time ? `<p>Unsaved time · ${esc(draft.time)} Beirut</p>` : ''}
+        ${off && !v2() && !run ? '<p>Choose a daily time to schedule checks. You can also check once.</p>' : ''}
+        ${primary}
+        </section><section class="speed-links">
+        ${!chooseTime ? btn('settings', setup ? 'Change time' : 'Settings') : ''}
+        ${!run ? btn('manual', 'Check once') : ''}
+        ${!setup && !viewApps ? btn('apps', 'View apps') : ''}
+        ${audit.apps.some(r => !r.archived) ? btn('form', 'Something felt slow?') : ''}
+        </section>`;
+    }
+
+    function appStatus(r, showInvestigation = true) {
+      if (r.archived) return 'Archived';
+      const p = r.problems?.[0];
+      const status = blocked(r) ? 'Needs attention' : slow(r) ? p?.lostMs ? `${p.label || p.id} slower` : 'Slowdown' :
+        r.retryAt ? 'Retry planned' : gap(r) ? 'Incomplete' : audit.run?.current === r.app ? 'Checking' :
+        baseline(r) ? 'Baseline recorded' : r.last?.result === 'healthy' ? 'Checked' : 'First check pending';
+      return [r.mode === 'disabled' && 'Disabled', status, showInvestigation && investigationState(r)].filter(Boolean).join(' · ');
+    }
+
+    function appList(rows) {
+      return ordered(rows).map(r => `<button type="button" class="speed-row" data-speed="detail" data-app="${esc(r.app)}"
+        data-dp-key="app-${esc(r.app)}"><strong>${esc(r.label)}</strong><span>${esc(appStatus(r))}</span><span aria-hidden="true">›</span></button>`).join('');
+    }
+
+    function apps() {
+      const managed = audit.apps.filter(r => !active(r));
+      return `<section>${heading('Apps')}${appList(eligible()) || '<p>No enabled apps.</p>'}
+        ${managed.length ? `<details data-dp-key="managed"><summary>Manage apps (${managed.length})</summary>${appList(managed)}</details>` : ''}</section>`;
+    }
+
+    function dueText(row) {
+      const deferred = row.build?.deferredTo;
+      const update = deferred ? 'Update deferred to ' + deferred : row.build?.changed ? 'Update pending' : '';
+      return esc([row.tier && row.tier !== 'none' && title(row.tier), row.nextDate && 'Due ' + row.nextDate, update].filter(Boolean).join(' · '));
     }
 
     function editPreview() {
-      const row = draft.app && preview?.apps?.find(r => r.app === draft.app);
-      const result = row ? dueText(row) : !draft.app && preview?.schedule ? esc(next(preview.schedule)) : '';
+      const row = draft.app && preview?.apps?.find(r => r.app === draft.app && r.mode === draft.mode);
+      const setup = !draft.app && v2() && !audit.schedule.time;
+      const ready = row || (!draft.app && preview?.schedule?.time === draft.time &&
+        (!setup || (validBatch(preview.enablePreview) && preview.enablePreview.time === draft.time)));
+      const context = row ? dueText(row) || row.reason?.text && esc(row.reason.text) :
+        ready ? setup ? batchText(preview.enablePreview) : next(preview.schedule, preview.counts) : '';
       return `<div class="speed-edit" data-dp-key="preview">
-        <div aria-live="polite">Pending · ${checking ? 'Checking next run…' : result ?
-          `${result} · ${esc(preview.counts.due)} due next` : 'Preview unavailable'}</div>
-        ${result ? btn('save', 'Save') : btn('preview', 'Retry preview', '', checking)}
-        ${btn('discard', 'Discard edit')}</div>`;
+        <div aria-live="polite">${checking ? 'Checking next run…' : ready ? context :
+          draft.time === '' ? 'Enter a valid time.' : 'Review the current settings before saving.'}</div>
+        ${ready ? write('save', setup ? 'Turn on automatic checks' : row ? 'Save frequency' : 'Save time', '', true) :
+          draft.time !== '' ? btn('preview', 'Review change', { disabled: checking || locked() }) : ''}
+        ${btn('discard', 'Discard edit', { disabled: !!pending })}</div>`;
     }
 
-    function scheduleSection() {
+    function settings() {
       const s = audit.schedule;
-      return `<section data-dp-key="schedule">
-        <div class="speed-line"><label for="speed-time"><strong>Daily time</strong> · Asia/Beirut</label>
-          <input id="speed-time" type="time" required value="${esc(draft?.time ?? s.time)}" ${busy || draft?.app ? 'disabled' : ''}></div>
-        <div>${s.time ? 'Saved ' + esc(s.time) + ' · ' : ''}Next scan · ${esc(next(s))}</div>
-        ${s.skipDate ? 'Skipping ' + esc(s.skipDate) : ''}
-        ${draft?.time ? editPreview() : ''}
-        ${s.time ? `<div class="speed-line">
-          ${s.paused ? btn('resume', 'Resume', '', draft) : btn('pause', 'Pause', '', draft)}
-          ${s.paused ? '' : btn('skipNext', s.skipDate ? 'Undo skip' : 'Skip next', '', draft)}</div>` : ''}
+      const batch = !s.time && v2() && audit.enablePreview;
+      const editing = draft && !draft.app;
+      const time = editing ? draft.time : s.time || batch?.time || '';
+      return `<section>${heading('Settings')}
+        ${s.time ? `<p>${s.paused ? 'Automatic checks paused' : 'Automatic checks on'} · ${esc(s.time)} Beirut</p>` : '<p>Automatic checks are off</p>'}
+        <label class="speed-line">Daily time · Beirut
+          <input id="speed-time" type="time" required value="${esc(time)}" ${pending || draft?.app ? 'disabled' : ''}></label>
+        ${editing && s.skipDate ? '<p>Saving a new time clears the skip.</p>' : ''}
+        ${!editing && s.time && !s.paused && !s.skipDate && audit.apps.some(r => r.retryAt)
+          ? '<p>Skip next also cancels scheduled retries.</p>' : ''}
+        ${editing ? editPreview() : s.time ? `${s.paused ? '' : '<p>' + next(s, audit.counts) + '</p>'}<div class="speed-line">
+          ${s.paused ? write('resume', 'Resume', '', true, !!draft) : write('pause', 'Pause', '', false, !!draft)}
+          ${s.paused ? '' : write('skipNext', s.skipDate ? 'Undo skip' : 'Skip next', '', false, !!draft)}</div>` :
+          validBatch(batch) ? batchText(batch) + write('enable', 'Turn on automatic checks', '', true, !!draft) :
+          `<p>${v2() ? 'Review the time with the Hub before enabling checks.' : 'Saving a time starts daily checks.'}</p>`}
+        ${draft?.app ? btn('detail', 'Review edit for ' + label(draft.app), { app: draft.app }) : ''}
+        ${!audit.run && audit.apps.some(r => r.retryAt) ? write('cancel', 'Cancel pending retries') : ''}
+        </section><section><strong>App frequency</strong>
+        <p>Adaptive checks follow usage and build changes. Choose an app to set a fixed frequency or turn its checks off.</p>
+        ${btn('apps', 'Manage apps')}</section>`;
+    }
+
+    function frequency(r) {
+      const editing = draft?.app === r.app;
+      const reason = r.usage?.state === 'unknown' && r.tier === 'daily' && ['usage_unknown', 'never_scanned'].includes(r.reason?.code)
+        ? 'Daily until usage is known' : r.reason?.text;
+      return `<section>
+        <label class="speed-line"><strong>Frequency</strong>
+          <select data-mode="${esc(r.app)}" ${pending || (draft && !editing) ? 'disabled' : ''}>
+          ${options(modes, editing ? draft.mode : r.mode, m => m === 'auto' ? 'Adaptive frequency' : title(m))}</select></label>
+        ${editing ? `<p>Saved · ${r.mode === 'auto' ? 'Adaptive' : esc(title(r.mode))}</p>${editPreview()}` :
+          `<p>${dueText(r)}</p>${draft ? btn(draft.app ? 'detail' : 'settings', 'Review pending edit', { app: draft.app }) : ''}`}
+        ${r.mode === 'auto' ? `<details data-dp-key="why"><summary>Why this frequency?</summary>
+          ${esc(reason)}<p>Recent or unknown usage stays daily. After 7 days of verified inactivity checks move to weekly, then monthly after 30 days. A changed build or shared dependency brings the next check forward.</p></details>` : ''}
+        ${r.mode === 'disabled' ? write('restoreMode', 'Restore adaptive frequency', r.app, false, !!draft) : ''}
+        ${write('archive', 'Archive', r.app, false, !!draft)}
       </section>`;
     }
 
-    function issues() {
-      // The latest run may have covered only one app. Keep older unresolved
-      // gaps visible until their own app is measured again.
-      const missed = audit.apps.some(r => 'unchecked' in r)
-        ? audit.apps.filter(r => !r.archived && r.unchecked).map(r => ({ app: r.app, reason: r.unchecked.reason }))
-        : audit.lastRun?.unchecked || [];
-      return `<div data-dp-key="issues">
-        ${audit.failure ? `<section class="speed-warning">${esc(audit.failure)} · Use Run now for a manual scan.</section>` : ''}
-        ${audit.apps.filter(r => r.problems?.length && !r.archived).map(r =>
-          `<section class="speed-warning"><strong>${esc(r.label)}</strong>${r.problems.map(measurement).join('')}${investigation(r)}</section>`).join('')}
-        ${missed.length || audit.counts.unchecked ? `<section class="speed-warning">
-          ${missed.map(m => `<div>${esc(label(m.app))} · Unchecked · ${esc(m.reason)}</div>`).join('')}
-          ${btn('unchecked', 'Retry unchecked', '', Boolean(audit.run))}</section>` : ''}
-      </div>`;
+    function details() {
+      const r = rowOf(detail);
+      if (!r) return `<section>${heading(reading ? 'Looking for the app…' : 'App unavailable')}${btn('apps', 'View apps')}</section>`;
+      const item = r.investigation;
+      const latest = r.history?.[0];
+      const evidence = r.last || latest;
+      const actions = r.problems?.length ? r.problems : latest?.actions;
+      const missing = gap(r);
+      const one = !r.archived && !audit.run;
+      const report = latestReport(r);
+      const delivery = reportDelivery(report);
+      const addition = blockedAddition(r);
+      const retry = item?.status === 'blocked' || addition;
+      const warning = r.blocker || missing?.reason;
+      const explained = report?.followUp?.status === 'blocked' && /^Your report could not be added/i.test(warning);
+      return `<section data-dp-key="app-${esc(r.app)}">
+        <div class="speed-kicker">${esc(appStatus(r, !delivery || item?.status !== 'sent'))}</div>${heading(r.label)}
+        ${warning ? `<p class="speed-warning">${esc(warning)}</p>` : ''}
+        ${delivery && !explained ? `<p role="status" data-dp-key="delivery">${delivery}</p>` : ''}
+        ${r.retryAt ? `<p>Retry ${date(r.retryAt)}</p>` : ''}
+        ${r.last ? `<p>Last result · ${date(r.last.at) || esc(r.last.date)}</p>` : ''}
+        ${(actions || []).map(measurement).join('') || esc(r.last?.text)}
+        ${r.build?.version ? `<p>Current build ${esc(r.build.version)}</p>` : ''}
+        ${r.lastHealthyDate && r.last?.result !== 'healthy' ? `<p>Last healthy ${esc(r.lastHealthyDate)}</p>` : ''}
+        ${history(r)}
+        ${r.archived ? write('restore', 'Restore', r.app, true, !!draft) : `
+          ${item?.text && item.status !== 'sent' && !warning?.includes(item.text) ? `<p>${esc(item.text)}</p>` : ''}
+          ${thread(r, !retry)}
+          ${retry ? write('investigate', addition ? 'Retry delivery' : 'Retry investigation', r.app, true) : ''}
+          ${!item && !evidence ? '<p>A first measurement makes manual investigation available.</p>' : ''}
+          ${r.mode === 'disabled' ? '<p>One-time checks leave this app disabled.</p>' : ''}
+          ${one ? write('one', 'Check once', r.app, !item?.threadId && !retry) :
+            `<p>${audit.run.current === r.app ? 'Checking this app' : 'A check is in progress'}</p>`}
+          <div class="speed-line">${btn('form', 'Something felt slow?', { app: r.app })}
+          ${!item && evidence ? write('investigate', 'Start investigation', r.app) : ''}</div>`}
+      </section>${r.archived ? '' : frequency(r)}`;
     }
 
-    function manualSection() {
-      const eligible = audit.apps.filter(r => !r.archived);
-      // "due" in the snapshot means due at the next scheduled time, which
-      // might be tomorrow. Only the host can evaluate Due now.
-      const selected = eligible.filter(r => scope === 'all' || chosen.has(r.app));
-      const run = audit.run;
-      const reportIds = eligible.map(r => r.app);
-      if (!reportIds.includes(reportApp)) reportApp = reportIds[0] || '';
-      return `<section data-dp-key="manual">
-        ${run ? `<div data-dp-key="progress"><strong>${esc(audit.status.text)}</strong>
-          ${run.current ? ' · ' + esc(label(run.current)) : ''}
-          <progress aria-label="Apps scanned" max="${esc(run.total)}" value="${esc(run.done)}"></progress>
-          ${run.waiting ? '<div>' + esc(run.waiting) + '</div>' : ''}
-          <div>Remaining · ${names(run.remaining) || 'Finishing'}</div>${btn('cancel', 'Cancel scan')}</div>` :
-          `<div data-dp-key="run"><strong>Run now</strong>
-            <div class="speed-line" id="speed-scope" role="group" aria-label="Scan scope">
-              ${[['due', 'Due now'], ['apps', 'Choose apps'], ['all', 'Scan all']].map(([key, text]) =>
-                `<button type="button" data-speed="scope" data-scope="${key}" aria-pressed="${scope === key}">${text}</button>`).join('')}
-            </div>
-            ${scope === 'apps' ? eligible.map(r =>
-              `<label class="speed-choice"><input type="checkbox" data-choose="${esc(r.app)}" ${chosen.has(r.app) ? 'checked' : ''}>${esc(r.label)}</label>`).join('') : ''}
-            <div>${scope === 'all' ? 'Includes disabled and inactive apps. ' : ''}Archived apps stay excluded. Schedules stay unchanged.</div>
-            <div>${scope === 'due' ? 'The Hub checks which apps are due today.' : names(selected.map(r => r.app)) || 'No apps selected'}</div>
-            ${scope === 'due' ? btn('start', 'Scan due apps') : btn('start', 'Start scan (' + selected.length + ')', '', !selected.length)}
-          </div>`}
-        ${reportApp ? `<details data-dp-key="report"><summary>It felt slow</summary>
-          <div class="speed-line"><select id="speed-app" aria-label="App">${options(reportIds, reportApp, label)}</select>
-          <select id="speed-symptom" aria-label="What felt slow">${options(symptoms, symptom)}</select></div>
-          <textarea id="speed-note" maxlength="200" aria-label="Optional note" placeholder="Optional note (200 characters)">${esc(note)}</textarea>
-          <div>Records the time and starts a replay and investigation. No screen content is attached.</div>
-          ${btn('report', 'Send report')}</details>` : ''}
+    function manual() {
+      if (audit.run) return `<section>${heading('Check in progress')}${progress(audit.run)}</section>`;
+      const ids = due();
+      const gaps = eligible().filter(gap).map(r => r.app);
+      const all = ids?.length === eligible().length;
+      const retry = gaps.length && (!ids || gaps.length !== ids.length || gaps.some(id => !ids.includes(id)));
+      return `<section data-dp-key="run">${heading('Check once')}<p>Automatic settings stay unchanged.</p>
+        ${ids?.length ? `<p>${names(ids)}</p>${write('start', all ? 'Check ' + count(ids.length) :
+          'Check ' + ids.length + (ids.length === 1 ? ' due app' : ' due apps'), '', true)}` :
+          ids ? `<p>No apps due now. ${next(audit.schedule, audit.counts)}</p>` :
+            `<p>The Hub checks which apps are due today.</p>${write('start', 'Check due apps', '', true)}`}
+        ${btn('pick', ids && !ids.length ? 'Choose apps to recheck' : 'Choose apps', { primary: !!ids && !ids.length })}
+        ${retry ? write('unchecked', 'Retry incomplete (' + gaps.length + ')') : ''}
       </section>`;
     }
 
+    function selected() {
+      return audit.apps.filter(r => !r.archived && chosen?.has(r.app) &&
+        (active(r) || (includeDisabled && chosen.get(r.app) === 'disabled'))).map(r => r.app);
+    }
+
+    function pick() {
+      const enabled = eligible(), disabled = audit.apps.filter(r => !r.archived && !active(r));
+      const ids = selected();
+      const choices = rows => rows.map(r => `<label class="speed-choice" data-dp-key="pick-${esc(r.app)}">
+        <input type="checkbox" data-choose="${esc(r.app)}" ${ids.includes(r.app) ? 'checked' : ''}>${esc(r.label)}</label>`).join('');
+      return `<section>${heading('Choose apps')}<p>Just this check. Automatic settings stay unchanged.</p>
+        <fieldset ${pending ? 'disabled' : ''}>
+          ${enabled.length ? btn('all', disabled.length ? 'Select all enabled' : 'Select all') : ''}${btn('clear', 'Clear selection')}
+          ${choices(enabled)}
+          ${disabled.length ? `<label class="speed-choice speed-result"><input type="checkbox" id="speed-disabled" ${includeDisabled ? 'checked' : ''}>
+            Include disabled apps for this check</label>${includeDisabled ? choices(disabled) : ''}` : ''}
+        </fieldset>${audit.run ? '<p>Another check is running.</p>' : write('selected', `Check ${count(ids.length)}`, '', true, !ids.length)}
+      </section>`;
+    }
+
+    function form() {
+      const rows = audit.apps.filter(r => !r.archived);
+      const current = rows.find(r => r.app === reportApp);
+      return `<section>${heading('What felt slow?')}
+        <fieldset ${pending ? 'disabled' : ''}>
+          <label class="speed-line">App<select id="speed-app" required>
+            ${options(['', ...rows.map(r => r.app)], current?.app || '', id => id ? label(id) : 'Choose an app')}</select></label>
+          <fieldset class="speed-symptoms" aria-label="What felt slow?">${symptoms.map(s =>
+            `<label class="speed-choice"><input type="radio" name="speed-symptom" value="${s}" ${symptom === s ? 'checked' : ''}>${title(s)}</label>`).join('')}</fieldset>
+          <label>Optional note<textarea id="speed-note" maxlength="200" rows="3" placeholder="What happened?">${esc(note)}</textarea></label>
+        </fieldset>
+        <p>${current?.investigation ? 'THEO will save your report with the existing investigation and show its delivery status.' :
+          'Sending asks THEO to replay this action and investigate.'} No screen content is attached.</p>
+        ${current?.investigation ? thread(current) : ''}
+        ${write('report', 'Send report', '', true, !current || !symptom)}
+      </section>`;
+    }
+
+    const screens = { home, settings, apps, detail: details, manual, pick, form };
+    let rendered;
     function render() {
       if (!dialog.open) return;
-      const status = S.$('speed-feedback');
-      const message = busy ? 'Pending · Waiting for the Hub…' : error || (reading ? 'Refreshing…' : notice);
-      status.classList.toggle('speed-warning', Boolean(error));
-      S.domPatch.setHtml(status, esc(message) + (pending && !busy ?
-        `<div class="speed-line">${btn('retry', 'Retry request')}${btn('dismiss', 'Dismiss request')}</div>` : ''));
+      const old = stale();
+      clearTimeout(staleTimer);
+      if (!old) staleTimer = setTimeout(() => {
+        render();
+        updateDashboard();
+        refreshIfStale();
+      }, Math.max(1, audit.confirmedAt + freshFor - Date.now()));
+      dialog.querySelector('[data-speed="back"]').hidden = !stack.length;
+      const message = busy ? 'Pending · Waiting for the Hub…' : pending ? 'Pending · No confirmation. Check progress before retrying.' :
+        error || (old ? '' : notice);
+      const freshness = old ? `${audit?.offline || disconnected ? 'PC offline' : 'Waiting for current data'} · ${
+        audit?.confirmedAt ? 'Last confirmed ' + date(audit.confirmedAt) : 'No confirmed time'}` : '';
+      feedback.classList.toggle('speed-warning', !!(old || error || pending));
+      S.domPatch.setHtml(feedback, [esc(freshness), esc(message)].filter(Boolean).join('<br>') +
+        (old ? btn('refresh', reading ? 'Refreshing…' : 'Refresh', { disabled: reading || busy }) : '') +
+        (pending && !busy ? `<div class="speed-line">${btn('retry', 'Retry request', { disabled: old })}${btn('dismiss', 'Dismiss request')}</div>` : ''));
+      rendered = audit;
       if (!audit?.schedule) {
-        const hint = reading ? 'Looking for the PC that runs PWA Speed...' :
-          audit?.error || 'Connect the PC that runs PWA Speed, then select Refresh.';
+        const hint = reading ? 'Looking for the PC that runs PWA Speed…' : audit?.error || 'Connect the PC that runs PWA Speed, then refresh.';
         S.domPatch.setHtml(body, '<section>' + esc(hint) + '</section>');
         return;
       }
-      const groups = [['due', 'due next'], ['later', 'due later'], ['excluded', 'excluded']];
-      const list = groups.map(([key, text]) => {
-        const rows = audit.apps.filter(r => r.group === key);
-        return `<details data-dp-key="${key}"><summary>${rows.length} ${text}</summary>${rows.map(appRow).join('')}</details>`;
-      }).join('');
-      const last = audit.lastRun;
-      S.domPatch.setHtml(body, `<fieldset ${pending || busy ? 'disabled' : ''}>
-        ${scheduleSection()}${manualSection()}${issues()}
-        <section data-dp-key="groups">
-          ${last ? `<div>Last scan · ${esc(last.date)} · ${esc(last.completed)} of ${esc(last.total)} measured</div>` : ''}
-          ${list}
-        </section></fieldset>`);
+      S.domPatch.setHtml(body, `<div data-dp-key="${page}-${esc(detail)}">${screens[page]()}</div>`);
+    }
+
+    function show(nextPage, app = '', focusKey = '') {
+      page = nextPage;
+      detail = app;
+      render();
+      if (!dialog.open) return;
+      scroll.scrollTop = 0;
+      const target = focusKey && [...body.querySelectorAll('button')].find(b => b.dataset.dpKey === focusKey && !b.disabled);
+      const disclosure = target && target.closest('details');
+      if (disclosure) disclosure.open = true;
+      (target || body.querySelector('h2'))?.focus({ preventScroll: !target });
+    }
+
+    function back() {
+      const prev = stack.pop();
+      if (prev) {
+        error = notice = '';
+        show(prev.page, prev.detail, prev.key);
+        const field = prev.field && S.$(prev.field);
+        if (field && body.contains(field)) {
+          field.focus();
+          if (prev.selection) field.setSelectionRange(...prev.selection);
+        }
+      } else dialog.close();
     }
 
     function updateDashboard() {
@@ -1125,186 +1422,374 @@
       S.renderPulseView();
     }
 
+    function invalidatePreview() {
+      ++previewId;
+      preview = null;
+      checking = false;
+    }
+
+    // A receipt can lose a race to a newer snapshot. Keep the new revision,
+    // including its actual receipt time. An offline flag still applies even
+    // if the fleet is carrying an older copy of the speed report.
+    function accept(state, snapshot = false) {
+      if (!state?.schedule || !Array.isArray(state.apps) || !Number.isInteger(state.rev) ||
+          state.rev < audit?.rev || (state.rev === audit?.rev && state.confirmedAt < audit.confirmedAt)) {
+        if (snapshot && state?.offline && audit) audit = { ...audit, offline: true };
+        if (!audit && state?.deviceId) audit = { deviceId: state.deviceId, error: state.error };
+        return false;
+      }
+      if (audit && (state.rev !== audit.rev || state.offline || state.schedule.time !== audit.schedule?.time ||
+          state.schedule.nextAt !== audit.schedule?.nextAt || state.capabilities?.automatic !== audit.capabilities?.automatic)) {
+        invalidatePreview();
+        notice = '';
+      }
+      if (chosen) {
+        for (const [id, mode] of chosen) {
+          const row = state.apps.find(r => r.app === id);
+          if (!row || row.archived || (row.mode === 'disabled' && mode !== 'disabled')) chosen.delete(id);
+        }
+      }
+      if (reportApp && !state.apps.some(r => r.app === reportApp && !r.archived)) reportApp = '';
+      if (!snapshot || state.confirmedAt > (audit?.confirmedAt || 0) || (audit?.offline && !state.offline)) disconnected = false;
+      audit = state;
+      if (!busy || snapshot) reconcileSetting();
+      return true;
+    }
+
     function sync() {
       const state = S.appState?.pwaAudit;
       if (audit && (!S.appState || (state?.deviceId && state.deviceId !== audit.deviceId))) {
         dialog.close();
-        audit = lastSnapshot = draft = pending = preview = null;
-        chosen.clear();
-        note = reportApp = notice = error = '';
-        scope = 'due';
-        symptom = symptoms[0];
+        ++readId;
+        invalidatePreview();
+        audit = lastSnapshot = draft = pending = pendingBase = chosen = null;
+        note = reportApp = symptom = notice = error = '';
+        includeDisabled = reading = busy = disconnected = false;
+        stack = [];
+        page = 'home';
       }
       if (!state?.deviceId || lastSnapshot === state) return;
       lastSnapshot = state;
-      if (state.rev < audit?.rev) return;
-      const changed = audit?.rev !== state.rev;
-      audit = state;
-      if (changed && draft && !pending && audit.schedule) {
-        preview = null;
-        if (dialog.open) checkPreview();
-      }
+      const wasFresh = !stale();
+      if (accept(state, true) && wasFresh) refreshIfStale();
       if (dialog.open) S.domPatch.runWhenPointerFree(body, 'pwa-speed', render);
     }
 
-    // Reads can race a newer snapshot, a second edit or a write acknowledgement.
-    // Never let a late preview authorize a different choice.
-    let previewId = 0;
     async function checkPreview() {
-      const id = ++previewId;
-      const edit = draft;
-      preview = null;
-      checking = Boolean(edit);
+      invalidatePreview();
+      const id = previewId, edit = draft;
+      const base = audit.rev;
+      checking = !!edit && edit.time !== '' && !locked();
       error = notice = '';
       render();
-      if (!edit) return;
+      if (!checking) return;
       try {
         const reply = await S.requestPwaAudit(audit.deviceId, { ...edit, action: 'preview' });
         if (id !== previewId || draft !== edit) return;
-        if (reply.ok && reply.preview && reply.pwaAudit.rev >= audit.rev) preview = reply.preview;
-        else error = reply.error || 'Refresh to check the next run.';
+        if (reply.ok && reply.preview && accept(reply.pwaAudit) && id === previewId &&
+            base === audit.rev && (reply.rev == null || reply.rev === audit.rev)) preview = reply.preview;
+        else error = reply.error || 'Settings changed. Review your edit against the latest settings.';
       } catch {
-        if (id === previewId && draft === edit) error = 'Pending edit. Reconnect and retry the preview.';
-      } finally {
         if (id === previewId) {
-          checking = false;
-          render();
+          disconnected = true;
+          error = 'Pending edit. Reconnect and review the change.';
         }
+      } finally {
+        if (id === previewId) checking = false;
+        render();
       }
+    }
+
+    // Only on the transition to stale. A failed read leaves manual Refresh
+    // available without scheduling another automatic attempt.
+    function refreshIfStale() {
+      if (dialog.open && stale() && !audit?.offline && !disconnected && navigator.onLine && !S.isPinLocked()) refresh();
     }
 
     async function refresh() {
       if (reading || busy) return;
+      const id = ++readId;
       const host = audit?.deviceId;
+      const before = audit;
       reading = true;
-      if (!pending) error = notice = '';
-      render();
-      try {
-        // Older standalone snapshots omitted the audit. Only probe with reads.
-        // requestPwaAudit checks the responding device against the requested id.
-        const hosts = host ? [host] : S.getUnifiedFleetDevices().filter(d => d?.id && d.online !== false).map(d => d.id);
-        const reply = await Promise.any(hosts.map(id => S.requestPwaAudit(id, { action: 'state' })));
-        if (host !== audit?.deviceId || busy || !dialog.open || S.isPinLocked()) return;
-        if (reply.ok && !reply.pwaAudit.error) {
-          if (!audit?.schedule || reply.pwaAudit.rev >= audit.rev) audit = reply.pwaAudit;
-          if (draft && !pending) checkPreview();
-          updateDashboard();
-        } else error = reply.error || reply.pwaAudit.error || 'Could not refresh PWA Speed.';
-      } catch {
-        if (host && host === audit?.deviceId && !busy && !pending) error = 'Showing the last known settings. Reconnect and refresh.';
-      } finally {
-        reading = false;
-        render();
-      }
-    }
-
-    async function submit(command) {
-      if (busy || (pending && pending !== command)) return;
-      const host = audit.deviceId;
-      const request = command.requestId ? command : { ...command, requestId: crypto.randomUUID() };
-      pending = request;
-      busy = true;
       error = notice = '';
       render();
       try {
+        // Older standalone snapshots omitted the audit. Only probe with reads.
+        const hosts = host ? [host] : S.getUnifiedFleetDevices().filter(d => d?.id && d.online !== false).map(d => d.id);
+        const reply = await Promise.any(hosts.map(async device => {
+          const result = await S.requestPwaAudit(device, { action: 'state' });
+          if (!result.ok || !result.pwaAudit?.schedule || result.pwaAudit.error) throw Error('Unavailable');
+          return result;
+        }));
+        if (id !== readId || busy || !dialog.open || S.isPinLocked() || (audit && reply.deviceId !== audit.deviceId)) return;
+        if (!accept(reply.pwaAudit) && before === audit) disconnected = true;
+        updateDashboard();
+      } catch {
+        if (id === readId && before === audit) {
+          disconnected = true;
+          invalidatePreview();
+        }
+      } finally {
+        if (id === readId) {
+          reading = false;
+          render();
+        }
+      }
+    }
+
+    function confirmed(request) {
+      const s = audit.schedule;
+      switch (request.action) {
+        case 'enable': return !s.paused && s.time === request.time;
+        case 'setTime': return s.time === request.time;
+        case 'pause': return s.paused;
+        case 'resume': return !s.paused;
+        case 'skipNext': return !!s.skipDate === request.skip;
+        case 'setMode': return rowOf(request.app)?.mode === request.mode;
+        case 'setArchived': return rowOf(request.app)?.archived === request.archived;
+        default: return true;
+      }
+    }
+
+    function reconcileSetting() {
+      if (!pending || !pendingBase || audit.deviceId !== pendingBase.host || audit.rev <= pendingBase.rev ||
+          stale() || audit.error || !['enable', 'setTime', 'pause', 'resume', 'skipNext', 'setMode', 'setArchived'].includes(pending.action)) return;
+      if (pending.action === 'resume' && audit.schedule.paused !== false) return;
+      if (pending.action === 'skipNext' && typeof audit.schedule.skipDate !== 'string') return;
+      if (!confirmed(pending)) return;
+      if (['setTime', 'setMode', 'enable'].includes(pending.action)) draft = null;
+      pending = pendingBase = null;
+      busy = false;
+      error = '';
+      notice = 'Settings confirmed by the Hub.';
+    }
+
+    async function submit(command) {
+      if (!command || busy || stale() || (pending && pending !== command)) return;
+      // Retrying investigate without an open case would start a new one.
+      if (command === pending && pendingBase.caseId && rowOf(command.app)?.investigation?.id !== pendingBase.caseId) {
+        pending = pendingBase = null;
+        error = 'The investigation changed. Review its status before trying again.';
+        render();
+        updateDashboard();
+        return;
+      }
+      const host = audit.deviceId;
+      if (!pending) pendingBase = { host, rev: audit.rev, caseId: command.action === 'investigate' && rowOf(command.app)?.investigation?.id };
+      const request = command.requestId ? command : { ...command, requestId: crypto.randomUUID() };
+      const screen = page;
+      pending = request;
+      busy = true;
+      ++readId;
+      reading = false;
+      invalidatePreview();
+      error = notice = '';
+      render();
+      scroll.scrollTop = 0;
+      try {
         const reply = await S.requestPwaAudit(host, request);
         if (pending !== request) return;
-        if (!reply.pwaAudit.schedule) throw Error('Missing confirmation');
-        if (reply.pwaAudit.rev >= audit.rev) audit = reply.pwaAudit;
-        pending = null;
+        if (!reply.pwaAudit?.schedule || reply.pwaAudit.offline || !reply.pwaAudit.confirmedAt ||
+            typeof reply.ok !== 'boolean') throw Error('Missing confirmation');
+        const current = accept(reply.pwaAudit);
+        pending = pendingBase = null;
         if (!reply.ok) {
-          error = reply.error || 'The Hub declined this request. Refresh and try again.';
+          error = reply.error || 'The Hub declined this request. Review the updated settings.';
           return;
         }
         const action = request.action;
-        if (action === 'setTime' || action === 'setMode') draft = preview = null;
-        if (action === 'report') note = '';
-        if (action === 'run') {
-          chosen.clear();
-          scope = 'due';
-          notice = reply.already ? 'Scan already in progress.' : reply.apps?.length === 0 ? 'No apps to scan.' : 'Scan requested.';
-        } else if (action === 'report') notice = 'Report sent.';
-        else if (action === 'investigate') notice = 'Investigation requested.';
+        if (!current || stale() || !confirmed(request)) {
+          error = 'The Hub replied with different or older data. Review the latest status.';
+          if (!current) disconnected = true;
+          return;
+        }
+        if (['setTime', 'setMode', 'enable'].includes(action)) draft = null;
+        if (action === 'report') {
+          if (reply.already && !reply.investigationId && !reply.changed) {
+            notice = 'A replay is already pending. Your new note has not been sent.';
+          } else {
+            note = symptom = reportApp = '';
+            // Prefer the live receipt in details, which may already be newer
+            // than the command acknowledgement (especially after a retry).
+            const latest = latestReport(rowOf(request.app));
+            const shown = page === screen && latest && latest.id === reply.reportId && reportDelivery(latest);
+            notice = shown ? '' : reportDelivery(reply) || 'Report saved.';
+          }
+        } else if (action === 'run') {
+          chosen = null;
+          includeDisabled = false;
+          notice = reply.already ? 'A check is already running.' : reply.apps?.length === 0 ? 'No apps due.' : 'Check requested.';
+        } else if (action === 'investigate') notice = reply.already ? '' : 'Investigation requested.';
         else if (action === 'cancel') notice = 'Cancellation requested. Unfinished apps stay due.';
-        else notice = reply.note === 'tomorrow' ? 'Saved for tomorrow. Use Run now to scan today.' : 'Saved.';
+        else if (action === 'enable') notice = reply.queued ? 'Automatic checks on. First check queued.' : 'Automatic checks on.';
+        else notice = reply.note === 'tomorrow' ? 'Saved for tomorrow.' : 'Saved.';
+        if (page === screen && ['enable', 'run', 'report'].includes(action)) {
+          stack = [];
+          if (action === 'report') stack.push({ page: 'home' });
+          show(action === 'report' ? 'detail' : 'home', action === 'report' ? request.app : '');
+        }
         S.syncData({ force: true }).catch(() => {});
       } catch {
-        if (pending === request) error = 'Pending · No confirmation. Check progress before retrying.';
+        // A transport failure says nothing about whether the Hub acted.
+        // Only a confirmed setting can also be reconciled from a snapshot.
       } finally {
-        busy = false;
-        render();
-        updateDashboard();
+        if (audit?.deviceId === host && (!pending || pending === request)) {
+          busy = false;
+          render();
+          updateDashboard();
+        }
       }
     }
 
     dialog.addEventListener('keydown', e => e.stopPropagation());
+    dialog.addEventListener('cancel', e => {
+      if (stack.length) {
+        e.preventDefault();
+        back();
+      }
+    });
     dialog.addEventListener('input', e => {
       if (e.target.id === 'speed-note') note = e.target.value;
     });
     dialog.addEventListener('change', e => {
-      const { id, dataset, value, checked } = e.target;
-      if (busy || pending || S.isPinLocked()) return;
+      const { id, dataset, name, value, checked } = e.target;
+      if (pending || S.isPinLocked()) return;
       if (id === 'speed-time' || dataset.mode) {
-        const row = audit.apps.find(r => r.app === dataset.mode);
+        const row = rowOf(dataset.mode);
         draft = row ? value === row.mode ? null : { app: row.app, mode: value } :
-          value && value !== audit.schedule.time ? { time: value } : null;
+          value === audit.schedule.time && value ? null : { time: value };
         checkPreview();
         return;
       }
       if (id === 'speed-app') reportApp = value;
-      if (id === 'speed-symptom') symptom = value;
-      if (dataset.choose) checked ? chosen.add(dataset.choose) : chosen.delete(dataset.choose);
+      if (name === 'speed-symptom') symptom = value;
+      if (id === 'speed-disabled') {
+        includeDisabled = checked;
+        if (!checked) for (const r of audit.apps) if (!active(r)) chosen.delete(r.app);
+      }
+      if (dataset.choose) {
+        const r = rowOf(dataset.choose);
+        if (r && checked && (active(r) || includeDisabled)) chosen.set(r.app, r.mode);
+        else chosen.delete(dataset.choose);
+      }
       render();
     });
+
+    function changeSetting(action, fields = {}) {
+      submit({ action, ...fields, ...(v2() ? { expectedRev: audit.rev } : {}) });
+    }
+
     dialog.addEventListener('click', e => {
       if (S.isPinLocked()) return;
-      // Let the existing session navigation handler open the thread.
-      if (e.target.closest('[data-ide-open-session]')) return dialog.close();
+      if (e.target.closest('[data-ide-open-session]')) {
+        opener = null;
+        return dialog.close();
+      }
       e.stopPropagation();
       const target = e.target.closest('[data-speed]');
-      if (!target || target.disabled) return;
+      if (!target || target.matches(':disabled')) return;
       const { speed: action, app } = target.dataset;
+      if (action === 'close') return dialog.close();
+      if (action === 'back') return back();
+      if (action === 'refresh') return refresh();
+      if (action === 'retry') return submit(pending);
+      if (action === 'dismiss') {
+        pending = pendingBase = null;
+        error = notice = '';
+        render();
+        updateDashboard();
+        return;
+      }
+      if (Object.hasOwn(screens, action)) {
+        if (action === 'pick' && !chosen) chosen = new Map((due() || []).map(id => [id, rowOf(id).mode]));
+        if (action === 'form' && app && !pending) reportApp = app;
+        stack.push({ page, detail, key: target.dataset.dpKey });
+        error = notice = '';
+        return show(action, app);
+      }
+      if (pending) return;
+      if (action === 'discard') {
+        draft = null;
+        return checkPreview();
+      }
+      if (action === 'all' || action === 'clear') {
+        if (action === 'all') for (const r of eligible()) chosen.set(r.app, r.mode);
+        else chosen.clear();
+        return render();
+      }
+      if (rendered !== audit || stale()) return render();
       switch (action) {
-        case 'close': return dialog.close();
-        case 'refresh': return refresh();
-        case 'scope':
-          scope = target.dataset.scope;
-          render();
-          return;
         case 'preview': return checkPreview();
-        case 'discard':
-          draft = null;
-          return checkPreview();
         case 'save':
-          if (draft && preview) submit({ ...draft, action: draft.app ? 'setMode' : 'setTime' });
-          return;
-        case 'retry': return submit(pending);
-        case 'dismiss':
-          pending = null;
-          error = notice = '';
-          render();
-          updateDashboard();
-          return;
-        case 'pause': case 'resume': case 'cancel': return submit({ action });
-        case 'skipNext': return submit({ action, skip: !audit.schedule.skipDate });
-        case 'archive': case 'restore': return submit({ action: 'setArchived', app, archived: action === 'archive' });
+          if (!draft || !preview) return;
+          if (draft.app) return changeSetting('setMode', draft);
+          if (audit.schedule.time || !v2()) return changeSetting('setTime', draft);
+          return enable(preview.enablePreview);
+        case 'enable': return enable(audit.enablePreview);
+        case 'pause': case 'resume': return changeSetting(action);
+        case 'cancel': return submit({ action });
+        case 'skipNext': return changeSetting(action, { skip: !audit.schedule.skipDate });
+        case 'archive': case 'restore': return changeSetting('setArchived', { app, archived: action === 'archive' });
+        case 'restoreMode': return changeSetting('setMode', { app, mode: 'auto' });
         case 'investigate': return submit({ action, app });
-        case 'report': return submit({ action, app: reportApp, symptom, note: note.trim() });
-        case 'unchecked': return submit({ action: 'run', scope: action });
-        case 'one': return submit({ action: 'run', scope: 'apps', apps: [app] });
+        case 'report':
+          if (reportApp && symptom) return submit({ action, app: reportApp, symptom, note: note.trim() });
+          return;
+        case 'unchecked': return runApps(eligible().filter(gap).map(r => r.app));
+        case 'one': return runApps([app]);
+        case 'selected': return runApps(selected());
         case 'start': {
-          const apps = audit.apps.filter(r => !r.archived && chosen.has(r.app)).map(r => r.app);
-          return submit({ action: 'run', scope, ...(scope === 'apps' ? { apps } : {}) });
+          const ids = due();
+          if (!ids || ids.length) submit({ action: 'run', scope: 'due', ...(ids ? { apps: ids } : {}) });
         }
       }
     });
-    dialog.addEventListener('close', updateDashboard);
-    function open() {
+
+    function enable(batch) {
+      if (v2() && !audit.schedule.time && !audit.schedule.paused && validBatch(batch)) {
+        changeSetting('enable', { time: batch.time, apps: batch.apps });
+      }
+    }
+
+    function runApps(ids) {
+      if (ids.length && !audit.run) submit({ action: 'run', scope: 'apps', apps: ids });
+    }
+
+    dialog.addEventListener('close', () => {
+      if (dialog.open) return;
+      clearTimeout(staleTimer);
+      ++readId;
+      reading = false;
+      updateDashboard();
+      if (!S.isPinLocked() && opener?.isConnected) opener.focus({ preventScroll: true });
+      opener = null;
+    });
+
+    function open(appId, trigger) {
       if (S.isPinLocked()) return;
+      const destination = typeof appId === 'string' && appId;
+      if (dialog.open) {
+        if (!destination || (page === 'detail' && detail === appId)) return;
+        const focus = document.activeElement;
+        stack.push({ page, detail, key: focus?.dataset.dpKey, field: focus?.id,
+          selection: focus?.id === 'speed-note' ? [focus.selectionStart, focus.selectionEnd] : null });
+        show('detail', appId);
+        return refresh();
+      }
       sync();
+      opener = trigger || document.activeElement;
       S.closeStatusPopovers();
       dialog.showModal();
-      render();
+      if (destination) {
+        stack = [{ page: 'home' }];
+        show('detail', appId);
+      } else if (pending || draft || page === 'form' && (note || symptom || reportApp) || page === 'pick' && chosen) {
+        show(page, detail);
+      } else {
+        stack = [];
+        show('home');
+      }
       refresh();
     }
     return { open, sync, button };
@@ -5484,7 +5969,7 @@
         sheet.close();
       } else if (btn.hasAttribute('data-phone-speed')) {
         menu.close();
-        S.pwaAudit.open();
+        S.pwaAudit.open('', [...document.querySelectorAll('.phone-menu-trigger')].find(el => el.offsetWidth));
       } else if (btn.dataset.phoneAction) {
         sheet?.close();
         S.closeFloatingUiMenus();
@@ -7823,7 +8308,7 @@
       { title: 'Opus 5.5: Propagate Across 5 Verticals', sub: 'Opus Pool Route', act: 'opus-propagate' },
       { title: 'Opus 5.5: Trilingual Copy & Executive Docs', sub: 'Opus Pool Route', act: 'opus-prose' },
       { title: S.isPhoneHome() ? 'Accounts & usage' : 'Open Pulse Overview (Approvals, Accounts & Quotas)', sub: 'View', act: 'tab-pulse' },
-      { title: 'PWA Speed', sub: 'Releases · Scan apps and set the daily time', act: 'pwa-speed' },
+      { title: 'PWA Speed', sub: 'Settings · Automatic checks, app performance and reports', act: 'pwa-speed' },
       { title: 'Open All Sessions (Filter, Search & History)', sub: 'View', act: 'tab-sessions' },
       { title: 'Open Repos & Git Inspector', sub: 'View', act: 'tab-workspaces' },
       { title: 'Open Settings & Fleet Pairing', sub: 'View', act: 'tab-analytics' },

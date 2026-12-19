@@ -14565,45 +14565,74 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 .speed-head > .pwa-ready-head { width: auto; flex: 1 1 155px; padding: 5px 0; min-width: 0; }
 #ide-pwa-speed:not(:empty) { padding: 6px 10px; flex: none; }
 #ide-pwa-speed .speed-button { width: 100%; }
-#pwa-speed #speed-scope button { flex: 1 1 auto; }
-#pwa-speed #speed-scope [aria-pressed="true"] {
-  background: var(--brass-glow);
-  color: var(--brass);
-  border-color: var(--brass);
-  font-weight: 600;
-}
-#pwa-speed progress { display: block; width: 100%; margin-block: 6px; accent-color: var(--brass); }
+#pwa-speed progress { display: block; width: 100%; margin-block: 8px; accent-color: var(--brass); }
 .speed-button,
-#pwa-speed :is(input:not([type="checkbox"]), textarea, select, button) {
+#pwa-speed :is(input[type="time"], textarea, select, button) {
   min-width: 0;
   max-width: 100%;
-  min-height: 32px;
+  min-height: 38px;
   border: 1px solid var(--chip-border);
   border-radius: var(--r-md);
   background: var(--bg-ink);
-  padding: 5px 9px;
+  padding: 7px 11px;
   color: var(--text-primary);
   font: inherit;
 }
 .speed-button,
 #pwa-speed button {
   background: var(--chip-bg);
-  font-size: var(--fs-sm);
   cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-.speed-button,
-#pwa-speed :is([data-speed="save"], [data-speed="start"], [data-speed="report"]) {
+.speed-button {
   border-color: var(--border-strong);
   background: var(--brass-glow);
   color: var(--text-heading);
+  font-size: var(--fs-sm);
   font-weight: 600;
+  min-height: 32px;
 }
 .speed-button:hover, #pwa-speed button:enabled:hover { background: var(--chip-hover-bg); }
+.speed-button.speed-settings,
+#pwa-speed button.speed-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 12px;
+  padding: 12px 8px;
+  text-align: left;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.speed-button.speed-settings {
+  padding-inline: 16px;
+  background: var(--bg-card);
+  font-size: var(--fs-md);
+  font-weight: 400;
+  margin-bottom: 12px;
+}
+.speed-button.speed-settings:hover { background: var(--bg-card-hover); }
+.speed-settings strong { font-size: var(--fs-xl); color: var(--text-heading); }
+:is(.speed-settings,.speed-row) > span:last-child { grid-area: 1 / 2 / 3; color: var(--brass); font-size: var(--fs-2xl); }
+#pwa-speed button.speed-row { border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0; }
+#pwa-speed button.speed-primary {
+  width: 100%;
+  min-height: 44px;
+  background: var(--brass);
+  color: var(--bg-ink);
+  border-color: transparent;
+  font-weight: 650;
+  margin-top: 12px;
+}
+:root[data-theme="light"] #pwa-speed button.speed-primary { background: var(--brass-deep); }
+#pwa-speed button.speed-primary:enabled:hover { filter: brightness(1.08); }
 #pwa-speed :disabled:not(fieldset) { opacity: .55; cursor: default; }
-.speed-button:focus-visible, #pwa-speed :focus-visible { outline: 2px solid var(--brass); }
+.speed-button:focus-visible, #pwa-speed :focus-visible:not(h2) { outline: 2px solid var(--brass); outline-offset: 1px; }
 #pwa-speed {
   width: min(500px, 94vw);
-  max-height: 88dvh;
+  max-height: 90dvh;
   margin: auto;
   padding: 0;
   overflow: hidden;
@@ -14612,38 +14641,53 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   background: var(--bg-card);
   box-shadow: var(--shadow-lg);
   color: var(--text-secondary);
-  font-size: var(--fs-md);
+  font-size: var(--fs-lg);
   line-height: 1.5;
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 #pwa-speed[open] { display: flex; flex-direction: column; }
 #pwa-speed::backdrop { background: var(--scrim-soft); }
-#pwa-speed header { background: var(--bg-plate); padding: 9px 14px; }
-#pwa-speed-title { font-size: var(--fs-xl); }
-#pwa-speed .speed-line > strong { margin-right: auto; }
-#pwa-speed strong, #pwa-speed summary { color: var(--text-heading); }
-#speed-feedback:not(:empty) { padding: 8px 14px; background: var(--brass-glow); max-height: 30dvh; overflow: auto; }
-#speed-body { overflow: auto; overscroll-behavior: contain; }
-#pwa-speed fieldset { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
-#pwa-speed section { padding: 10px 14px; border-top: 1px solid var(--border-subtle); }
-#pwa-speed .speed-warning { background: var(--amber-soft); color: var(--text-primary); }
-#pwa-speed summary, #pwa-speed .speed-choice { padding: 8px 0; cursor: pointer; }
-#pwa-speed summary { font-weight: 600; }
-#pwa-speed .speed-choice { display: flex; align-items: center; gap: 8px; }
-#pwa-speed article, #pwa-speed .speed-edit {
-  margin: 4px 0 8px;
-  background: var(--bg-plate);
-  border-radius: var(--r-md);
-  padding: 10px;
+#pwa-speed header { background: var(--bg-plate); padding: 6px 14px; }
+#pwa-speed header button, #pwa-speed .speed-links button {
+  background: transparent;
+  border-color: transparent;
+  padding: 6px;
+  color: var(--text-heading);
+  min-width: 44px;
 }
-#pwa-speed .speed-edit { background: var(--brass-glow); }
-#pwa-speed .speed-result { border-top: 1px solid var(--border-subtle); padding: 6px 0; }
+#pwa-speed [data-speed="close"] { font-size: var(--fs-2xl); line-height: 1; }
+#pwa-speed-title { font-size: var(--fs-xl); margin-right: auto; }
+#pwa-speed h2 { font: inherit; font-weight: 650; font-size: var(--fs-2xl); line-height: 1.3; margin: 0 0 10px; }
+#pwa-speed h2:focus { outline: none; }
+#pwa-speed :is(h2,strong,summary,.speed-next) { color: var(--text-heading); }
+#pwa-speed p { margin: 8px 0; }
+#pwa-speed .speed-kicker { color: var(--text-secondary); font-weight: 600; margin-bottom: 6px; font-size: var(--fs-md); }
+#pwa-speed .speed-next { font-weight: 550; }
+#speed-feedback:not(:empty) { padding: 10px 16px; background: var(--brass-glow); }
+#speed-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+#pwa-speed fieldset { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+#pwa-speed section { padding: 18px; border-top: 1px solid var(--border-subtle); }
+#pwa-speed .speed-links { display: flex; gap: 4px; flex-wrap: wrap; justify-content: space-evenly; padding: 8px; }
+#pwa-speed .speed-links:has(button:nth-child(4)) button { flex: 1 1 45%; }
+#pwa-speed .speed-links button { font-size: var(--fs-md); color: var(--code-inline-fg); font-weight: 600; }
+#pwa-speed .speed-warning { background: var(--amber-soft); color: var(--text-primary); padding: 10px; }
+#pwa-speed summary, #pwa-speed .speed-choice { padding: 10px 0; cursor: pointer; }
+#pwa-speed summary { font-weight: 550; }
+#pwa-speed .speed-choice { display: flex; align-items: center; gap: 8px; }
+#pwa-speed .speed-choice input { accent-color: var(--brass); width: 17px; height: 17px; flex: none; }
+#pwa-speed .speed-symptoms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px; margin: 14px 0; }
+#pwa-speed .speed-symptoms label { padding-inline: 8px; border: 1px solid var(--chip-border); border-radius: var(--r-md); }
+#pwa-speed .speed-symptoms label:has(:checked) { border-color: var(--brass); background: var(--brass-glow); color: var(--text-heading); }
+#pwa-speed .speed-edit { background: var(--brass-glow); padding: 12px; margin-top: 10px; border-radius: var(--r-md); }
+#pwa-speed .speed-result { border-top: 1px solid var(--border-subtle); padding-block: 10px; }
 #pwa-speed textarea { width: 100%; margin-top: 6px; resize: vertical; }
-#pwa-speed #speed-time { margin-left: auto; }
-#speed-body button, #speed-body .speed-line { margin-block: 3px; }
+#pwa-speed :is(select,#speed-time) { margin-left: auto; }
+#speed-scroll button, #speed-body .speed-line { margin-block: 4px; }
 @media (max-width: 768px), (pointer: coarse) {
-  .speed-button, #pwa-speed :is(button, input:not([type="checkbox"]), textarea, select, summary, .speed-choice) { min-height: 44px; }
-  #pwa-speed :is(input, textarea, select) { font-size: var(--fs-xl); }
+  .speed-button, #pwa-speed :is(button, input[type="time"], textarea, select, summary, .speed-choice) { min-height: 44px; }
+  #pwa-speed :is(input[type="time"], textarea, select) { font-size: var(--fs-xl); }
+  #pwa-speed section { padding: 14px; }
 }
 
 .pwa-ready-card {
