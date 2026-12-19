@@ -5900,65 +5900,88 @@
     return out;
   }
 
-  function buildSearchBandHtml({ query, contentHits, showHeader = true, variant = 'ide' }) {
+  // A search lists each match by its own activity. Grouping or promoting pins after
+  // sorting would bury a recent child or conversation hit under older sessions.
+  function organizeSessionSearch(matches, contentHits, linkedDraft, variant) {
+    const rows = [...matches];
+    const metaById = new Map();
+    const rowsById = buildAllRowsMap();
+    for (const r of matches) {
+      const pid = resolveRowCanonicalParentId(r, rowsById);
+      if (!pid) continue;
+      const title = rowsById.get(pid)?.title || linkedParentTitles.get(pid) || S.threadsCache?.[pid]?.title;
+      if (title) metaById.set(r.id, { orphanParentTitle: title });
+    }
+    const multiHost = (S.getUnifiedFleetDevices?.() || []).length > 1;
+    // The caller excludes title matches so their in-chat jump stays on the session row.
+    for (const hit of contentHits) {
+      const provKey = S.providerOfFeature(hit.provider, 'provider_ui_label');
+      // The hit shows its session's light, as that session's row or card would (user 2026-12-06: the hits all
+      // looked the same). Desktop: the sidebar row's light, none when closed. Phone: the Sessions card's dot.
+      // An archived session also gets the archive box.
+      const liveRow = rowsById.get(hit.sessionId) || null;
+      const row = liveRow && (S.providerOfFeature(liveRow.provider, 'provider_ui_label')) === provKey ? liveRow : null;
+      const isArc = Boolean(row ? row.archived : hit.archived);
+      let dotHtml = '';
+      if (row && variant === 'mobile') {
+        const st = S.sessionCardDotClass(row);
+        dotHtml = `<span class="sess-status-dot ${st}" aria-label="${S.esc(row.status || 'idle')}"></span>`;
+      } else if (row) {
+        const st = ideRowDotClass(row);
+        if (st !== 'closed') dotHtml = `<span class="ide-dot ${st}"></span>`;
+      }
+      const arcHtml = isArc
+        ? `<span class="search-hit-arch" role="img" aria-label="In history" data-micro-tip="In history">${S.UI_ICONS.history}</span>`
+        : '';
+      const leadCls = `${dotHtml ? ' lead-dot' : ''}${isArc ? ' lead-arch' : ''}`;
+      const titleTxt = hit.title || hit.fallbackTitle || String(hit.sessionId || '').slice(0, 8);
+      const countBadge =
+        Number(hit.matchCount || 0) > 1
+          ? `<span class="search-hit-count tabular">${hit.matchCount}</span>`
+          : '';
+      const devTag =
+        multiHost && hit.deviceName
+          ? `<span class="search-hit-dev">${S.esc(hit.deviceName)}</span>`
+          : '';
+      const at = getRowLastWorkedMs(row) || getRowLastWorkedMs({ at: hit.lastActivityMs });
+      const ageTxt = shortSidebarAge(at);
+      const snippetHtml = formatSearchSnippetHtml(hit.bestHit?.snippet);
+      const cls = variant === 'mobile' ? 'mobile-search-hit-card' : 'ide-search-hit-row';
+      const hitHtml = `
+        <button type="button" class="${cls}${isArc ? ' is-archived' : ''}${leadCls}" data-open-search-hit="${S.esc(hit.sessionId)}" data-session-prov="${provKey}">
+          <span class="search-hit-head">
+            ${dotHtml}${arcHtml}
+            <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
+            <span class="search-hit-title">${S.esc(titleTxt)}</span>
+            ${countBadge}
+            ${devTag}
+            ${ageTxt ? `<span class="search-hit-age tabular">${S.esc(ageTxt)}</span>` : ''}
+          </span>
+          <span class="search-hit-snippet">${snippetHtml}</span>
+        </button>
+      `;
+      rows.push({ id: hit.sessionId, lastWorkedAt: at });
+      metaById.set(hit.sessionId, { hitHtml });
+    }
+    rows.sort((a, b) => getRowLastWorkedMs(b) - getRowLastWorkedMs(a) || String(a.id).localeCompare(String(b.id)));
+    // An unsent draft belongs to its matching parent and has no activity time of its own.
+    if (linkedDraft) {
+      const index = rows.findIndex(r => r.id === linkedDraft.parentId);
+      if (index >= 0) {
+        rows.splice(index + 1, 0, linkedDraft);
+        metaById.set(linkedDraft.id, {
+          isSubRow: true, isLinkedDraft: true, parentId: linkedDraft.parentId, parentTitle: rows[index].title || 'Plan'
+        });
+      }
+    }
+    return { rows, metaById };
+  }
+
+  function buildSearchFooterHtml(query, contentHits) {
     const ts = S.transcriptSearchState || {};
     const includeOutput = Boolean(ts.includeOutput);
     const loading = Boolean(ts.loading && String(ts.query || '').trim().toLowerCase() === query.toLowerCase());
     const offlineNote = formatSearchOfflineNote(ts.offlineHosts, loading, contentHits.length > 0);
-    const multiHost = (S.getUnifiedFleetDevices?.() || []).length > 1;
-    const rowsById = new Map((S.appState?.rows || []).filter((r) => r?.id).map((r) => [r.id, r]));
-    const rowsHtml = contentHits
-      .map((hit) => {
-        const provKey = S.providerOfFeature(hit.provider, 'provider_ui_label');
-        // The hit shows its session's light, as that session's row or card would (user 2026-12-06: the hits all
-        // looked the same). Desktop: the sidebar row's light, none when closed. Phone: the Sessions card's dot.
-        // An archived session also gets the archive box.
-        const liveRow = rowsById.get(hit.sessionId) || null;
-        const row = liveRow && (S.providerOfFeature(liveRow.provider, 'provider_ui_label')) === provKey ? liveRow : null;
-        const isArc = Boolean(row ? row.archived : hit.archived);
-        let dotHtml = '';
-        if (row && variant === 'mobile') {
-          const st = S.sessionCardDotClass(row);
-          dotHtml = `<span class="sess-status-dot ${st}" aria-label="${S.esc(row.status || 'idle')}"></span>`;
-        } else if (row) {
-          const st = ideRowDotClass(row);
-          if (st !== 'closed') dotHtml = `<span class="ide-dot ${st}"></span>`;
-        }
-        const arcHtml = isArc
-          ? `<span class="search-hit-arch" role="img" aria-label="In history" data-micro-tip="In history">${S.UI_ICONS.history}</span>`
-          : '';
-        const leadCls = `${dotHtml ? ' lead-dot' : ''}${isArc ? ' lead-arch' : ''}`;
-        const titleTxt = hit.title || hit.fallbackTitle || String(hit.sessionId || '').slice(0, 8);
-        const countBadge =
-          Number(hit.matchCount || 0) > 1
-            ? `<span class="search-hit-count tabular">${hit.matchCount}</span>`
-            : '';
-        const devTag =
-          multiHost && hit.deviceName
-            ? `<span class="search-hit-dev">${S.esc(hit.deviceName)}</span>`
-            : '';
-        const ageTxt = hit.lastActivityMs ? shortSidebarAge(hit.lastActivityMs) : '';
-        const snippetHtml = formatSearchSnippetHtml(hit.bestHit?.snippet);
-        const cls = variant === 'mobile' ? 'mobile-search-hit-card' : 'ide-search-hit-row';
-        return `
-          <button type="button" class="${cls}${isArc ? ' is-archived' : ''}${leadCls}" data-open-search-hit="${S.esc(hit.sessionId)}" data-session-prov="${provKey}">
-            <span class="search-hit-head">
-              ${dotHtml}${arcHtml}
-              <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
-              <span class="search-hit-title">${S.esc(titleTxt)}</span>
-              ${countBadge}
-              ${devTag}
-              ${ageTxt ? `<span class="search-hit-age tabular">${S.esc(ageTxt)}</span>` : ''}
-            </span>
-            <span class="search-hit-snippet">${snippetHtml}</span>
-          </button>
-        `;
-      })
-      .join('');
-    const headerHtml =
-      showHeader && contentHits.length > 0
-        ? `<div class="search-band-header"><span>Mentioned in conversation</span><span class="ide-group-pill tabular">${contentHits.length}</span></div>`
-        : '';
     const loadingHtml =
       loading && contentHits.length === 0 && typeof S.renderSurfaceStateHtml === 'function'
         ? S.renderSurfaceStateHtml({ kind: 'loading', skeletonRows: 2, title: 'Searching conversations...' })
@@ -5970,7 +5993,7 @@
         ${offlineNote ? `<span class="search-offline-note">${S.esc(offlineNote)}</span>` : ''}
       </div>
     `;
-    return `${headerHtml}${rowsHtml}${loadingHtml}${footerHtml}`;
+    return `${loadingHtml}${footerHtml}`;
   }
 
   // Unsent-draft mark (v147): a passive pencil left of the name, like the pin, on sidebar rows, editor tabs and
@@ -6361,14 +6384,20 @@
 
   function reconcileIdeRowsContainer(itemsEl, rows, curSelected, metaById = null) {
     S.domPatch.patchKeyed(itemsEl, rows, {
-      key: (r) => metaById?.get(r.id)?.missingParent ? `missing:${r.id}` : `row:${r.id}`,
+      key: (r) => metaById?.get(r.id)?.hitHtml ? `hit:${r.id}` :
+        metaById?.get(r.id)?.missingParent ? `missing:${r.id}` : `row:${r.id}`,
       alias: (r) => {
+        if (metaById?.get(r.id)?.hitHtml) return '';
         const draftId = draftAliasByRealId.get(r.id);
         return draftId ? `row:${draftId}` : '';
       },
       create: () => document.createElement('div'),
       update: (rowEl, r) => {
         const meta = metaById?.get(r.id);
+        if (meta?.hitHtml) {
+          S.domPatch.setHtml(rowEl, meta.hitHtml);
+          return;
+        }
         if (meta?.missingParent) {
           S.domPatch.setHtml(rowEl, missingParentHtml(r, meta));
           return;
@@ -8476,20 +8505,8 @@
       for (const id of nextDraftsFilterIds) lastRenderedDraftsFilterIds.add(id);
     }
 
-    // When searching (q !== ''), rank by exact match + operational frequency descending (Hard Rule #11).
-    // When not searching (!q): pinned first, then sessions with a tab open in this window above closed ones
-    // (getOpenTabSortIds), each band ordered by last work.
-    const nowRankMs = Date.now();
-    const rowBaseWeight = (r) =>
-      (r.status === 'working' ? 500 : r.status === 'waiting' ? 400 : 0) +
-      Math.max(0, 299 - Math.min(299, Math.floor(Math.max(0, nowRankMs - getRowLastWorkedMs(r)) / 3600000)));
     const openSortIds = q ? null : getOpenTabSortIds();
-    const compareOpenTabsFirst = q ? null : makeOpenTabsFirstComparator(openSortIds);
-    const sortRowsChrono = (list) =>
-      q
-        ? S.rankSearchMatchesWithPinnedFirst(list, q, rowBaseWeight)
-        : [...list].sort(compareOpenTabsFirst);
-    const filtered = sortRowsChrono(rawFiltered);
+    const filtered = q ? rawFiltered : rawFiltered.sort(makeOpenTabsFirstComparator(openSortIds));
     const linkedDraftParentVisible = Boolean(
       linkedDraftAny &&
         linkedDraftInProv &&
@@ -8579,7 +8596,7 @@
         emptyText: emptyTxt,
         emptyHtml: emptyStateHtml,
         searchBandHtml: showContentSearch
-          ? buildSearchBandHtml({ query: q, contentHits: [], showHeader: true, variant: 'ide' })
+          ? buildSearchFooterHtml(q, [])
           : ''
       });
       S.reconcileIdeMicroTip();
@@ -8686,17 +8703,18 @@
     }
 
     if (!q && S.prefs.sidebarFilter === 'archived') filtered.sort((a,b) => getRowLastWorkedMs(b) - getRowLastWorkedMs(a));
-    const flatList = filtered;
-    const orgFlat = organizeSectionRowsOneLevel(flatList, {
-      forceExpand: Boolean(q) || S.prefs.sidebarFilter !== 'all' || draftsFilterOn,
-      freezeOrder: Boolean(isIdeTreeFrozen() && !q),
-      linkedDraftRow,
-      includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftRow)
-    });
+    const orgFlat = q
+      ? organizeSessionSearch(filtered, contentHits, linkedDraftRow, 'ide')
+      : organizeSectionRowsOneLevel(filtered, {
+          forceExpand: true,
+          freezeOrder: isIdeTreeFrozen(),
+          linkedDraftRow,
+          includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftRow)
+        });
     if (!q && !isIdeTreeFrozen()) ideFrozenOrderByGroup.set('__flat__', orgFlat.fullOrderIds);
     reconcileIdeTreeDOM(treeEl, null, orgFlat.rows, curSelected, orgFlat.metaById, {
       searchBandHtml: showContentSearch
-        ? buildSearchBandHtml({ query: q, contentHits, showHeader: true, variant: 'ide' })
+        ? buildSearchFooterHtml(q, contentHits)
         : ''
     });
     S.reconcileIdeMicroTip();
@@ -10576,18 +10594,6 @@
     };
   }
 
-  function rankSearchMatchesWithPinnedFirst(rawFiltered, q, weightFn) {
-    const rankPart = (list) => {
-      if (!list.length) return [];
-      const exact = list.filter((r) => String(r.title || '').toLowerCase() === q);
-      const rest = list.filter((r) => String(r.title || '').toLowerCase() !== q);
-      return exact.concat(S.rankByFreq(rest, 'threads', (r) => r.id, weightFn));
-    };
-    return rankPart(rawFiltered.filter((r) => S.isRowPinned(r))).concat(
-      rankPart(rawFiltered.filter((r) => !S.isRowPinned(r)))
-    );
-  }
-
   Object.assign(S, {
     alignLinkedChildrenGroup,
     applyPendingLocalOverrides,
@@ -10599,13 +10605,13 @@
     compareChronoRowsPinnedStable,
     getOpenTabSortIds,
     makeOpenTabsFirstComparator,
-    rankSearchMatchesWithPinnedFirst,
+    organizeSessionSearch,
     computeNextGroupOrder,
     applyStoppedSessionOverrides,
     beginIdeInlineRename,
     pendingNewSessionBinds,
     bindDraftThreadToRealSession,
-    buildSearchBandHtml,
+    buildSearchFooterHtml,
     closeAccountDetailsModal,
     closeAddAccountTray,
     clearSmartFoldOverrides,

@@ -7495,12 +7495,14 @@
     $('sess-search-input')?.addEventListener('input', (e) => {
       S.scheduleTranscriptSearch(e.currentTarget.value, { provider: prefs.sessProvider || 'all' });
       S.renderSessionsView();
+      if (e.currentTarget.value.trim()) $('view-container').scrollTop = 0;
     });
     $('ide-sidebar-search')?.addEventListener('input', (e) => {
       const inp = e.currentTarget;
       inp.closest('.ide-search-wrap')?.classList.toggle('has-query', Boolean(inp.value && inp.value.trim()));
       S.scheduleTranscriptSearch(inp.value, { provider: prefs.sidebarProvider || 'all' });
       S.renderIdeSidebar();
+      if (inp.value.trim()) $('ide-sidebar-tree').scrollTop = 0;
     });
 
     S.bindEditorTabEnhancements?.($('ide-editor-tabs'));
@@ -8173,7 +8175,7 @@
   // files, each one loaded). Anything short of that (no answer, an older worker, a mixed or half-loaded page, a
   // cache with a hole, the controller changing again meanwhile) reloads once, as before.
   // The stamp below moves with every other ?v= (pwa-version.py), so this file knows the build it shipped in.
-  const THEO_SHELL_STAMP = 'js/app.js?v=155.129.1';
+  const THEO_SHELL_STAMP = 'js/app.js?v=155.129.2';
   const SHELL_PROOF_TIMEOUT_MS = 2000;
   const SHELL_LOAD_WAIT_MS = 4000;
 
@@ -8331,7 +8333,7 @@
       );
 
       navigator.serviceWorker
-        .register('sw.js?v=155.129.1', { updateViaCache: 'none' })
+        .register('sw.js?v=155.129.2', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

@@ -6957,19 +6957,8 @@
       }
       return true;
     });
-    const openSortIds = getSessionCardOpenSortIds();
-    const filtered = q
-      ? S.rankSearchMatchesWithPinnedFirst(
-          rawFiltered,
-          q,
-          (r) =>
-            (r.status === 'working' ? 500 : r.status === 'waiting' ? 400 : 0) +
-            Math.max(0, 299 - Math.min(299, Math.floor(Math.max(0, Date.now() - S.getRowLastWorkedMs(r)) / 3600000)))
-        )
-      : // Owner 2026-12-12 ("they arent on the bottom they still show next to the open tabs"): the phone list orders open
-        // tabs above closed ones too, with the desktop sidebar's comparator (pinned first, each band by last work); a
-        // card just closed keeps its place a moment (holdSessionCardOrder).
-        [...rawFiltered].sort(S.makeOpenTabsFirstComparator(openSortIds));
+    const openSortIds = q ? null : getSessionCardOpenSortIds();
+    const filtered = q ? rawFiltered : rawFiltered.sort(S.makeOpenTabsFirstComparator(openSortIds));
     if (historyMode && !q) filtered.sort((a,b) => S.getRowLastWorkedMs(b) - S.getRowLastWorkedMs(a));
     const linkedDraftParentVisible = Boolean(
       linkedDraftBase &&
@@ -7062,7 +7051,7 @@
                     : 'No unsent drafts.'
                   : 'No sessions match the current filter.';
       const footerOnlyHtml = showContentSearch
-        ? `<div class="mobile-search-band">${S.buildSearchBandHtml({ query: q, contentHits: [], showHeader: false, variant: 'mobile' })}</div>`
+        ? `<div class="mobile-search-band">${S.buildSearchFooterHtml(q, [])}</div>`
         : '';
       const totalOpenCount = rows.filter((r) => !r.archived).length;
       const isOffSess = Boolean(rows.length === 0 && S.isSurfaceOffline?.());
@@ -7182,16 +7171,19 @@
     }
 
     const searchBandHtml = showContentSearch
-      ? `<div class="mobile-search-band">${S.buildSearchBandHtml({ query: q, contentHits, showHeader: true, variant: 'mobile' })}</div>`
+      ? `<div class="mobile-search-band">${S.buildSearchFooterHtml(q, contentHits)}</div>`
       : '';
-    const orgFlat = typeof S.organizeSectionRowsOneLevel === 'function'
-      ? S.organizeSectionRowsOneLevel(filtered, {
-          forceExpand: Boolean(q) || sessFilterActive,
+    const orgFlat = q
+      ? S.organizeSessionSearch(filtered, contentHits, linkedDraftRow, 'mobile')
+      : S.organizeSectionRowsOneLevel(filtered, {
+          forceExpand: sessFilterActive,
           linkedDraftRow,
           includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftRow)
-        })
-      : { rows: filtered, metaById: null };
-    const flatBodyHtml = orgFlat.rows.map((r) => renderSessionCardHtml(r, orgFlat.metaById?.get(r.id), titleHints?.get(r.id))).join('');
+        });
+    const flatBodyHtml = orgFlat.rows.map((r) => {
+      const meta = orgFlat.metaById.get(r.id);
+      return meta?.hitHtml || renderSessionCardHtml(r, meta, titleHints?.get(r.id));
+    }).join('');
     container.innerHTML =
       unpairedBannerHtml +
       flatBodyHtml +

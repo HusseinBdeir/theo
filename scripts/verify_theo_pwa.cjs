@@ -1767,7 +1767,7 @@ async function main() {
     }
     console.log('[PASS] Matrix: 7 viewports × 2 themes × 5 tabs + 3 modals (0px overflow, 0 [title], 0 XSS)');
 
-    // Adversarial Check #1: Frequency-first ranking strictly beats recency (#34, THEO.md Rule 11)
+    // Adversarial Check #1: Sessions uses recency, command palette keeps frequency ranking
     const freqCheck = await evalJs(`(async () => {
       document.querySelector('[data-tab="sessions"]')?.click();
       const inp = document.getElementById('sess-search-input');
@@ -1788,15 +1788,15 @@ async function main() {
     })()`);
     assert.strictEqual(
       freqCheck.cards[0],
-      'sess-beta',
-      `Frequency-first violation in #sess-search-input: expected sess-beta (freq=12) before newer sess-alpha (freq=1), got ${JSON.stringify(freqCheck.cards)}`
+      'sess-alpha',
+      `Sessions search must show newer sess-alpha (freq=1) above sess-beta (freq=12), got ${JSON.stringify(freqCheck.cards)}`
     );
     assert.strictEqual(
       freqCheck.cmdThreads[0],
       'sess-beta',
       `Frequency-first violation in #cmd-modal: expected sess-beta first, got ${JSON.stringify(freqCheck.cmdThreads)}`
     );
-    console.log('[PASS] Adversarial #1: Frequency-first ranking strictly dominates recency across search & command palette');
+    console.log('[PASS] Adversarial #1: Sessions search by recency and command palette by frequency');
 
     // Adversarial Check #2: Legacy v55 plaintext PIN -> v56 SHA-256 migration, Ctrl+K bypass block, & 360px landscape keypad reachability (#17)
     for (const h of [390, 360]) {
@@ -8246,7 +8246,7 @@ async function main() {
         assert.deepStrictEqual(cmdPalettePin.cmdSent?.ids, ['pin-grp-new-unpinned']);
         assert.strictEqual(cmdPalettePin.cmdSent?.value, true);
 
-        // 2b. Desktop #ide-sidebar-search flat results keep older/low-freq pinned chat above high-freq/newer unpinned match & omit Pinned shelf while searching
+        // 2b. Search orders by last work even for pins. Clearing the search restores the pinned shelf.
         const ideSearchPinOrder = await evalJs(`(() => {
           const inp = document.getElementById('ide-sidebar-search');
           inp.value = 'group';
@@ -8259,9 +8259,9 @@ async function main() {
         })()`);
         assert.strictEqual(ideSearchPinOrder.hasPinnedShelf, false, 'Desktop #ide-sidebar-search must hide [data-ide-group="recent:pinned"] shelf during search');
         assert.ok(
-          ideSearchPinOrder.ids.indexOf('pin-grp-old-pinned') >= 0 &&
-            ideSearchPinOrder.ids.indexOf('pin-grp-old-pinned') < ideSearchPinOrder.ids.indexOf('pin-grp-new-unpinned'),
-          `Desktop #ide-sidebar-search must keep pinned chat first above higher-frequency unpinned match: ${JSON.stringify(ideSearchPinOrder.ids)}`
+          ideSearchPinOrder.ids.indexOf('pin-grp-new-unpinned') >= 0 &&
+            ideSearchPinOrder.ids.indexOf('pin-grp-new-unpinned') < ideSearchPinOrder.ids.indexOf('pin-grp-old-pinned'),
+          `Desktop search must show the newer match above the older pin: ${JSON.stringify(ideSearchPinOrder.ids)}`
         );
 
         // 3. Mobile (390x844) Sessions cards, inline pinned order inside groups & Ungrouped, dark/light themes, 0px horizontal overflow, bulk archive & single archive auto-unpin
@@ -8345,9 +8345,9 @@ async function main() {
         })()`);
         assert.strictEqual(mobSearchPinOrder.hasPinnedShelf, false, 'Mobile #sess-search-input must hide [data-session-group="recent:pinned"] shelf during search');
         assert.ok(
-          mobSearchPinOrder.ids.indexOf('pin-ug-pinned-closed') >= 0 &&
-            mobSearchPinOrder.ids.indexOf('pin-ug-pinned-closed') < mobSearchPinOrder.ids.indexOf('pin-ug-new-unpinned'),
-          `Mobile #sess-search-input must keep pinned chat ahead of newer unpinned match: ${JSON.stringify(mobSearchPinOrder.ids)}`
+          mobSearchPinOrder.ids.indexOf('pin-ug-new-unpinned') >= 0 &&
+            mobSearchPinOrder.ids.indexOf('pin-ug-new-unpinned') < mobSearchPinOrder.ids.indexOf('pin-ug-pinned-closed'),
+          `Mobile search must show the newer match above the older pin: ${JSON.stringify(mobSearchPinOrder.ids)}`
         );
 
         const archivePinCheck = await evalJs(`(() => {
@@ -15064,6 +15064,10 @@ async function main() {
         at: Date.now() - 9000000
       });
 
+      // A conversation hit outranks a title hit, which outranks its older pinned, exact-title parent.
+      Object.assign(rows37.find(r => r.id === 's37-pad-0'), { title: 'Zenithmarker', pinned: true, pinnedAt: Date.now() });
+      rows37.find(r => r.id === 's37-name').parentId = 's37-pad-0';
+      rows37.find(r => r.id === 's37-hist').lastWorkedAt = Date.now() - 15000;
       const p37Payload = {
         total: rows37.length,
         devices: [
@@ -15295,7 +15299,7 @@ async function main() {
           await new Promise((r) => setTimeout(r, 100));
           desktopDiag = await evalJs(`(() => {
             const band = document.querySelector('#ide-sidebar-tree .ide-search-band');
-            const hits = band ? Array.from(band.querySelectorAll('.ide-search-hit-row')) : [];
+            const hits = Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-search-hit-row'));
             const arc = hits.find((h) => h.dataset.openSearchHit === 's37-archived');
             const note = band?.querySelector('.search-offline-note')?.textContent || '';
             const outBtn = band?.querySelector('[data-toggle-search-output]');
@@ -15318,7 +15322,6 @@ async function main() {
               };
             };
             return {
-              bandHeader: band?.querySelector('.search-band-header')?.textContent || '',
               staleTreeCount: document.querySelectorAll('#ide-sidebar-tree .ide-tree-row, #ide-sidebar-tree .ide-tree-group, #ide-sidebar-tree .ide-tree-empty').length,
               hitIds: hits.map((h) => h.dataset.openSearchHit),
               hasArchivedDimmed: Boolean(arc && arc.classList.contains('is-archived')),
@@ -15358,6 +15361,11 @@ async function main() {
         await new Promise((r) => setTimeout(r, 150));
         const inChatPillTxt = await evalJs(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="s37-name"] .search-in-chat-pill')?.textContent || ''`);
         assert.strictEqual(inChatPillTxt, '2 in chat');
+        const expectedSearchOrder = ['s37-hist', 's37-name', 's37-pad-0', 's37-archived'];
+        const order37 = await evalJs(`Array.from(document.querySelectorAll(
+          '#ide-sidebar-tree .ide-tree-row, #ide-sidebar-tree .ide-search-hit-row'
+        ), el => el.dataset.ideOpenSession || el.dataset.openSearchHit)`);
+        assert.deepStrictEqual(order37, expectedSearchOrder, 'Desktop sessions interleave conversation and title hits by last work');
 
         // Toggle "+ Search command output too" pill on an output-only query
         await evalJs(`(() => {
@@ -15464,6 +15472,9 @@ async function main() {
           const arcCard = card('s37-archived');
           const histCard = card('s37-hist');
           return {
+            order: Array.from(document.querySelectorAll(
+              '#sessions-full-list .session-card, #sessions-full-list .mobile-search-hit-card'
+            ), el => el.dataset.sessionId || el.dataset.openSearchHit),
             hitCards: document.querySelectorAll('#sessions-full-list .mobile-search-hit-card').length,
             scrollW: document.documentElement.scrollWidth,
             innerW: window.innerWidth,
@@ -15472,6 +15483,7 @@ async function main() {
             arcBox: Boolean(arcCard?.querySelector('.search-hit-head > .search-hit-arch'))
           };
         })()`);
+        assert.deepStrictEqual(mobDiag.order, expectedSearchOrder, 'Phone sessions use the same newest-first order');
         assert.ok(mobDiag.hitCards >= 2, `Mobile Mentioned cards missing: ${JSON.stringify(mobDiag)}`);
         // s37-hist's tab was opened by the desktop hit click above: its card, and so its hit, has the open (gray) dot.
         assert.ok(mobDiag.histDot === 'sess-status-dot open' && mobDiag.arcBox, `Mobile Mentioned cards must carry the Sessions card dot and the archive box: ${JSON.stringify(mobDiag)}`);
