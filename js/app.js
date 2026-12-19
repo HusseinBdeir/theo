@@ -4644,6 +4644,21 @@
   function bindEvents() {
     bindComposerOrchestrationNavigation();
 
+    // A second tab periodically renews the same push subscription. Keep it from
+    // restoring its older session choices on the next renewal or preference save.
+    window.addEventListener('storage', (e) => {
+      if (e.key !== STORAGE_KEYS.PREFS || !e.newValue) return;
+      const saved = loadJson(STORAGE_KEYS.PREFS, null)?.notif;
+      if (!saved) return;
+      let changed = false;
+      for (const key of ['standaloneSessions', 'parentSessions', 'subSessions']) {
+        if (typeof saved[key] !== 'boolean' || saved[key] === prefs.notif[key]) continue;
+        prefs.notif[key] = saved[key];
+        changed = true;
+      }
+      if (changed) renderAll();
+    });
+
     document.addEventListener('change', (e) => {
       if (isPinLocked() && !e.target?.closest?.('#pin-overlay')) return;
       const nfEl = e.target.closest('[data-nf]');

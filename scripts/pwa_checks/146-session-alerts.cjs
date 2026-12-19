@@ -71,7 +71,18 @@ module.exports = {
         return window.read146();
       })()`);
       assert.deepStrictEqual(muted, { choices: [false,false,false], shown: [false,false,false], count: '0', fits: true });
-      console.log('[PASS] Adversarial #146: phone session choices filter alerts, badge and history across reloads');
+      const anotherTab = await evalJs(`(() => {
+        const key = 'theo_remote_prefs_v1';
+        const next = JSON.parse(localStorage.getItem(key));
+        next.notif.parentSessions = true;
+        const newValue = JSON.stringify(next);
+        localStorage.setItem(key, newValue);
+        window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+        return window.read146();
+      })()`);
+      assert.deepStrictEqual(anotherTab.choices, [false,true,false], 'follow the other tab before renewing push');
+      assert.deepStrictEqual(anotherTab.shown, [false,true,false]);
+      console.log('[PASS] Adversarial #146: phone session choices filter alerts, badge and history across reloads and tab changes');
     } finally {
       srv.mockStatePayload = previous;
       await evalJs(`(() => {
