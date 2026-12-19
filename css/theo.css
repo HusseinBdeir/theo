@@ -15081,6 +15081,17 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   overflow-wrap: anywhere;
 }
 
+/* Keep long assignment cells readable. Only the table scrolls inside Files & Preview. */
+.insp-doc-card .md-table {
+  width: max-content;
+  min-width: 100%;
+}
+
+.insp-doc-card .md-table td {
+  max-width: 36ch;
+  overflow-wrap: anywhere;
+}
+
 .insp-doc-fm {
   display: flex;
   flex-wrap: wrap;
