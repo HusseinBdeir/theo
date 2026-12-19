@@ -6,6 +6,20 @@ On a phone, open **Menu ? PWA Speed**. On desktop, press **Ctrl+K** and choose *
 
 While the progress screen is open and connected, it requests status every 15 seconds. **Refresh now** reads the same request. Neither action starts a second scan. **Availability checked at** comes from the scheduler. **Status received at** only confirms a status read. If the availability time stops advancing, check that the designated Hub is online and has finished any update. Completed app counts appear once measurement starts. **Cancel check** stops the current batch.
 
+Opening the panel previews the schedule. Existing schedules survive the upgrade. A manual scan uses the same runner.
+
+## Turn on automatic checks
+
+1. Review the apps due for the first batch, excluded apps and next run. A new schedule suggests 03:00 Beirut time. Change the time if needed. Disabled and archived apps stay out of the batch.
+2. Select **Turn on automatic checks**. The Hub saves the schedule and starts the first batch in one request. If the preview changed, review the new selection before confirming. If the reply is lost, reconnect and inspect the saved setting and run before retrying. If the control is missing, check for Hub support (`d451ca8`) and refresh its snapshot.
+3. Check the summary and individual app results. A night with nothing due records no passes. Transient failures retry only unresolved work after 15 minutes and then 60 minutes, even across a restart. A blocker needs attention immediately. Follow the existing investigation for further reports on the same incident. Look for a recovery notice when it clears.
+
+Pausing retains settings, historical comparisons and open problems. Pause, skip and cancel remove the affected waiting automatic work. Review any unresolved apps before resuming.
+
+The client change is `f83f9ca`. See `test/pwa-speed.test.cjs` in the client and `test/pwa-audit-automatic.test.cjs` and `test/pwa-speed-service.test.cjs` in the Hub.
+
+## Owner and deployment records
+
 The local owner file is ~/.theo/pwa-audit-owner.json. It identifies one paired device and one parent session. Keep one owner. If the PC changes, pause the schedule first and preserve the private audit directory, deployment history and parent link. Verify access and receipts on the replacement PC before enabling it.
 
 The deployment record supplies build identity only. Keep release availability checks, browser correctness, cache parity and work-count checks enabled. A failed or missing measurement stays visible for retry. Missing usage coverage defaults to daily on Auto. Use an explicit cadence for known inactive apps.
