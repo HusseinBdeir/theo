@@ -23819,7 +23819,20 @@ async function main() {
           }
         ]
       };
+      const thrPlan = {
+        id: 'p54-plan',
+        readOnly: false,
+        title: 'Codex plan handoff',
+        provider: 'codex',
+        status: 'completed',
+        messages: [
+          { id: 'u-plan', role: 'user', at: now54 - 30000, text: 'Check the plan' },
+          { id: 'a-plan', role: 'assistant', at: now54 - 15000,
+            text: 'No subsequent rejection is recorded. Send a fresh “implement the plan” message in this thread. No workers have been launched yet.' }
+        ]
+      };
       const thrMap54 = {
+        'p54-plan': thrPlan,
         'p54-phase': thrPhase,
         'p54-agree': thrAgree,
         'p54-claude': thrClaude,
@@ -23842,6 +23855,7 @@ async function main() {
         },
         groups: [],
         rows: [
+          { id: thrPlan.id, readOnly: false, title: thrPlan.title, provider: thrPlan.provider, folder: 'theo', status: 'completed', open: true, at: now54 - 7000 },
           { id: 'p54-phase', title: thrPhase.title, provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now54 - 1000 },
           { id: 'p54-agree', title: thrAgree.title, provider: 'antigravity', folder: 'theo', status: 'completed', open: true, at: now54 - 2000 },
           { id: 'p54-claude', title: thrClaude.title, provider: 'claude', folder: 'theo', status: 'completed', promptSuggestion: thrClaude.promptSuggestion, open: true, at: now54 - 3000 },
@@ -24005,6 +24019,23 @@ async function main() {
         await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, sessionId);
         await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, sessionId);
         assert.strictEqual(await evalJs(`Boolean(document.getElementById('composer-suggest-strip')?.hidden)`), true, 'Escape must dismiss strip for that turn');
+
+        // A quoted handoff stays a placeholder until accepted, even without a provider suggestion.
+        await evalJs(`document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-plan"]')?.click()`);
+        await waitCond54(`document.getElementById('composer-input')?.placeholder === 'Implement the plan'`, 'quoted plan handoff');
+        for (const [key, code, windowsVirtualKeyCode] of [['Tab', 'Tab', 9], ['ArrowLeft', 'ArrowLeft', 37], [' ', 'Space', 32]]) {
+          assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), '');
+          await evalJs(`document.getElementById('composer-input').focus()`);
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode }, sessionId);
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode }, sessionId);
+          assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Implement the plan');
+          await evalJs(`(() => {
+            const input = document.getElementById('composer-input');
+            input.value = '';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+          })()`);
+        }
+        assert.ok(!suggestCalls54.some((c) => c.threadId === thrPlan.id), 'Plan handoff should be local');
 
         // 6. Switch to Agreement thread ("Yes, proceed") & Claude thread (live promptSuggestion), plus dismiss button
         await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-agree"]')?.click(); return true; })()`);

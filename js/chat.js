@@ -12956,6 +12956,18 @@
       .trim();
   }
 
+  // Match an invitation to implement, not a report of what someone previously requested.
+  function offersPlanImplementation(tail) {
+    const plain = tail.replace(/[*_`"'“”‘’]/g, '');
+    return plain.split(/(?<=[.!?])\s+|\n+/).some((sentence) => {
+      const line = sentence.trim();
+      const request = line.replace(/^(?:please |you can (?:now )?)?(?:send|type|say|reply with|enter) (?:a (?:fresh|new) )?/i, '');
+      if (request !== line && /^implement the plan(?: message)?(?: in this (?:thread|session))?[.!]?$/i.test(request)) return true;
+      if (/^(?:shall i|should i|want me to|would you like me to|do you want me to) implement the plan\s*\?$/i.test(line)) return true;
+      return /^(?:the |your )?plan (?:is )?ready(?: to implement| for implementation)?[.!]?$/i.test(line);
+    });
+  }
+
   function extractDeterministicPromptSuggestions(messages, activeRow, threadDetail) {
     const cleanMessages = Array.isArray(messages) ? messages : [];
     const lastAssistant = [...cleanMessages].reverse().find((m) => m && m.role === 'assistant');
@@ -13033,6 +13045,8 @@
       )
     ) {
       primary = 'Yes, build and release this';
+    } else if (offersPlanImplementation(paras.slice(-2).join('\n'))) {
+      primary = 'Implement the plan';
     } else if (
       /\b(?:approve the plan|proceed with (?:the )?(?:plan|implementation)|ready to execute)\b/i.test(
         tailWindow
