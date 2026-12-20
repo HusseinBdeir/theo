@@ -8273,7 +8273,10 @@
     const provCtx = S.getContextualProviders?.({ surface: 'accounts' }) || {};
     const rows = [];
     for (const prov of Object.keys(provCtx.providers || {})) {
-      const accounts = S.getSignedInProviderAccounts?.(prov, { surface: 'accounts' }) || [];
+      const opts = { surface: 'accounts' };
+      const accounts = /*parity:provider_account_vault*/ prov === 'codex'
+        ? S.getSignedInCodexPreviewAccounts(opts)
+        : S.getSignedInProviderAccounts(prov, opts);
       const acct = accounts.find((a) => a.active) || accounts[0];
       if (!acct) continue;
       const m = getAccountHeadroomMetrics(acct.raw, Date.now(), { snapshotStale: provCtx.snapshotStale, snapshotAt: provCtx.snapshotAt });
