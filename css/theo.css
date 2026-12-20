@@ -28870,3 +28870,19 @@ html.phone-home .app-shell {
   min-height: 44px;
   min-width: 44px;
 }
+
+.sess-passed-checks > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  gap: 8px;
+  padding-inline: 12px;
+  font-size: var(--fs-lg);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.sess-passed-checks > summary::-webkit-details-marker,
+.sess-passed-checks[open] > summary span:first-child,
+.sess-passed-checks:not([open]) > summary span:last-child { display: none; }
+.sess-passed-checks > summary span { text-decoration: underline; }

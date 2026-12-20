@@ -21,17 +21,19 @@ Check #147 exercises the phone controls, recovery and rapid taps with simulated 
 
 ## Sessions search
 
-On desktop and phone, search results show the most recently active session first. Linked sessions use their own activity time. Conversation matches appear alongside title matches, with a snippet or an **in chat** shortcut. Clear the search to restore pins, groups and linked sessions under their parents.
+On desktop and phone, search results show the most recently active session first. Linked sessions use their own activity time. Conversation matches appear alongside title matches, with a snippet or an **in chat** shortcut. Cancel the search to restore pins, groups and linked sessions under their parents. If you explicitly choose **Clear filters** first, those filters stay cleared. Successful workspace link checks can be expanded with **Show all**. A direct search lists individual matches.
 
 ## Search THEO
 
 Open **Menu → Search THEO** or press **Ctrl+K** or **⌘K** on desktop. Choose a recent conversation, type a title, or enter at least three characters to also search message text. For tools, choose **All commands** or type the action name. Use **Find** in a conversation to search just that thread.
 
+Search asks you to confirm a fleet permission change before applying it to all connected computers. Reading an alert leaves the decision in **Needs you** until you act on it.
+
 Use **Menu → Settings & devices** for appearance and open **Diagnostics** there for manual sync and PWA Speed.
 
 ## Session alerts
 
-Open the bell and tap **Push settings** (the sliders) or open **All push settings**. Standalone and parent sessions are on by default. Turn on **Sub-sessions** to include linked workers. The three choices apply to this browser's bell, badge, pop-ups, chimes and Web Push. Existing push categories still apply. Other alerts, including account usage and daily briefings, have separate controls.
+On a phone, choose **Menu → Alerts**. On larger screens, open the bell. Tap **Push settings** (the sliders) or open **All push settings**. Standalone and parent sessions are on by default. Turn on **Sub-sessions** to include linked workers. The three choices apply to this browser's bell, badge, pop-ups, chimes and Web Push. Existing push categories still apply. Other alerts, including account usage and daily briefings, have separate controls.
 
 Changes save locally and sync with the push subscription when connected. Muting a session type leaves sessions and pending requests in the session list and Inbox. Check #146 exercises the controls on a phone screen.
 

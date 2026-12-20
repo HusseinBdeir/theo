@@ -5951,6 +5951,13 @@
       if (gate) closeOnLock.observe(gate, {attributes:true, attributeFilter:['hidden']});
     }
     const toolbar = S.$('phone-toolbar');
+    S.$('sessions-full-list').addEventListener('toggle', e => {
+      const group = e.target;
+      if (!group.isConnected || !group.matches('.sess-passed-checks')) return;
+      const key = group.dataset.checkGroup;
+      if (group.open) expandedCheckGroups.add(key);
+      else expandedCheckGroups.delete(key);
+    }, true);
     const search = S.$('sess-search-input');
     const cancel = S.$('phone-search-cancel');
     const list = S.$('view-container');
@@ -6184,6 +6191,11 @@
         }
         S.prefs.sessStatus = status;
         S.prefs.sessActiveOnly = S.prefs.sessDraftsOnly = false;
+        // Clear is explicit. Cancel can still undo later edits without resurrecting the cleared filters.
+        if (beforeSearch && btn.id === 'phone-clear') {
+          beforeSearch.scroll = 0;
+          for (const key of Object.keys(beforeSearch.prefs)) beforeSearch.prefs[key] = S.prefs[key];
+        }
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
         S.$('view-container').scrollTop = 0;
         S.renderSessionsView();
@@ -6399,7 +6411,8 @@
       const folders = matches.map(r => r.folder || '');
       const hosts = matches.map(r => r.deviceName || S.fleetDevicesMap.get(r.deviceId)?.name || r.deviceId || '');
       const unique = values => values.every(Boolean) && new Set(values).size === matches.length;
-      const labels = unique(folders) ? folders : unique(hosts) ? hosts :
+      const providers = matches.map(r => S.providerLabel(S.providerOfFeature(r.provider, 'provider_ui_label')));
+      const labels = unique(folders) ? folders : unique(hosts) ? hosts : unique(providers) ? providers :
         matches.map((_, i) => [folders[i], hosts[i]].filter(Boolean).join(' · '));
       const counts = new Map();
       for (const label of labels) counts.set(label, (counts.get(label) || 0) + 1);
@@ -6525,7 +6538,7 @@
       String(r.statusLabel || '').trim().slice(0, 60);
     const wait = waitWatchHtml(r);
     const state = phone && (activity || phoneState(r, phoneRequests, sessBgRunning > 0 || S.isSessionActivelyRunning?.(r.id)) || 'Idle');
-    const subject = phone ? phoneSessionTitle(r) : r.title || 'Untitled Session';
+    const subject = phone ? (isVerifiedLinkCheck(r, phoneRequests) ? 'Workspace link check' : phoneSessionTitle(r)) : r.title || 'Untitled Session';
     const context = isSubCard ? ['Linked', titleHint || subMeta?.orphanParentTitle].filter(Boolean).join(' ') :
       titleHint?.startsWith('#') ? [titleHint, r.folder].filter(Boolean).join(' · ') : titleHint || r.folder;
     const statusText = context && /^(idle|done|completed)$/i.test(state) ? '' : S.esc(state || '');
@@ -6638,6 +6651,8 @@
     return Boolean(defaultCollapsed);
   }
 
+  const expandedCheckGroups = new Set();
+
   function renderSessionGroupSectionHtml({
     id,
     name,
@@ -6658,7 +6673,25 @@
       : { rows: items, metaById: null };
     let bodyHtml = '';
     if (org.rows.length) {
-      bodyHtml = org.rows.map((r) => renderSessionCardHtml(r, org.metaById?.get(r.id), titleHints?.get(r.id))).join('');
+      const renderRow = r => renderSessionCardHtml(r, org.metaById?.get(r.id), titleHints?.get(r.id));
+      // Keep pinned work, whole families and pending actions at their usual positions.
+      // Filtering and direct queries use the flat list and never fold a matching row.
+      const passed = S.isPhoneHome() && !S.isSessionSelectMode?.() && id !== 'recent:pinned'
+        ? org.rows.filter(r => {
+            const meta = org.metaById?.get(r.id);
+            return !r.pinned && !r.draft && !meta?.subCount && !meta?.isSubRow && !meta?.missingParent &&
+              isVerifiedLinkCheck(r, phoneRequests);
+          })
+        : [];
+      if (passed.length < 2) bodyHtml = org.rows.map(renderRow).join('');
+      else {
+        const checks = new Set(passed);
+        bodyHtml = org.rows.filter(r => !checks.has(r)).map(renderRow).join('') +
+          '<details class="sess-passed-checks" data-check-group="' + S.esc(id) + '"' +
+          (expandedCheckGroups.has(id) ? ' open' : '') + '><summary>' + passed.length +
+          ' link checks passed <span>Show all</span><span>Hide</span></summary>' +
+          passed.map(renderRow).join('') + '</details>';
+      }
     } else {
       bodyHtml = `<div class="meta-timestamp" style="padding:8px 10px">No sessions in <strong>${S.esc(name)}</strong> yet. Open <strong>⋯</strong> on any session to move it here.</div>`;
     }
@@ -8873,7 +8906,7 @@
   }
 
   function sessionRowHtml(r, ctx, extra = '') {
-    const title = phoneSessionTitle(r);
+    const title = isVerifiedLinkCheck(r, ctx.requests) ? 'Workspace link check' : phoneSessionTitle(r);
     const hint = ctx.hints.get(r.id) || '';
     const host = ctx.multiHost ? r.deviceName || S.fleetDevicesMap.get(r.deviceId)?.name || '' : '';
     const detail = [...new Set([

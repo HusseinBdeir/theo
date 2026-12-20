@@ -2233,6 +2233,7 @@
   // opts.excludeLiveApprovals (Upgrade Plan Phase 2): the desktop sidebar's Alerts bell leaves out requests that are
   // still waiting, because the Inbox ("Needs you") is their home; the title, phone badge and app badge keep them.
   function computeTheoUnreadBadgeCount(items = null, opts = {}) {
+    const pendingOnly = approvalOnlyUpdates(appState?.approvals);
     const alerts = opts.alerts || S.sessionAlerts();
     const excludeLiveApprovals = Boolean(opts.excludeLiveApprovals);
     const liveApprovalTags = excludeLiveApprovals
@@ -2249,7 +2250,7 @@
       liveRows.length > 0
         ? new Set(
             liveRows
-              .filter((r) => r && r.id && !r.archived && r.unread && r.id !== activeChatSelectedId)
+              .filter((r) => r && r.id && !r.archived && r.unread && r.id !== activeChatSelectedId && !pendingOnly(r))
               .map((r) => String(r.id))
           )
         : null;
@@ -2298,7 +2299,7 @@
       }
     }
     for (const r of appState?.rows || []) {
-      if (!r || !r.id || r.archived || !r.unread) continue;
+      if (!r || !r.id || r.archived || !r.unread || pendingOnly(r)) continue;
       if (!alerts.allows(r.id) || (activeChatSelectedId && r.id === activeChatSelectedId)) continue;
       const unreadKey = `theo-unread-${r.id}`;
       const versionKey = getUnreadRowVersionKey(r, r.at || 0);
@@ -2463,8 +2464,22 @@
     return entry;
   }
 
+  // A waiting row can carry the request's unread flag without an assistant reply.
+  // Preserve real replies, notifications from other turns and distinct requests.
+  function approvalOnlyUpdates(approvals) {
+    const times = new Map();
+    for (const a of Array.isArray(approvals) ? approvals : []) {
+      if (!a?.sessionId || !a.id) continue;
+      const at = Number(a.at || a.createdAt || a.ts || 0);
+      times.set(a.sessionId, Math.max(times.get(a.sessionId) || 0, at || 0));
+    }
+    return row => times.has(row.id) && (row.needsInput || /^(waiting|needs_input)$/.test(row.status)) &&
+      !String(row.lastAssistantText || '').trim() && (!times.get(row.id) || Number(row.at || 0) <= times.get(row.id));
+  }
+
   function seedUncheckedTheoNotifications() {
     const approvals = Array.isArray(appState?.approvals) ? appState.approvals : [];
+    const pendingOnly = approvalOnlyUpdates(approvals);
     const rows = Array.isArray(appState?.rows) ? appState.rows : [];
     const existing = loadNotifLog();
     const checkedSet = loadCheckedNotifKeys();
@@ -2544,7 +2559,7 @@
     if (rows.length > 0) {
       const currentlyUnreadIds = new Set(
         rows
-          .filter((r) => r && r.id && !r.archived && r.unread && r.id !== activeChatSelectedId)
+          .filter((r) => r && r.id && !r.archived && r.unread && r.id !== activeChatSelectedId && !pendingOnly(r))
           .map((r) => String(r.id))
       );
       for (const it of next) {
@@ -2595,7 +2610,7 @@
     // Seed unread sessions if not already represented or checked (1 entry per session turn)
     const freshCheckedSet = prunedCheckedSet ? activeCheckedSet : loadCheckedNotifKeys();
     for (const r of rows) {
-      if (!r || !r.id || r.archived || !r.unread) continue;
+      if (!r || !r.id || r.archived || !r.unread || pendingOnly(r)) continue;
       if (activeChatSelectedId && r.id === activeChatSelectedId) {
         const activeVKey = getUnreadRowVersionKey(r, r.at || 0);
         if (activeVKey && !freshCheckedSet.has(activeVKey)) {
