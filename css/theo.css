@@ -29048,3 +29048,408 @@ html.phone-home #phone-send-note[data-kind="queued"] > #phone-send-note-act {
   padding: 8px 12px;
   border-radius: var(--r-md);
 }
+
+/* ── Wave 4 (docs/premium-experience.md): finish carried through the workbench ─────────────────────────────────── */
+
+/* Session actions on a phone: a sheet from the bottom edge, as wide as the screen, with its own title and Done. On a
+   wider screen the same list stays a menu anchored to its button. The backdrop is a real element so a press beside
+   the sheet closes it and reaches nothing underneath (js/chat.js handleChatMoreClick). */
+#chat-more-backdrop {
+  display: none;
+}
+.phone-home #chat-more-menu:not([hidden]) + #chat-more-backdrop {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  background: var(--scrim-soft);
+}
+.phone-home #chat-more-menu {
+  position: fixed;
+  top: auto;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 141;
+  width: min(100%, 540px);
+  min-width: 0;
+  max-width: none;
+  max-height: min(82dvh, 680px);
+  margin-inline: auto;
+  padding: 6px 12px max(12px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-bottom: 0;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  background: var(--bg-plate);
+  gap: 0;
+}
+.chat-more-sheet-head {
+  position: sticky;
+  top: -6px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 0 0 10px;
+  background: var(--bg-plate);
+  color: var(--text-heading);
+  font-size: var(--fs-xl);
+}
+#chat-more-close {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-lg);
+  background: transparent;
+  color: var(--brass);
+  font: inherit;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  cursor: pointer;
+}
+.phone-home #chat-more-menu .ctx-menu-item {
+  min-height: 48px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-xl);
+  overflow-wrap: anywhere;
+}
+.phone-home #chat-more-menu .ctx-menu-item .meta-timestamp {
+  flex: none;
+  font-size: var(--fs-lg);
+  color: var(--text-secondary);
+}
+.phone-home #chat-more-menu .ctx-menu-group-label {
+  padding: 10px 10px 2px;
+  font-size: var(--fs-lg);
+  color: var(--text-secondary);
+}
+/* Every menu row shows where the keyboard is, the same way */
+:is(.chat-more-menu, .composer-plus-menu, .ide-context-menu) :is(.ctx-menu-item, .composer-plus-item):focus-visible,
+#chat-more-close:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: -2px;
+}
+
+/* Setup sheet on a phone: the close mark sits in the middle of its 44 px box, the title reads as a title, and the
+   two rows that only repeated what the sheet already shows give way (the account pills are the account choice; the
+   pool comparison stays under Search THEO and /recommend). Access keeps its own row. */
+.phone-home #model-picker-popover .vs-model-close-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.phone-home #model-picker-popover .vs-model-close-btn .ui-icon {
+  width: 18px;
+  height: 18px;
+}
+.phone-home #model-picker-popover .vs-model-menu-head {
+  gap: 8px;
+  padding: 4px 4px 6px 12px;
+}
+.phone-home #model-picker-popover #model-popover-title {
+  color: var(--text-heading);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.phone-home #model-picker-popover #btn-model-picker-recommend,
+.phone-home #model-picker-popover .vs-model-scroll:has(#model-picker-accounts:not([hidden])) #phone-setup-account {
+  display: none;
+}
+.phone-home #phone-setup,
+.phone-home #phone-setup-more {
+  gap: 6px;
+}
+
+/* One way into Search THEO per layout: the sidebar's button while the sidebar shows, this button in the chat's bar
+   where nothing else is on screen (a wide window with the sidebar folded, a tablet's chat), the title bar's field in
+   the installed desktop window, and Menu on a phone. */
+#btn-chat-quick-switch {
+  display: none;
+}
+@media (min-width: 1025px) {
+  html.sidebar-collapsed #btn-chat-quick-switch {
+    display: inline-flex;
+  }
+}
+@media (max-width: 1024px) {
+  html:not(.phone-home) #btn-chat-quick-switch {
+    display: inline-flex;
+  }
+}
+@media (display-mode: window-controls-overlay) {
+  #open-cmd-palette,
+  #btn-chat-quick-switch {
+    display: none !important;
+  }
+}
+@media (hover: none), (pointer: coarse) {
+  html:not(.phone-home) #btn-chat-quick-switch {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  html:not(.phone-home) #btn-chat-quick-switch > svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+/* Reading on a phone: the one group of actions under a message shows where the keyboard is */
+.phone-home #view-chat .turn-foot .turn-copy-btn:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: -8px;
+}
+
+/* Files, Git and Tasks (js/inspector.js): a path can be read in full, actions keep their distance, and what is hard
+   to undo sits apart in the last row of its group. */
+.insp-sub-path {
+  overflow: visible;
+  align-items: flex-start;
+}
+.insp-sub-path-txt {
+  min-width: 0;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+  line-height: 1.45;
+}
+.insp-sub-path-txt bdi,
+.studio-git-file-row bdi {
+  overflow-wrap: anywhere;
+}
+.studio-git-file-row {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.studio-git-file-row > span:first-child {
+  flex: 1 1 180px;
+}
+.studio-git-file-row :is(.mono, bdi) {
+  overflow: visible !important;
+  overflow-wrap: anywhere;
+  text-overflow: clip !important;
+  white-space: normal !important;
+}
+.insp-bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+.insp-bulk-actions :is(.danger, .is-danger, [data-bg-act^="stop"]) {
+  margin-inline-start: auto;
+}
+.phone-home #ide-inspector-pane :is(.insp-mini-btn:not([data-quote-line]), .ide-insp-tab, #btn-close-inspector, .insp-bulk-actions button),
+.phone-home #ide-inspector-pane :is(.ide-inspector-subbar, .ide-inspector-body) summary {
+  min-width: 44px;
+  min-height: 44px;
+}
+.phone-home #ide-inspector-pane .insp-mini-btn:not([data-quote-line]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 12px;
+  font-size: var(--fs-md);
+}
+.phone-home #ide-inspector-pane :is(.insp-sub-actions, .insp-bulk-actions) {
+  gap: 8px;
+}
+.phone-home #ide-inspector-pane .studio-git-file-row {
+  padding-block: 6px;
+}
+.phone-home #ide-inspector-pane .insp-sub-path-txt {
+  font-size: var(--fs-md);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone-home :is(#chat-more-menu, #chat-more-backdrop, #model-picker-popover, #cmd-modal .cmd-dialog) {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ── Wave 4, phone visual system: 16 px for what is read and typed, 14 px for what supports it, 20 px marks, 16 px
+   side gutters, and touch areas of 44 px that are real boxes (never a negative margin over text). ─────────────── */
+
+/* Gutters: the heading, the list, the search row, the thread and the setup line start on one 16 px edge */
+.phone-home .mobile-topbar {
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+}
+.phone-home .view-container:has(#view-sessions.active) {
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+}
+.phone-home:has(#view-sessions.active:not(.is-select-mode)) #phone-toolbar {
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+}
+.phone-home #view-chat :is(#chat-stream, #chat-split-stream) {
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+}
+html.phone-home #view-chat #chat-composer-form {
+  padding-left: max(6px, env(safe-area-inset-left));
+  padding-right: max(6px, env(safe-area-inset-right));
+}
+
+/* Sessions: a title and one quiet line, with the row's actions a full 44 px box beside both lines */
+.phone-home #sessions-full-list .session-card[data-session-id] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 4px;
+  align-items: center;
+}
+.phone-home #sessions-full-list .session-card[data-session-id] > .sess-main-row {
+  display: contents;
+}
+.phone-home #sessions-full-list .session-card[data-session-id] .sess-left {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+}
+.phone-home #sessions-full-list .session-card[data-session-id] > .sess-sub-row {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+}
+.phone-home #sessions-full-list .session-card[data-session-id] .sess-right {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.phone-home #sessions-full-list .session-card[data-session-id] > :is(.phone-review-btn, .phone-prompt) {
+  grid-column: 1 / -1;
+}
+.phone-home #sessions-full-list .sess-right .sess-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+}
+.phone-home #sessions-full-list .sess-right .sess-icon-btn::before {
+  content: none;
+}
+.phone-home #sessions-full-list .sess-right .sess-icon-btn :is(svg, .ui-icon) {
+  width: 20px;
+  height: 20px;
+}
+.phone-home #sessions-full-list :is(.phone-state, .sess-meta-item, .sess-right .sess-age, .group-title, .group-count-pill) {
+  font-size: var(--fs-lg);
+}
+.phone-home #sessions-full-list .sess-sub-row {
+  line-height: 1.4;
+}
+.phone-home #sessions-full-list .phone-state.is-attention {
+  color: var(--crimson);
+  font-weight: 600;
+}
+.phone-home :is(button.phone-menu-trigger, #phone-more) svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* Reading: the answer at 16 px, its one row of actions a real 44 px row under it, file links a full touch height */
+.phone-home #view-chat :is(#chat-stream, #chat-split-stream) .turn-text,
+.phone-home #view-chat :is(#chat-stream, #chat-split-stream) .turn-text :is(p, li, td, th, blockquote, .md-p, .md-li) {
+  font-size: var(--fs-xl);
+  line-height: 1.5;
+}
+.phone-home #view-chat .turn-foot {
+  min-height: 44px;
+  align-items: center;
+}
+.phone-home #view-chat .turn-foot .turn-copy-btn {
+  width: 44px;
+  height: 44px;
+  margin-block: 0;
+}
+.phone-home #view-chat .turn-foot .turn-copy-btn svg {
+  width: 18px;
+  height: 18px;
+}
+.phone-home #view-chat .turn-foot .turn-foot-time {
+  font-size: var(--fs-lg);
+}
+.phone-home #view-chat .turn-text [data-preview-file] {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  vertical-align: middle;
+}
+.phone-home #view-chat #btn-chat-jump-bottom {
+  min-width: 44px;
+  min-height: 44px;
+}
+.phone-home #view-chat #phone-thread #chat-session-title {
+  font-size: var(--fs-xl);
+}
+.phone-home #phone-thread small {
+  font-size: var(--fs-lg);
+}
+.phone-home #view-chat #btn-chat-more .ui-icon {
+  width: 20px;
+  height: 20px;
+}
+.phone-home #phone-choice,
+.phone-home :is(#phone-setup, #phone-setup-more) button {
+  font-size: var(--fs-lg);
+}
+
+/* A tablet is touched too: its menus and Jump keep full touch heights, with no phone layout */
+@media (hover: none), (pointer: coarse) {
+  html:not(.phone-home) :is(.chat-more-menu, .ide-context-menu, .composer-plus-menu) :is(.ctx-menu-item, .composer-plus-item) {
+    min-height: 44px;
+  }
+  html:not(.phone-home) :is(#btn-chat-jump-bottom, #btn-split-jump-bottom) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+.chat-more-menu .ctx-menu-group-label {
+  color: var(--text-secondary);
+}
+
+/* Daylight: the warm accent as text is too light on ivory (about 4:1). Words and marks that carry meaning on a phone
+   take the deeper brass there (5:1 and more); fills, borders and the dark palettes keep the accent as it is. */
+html[data-theme="light"].phone-home :is(
+  #sessions-full-list .phone-state.is-request,
+  #phone-scope #phone-waiting:not(:empty),
+  #phone-clear,
+  .phone-sheet header button,
+  #phone-menu > #phone-menu-reconnect,
+  #phone-job-count,
+  #phone-auto.is-auto > #phone-auto-label,
+  #phone-auto.needs-route > #phone-route-label,
+  #phone-auto > :is(#phone-pin-label, #phone-access-label),
+  #phone-context-warn,
+  #phone-send-note > #phone-send-note-act,
+  #phone-voice > #phone-voice-done,
+  #chat-more-close,
+  #cmd-modal #cmd-close,
+  #cmd-results :is(.cmd-hit-jump, .cmd-chev, .cmd-check, .cmd-checks > .meta-timestamp),
+  #cmd-modal .cmd-status button,
+  #cmd-modal .cmd-confirm #cmd-confirm-run,
+  .settings-summary-row.is-warn .settings-appearance-sub,
+  .phone-review-btn
+) {
+  color: var(--brass-deep);
+}
+html[data-theme="light"].phone-home #phone-scope #phone-waiting:not(:empty) {
+  background: var(--brass-deep);
+  color: var(--bg-obsidian);
+}

@@ -934,6 +934,73 @@ function assertReadingPane(label, rp) {
   assert.ok(/Worked for 14m\s*·\s*3 steps\s*·\s*1 file/.test(rp.toolsSummary), `${label} Phase 5 turn header summary "${rp.toolsSummary}" must match "Worked for 14m · 3 steps · 1 file"`);
 }
 
+// Use the same answer as the desktop reading benchmark, with its real tool
+// evidence. Nothing goes to the user's clipboard or a connected computer.
+async function checkPhoneReading({ cdp, sessionId, baseUrl, fixture }) {
+  const send = (method, args) => cdp.send(method, args, sessionId);
+  const ev = async fn => {
+    const r = await send('Runtime.evaluate', { expression: '(' + fn + ')()', returnByValue: true });
+    if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  const space = async () => {
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+    await sleep(160);
+  };
+  const cachePayload = structuredClone(fixture.cachePayload);
+  const id = 'wb-sess-run-1';
+  const row = cachePayload.state.rows.find(r => r.id === id);
+  Object.assign(row, { status: 'idle', statusLabel: 'Idle', dot: 'idle', active: false });
+  const thread = cachePayload.threads[id];
+  thread.messages.push(
+    { id: 'interrupted-q', role: 'user', text: 'What did you find?' },
+    { id: 'interrupted-a', role: 'assistant', text: 'Partial result retained before disconnect.\n\n[Inspect source](js/sidebar.js#L3-L7)' },
+    { id: 'resume', role: 'user', text: 'Continue — Note: The previous response stream was interrupted. Continue from where you left off.' },
+    { id: 'continued', role: 'assistant', text: 'Remaining result after reconnect.' }
+  );
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  try {
+    await seedAndLoadPage(cdp, sessionId, baseUrl, { cachePayload,
+      prefs: { ...P4_PREFS, selectedThreadId: id, openEditorTabs: [...fixture.openTabs] } });
+    const read = await ev(() => {
+      const stream = document.querySelector('#chat-stream');
+      const answers = [...stream.querySelectorAll('.turn-bubble.assistant')];
+      const details = stream.querySelector('details.tools-details');
+      const summary = details.querySelector('summary');
+      const file = stream.querySelector('[data-preview-file="js/sidebar.js#L3-L7"]');
+      const copy = answers[0].querySelector('.turn-foot [data-copy-turn]');
+      const size = el => el && [el.offsetWidth, el.offsetHeight];
+      const prose = answers[0].querySelector('.turn-text .md-p');
+      summary.focus();
+      return { folded: !details.open, focus: document.activeElement === summary,
+        partial: stream.innerText.indexOf('Partial result retained'), continued: stream.innerText.indexOf('Remaining result after'),
+        groups: answers.map(a => a.querySelectorAll(':scope > .turn-foot').length),
+        copies: answers.map(a => a.querySelectorAll('.turn-foot [data-copy-turn]').length),
+        font: parseFloat(getComputedStyle(prose).fontSize), file: size(file), copy: size(copy),
+        field: parseFloat(getComputedStyle(document.querySelector('#composer-input')).fontSize) };
+    });
+    console.log('Phone reading 390x844', JSON.stringify(read));
+    assert.ok(read.folded && read.focus && read.partial >= 0 && read.continued > read.partial);
+    assert.deepStrictEqual(read.groups, [1, 1, 1]);
+    assert.deepStrictEqual(read.copies, [1, 1, 1]);
+    await space();
+    assert.ok(await ev(() => document.querySelectorAll('#chat-stream details.tools-details[open] details.code-step-card').length >= 3),
+      'Space reveals the read, command and edit evidence');
+    await space();
+    assert.ok(await ev(() => {
+      const copy = document.querySelector('#chat-stream .turn-bubble.assistant .turn-foot [data-copy-turn]');
+      copy.focus();
+      return !document.querySelector('#chat-stream details.tools-details').open &&
+        document.activeElement === copy && copy.tabIndex >= 0 && /copy/i.test(copy.getAttribute('aria-label'));
+    }), 'Keyboard can collapse evidence and focus Copy');
+    assert.ok(read.copy?.every(n => n >= 44) && read.file?.every(n => n >= 44), '44px phone Copy and file link');
+    assert.ok(read.font >= 16 && read.field >= 16, 'Phone reading and input start at 16px');
+  } finally {
+    await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  }
+}
+
 async function checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixture }) {
   const ev = async (expression) => {
     const r = await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
@@ -3020,6 +3087,7 @@ async function runExperienceGate(opts = {}) {
         verbatim.plainAlert === PLAIN_ALERT_BODY,
       `Phase 4: a tool permission's file and rule, and a host alert body, must be shown verbatim: ${JSON.stringify({ perm: verbatim.perm, permAlert: verbatim.permAlert, plainAlert: verbatim.plainAlert })}`
     );
+    await checkPhoneReading({ cdp, sessionId, baseUrl, fixture });
     const p5Res = await checkPhase5AgentWorkAndStreaming({ cdp, sessionId, baseUrl, fixture });
     const p6Res = await checkPhase6Finish({ cdp, sessionId, baseUrl, fixture });
     // (e) The 200-message render timing against 035817f is no longer part of the gate (retired 2026-12-18, see

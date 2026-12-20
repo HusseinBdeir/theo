@@ -659,12 +659,15 @@
                       <button type="button" class="chat-plan-family-pill tabular" id="btn-chat-plan-family" aria-haspopup="menu" aria-expanded="false"></button>
                       <div class="chat-plan-family-menu" id="chat-plan-family-menu" role="menu" aria-label="Linked sessions" hidden></div>
                     </div>
-                    <button type="button" class="chat-quick-switch-pill tabular" id="btn-chat-quick-switch" data-open-cmd-palette="1" data-micro-tip="Switch session (⌘K)" aria-label="Switch session (⌘K)">⌘K</button>
                   </div>
                 </div>
               </div>
 
               <div class="chat-header-actions">
+                <!-- The one way into Search THEO where no other is on screen (Wave 4): a wide window with the sidebar
+                     folded away, and a tablet's chat. The sidebar's button, the installed window's title-bar field
+                     and a phone's Menu are the entry everywhere else (css/theo.css). -->
+                <button type="button" class="ide-mini-icon-btn chat-search-btn" id="btn-chat-quick-switch" data-open-cmd-palette="1" data-micro-tip="Search THEO (⌘K)" aria-label="Search THEO"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg></button>
                 <button type="button" class="conn-pill chat-conn-pill" id="chat-conn-pill" hidden aria-label="Connection status — inspect and retry sync">
                   <span class="conn-dot" id="chat-conn-dot"></span>
                   <span id="chat-conn-text">Offline</span>
@@ -700,6 +703,12 @@
                 <div class="chat-more-wrap" id="chat-more-wrap">
                   <button type="button" class="ide-mini-icon-btn chat-more-btn" id="btn-chat-more" data-micro-tip="More session actions" aria-label="More session actions" aria-haspopup="menu" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.5" cy="8" r="1.1"/></svg><span class="chat-more-alert-dot chat-more-mobile-only" id="chat-more-alert-dot" hidden aria-hidden="true"></span></button>
                   <div class="chat-more-menu" id="chat-more-menu" role="menu" aria-label="Session actions" hidden>
+                    <!-- On a phone this is a sheet from the bottom edge with its own title and Done (Wave 4); on a
+                         wider screen it stays a menu anchored to its button. One list, one set of handlers. -->
+                    <div class="chat-more-sheet-head phone-only" role="presentation">
+                      <strong id="chat-more-sheet-title">Session actions</strong>
+                      <button type="button" id="chat-more-close" aria-label="Close session actions">Done</button>
+                    </div>
                     <!-- What belongs to this thread, everyday rows first (docs/premium-experience.md Wave 3): Find, Jump,
                          Files & Preview, running Tasks with their count, Rename, Git review where there is a
                          repository; then the session's own tools under one label. Global search, theme, the Vault and
@@ -742,6 +751,7 @@
                       <span class="meta-timestamp tabular" id="chat-more-alerts-meta">None</span>
                     </button>
                   </div>
+                  <div class="chat-more-backdrop phone-only" id="chat-more-backdrop" aria-hidden="true"></div>
                 </div>
               </div>
             </div>

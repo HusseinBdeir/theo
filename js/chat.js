@@ -20031,6 +20031,29 @@
     }
   }
 
+  // The rows of a menu that can be reached now (session actions, the + menu): one list for focus and arrow keys
+  function menuItemsOf(menu) {
+    return menu ? [...menu.querySelectorAll('[role^="menuitem"]')].filter((el) => !el.hidden && !el.disabled && el.offsetWidth) : [];
+  }
+  function firstMenuItem(menu) {
+    return menuItemsOf(menu)[0] || null;
+  }
+  // Arrow keys walk the rows and wrap, Home and End go to the ends. Tab and Escape keep their own meaning.
+  function handleMenuArrowKeys(e) {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
+    const menu = e.target?.closest?.('#chat-more-menu, #composer-plus-menu');
+    if (!menu || menu.hidden) return;
+    const items = menuItemsOf(menu);
+    if (!items.length) return;
+    const at = items.indexOf(document.activeElement);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
+      : at < 0 ? (e.key === 'ArrowUp' ? items.length - 1 : 0)
+        : (at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    e.preventDefault();
+    e.stopPropagation();
+    items[next].focus({ preventScroll: false });
+  }
+
   function handleChatMoreClick(e) {
     if (e.target.closest('#btn-chat-more')) {
       e.preventDefault();
@@ -20042,7 +20065,18 @@
         S.syncPalettePickerUi?.();
         menu.hidden = !nextOpen;
         S.$('btn-chat-more')?.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+        // Focus starts on the first action, so arrow keys and a screen reader begin inside the list
+        if (nextOpen) firstMenuItem(menu)?.focus({ preventScroll: true });
       }
+      return true;
+    }
+    // The phone sheet's Done and its backdrop close it; focus goes back to the button that opened it
+    if (e.target.closest('#chat-more-close, #chat-more-backdrop')) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeFloatingUiMenus?.();
+      const opener = S.$('btn-chat-more');
+      if (opener?.offsetWidth) opener.focus({ preventScroll: true });
       return true;
     }
     if (e.target.closest('#btn-chat-plan-family')) {
@@ -21042,7 +21076,15 @@
       e.preventDefault();
       e.stopPropagation();
       toggleComposerPlusMenu();
+      // Opened with Enter or Space on the button, focus goes into the list; a press keeps it in the text
+      const menu = S.$('composer-plus-menu');
+      if (performance.now() - plusKeyAt < 500 && menu && !menu.hidden) firstMenuItem(menu)?.focus({ preventScroll: true });
     });
+    let plusKeyAt = -Infinity;
+    S.$('btn-composer-attach')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') plusKeyAt = performance.now();
+    });
+    document.addEventListener('keydown', handleMenuArrowKeys);
     S.$('btn-composer-plus-file')?.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();

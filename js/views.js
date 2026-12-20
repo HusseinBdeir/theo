@@ -6934,7 +6934,14 @@
       !S.isSurfaceOffline() && /^(?:running |browser |retry|reading |editing |writing |searching |testing |building |deploying )/i.test(String(r.statusLabel || '').trim()) &&
       String(r.statusLabel || '').trim().slice(0, 60);
     const wait = waitWatchHtml(r);
-    const state = phone && (activity || phoneState(r, phoneRequests, sessBgRunning > 0 || S.isSessionActivelyRunning?.(r.id)) || 'Idle');
+    // One status per row, the most useful one (Wave 4): a request leads (phoneState), then a prompt that did not
+    // go out or is still on this device, then live activity, then an unsent draft, then the routine state.
+    const delivery = phone && !request ? S.deliverySummary?.(r.id) : null;
+    const pendingState = delivery ? (delivery.stage === 'attention' ? 'Not sent' : delivery.stage === 'saved' ? 'Queued on this phone' : '') : '';
+    const draftState = phone && !request && r.id && S.sessionHasComposerDraft?.(r.id) ? 'Draft' : '';
+    const routineState = phone && phoneState(r, phoneRequests, sessBgRunning > 0 || S.isSessionActivelyRunning?.(r.id));
+    const state = phone && (pendingState || activity ||
+      (draftState && !/^(running|offline)$/i.test(String(routineState || '')) && !request ? draftState : routineState) || 'Idle');
     const subject = phone ? (isVerifiedLinkCheck(r, phoneRequests) ? 'Workspace link check' : phoneSessionTitle(r)) : r.title || 'Untitled Session';
     const context = isSubCard ? ['Linked', titleHint || subMeta?.orphanParentTitle].filter(Boolean).join(' ') :
       titleHint?.startsWith('#') ? [titleHint, r.folder].filter(Boolean).join(' · ') : titleHint || r.folder;
@@ -6942,7 +6949,7 @@
     const phoneMeta = phone && [wait && !request ? wait : statusText, context && S.esc(context)].filter(Boolean).join(' · ');
     const ageHtml = ageStr ? `<span class="sess-meta-item sess-age">${S.esc(ageStr)}</span>` : '';
     const metaItems = phone ? [
-      `<span class="sess-meta-item phone-state${request ? ' is-request' : ''}">${phoneMeta}</span>`
+      `<span class="sess-meta-item phone-state${request ? ' is-request' : ''}${pendingState === 'Not sent' ? ' is-attention' : ''}">${phoneMeta}</span>`
     ] : [
       r.folder ? `<span class="sess-meta-item">${S.esc(r.folder)}</span>` : '',
       nonDefaultBranch ? `<span class="sess-meta-item">⎇ ${S.esc(nonDefaultBranch)}</span>` : '',

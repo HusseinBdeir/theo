@@ -3436,7 +3436,7 @@
 
     if (isDraftMode) {
       if (titleEl) {
-        titleEl.textContent = 'Account & Model';
+        titleEl.textContent = S.isPhoneHome?.() ? 'Setup' : 'Account & Model';
       }
       if (/*parity:provider_account_vault*/ viewProv === 'codex') {
         const codexAccts = getSignedInCodexPreviewAccounts();
@@ -3495,7 +3495,7 @@
     }
 
     if (titleEl) {
-      titleEl.textContent = /*parity:model_picker_catalog*/ /*codex:none*/ cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
+      titleEl.textContent = S.isPhoneHome?.() ? 'Setup' : /*parity:model_picker_catalog*/ /*codex:none*/ cleanProv === 'claude' ? 'Claude Code Model' : 'Model Selection';
     }
     const continueButton = activeRow?.id && !activeRow.archived
       ? '<button type="button" class="vs-model-acct-newchat-btn" data-account-continue>Choose an account in a linked chat</button>' : '';
@@ -3626,7 +3626,10 @@
     const eligible = getEffectiveModelCatalog(cleanProv).filter(m => m.liveCatalogEntry?.inClientPicker !== false);
     const catalog = latestModelVersionsOnly(eligible);
     if (titleEl) {
-      titleEl.textContent = isDraftOrHomeComposer()
+      // On a phone the sheet holds the destination and access as well as the model: it is the setup of the message
+      titleEl.textContent = S.isPhoneHome?.()
+        ? 'Setup'
+        : isDraftOrHomeComposer()
         ? 'Account & Model'
         : isCodexPicker
           ? 'Codex Model'

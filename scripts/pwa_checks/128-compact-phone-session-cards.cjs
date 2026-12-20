@@ -211,7 +211,7 @@ module.exports = {
         assert.ok(probe.idleH > 0 && probe.idleH <= 68, `#128 ${theme}: compact idle card height <= 68px (got ${probe.idleH})`);
         assert.ok(probe.runH > 0 && probe.runH <= 105, `#128 ${theme}: running + live bg task card height <= 105px (got ${probe.runH})`);
         assert.strictEqual(probe.folded, 2, '#128 two collapsed groups');
-        assert.ok(probe.visibleCount >= 6, `#128 ${theme}: six complete rows between scope and toolbar (got ${probe.visibleCount}): ${JSON.stringify(probe.cardRects)}`);
+        assert.ok(probe.visibleCount >= 7, `#128 ${theme}: seven complete rows between scope and toolbar (got ${probe.visibleCount}): ${JSON.stringify(probe.cardRects)}`);
         assert.strictEqual(probe.hostBadges, 0, `#128 ${theme}: single-host fleet hides redundant host pill`);
         assert.strictEqual(probe.openTabPills, 0, `#128 ${theme}: redundant Open Tab pill removed`);
         assert.strictEqual(probe.inlineExtraActs, 0, `#128 ${theme}: secondary action buttons moved out of cards`);
@@ -300,7 +300,7 @@ module.exports = {
         sheetProbe.rect && sheetProbe.rect.left === 0 && sheetProbe.rect.width === 390 && sheetProbe.rect.bottom <= 844,
         `#128 sheet spans bottom edge cleanly: ${JSON.stringify(sheetProbe.rect)}`
       );
-      assert.ok(sheetProbe.itemH >= 38, `#128 sheet menu item touch height >= 38px (got ${sheetProbe.itemH})`);
+      assert.ok(sheetProbe.itemH >= 44, `#128 sheet menu item touch height >= 44px (got ${sheetProbe.itemH})`);
       assert.strictEqual(sheetProbe.headTitle, 'Check account availability');
       assert.ok(sheetProbe.hasClose && sheetProbe.headMeta.includes('Owner'), '#128 Close Tab and account on sheet');
       assert.ok(
@@ -351,6 +351,7 @@ module.exports = {
       // Pinning from the sheet works and closes both sheet & backdrop.
       await evalJs(`(() => {
         document.querySelector(${JSON.stringify(`${cardSel(5)} [data-sess-ctx-menu]`)})?.click();
+        document.querySelector('#ide-context-menu:not([hidden]) [data-menu-page="organize"]').click();
         document.querySelector('#ide-context-menu:not([hidden]) [data-sess-act="pin"]')?.click();
         return true;
       })()`);
@@ -434,7 +435,7 @@ module.exports = {
       );
       await evalJs(`(() => { document.getElementById('ide-context-sheet-backdrop')?.click(); return true; })()`);
 
-      console.log('[PASS] Adversarial #128: six complete phone rows, distinct repeated titles and a session sheet with Stop, Close Tab and metadata');
+      console.log('[PASS] Adversarial #128: seven complete phone rows, distinct repeated titles and a session sheet with Stop, Close Tab and metadata');
     } finally {
       srv.mockStatePayload = prevState;
       srv.mockThreadHandler = prevThreadHandler;
