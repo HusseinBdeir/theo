@@ -2364,6 +2364,7 @@
     if (railDot) railDot.hidden = railCount > 0;
     const moreAlertDot = $('chat-more-alert-dot');
     if (moreAlertDot) moreAlertDot.hidden = count <= 0;
+    S.syncPhoneAlertCount?.(count);
     const moreAlertsMeta = $('chat-more-alerts-meta');
     if (moreAlertsMeta) {
       moreAlertsMeta.textContent = count > 0 ? (count > 99 ? '99+' : String(count)) : 'View';

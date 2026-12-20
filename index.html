@@ -396,7 +396,7 @@
       <dialog class="phone-sheet" id="phone-menu" aria-labelledby="phone-menu-title">
         <header><h2 id="phone-menu-title">Menu</h2><button data-phone-close>Done</button></header>
         <button data-phone-go="sessions">Sessions</button>
-        <button data-phone-action="mobile-push-btn">Alerts</button>
+        <button data-phone-action="mobile-push-btn">Alerts <b id="phone-alert-count" class="tabular"></b></button>
         <button data-phone-action="mobile-cmd-btn">Search and commands</button>
         <button data-phone-go="workspaces">Repositories &amp; Git</button>
         <button type="button" data-phone-speed aria-haspopup="dialog" aria-controls="pwa-speed">PWA Speed</button>
@@ -748,8 +748,11 @@
                 </div>
               </div>
             </div>
-            <button type="button" class="phone-only phone-menu-trigger" aria-haspopup="dialog" aria-label="Menu">
+            <!-- The app menu of a chat on a phone carries the unread alert count (js/chat.js syncPhoneAlertCount): the
+                 bell of the other views is not on this bar. -->
+            <button type="button" class="phone-only phone-menu-trigger" id="phone-chat-menu" aria-haspopup="dialog" aria-label="Menu">
             <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+            <span class="push-count-badge tabular" id="phone-menu-count" aria-hidden="true" hidden>0</span>
           </button>
           </div>
 
@@ -772,7 +775,7 @@
                 <button type="button" id="phone-reset-auto" hidden>Reset to Auto</button>
                 <button type="button" id="phone-retry" hidden>Refresh availability</button>
                 <button type="button" id="phone-setup-access" hidden></button>
-                <button type="button" id="phone-setup-route" data-phone-action="btn-toggle-composer-route" hidden></button>
+                <button type="button" id="phone-setup-account" data-phone-action="composer-account-btn" hidden></button>
               </div>
               <div class="vs-model-acct-strip" id="model-picker-accounts" hidden></div>
               <div id="picker-ranking" hidden>
@@ -782,6 +785,17 @@
               </div>
               <div class="model-picker-body" id="model-picker-body"></div>
               <div class="vs-model-rec-card" id="model-picker-rec" hidden></div>
+              <!-- Phone setup, second group: what the message tools and a draft's session menu held. Each row presses
+                   the control that already does the work (js/views.js data-phone-action). -->
+              <div class="phone-only" id="phone-setup-more" role="group" aria-labelledby="phone-setup-more-title">
+                <h3 id="phone-setup-more-title">This conversation</h3>
+                <button type="button" id="phone-setup-context" data-phone-action="btn-ctx-window">Context window</button>
+                <button type="button" id="phone-setup-link" data-phone-action="btn-chat-more-link" hidden>Link under plan</button>
+                <button type="button" id="phone-setup-orchestrate" data-phone-action="btn-composer-orchestrate" hidden>Orchestrate</button>
+                <button type="button" id="phone-setup-git" data-phone-action="phone-git" hidden>Project &amp; Git</button>
+                <button type="button" id="phone-setup-inspector" data-phone-action="btn-toggle-inspector" hidden>Files &amp; tasks</button>
+                <button type="button" id="phone-setup-watch" data-phone-action="btn-split-watch" hidden>Watch another session</button>
+              </div>
             </div>
           </div>
 
@@ -893,15 +907,20 @@
                   <div class="composer-plus-menu" id="composer-plus-menu" role="menu" aria-label="Composer actions" hidden>
                     <button type="button" class="composer-plus-item" id="btn-composer-plus-file" role="menuitem">
                       <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 5.5l-4.9 4.9a2 2 0 0 1-2.8-2.8l5.3-5.3a3.2 3.2 0 1 1 4.5 4.5l-5.3 5.3a4.4 4.4 0 0 1-6.2-6.2l4.8-4.8"/></svg>
-                      <span>Attach photo or file</span>
+                      <span class="not-phone">Attach photo or file</span><span class="phone-only">Photo or file</span>
                     </button>
                     <button type="button" class="composer-plus-item" id="btn-composer-mention" role="menuitem" aria-label="Mention workspace or file">
                       <span class="composer-plus-kbd" aria-hidden="true">@</span>
-                      <span>Mention workspace or file</span>
+                      <span class="not-phone">Mention workspace or file</span><span class="phone-only">Mention file</span>
                     </button>
                     <button type="button" class="composer-plus-item" id="btn-composer-slash" role="menuitem" aria-label="Run slash action">
                       <span class="composer-plus-kbd" aria-hidden="true">/</span>
-                      <span>Run slash action</span>
+                      <span class="not-phone">Run slash action</span><span class="phone-only">Commands</span>
+                    </button>
+                    <!-- A draft that already has text keeps a way to dictate: the voice slot shows Send then (phone) -->
+                    <button type="button" class="composer-plus-item phone-only" id="btn-composer-plus-voice" role="menuitem" hidden>
+                      <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="4" height="7" rx="2"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5M6 14.5h4"/></svg>
+                      <span>Dictate</span>
                     </button>
                     <button type="button" class="composer-plus-item" id="btn-composer-suggestions" role="menuitem" aria-controls="composer-suggest-strip" hidden>
                       <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h12v8H7l-4 3v-3H2zM5 6h6M5 8.5h3"/></svg>
@@ -917,30 +936,31 @@
 
                   <div class="composer-attachments" id="composer-attachments" hidden></div>
 
-                  <!-- Phone tools row (html.phone-home): one row above the message field. Auto opens the settings sheet
-                       (#composer-model-btn's own click), the destination opens the same sheet at its Host and Repo
-                       selects, @ and / use the + menu's own buttons, More holds what does not fit. -->
-                  <div class="phone-only" id="phone-tools" role="toolbar" aria-label="Message tools">
-                    <button type="button" id="phone-auto" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-picker-popover" aria-label="Model and settings">
+                  <!-- Phone setup line (html.phone-home): one button above the message field that says where the message
+                       goes and how: the workspace, the computer when it needs saying, the model, then a pinned account
+                       and raised access. It opens the setup sheet (#composer-model-btn's own click). Insertions are on
+                       +. The line gives way to one reason a send was held, or to the recording controls. -->
+                  <div class="phone-only" id="phone-send-note" role="status" hidden>
+                    <span id="phone-send-note-text"></span>
+                    <button type="button" id="phone-send-note-act" hidden></button>
+                    <button type="button" id="phone-send-note-close" aria-label="Dismiss">
+                      <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+                    </button>
+                  </div>
+                  <div class="phone-only" id="phone-tools" role="group" aria-label="Message setup">
+                    <button type="button" id="phone-auto" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-picker-popover" aria-label="Setup">
+                      <span id="phone-route-label" hidden></span>
                       <span id="phone-auto-label">Auto</span>
+                      <span id="phone-pin-label" hidden></span>
+                      <span id="phone-access-label" hidden></span>
                       <svg class="ui-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6L8 9.5L11.5 6"/></svg>
                     </button>
-                    <button type="button" id="phone-route" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-picker-popover" hidden>
-                      <span id="phone-route-label"></span>
-                      <svg class="ui-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6L8 9.5L11.5 6"/></svg>
-                    </button>
-                    <span id="phone-tools-gap" aria-hidden="true"></span>
-                    <button type="button" class="phone-tool-key" id="phone-mention" data-phone-tool="btn-composer-mention" aria-label="Mention workspace or file">@</button>
-                    <button type="button" class="phone-tool-key" id="phone-slash" data-phone-tool="btn-composer-slash" aria-label="Run slash action">/</button>
-                    <button type="button" class="phone-tool-key" id="phone-tools-more" aria-haspopup="menu" aria-expanded="false" aria-controls="phone-tools-menu" aria-label="More message tools">
-                      <svg class="ui-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>
-                    </button>
-                    <div id="phone-tools-menu" role="menu" aria-label="More message tools" hidden>
-                      <button type="button" role="menuitem" id="phone-more-mention" data-phone-tool="btn-composer-mention">Mention workspace or file</button>
-                      <button type="button" role="menuitem" id="phone-more-slash" data-phone-tool="btn-composer-slash">Run slash action</button>
-                      <button type="button" role="menuitem" id="phone-more-context" data-phone-tool="btn-ctx-window" data-phone-tool-sheet="1">Context window</button>
-                      <button type="button" role="menuitem" id="phone-more-access" hidden></button>
-                      <button type="button" role="menuitem" id="phone-more-account" data-phone-tool="composer-account-btn" data-phone-tool-sheet="1" hidden></button>
+                    <button type="button" id="phone-context-warn" hidden></button>
+                    <div id="phone-voice" role="group" aria-label="Voice dictation" hidden>
+                      <span class="voice-live-dot" aria-hidden="true"></span>
+                      <span id="phone-voice-time" class="tabular" role="timer" aria-live="off">0:00</span>
+                      <button type="button" id="phone-voice-cancel">Cancel</button>
+                      <button type="button" id="phone-voice-done">Finish</button>
                     </div>
                   </div>
 
@@ -1013,6 +1033,7 @@
                           <svg class="icon-send" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15.5V4.5M5.25 9.25L10 4.5l4.75 4.75"/></svg>
                           <svg class="icon-stop" viewBox="0 0 20 20"><rect x="5" y="5" width="10" height="10" rx="2.2" fill="currentColor"/></svg>
                           <svg class="icon-queue" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h8M4 10h6M13.5 9v6.5M10.8 12.8L13.5 15.5l2.7-2.7"/></svg>
+                          <span class="phone-only send-queue-label" aria-hidden="true">Queue</span>
                         </button>
                       </div>
                     </div>

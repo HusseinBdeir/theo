@@ -27538,7 +27538,8 @@ html:not(.phone-home) .phone-only,
 .phone-home .mobile-actions > :not(#mobile-push-btn,.phone-menu-trigger),
 .phone-home:has(#view-sessions.active) .mobile-topbar .phone-back,
 .phone-home #ide-editor-tabs-bar,
-.phone-home #view-chat :is(#btn-toggle-inspector,#btn-bg-tasks,#btn-split-editor,.chat-more-mobile-only:not(#chat-more-alert-dot)),
+.phone-home #view-chat :is(#btn-toggle-inspector,#btn-bg-tasks,#btn-split-editor,.chat-more-mobile-only,#chat-more-wrap.is-draft),
+.phone-home .not-phone,
 .phone-home #view-pulse > :is(.ledger-hero,#approvals-section,.section-block:has(#pulse-recent-sessions),.section-block:has(#pulse-repo-launchers)),
 .phone-home #btn-sess-filter,
 .phone-home #sess-status-chips :is([data-status-filter="all"],[data-status-filter="working"],[data-status-filter="needs_input"]),
@@ -27782,7 +27783,7 @@ html.phone-home.sessions-kb-open:has(#view-sessions.active:not(.is-select-mode))
 .phone-home #phone-jobs #pulse-bgtasks-section { margin:0 0 12px; }
 .phone-home #view-chat #composer-routing-row:not([hidden]) select { min-height:44px; font-size:var(--fs-xl); }
 .phone-home #view-chat #composer-routing-row:not([hidden]) label { height:auto; }
-.phone-home #view-chat:has(#phone-route:not([hidden])) #btn-toggle-composer-route { display:none; }
+.phone-home #view-chat:has(#phone-tools[data-draft="1"]) #btn-toggle-composer-route { display:none; }
 
 .phone-home:not(.composer-kb-open) #view-chat #chat-composer-form { padding-bottom:max(6px,env(safe-area-inset-bottom)); }
 .phone-home #ide-workbench-topbar { padding-left:env(safe-area-inset-left); padding-right:max(6px,env(safe-area-inset-right)); }
@@ -28003,126 +28004,196 @@ html.phone-home.composer-kb-open #view-chat #chat-composer-form > :is(.composer-
   max-height: 96px;
 }
 
-/* The tools row: Auto or the chosen model, the destination of a new draft, then @, / and More on the right */
+/* The setup line: one button the full width of the box. The workspace leads, then the computer when it needs saying,
+   the model, a pinned account and raised access. It wraps instead of clipping (narrow phones, large text): 44 px is
+   its least height, never its limit. A send that was held, a nearly full context window and the recording controls
+   each take a line of their own in the same place. */
 html.phone-home #view-chat #composer-box > #phone-tools {
   order: 2;
   position: relative;
   display: flex;
-  flex-wrap: nowrap;
+  flex-flow: row wrap;
   align-items: center;
-  gap: 2px;
-  height: 44px;
+  gap: 2px 6px;
+  min-height: 44px;
 }
-html.phone-home #phone-tools [hidden] {
+html.phone-home #phone-tools [hidden],
+html.phone-home #phone-send-note[hidden],
+html.phone-home #phone-send-note [hidden],
+html.phone-home #btn-composer-plus-voice[hidden] {
   display: none !important;
 }
-html.phone-home #phone-tools > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
+html.phone-home :is(#phone-tools, #phone-send-note) button {
+  min-height: 44px;
   min-width: 44px;
-  height: 44px;
-  padding: 0 10px;
   border: 0;
   border-radius: var(--r-lg);
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font: inherit;
   font-size: var(--fs-lg);
   font-weight: 550;
-  line-height: 1.2;
+  line-height: 1.3;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-html.phone-home #phone-tools > :is(#phone-auto, #phone-route) {
-  flex: 0 1 auto;
-  min-width: 44px;
-  max-width: 46%;
-  justify-content: flex-start;
-}
 html.phone-home #phone-tools > #phone-auto {
+  position: relative;
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  padding: 6px 30px 6px 10px;
+  text-align: left;
+  color: var(--text-secondary);
+}
+html.phone-home #phone-auto > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html.phone-home #phone-auto > span:not([hidden]) ~ span:not([hidden])::before {
+  content: "\00B7";
+  margin: 0 6px;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+html.phone-home #phone-auto > #phone-route-label {
   color: var(--text-primary);
 }
-html.phone-home #phone-tools > :is(#phone-auto, #phone-route) > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+html.phone-home #phone-auto.is-auto > #phone-auto-label,
+html.phone-home #phone-auto.needs-route > #phone-route-label,
+html.phone-home #phone-auto > :is(#phone-pin-label, #phone-access-label) {
+  color: var(--brass);
 }
-html.phone-home #phone-tools .ui-chev {
-  flex: none;
+html.phone-home #phone-auto > :is(#phone-pin-label, #phone-access-label) {
+  font-weight: 650;
+}
+html.phone-home #phone-auto > .ui-chev {
+  position: absolute;
+  top: 50%;
+  right: 10px;
   width: 12px;
   height: 12px;
+  margin-top: -6px;
+  color: var(--text-secondary);
 }
-html.phone-home #phone-tools-gap {
-  flex: 1 1 0;
-  min-width: 0;
-}
-html.phone-home #phone-tools > .phone-tool-key {
-  flex: 0 0 44px;
-  padding: 0;
-  font-size: var(--fs-xl);
-}
-html.phone-home #phone-tools > .phone-tool-key .ui-icon {
-  width: 18px;
-  height: 18px;
-}
-html.phone-home #phone-tools > button:active,
-html.phone-home #phone-tools > button[aria-expanded="true"] {
+html.phone-home #phone-tools > #phone-auto:active,
+html.phone-home #phone-tools > #phone-auto[aria-expanded="true"],
+html.phone-home #phone-tools > #phone-context-warn:active {
   background: var(--tint-1);
-  color: var(--text-heading);
 }
-html.phone-home #phone-tools button:focus-visible {
+html.phone-home :is(#phone-tools, #phone-send-note) button:focus-visible {
   outline: 2px solid var(--brass);
   outline-offset: -2px;
 }
-html.phone-home #phone-tools-menu:not([hidden]) {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 6px);
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  min-width: 224px;
-  max-width: 100%;
-  max-height: min(280px, 40dvh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 4px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-lg);
-  background: var(--bg-plate);
-  box-shadow: var(--shadow-lg);
-}
-html.phone-home #phone-tools-menu > button {
-  flex: none;
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: var(--r-md);
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--fs-lg);
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-html.phone-home #phone-tools-menu > button:active {
-  background: var(--tint-1);
-}
-/* @ and / sit on the row while there is room; on a narrow phone they move into More before anything wraps */
-html.phone-home #phone-tools-menu > :is(#phone-more-mention, #phone-more-slash) {
+/* Recording replaces the setup line for as long as it lasts: nothing about the destination can change mid-sentence */
+html.phone-home #phone-tools.is-voice > #phone-auto,
+html.phone-home #phone-tools.is-voice > #phone-context-warn {
   display: none;
 }
-@media (max-width: 430px) {
-  html.phone-home #phone-tools > :is(#phone-mention, #phone-slash) {
-    display: none;
-  }
-  html.phone-home #phone-tools-menu > :is(#phone-more-mention, #phone-more-slash) {
-    display: block;
-  }
+html.phone-home #phone-tools > #phone-context-warn {
+  flex: 1 1 100%;
+  padding: 6px 10px;
+  text-align: left;
+  color: var(--amber);
+  overflow-wrap: anywhere;
+}
+html.phone-home #phone-tools > #phone-voice {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-height: 44px;
+  padding-left: 10px;
+}
+html.phone-home #phone-voice > .voice-live-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--crimson);
+  animation: theoVoicePulse 1.3s ease-in-out infinite;
+}
+html.phone-home #phone-voice-time {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-lg);
+  font-weight: 550;
+}
+html.phone-home #phone-voice > button {
+  flex: none;
+  padding: 0 12px;
+}
+html.phone-home #phone-voice > #phone-voice-cancel {
+  color: var(--text-secondary);
+}
+html.phone-home #phone-voice > #phone-voice-done {
+  color: var(--brass);
+}
+@media (prefers-reduced-motion: reduce) {
+  html.phone-home #phone-voice > .voice-live-dot { animation: none; }
+}
+
+/* One reason a send was held, with the step that clears it. It sits above the setup line and wraps. */
+html.phone-home #view-chat #composer-box > #phone-send-note {
+  order: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+  padding: 4px 0 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--amber) 36%, transparent);
+  border-radius: var(--r-lg);
+  background: var(--amber-soft);
+}
+html.phone-home #phone-send-note-text {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: 6px 0;
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+html.phone-home #phone-send-note > #phone-send-note-act {
+  flex: none;
+  padding: 0 12px;
+  color: var(--brass);
+}
+html.phone-home #phone-send-note > #phone-send-note-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  padding: 0;
+  color: var(--text-secondary);
+}
+html.phone-home #phone-send-note-close .ui-icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* A running turn: the slot widens to say what the button does. Queue waits for the turn; Steer goes into it. */
+html.phone-home #view-chat #composer-box #composer-action-slot:has(> .composer-send-btn.is-queue:not([hidden])) {
+  flex: 0 0 auto;
+  width: auto;
+}
+html.phone-home #view-chat #composer-box #composer-action-slot > .composer-send-btn.is-queue {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  min-width: 44px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: var(--fs-lg);
+  font-weight: 550;
+}
+html.phone-home .composer-send-btn:not(.is-queue) > .send-queue-label {
+  display: none;
 }
 
 /* The field row: +, the rounded field, then a slot of one width that holds voice or Send */
@@ -28255,24 +28326,33 @@ html.phone-home #phone-setup > #composer-routing-row .route-pill-lbl {
   font-size: var(--fs-md);
   overflow-wrap: anywhere;
 }
-html.phone-home #phone-tools > #phone-auto.is-auto { color:var(--brass); flex-shrink:0; }
-html.phone-home #phone-tools > #phone-auto.is-pinned::before { content:"●"; color:var(--brass); }
 .phone-home #phone-thread small:empty { display:none; }
 .phone-home #phone-thread:has(small:empty) { display:flex; align-items:center; }
+/* The chevron belongs to a title that switches. With nowhere to switch it is a plain heading. */
+.phone-home #phone-thread.no-switch { padding-right:0; cursor:default; }
+.phone-home #phone-thread.no-switch::after { content:none; }
 
-.phone-home #chat-stream:has(.phone-draft-hint) { position: relative; }
-.phone-home .phone-draft-hint {
-  position: absolute;
-  inset: 40% 10px auto;
-  transform: translateY(-50%);
-  pointer-events: none;
-  padding: 12px 0;
-  text-align: center;
-  color: var(--text-secondary);
-  font-size: var(--fs-xl);
+/* The unread alert count of a chat rides on the app menu's own button and is named on its Alerts row */
+.phone-home #phone-chat-menu { position:relative; }
+.phone-home #phone-menu-count {
+  top:3px; right:1px; padding-inline:3px; border:0; pointer-events:none;
+  background:var(--brass); color:var(--bg-obsidian);
 }
-.phone-home #view-chat:has(#composer-input:not(:placeholder-shown), #composer-attachments:not([hidden])) .phone-draft-hint {
-  display: none;
+.phone-home #phone-alert-count:not(:empty) {
+  display:inline-block; min-width:18px; margin-left:6px; padding:1px 5px; border-radius:var(--r-pill);
+  background:var(--brass); color:var(--bg-obsidian); font-size:var(--fs-sm); font-weight:600; text-align:center;
 }
 
-@media (max-height: 480px) { .phone-home .phone-draft-hint { display: none; } }
+/* Setup sheet, second group: the rows a draft's session menu and the message tools used to hold */
+.phone-home #phone-setup-more { display:flex; flex-direction:column; gap:4px; margin-top:12px; }
+.phone-home #phone-setup-more > h3 {
+  margin:0 0 2px; padding:0 4px; color:var(--text-secondary); font-size:var(--fs-md); font-weight:600;
+}
+.phone-home #phone-setup-more > button {
+  min-height:44px; text-align:left; padding:8px 12px; border:1px solid var(--border-subtle);
+  border-radius:var(--r-lg); background:var(--bg-elevated); font:inherit; font-size:var(--fs-md);
+  color:var(--text-primary); overflow-wrap:anywhere; cursor:pointer;
+}
+.phone-home #phone-setup-more > button[hidden] { display:none; }
+.phone-home #phone-setup-more > button:active { background:var(--tint-1); }
+.phone-home :is(#phone-setup, #phone-setup-more) button:focus-visible { outline:2px solid var(--brass); outline-offset:-2px; }

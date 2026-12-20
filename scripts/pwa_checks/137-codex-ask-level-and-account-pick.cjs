@@ -16,7 +16,7 @@ const path = require('path');
 //   (d) no pill where no choice can be made: a read-only Codex session, a Codex session of a PC on a build before the
 //       levels, another provider's session, a draft on a PC that takes no level (its message then names none);
 //   (e) an account picked and then signed out is not named: the message starts on the active one, as the pills show;
-//   (f) a locked app opens no menu; words from the PC are shown as words; on a phone the pill is short and its menu
+//   (f) a locked app opens no menu; words from the PC are shown as words; on a phone setup identifies the level and its menu
 //       is a sheet inside the screen.
 module.exports = {
   async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, sleep }) {
@@ -489,8 +489,9 @@ module.exports = {
       srv.mockStatePayload = stateWith();
       await boot(1440, 900, false, DESKTOP);
       await openSession('p137-run', 'An earlier answer in p137-run.');
-      const accounts = async () => {
-        await evalJs("document.querySelector('#composer-account-btn').click()");
+      const accounts = async (selector = '#composer-account-btn') => {
+        await waitCond(`document.querySelector('${selector}')?.offsetWidth > 0`, 'account launcher ' + selector);
+        await evalJs(`document.querySelector('${selector}').click()`);
         await sleep(120);
         assert.strictEqual(await evalJs("document.querySelector('#model-picker-body').offsetWidth"), 0);
         assert.ok(await evalJs("document.querySelector('[data-switch-codex]:not(:disabled)')?.offsetWidth > 0"));
@@ -514,7 +515,7 @@ module.exports = {
       assert.deepStrictEqual(switched.map(c => [c.threadId, c.newSession, c.switchFromAccountId, c.accountId]),
         [['p137-run', false, ACCT_A, ACCT_B]]);
 
-      // ---- (f) A locked app opens no menu; on a phone the pill is short and its menu is a sheet ----
+      // ---- (f) A locked app opens no menu; on a phone setup identifies the level and its menu is a sheet ----
       srv.mockStatePayload = stateWith();
       await boot(1440, 900, false, DESKTOP);
       await openSession('p137-run', 'An earlier answer in p137-run.');
@@ -524,19 +525,30 @@ module.exports = {
       await evalJs(`(() => { const o = document.getElementById('pin-overlay'); if (o) o.hidden = true; return true; })()`);
       assert.strictEqual(locked.open, false, '#137 a locked app opens no menu');
 
-      await boot(390, 844, true, { ...DESKTOP, selectedThreadId: 'p137-run', activeTab: 'chat' });
-      await waitCond(`(() => { const b = document.getElementById('composer-codex-access-btn'); return Boolean(b && !b.hidden && b.offsetParent !== null); })()`, 'the pill on a phone');
-      await accounts();
-      await shot('session-accounts-phone.png');
-      await evalJs("document.querySelector('#composer-model-btn').click()");
-      await sleep(100);
-      assert.ok(await evalJs("document.querySelector('#model-picker-body').offsetWidth > 0"));
+      const setup = async () => {
+        await waitCond(`document.querySelector('#phone-auto')?.offsetWidth > 0`, 'phone setup');
+        await evalJs(`document.querySelector('#phone-auto').click()`);
+        await waitCond(`document.querySelector('#phone-setup-access')?.offsetWidth > 0`, 'Codex access in setup');
+        assert.ok(await evalJs("document.querySelector('#model-picker-body').offsetWidth > 0"));
+        return evalJs("document.querySelector('#phone-setup-access').innerText");
+      };
+      await boot(390, 844, true, { ...DESKTOP, selectedThreadId: 'p137-full' });
+      await waitCond(`document.querySelector('#phone-access-label')?.offsetWidth > 0`, 'default Full access stays visible');
+      assert.match(await evalJs("document.querySelector('#phone-access-label').innerText"), /full/i);
+      assert.match(await setup(), /full access/i);
       await closeSelector();
-      const phonePill = await pill();
-      assert.deepStrictEqual([phonePill.level, phonePill.short, phonePill.shortShown, phonePill.longShown], ['ask', 'Ask', true, false], `#137 on a phone the pill is its short word: ${JSON.stringify(phonePill)}`);
+      await boot(390, 844, true, { ...DESKTOP, selectedThreadId: 'p137-run' });
+      assert.match(await setup(), /ask each time/i);
+      assert.match(await evalJs("document.querySelector('#phone-setup-account').innerText"), /Work/i);
+      await accounts('#phone-setup-account');
+      await shot('session-accounts-phone.png');
+      await closeSelector();
+      assert.match(await setup(), /ask each time/i);
       const overflow = await evalJs(`document.documentElement.scrollWidth - window.innerWidth`);
       assert.ok(overflow <= 0, `#137 the composer row still fits a 390 px phone: ${overflow}`);
-      await tapPill();
+      await evalJs("document.querySelector('#phone-setup-access').click()");
+      await waitCond(`!document.getElementById('ide-context-menu').hidden`, 'phone access sheet');
+      assert.ok(await evalJs("document.getElementById('model-picker-popover').hidden"), 'setup gives way to access');
       const sheet = await menu();
       assert.deepStrictEqual([sheet.open, sheet.sheet, sheet.inside, sheet.items.length, /not a security wall/.test(sheet.limit)], [true, true, true, 4, true], `#137 on a phone the menu is a sheet inside the screen, its limit shown: ${JSON.stringify(sheet)}`);
       // The limit line is on the screen without scrolling the sheet.
@@ -544,7 +556,11 @@ module.exports = {
       assert.strictEqual(limitSeen, true, '#137 on a phone the limit line shows without scrolling the sheet');
       await shot('codex-access-menu-phone.png');
       await pick('folder');
-      assert.deepStrictEqual([(await pill()).level, (await menu()).open], ['folder', false], '#137 a pick on the sheet sets the level and closes it');
+      assert.strictEqual((await menu()).open, false, '#137 access sheet closes after a pick');
+      assert.match(await setup(), /work in folder/i);
+      await closeSelector();
+      assert.deepStrictEqual((await sent()).filter(c => c.subAction === 'setCodexAccess').map(c => [c.id, c.access]),
+        [['p137-run', 'folder']], '#137 only the chosen level reaches the original session');
 
       console.log('[PASS] Adversarial #137: a Codex session\'s ask level is chosen on its own composer pill and kept by its PC, and a new Codex session starts on the account picked for it');
     } finally {

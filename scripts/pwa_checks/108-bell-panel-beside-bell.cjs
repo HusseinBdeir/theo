@@ -7,7 +7,7 @@ const path = require('path');
 // beside it (like VS Code) instead of the centred window, with Clear all and push settings behind a gear. Every
 // pop-up would also be kept there, so one that vanished after 3 seconds can be read later"). On a desktop the panel
 // sits on the sidebar status bar's bell, 6 px in from the sidebar's edge; on a phone it drops under the top bar's bell
-// in one column above the bottom tabs, and on the phone's chat tab (no top bar) under the More button. The next bell
+// in one column above the bottom tabs, and on the phone's chat tab (no top bar) under Menu. The next bell
 // press, a press outside and Escape close it (Escape hands the focus back to the bell). Every pop-up is listed after
 // it has gone, as text, the same words within a minute as one entry, one that mirrors a logged alert only as that
 // alert; unread alerts come first; a kept pop-up with a target opens it. The gear shows the push settings. Clear all
@@ -54,7 +54,7 @@ module.exports = {
         panel: r(p),
         rail: r(document.getElementById('rail-push-btn')),
         mobileBell: r(document.getElementById('mobile-push-btn')),
-        more: r(document.getElementById('btn-chat-more')),
+        chatMenu: r(document.querySelector('#view-chat .phone-menu-trigger')),
         side: r(document.getElementById('ide-explorer-sidebar')),
         dock: r(document.getElementById('mobile-bottom-dock')) || r(document.querySelector('.phone-home #phone-toolbar')),
         expanded: Array.from(document.querySelectorAll('[data-push-act="header-bell"]')).map((b) => b.getAttribute('aria-expanded')),
@@ -75,6 +75,17 @@ module.exports = {
         titles: document.querySelectorAll('#notif-modal [title]').length
       };
     };`;
+    // Keep the outside press and the new overlay/navigation in one task to
+    // exercise the Back race. Only routes exposed by the open menu may run.
+    const menuAction108 = selector => `
+      const trigger = [...document.querySelectorAll('.phone-menu-trigger')].find(el => el.offsetWidth);
+      trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch' }));
+      trigger.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'touch' }));
+      trigger.click();
+      const action = document.querySelector('#phone-menu[open] ' + ${JSON.stringify(selector)});
+      if (!action?.offsetWidth) throw Error('#108 missing Menu route: ${selector}');
+      action.click();
+      if (document.getElementById('phone-menu').open) throw Error('#108 Menu left behind overlay');`;
     const frames108 = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 20))))`;
     const step108 = async (body) => evalJs(`(async () => { ${body}; await ${frames108}; return window.__n108Probe(); })()`);
     // seedJs: more storage set up on the page before the app's (a pop-up list seen by the next document)
@@ -585,7 +596,7 @@ module.exports = {
       }
 
       stage108 = '9';
-      // 9. Phone, chat tab (no top bar): More > Alerts & Push opens it under the More button; the pop-ups survive the
+      // 9. Phone, chat tab (no top bar): Menu > Alerts opens it under the More button; the pop-ups survive the
       //    reload a new version makes (this tab's own list)
       // A Clear all made in another tab (its stamp in localStorage): this tab's pop-ups from before it are left out,
       // later ones stay, and the same words again start a new entry rather than reviving the cleared one
@@ -595,14 +606,11 @@ module.exports = {
         const kept = [{ id: 'popup-n108-before', text: 'Before the clear', ts: T - 5000, n: 1 }, { id: 'popup-n108-after', text: 'After the clear', ts: T + 3000, n: 1 }];
         sessionStorage.setItem('theo_toast_history_v1', JSON.stringify(kept));
         localStorage.setItem('theo_notif_cleared_at_v1', String(T));`);
-      const p9 = await step108(`
-        document.getElementById('btn-chat-more').click();
-        await ${frames108};
-        document.getElementById('btn-chat-more-alerts').click()`);
-      assert.ok(p9.open && p9.more && !p9.mobileBell, `#108 chat tab opened without a bell: ${JSON.stringify(p9)}`);
+      const p9 = await step108(menuAction108('[data-phone-action="mobile-push-btn"]'));
+      assert.ok(p9.open && p9.chatMenu && !p9.mobileBell, `#108 chat tab opened without a bell: ${JSON.stringify(p9)}`);
       assert.deepStrictEqual(
-        { underMore: p9.panel.top >= p9.more.bottom && p9.panel.top - p9.more.bottom <= 14, column: p9.panel.left === 8 && p9.panel.right === 382, kept: p9.rows.some((r) => r.kind === 'popup' && r.text === 'After the clear') },
-        { underMore: true, column: true, kept: true },
+        { underMenu: p9.panel.top >= p9.chatMenu.bottom && p9.panel.top - p9.chatMenu.bottom <= 14, column: p9.panel.left === 8 && p9.panel.right === 382, kept: p9.rows.some((r) => r.kind === 'popup' && r.text === 'After the clear') },
+        { underMenu: true, column: true, kept: true },
         `#108 chat tab place and kept pop-ups: ${JSON.stringify(p9)}`
       );
       const stamp9 = { after: p9.rows.some((r) => r.text === 'After the clear'), before: p9.rows.some((r) => r.text === 'Before the clear') };
@@ -641,11 +649,11 @@ module.exports = {
         `#108 a request's push and frame pop-ups are its alert, an earlier request stays: ${JSON.stringify(r10.rows)}`
       );
       // (b) A push that opens a chat while the panel is up (the phone's top bar goes): the panel moves under the
-      //     chat's More button at once
+      //     chat's Menu button at once
       const moved10 = await step108(`
         window.__theoTestWs.applyNotificationNav({ threadId: 'n108-open', provider: 'antigravity', tab: 'chat', clicked: true });
         await new Promise((r) => setTimeout(r, 300))`);
-      assert.ok(moved10.open && moved10.more && !moved10.mobileBell && moved10.panel.top >= moved10.more.bottom && moved10.panel.top - moved10.more.bottom <= 14, `#108 the panel follows a layout change while open: ${JSON.stringify(moved10)}`);
+      assert.ok(moved10.open && moved10.chatMenu && !moved10.mobileBell && moved10.panel.top >= moved10.chatMenu.bottom && moved10.panel.top - moved10.chatMenu.bottom <= 14, `#108 the panel follows a layout change while open: ${JSON.stringify(moved10)}`);
       //     Back then closes the panel and the chat keeps an entry of its own: a second Back returns to Sessions, inside
       //     the app (it went below Pulse's entry, out of the app, before)
       const back10 = await evalJs(`(async () => {
@@ -659,7 +667,7 @@ module.exports = {
         return { first, second: { view: view(), path: location.pathname } };
       })()`);
       assert.deepStrictEqual(back10, { first: { open: false, view: 'chat', tab: 'chat' }, second: { view: 'sessions', path: '/' } }, `#108 Back after a push opened a chat behind the panel: ${JSON.stringify(back10)}`);
-      // (c) Back on Pulse, a tap on a bottom tab while the panel is open: the press closes the panel and the same tap
+      // (c) Back on Sessions, open Repositories via Menu while the panel is open: the press closes the panel and Menu
       //     switches the tab before the panel's step back has landed; the tab still gets its own entry, and Back
       //     returns to Sessions inside the app
       const tab10 = await evalJs(`(async () => {
@@ -669,10 +677,7 @@ module.exports = {
         const start = { view: view(), tab: history.state?.theoTab || '' };
         document.getElementById('mobile-push-btn').click();
         await settle();
-        const dockBtn = document.querySelector('[data-phone-go="workspaces"]');
-        dockBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch' }));
-        dockBtn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'touch' }));
-        dockBtn.click();
+        ${menuAction108('[data-phone-go="workspaces"]')}
         await settle();
         const switched = { view: view(), tab: history.state?.theoTab || '', overlay: history.state?.overlay || '', open: !document.getElementById('notif-modal').hidden };
         history.back();
@@ -694,10 +699,7 @@ module.exports = {
         const out = {};
         document.getElementById('mobile-push-btn').click();
         await settle();
-        const cmdBtn = document.getElementById('mobile-cmd-btn');
-        cmdBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch' }));
-        cmdBtn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'touch' }));
-        cmdBtn.click();
+        ${menuAction108('[data-phone-action="mobile-cmd-btn"]')}
         await settle();
         out.palette = { open: !document.getElementById('cmd-modal').hidden, overlay: history.state?.overlay || '', panel: !document.getElementById('notif-modal').hidden };
         history.back();
@@ -744,10 +746,7 @@ module.exports = {
         const realBack = History.prototype.back;
         history.back = function () {};
         try {
-          const dockBtn = document.querySelector('[data-phone-go="workspaces"]');
-          dockBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch' }));
-          dockBtn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'touch' }));
-          dockBtn.click();
+          ${menuAction108('[data-phone-go="workspaces"]')}
           const held = { view: view(), tab: history.state?.theoTab || '', open: !document.getElementById('notif-modal').hidden };
           await new Promise((r) => setTimeout(r, 3300));
           return { held, after: { view: view(), tab: history.state?.theoTab || '', overlay: history.state?.overlay || '' } };
@@ -762,7 +761,7 @@ module.exports = {
         `#108 a step that never lands is given up and its held push made: ${JSON.stringify(giveUp10)}`
       );
 
-      console.log('[PASS] Adversarial #108: the bell opens a notifications panel beside it (on the desktop status bar\'s bell 6 px in from the sidebar, under a phone\'s top-bar bell in one column above the tabs, under a tablet\'s or landscape phone\'s bell at 380 px, under the chat\'s More button), the next press, a press outside, Escape and Back close it (focus back to the bell, no dead Back entry left); the head counts what its bell counts; every pop-up is kept after it goes, as text, repeats as one entry, one whose alert is listed only as that alert, one whose alert was never logged or was replaced by a later one still listed, a pairing code never kept; unread alerts first; a pop-up\'s Open (click or Enter) opens its session; going somewhere from the panel, or a push opened while it is up, keeps Back in the app; the gear shows push settings; Clear all empties alerts, pop-ups and the service worker copy, clears the badge, nothing comes back, and another tab\'s Clear all hides this tab\'s older pop-ups; a toast never covers the open panel)');
+      console.log('[PASS] Adversarial #108: the bell opens a notifications panel beside it (on the desktop status bar\'s bell 6 px in from the sidebar, under a phone\'s top-bar bell in one column above the tabs, under a tablet\'s or landscape phone\'s bell at 380 px, under the chat\'s Menu button), the next press, a press outside, Escape and Back close it (focus back to the bell, no dead Back entry left); the head counts what its bell counts; every pop-up is kept after it goes, as text, repeats as one entry, one whose alert is listed only as that alert, one whose alert was never logged or was replaced by a later one still listed, a pairing code never kept; unread alerts first; a pop-up\'s Open (click or Enter) opens its session; going somewhere from the panel, or a push opened while it is up, keeps Back in the app; the gear shows push settings; Clear all empties alerts, pop-ups and the service worker copy, clears the badge, nothing comes back, and another tab\'s Clear all hides this tab\'s older pop-ups; a toast never covers the open panel)');
     } catch (err) {
       // Name the step a failure happened in (a navigation or an eval error carries no step of its own).
       err.message = `#108 step ${stage108}: ${err.message}`;

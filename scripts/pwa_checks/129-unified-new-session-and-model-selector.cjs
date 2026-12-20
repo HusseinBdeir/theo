@@ -345,7 +345,9 @@ module.exports = {
           selectedThreadId: 'sess-129-existing', composerMode: 'reply' });
         const linked = await evalJs(`(async () => {
           const byId = id => document.getElementById(id);
-          byId('composer-model-btn').click();
+          const setup = byId('${width < 600 ? 'phone-auto' : 'composer-model-btn'}');
+          if (!setup.offsetWidth) throw Error('#129 hidden model launcher at ${width}px');
+          setup.click();
           const tabs = () => Array.from(document.querySelectorAll('#model-picker-providers [data-picker-provider]'));
           const visible = tabs().filter(t => t.offsetWidth && t.scrollWidth <= t.clientWidth).length;
           const prefs = () => JSON.parse(localStorage.getItem('theo_remote_prefs_v1'));
@@ -376,9 +378,12 @@ module.exports = {
       const phone129 = await evalJs(`(async () => {
         const sessBtns = document.querySelectorAll('#sess-new-btns button:not([hidden])');
         const btnId = sessBtns[0]?.id || '';
-        sessBtns[0]?.click();
+        if (!sessBtns[0]?.offsetWidth) throw Error('#129 New hidden');
+        sessBtns[0].click();
         await new Promise((r) => setTimeout(r, 60));
-        document.getElementById('composer-model-btn')?.click();
+        const setup = document.getElementById('phone-auto');
+        if (!setup.offsetWidth) throw Error('#129 setup hidden');
+        setup.click();
         await new Promise((r) => setTimeout(r, 40));
         const pop = document.getElementById('model-picker-popover');
         const popR = pop?.getBoundingClientRect();
@@ -427,10 +432,16 @@ module.exports = {
         switches: [{ from: main.id, to: standby.id, at: now129 }] };
       await boot129({ width: 390, height: 844, mobile: true, selectedThreadId: 'sess-129-existing', composerMode: 'reply' });
       assert.match(await status(), /standby.*Session/i);
-      assert.ok(await evalJs("document.querySelector('#composer-account-btn').getBoundingClientRect().width > 0"));
+      assert.ok(await evalJs("document.querySelector('#phone-auto').offsetWidth > 0"));
       assert.match(await evalJs("document.querySelector('#session-account-events summary').textContent"), /quota switch.*→/);
-      await evalJs("document.querySelector('#composer-account-btn').click()");
+      await evalJs("document.querySelector('#phone-auto').click()");
       await sleep(100);
+      assert.ok(await evalJs("document.querySelector('#phone-setup-account')?.offsetWidth > 0"));
+      assert.match(await evalJs("document.querySelector('#phone-setup-account').innerText"), /standby/i);
+      await evalJs("document.querySelector('#phone-setup-account').click()");
+      await sleep(100);
+      assert.ok(await evalJs("document.querySelector('#model-picker-accounts [data-account-continue]')?.offsetWidth > 0"),
+        '#129 continue on a separate account through setup');
       await evalJs("document.querySelector('[data-account-continue]').click()");
       await sleep(100);
       assert.match(await status(), /Auto/);

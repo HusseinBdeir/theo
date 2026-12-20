@@ -669,22 +669,29 @@ module.exports = {
       await waitCond(`${PREFS_JS}.composerMode === 'new-claude'`, 'phone Claude draft');
       await typeInBox('phone claude draft 136');
       await sleep(480);
-      // Open an Antigravity session so the Claude draft is parked, then switch to the phone Sessions tab and tap + New Session.
-      await evalJs(`(() => {
-        document.querySelector('.dock-btn[data-tab="sessions"]').click();
-        return true;
-      })()`);
-      await waitCond(`document.querySelector('#sessions-full-list [data-session-id="p136-agy"]') !== null`, 'phone sessions list');
+      const backToSessions = async () => {
+        await waitCond(`document.querySelector('#view-chat [data-phone-back]')?.offsetWidth > 0`, 'visible chat Back');
+        await evalJs(`document.querySelector('#view-chat [data-phone-back]').click()`);
+        await waitCond(`document.getElementById('btn-sess-new-session').offsetWidth > 0`, 'visible New in Sessions');
+      };
+      const sendOnPhone = async () => {
+        await waitCond(`document.getElementById('composer-send-btn').offsetWidth > 0`, 'visible Send');
+        await evalJs(`document.getElementById('composer-send-btn').click()`);
+      };
+      // Park the draft, visit an Antigravity session, then reopen with New.
+      await backToSessions();
+      await waitCond(`document.querySelector('#sessions-full-list [data-session-id="p136-agy"]')?.offsetWidth > 0`, 'phone sessions list');
       await evalJs(`(() => {
         document.querySelector('#sessions-full-list [data-session-id="p136-agy"]').click();
         ${PREFS_JS}.composerRepoPrefix = '';
         return true;
       })()`);
       await waitCond(`${PREFS_JS}.selectedThreadId === 'p136-agy' && ${PREFS_JS}.composerMode === 'reply'`, 'phone p136-agy opened');
-      await evalJs(`(() => { document.querySelector('.dock-btn[data-tab="sessions"]').click(); return true; })()`);
+      await backToSessions();
       await waitCond(`(() => { const b = document.getElementById('btn-sess-new-session'); return Boolean(b && !b.hidden && b.offsetParent !== null); })()`, 'phone + New Session button visible');
       await evalJs(`(() => { document.getElementById('btn-sess-new-session').click(); return true; })()`);
       await waitCond(`${PREFS_JS}.selectedThreadId === '__new__'`, 'phone reopened kept Claude draft');
+      await waitCond(`document.getElementById('phone-auto').offsetWidth > 0 && /theo/i.test(document.getElementById('phone-auto').innerText)`, 'restored workspace on setup button');
       const phoneDraft = await evalJs(`(() => {
         const p = ${PREFS_JS};
         return {
@@ -701,7 +708,7 @@ module.exports = {
         `#136 phone #btn-sess-new-session reopens a kept Claude draft with Scope: theo and 0px overflow: ${JSON.stringify(phoneDraft)}`
       );
       await takeSends();
-      await submitBox();
+      await sendOnPhone();
       const phoneSent = await takeSends();
       assert.deepStrictEqual(
         phoneSent.map((c) => [c.provider, c.newSession, c.prompt, c.workspace]),
@@ -713,13 +720,14 @@ module.exports = {
       await boot({ width: 390, height: 844, mobile: true, prefs: { activeTab: 'chat', lastNewSessionProvider: 'codex' } });
       await evalJs(`window.__theoTestWs.enterNewSessionMode('claude', { parentId: 'p136-agy', repoPrefix: 'theo' })`);
       await typeInBox('unsent linked text');
+      await backToSessions();
       await evalJs(`document.getElementById('btn-sess-new-session').click()`);
       const phoneRoot = await readDraftView();
       assert.deepStrictEqual([phoneRoot.mode, phoneRoot.parent, phoneRoot.repo, phoneRoot.box],
         ['new-codex', '', '', ''], `#136 phone standalone: ${JSON.stringify(phoneRoot)}`);
       await typeInBox('independent request');
       await takeSends();
-      await submitBox();
+      await sendOnPhone();
       const independent = await takeSends();
       assert.deepStrictEqual(independent.map(c => [c.provider, c.newSession, c.prompt, c.parentId || '', c.workspace || '']),
         [['codex', true, 'independent request', '', '']], `#136 standalone send: ${JSON.stringify(independent)}`);

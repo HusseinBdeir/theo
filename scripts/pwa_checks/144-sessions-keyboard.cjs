@@ -383,6 +383,12 @@ module.exports = {
       // the caret out of a field that stops showing on its own; WebKit can leave it there, so the stand-in below
       // keeps document.activeElement on the field until the app itself blurs it
       await sleep(1000);
+      const filteredTop = await evalJs(`(() => {
+        const list = document.getElementById('view-container');
+        list.scrollTop = 210;
+        return list.scrollTop;
+      })()`);
+      assert.ok(filteredTop > 0, '#144 filtered results scroll');
       await evalJs(`(() => {
         const input = document.getElementById('sess-search-input');
         const real = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement').get;
@@ -401,7 +407,11 @@ module.exports = {
           window.removeEventListener('focusout', hush, true);
           window.removeEventListener('blur', hush, true);
         };
-        [...document.querySelectorAll('#sessions-full-list .session-card .sess-title')].find((t) => t.getBoundingClientRect().height > 0).click();
+        [...document.querySelectorAll('#sessions-full-list .session-card .sess-title')].find(t => {
+          const b = t.getBoundingClientRect();
+          return b.height > 0 && b.top >= document.getElementById('phone-scope').getBoundingClientRect().bottom &&
+            b.bottom <= document.getElementById('phone-toolbar').getBoundingClientRect().top;
+        }).click();
         return true;
       })()`);
       await waitFor(`document.querySelector('.view-pane.active')?.id === 'view-chat'`, 'the result opened');
@@ -419,14 +429,20 @@ module.exports = {
       });
       await evalJs(`(() => { document.activeElement?.blur?.(); return true; })()`);
       await kb(H, 0);
-      await evalJs(`(() => { document.querySelector('.mobile-topbar .phone-back')?.click(); return true; })()`);
+      await waitFor(`document.querySelector('#view-chat [data-phone-back]')?.offsetWidth > 0`, 'visible chat Back');
+      await evalJs(`document.querySelector('#view-chat [data-phone-back]').click()`);
       await waitFor(`document.querySelector('.view-pane.active')?.id === 'view-sessions'`, 'back on Sessions');
-      await evalJs(`(() => { const el = document.getElementById('sess-search-input'); el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
-      await sleep(200);
+      await waitFor(`document.getElementById('phone-search-cancel').offsetWidth > 0`, 'search restored');
+      const returned = await probe();
+      assert.strictEqual(returned.value, 'Release');
+      assert.ok(Math.abs(returned.listTop - filteredTop) <= 1,
+        `#144 Back restores the filtered list at ${filteredTop}, got ${returned.listTop}`);
+      await evalJs(`document.getElementById('phone-search-cancel').click()`);
+      await waitFor(`document.getElementById('btn-sess-new-session').offsetWidth > 0`, 'New returns after Cancel');
 
-      // 13. New tapped while searching with the keyboard up: the message box takes the caret in the same tap, and the
-      //     fit passes from the field to it. Sampled at the start of every frame (what the frame before painted): the
-      //     app is never drawn unfitted, and never fitted by both at once
+      // 13. Only Cancel is offered during search. Take the fastest possible path
+      // through Cancel to New while the keyboard still reports its old band.
+      // No frame should show a missing or double viewport fit.
       const bandNew = { top: KB, bottom: H };
       await focusField();
       await kb(UP, KB, ['scroll', 'resize']);
@@ -441,7 +457,12 @@ module.exports = {
           if (on) requestAnimationFrame(sample);
         };
         requestAnimationFrame(sample);
-        document.getElementById('btn-sess-new-session').click();
+        const start = document.getElementById('btn-sess-new-session');
+        const cancel = document.getElementById('phone-search-cancel');
+        if (start.offsetWidth || !cancel.offsetWidth) throw Error('#144 searching offers Cancel only');
+        cancel.click();
+        if (!start.offsetWidth || cancel.offsetWidth) throw Error('#144 Cancel must reveal New');
+        start.click();
         const until = performance.now() + 3000;
         while (performance.now() < until && !(document.activeElement?.id === 'composer-input' && root.classList.contains('composer-kb-open'))) await new Promise((r) => setTimeout(r, 30));
         await ${frames};
@@ -451,7 +472,7 @@ module.exports = {
           neither: seen.filter((s) => !s[2] && !s[3]).length, first: seen[0], last: seen[seen.length - 1] };
       })()`);
       const drafted = await probe();
-      note('New tapped while searching (handoff to the message box)', bandNew, drafted, {
+      note('Cancel then New with keyboard still reported', bandNew, drafted, {
         caretMoved: drafted.active === 'composer-input' && drafted.view === 'view-chat',
         composerOwns: drafted.kbClasses.join() === 'composer-kb-open' && drafted.kbProps.join() === '--kb-vv-h,--kb-vv-top',
         shellFits: drafted.shell.top === bandNew.top && drafted.shell.bottom === bandNew.bottom,

@@ -3281,15 +3281,27 @@
     });
   }
 
-  // Phone message box (html.phone-home; mobile typing wave 1, docs/mobile-typing.md). New and Reply share one layout,
-  // keyboard up or down: a tools row (#phone-tools: Auto or the chosen model, the destination of a new draft, @, /,
-  // More) above one row with +, the rounded field and the voice or Send button (css/theo.css). Nothing of THEO's sits
-  // under that row. Every tool presses the control that already does the work, so there is one set of handlers:
-  // #phone-auto presses #composer-model-btn (the settings sheet), #phone-route opens the same sheet, where the Host
-  // and Repo selects themselves are moved while the screen is a phone (an expanded-route preference saved on a wider
-  // screen opens no second pair here, and is left as it was), @ and / press the + menu's own buttons.
+  // Phone message box (html.phone-home; docs/premium-experience.md Wave 2). New and Reply share one layout, keyboard
+  // up or down: one setup line (#phone-auto: the workspace, the computer when it needs saying, the model, then a
+  // pinned account and raised access) above one row with +, the rounded field and the voice or Send button
+  // (css/theo.css). Nothing of THEO's sits under that row. The line presses #composer-model-btn (the setup sheet),
+  // where the Host and Repo selects themselves are moved while the screen is a phone (an expanded-route preference
+  // saved on a wider screen opens no second pair here, and is left as it was). Insertions are on +; a typed @ or /
+  // acts at the caret. Every row of the sheet presses the control that already does the work: one set of handlers.
   let phoneRouteSlot = null; // where the Host and Repo selects sit on a wider screen
-  let phoneSheetFrom = ''; // which tool opened the settings sheet: 'auto' or 'route'
+  let phoneSheetFrom = ''; // what opened the setup sheet: 'auto', or 'route' to land on the Host select
+  let phoneDraftShown = false; // a new draft, with a destination to choose (syncComposerRoutingSelectors)
+  let phoneSendNote = null; // the one reason a send was held: { key, message, act }
+  let lastComposerSendAt = -Infinity; // performance.now() of the last message that left the box
+  const PHONE_SETUP_PARTS = ['phone-route-label', 'phone-auto-label', 'phone-pin-label', 'phone-access-label'];
+
+  function setPhoneSetupPart(id, text) {
+    const el = S.$(id);
+    if (!el) return;
+    const want = String(text || '').trim();
+    if (el.textContent !== want) el.textContent = want;
+    if (el.hidden !== !want) el.hidden = !want;
+  }
 
   function isPhoneSettingsSheetOpen() {
     const modPop = S.$('model-picker-popover');
@@ -3305,7 +3317,7 @@
       dialog.removeAttribute('aria-modal');
       if (!phoneCaret && S.isPhoneHome() && S.prefs.activeTab === 'chat' &&
           (document.activeElement === document.body || dialog.contains(document.activeElement))) {
-        S.$(phoneSheetFrom === 'route' ? 'phone-route' : 'phone-auto')?.focus({ preventScroll:true });
+        S.$('phone-auto')?.focus({ preventScroll:true });
       }
     }
     if (!open && phoneCaret && S.$('model-picker-popover')?.hidden) {
@@ -3318,16 +3330,14 @@
         input.setSelectionRange(start, end);
       }
     }
-    S.$('phone-auto')?.setAttribute('aria-expanded', String(open && phoneSheetFrom !== 'route'));
-    S.$('phone-route')?.setAttribute('aria-expanded', String(open && phoneSheetFrom === 'route'));
+    S.$('phone-auto')?.setAttribute('aria-expanded', String(open));
   }
 
   function syncPhoneComposerLayout() {
     if (typeof document === 'undefined') return;
     const phone = Boolean(S.isPhoneHome?.());
-    // One answer to "is this a new draft with a destination to choose": the destination button itself
-    const phoneRoute = S.$('phone-route');
-    const isNewDraft = Boolean(phoneRoute && !phoneRoute.hidden);
+    // One answer to "is this a new draft with a destination to choose": the one the destination label was drawn from
+    const isNewDraft = phoneDraftShown;
     const routingRow = S.$('composer-routing-row');
     const setup = S.$('phone-setup');
     if (routingRow && setup) {
@@ -3342,56 +3352,215 @@
       const wantRoute = phone && isNewDraft ? '1' : '0';
       if (setup.dataset.route !== wantRoute) setup.dataset.route = wantRoute;
     }
+    const acct = S.$('composer-account-btn');
+    const acctText = acct && !acct.hidden ? String(acct.textContent || '').replace(/\s+/g, ' ').trim() : '';
+    const acctName = acctText.replace(/^account\b[\s·:]*/i, '');
     const auto = S.$('phone-auto');
     if (auto) {
       const manual = isNewDraft && isPhoneDraftManual();
-      const label = isNewDraft && S.prefs.phoneAutoDraft && !manual ? 'Auto' : String(S.$('composer-model-label')?.textContent || '').trim() || 'Auto';
-      auto.classList.toggle('is-auto', isNewDraft && S.prefs.phoneAutoDraft && !manual);
-      auto.classList.toggle('is-pinned', Boolean(manual && S.newDraftModelOverride?.accountId));
-      const lbl = S.$('phone-auto-label');
-      if (lbl && lbl.textContent !== label) lbl.textContent = label;
-      const name = 'Model and settings: ' + label;
+      const isAuto = isNewDraft && S.prefs.phoneAutoDraft && !manual;
+      auto.classList.toggle('is-auto', Boolean(isAuto));
+      setPhoneSetupPart('phone-auto-label', isAuto ? 'Auto' : String(S.$('composer-model-label')?.textContent || '').trim() || 'Auto');
+      // An account the owner picked for this draft is said in words, not left to a dot
+      const pinned = Boolean(manual && S.newDraftModelOverride?.accountId && !S.newDraftModelOverride.autoPrestaged);
+      setPhoneSetupPart('phone-pin-label', pinned ? 'Pinned ' + (acctName || 'account') : '');
+      const name = 'Setup: ' + PHONE_SETUP_PARTS.map((id) => S.$(id)).filter((el) => el && !el.hidden)
+        .map((el) => el.textContent).join(', ');
       if (auto.getAttribute('aria-label') !== name) auto.setAttribute('aria-label', name);
     }
-    const acct = S.$('composer-account-btn');
-    const moreAcct = S.$('phone-more-account');
-    if (moreAcct) {
-      const acctText = acct && !acct.hidden ? String(acct.textContent || '').replace(/\s+/g, ' ').trim() : '';
-      moreAcct.hidden = !acctText;
-      const want = !acctText ? '' : /^account\b/i.test(acctText) ? acctText : 'Account · ' + acctText;
-      if (moreAcct.textContent !== want) moreAcct.textContent = want;
+    const acctRow = S.$('phone-setup-account');
+    if (acctRow) {
+      acctRow.hidden = !acctText;
+      const want = acctText ? 'Account · ' + (acctName || acctText) : '';
+      if (acctRow.textContent !== want) acctRow.textContent = want;
     }
+    // What a draft's session menu held moves here while that menu is away (a saved thread keeps them in its own menu)
+    const draftMenuAway = Boolean(S.$('chat-more-wrap')?.classList.contains('is-draft'));
+    const orchestrate = S.$('btn-composer-orchestrate');
+    const rows = {
+      'phone-setup-link': draftMenuAway && !S.$('btn-chat-more-link')?.hidden,
+      'phone-setup-orchestrate': draftMenuAway && Boolean(orchestrate && !orchestrate.hidden && !orchestrate.disabled),
+      'phone-setup-git': draftMenuAway,
+      'phone-setup-inspector': draftMenuAway,
+      'phone-setup-watch': draftMenuAway && phoneSwitchTargetExists()
+    };
+    for (const [id, show] of Object.entries(rows)) {
+      const row = S.$(id);
+      if (row && row.hidden !== !show) row.hidden = !show;
+    }
+    const linkRow = S.$('phone-setup-link');
+    const linkText = String(S.$('btn-chat-more-link')?.querySelector('span')?.textContent || '').trim();
+    if (linkRow && linkText && linkRow.textContent !== linkText) linkRow.textContent = linkText;
+    renderPhoneSendNote();
+    syncPhoneVoiceBar();
     syncPhoneToolsExpanded();
-    if (!phone) closePhoneToolsMenu();
   }
 
-  function closePhoneToolsMenu(restoreFocus = false) {
-    const menu = S.$('phone-tools-menu');
-    if (!menu || menu.hidden) return;
-    const heldFocus = menu.contains(document.activeElement);
-    menu.hidden = true;
-    const more = S.$('phone-tools-more');
-    more?.setAttribute('aria-expanded', 'false');
-    // Focus goes back to the button only when the menu itself held it. A press on a tool never takes focus from the
-    // text, so the selection is kept and a keyboard the owner dismissed is not brought back.
-    if (restoreFocus && heldFocus) {
-      try {
-        more?.focus({ preventScroll: true });
-      } catch {}
+  // Another session to watch or switch to. js/views.js owns the list (S.canSwitchPhoneSession); without it, assume one.
+  function phoneSwitchTargetExists() {
+    try {
+      return typeof S.canSwitchPhoneSession === 'function' ? S.canSwitchPhoneSession() !== false : true;
+    } catch {
+      return true;
     }
   }
 
-  function togglePhoneToolsMenu() {
-    const menu = S.$('phone-tools-menu');
-    if (!menu || S.isPinLocked?.()) return;
-    if (!menu.hidden) {
-      closePhoneToolsMenu(true);
+  // One reason a send was held, with the step that clears it. The text, the files and the destination stay as they
+  // were; nothing is sent again from here. It belongs to the draft it was raised for and leaves when that draft is
+  // edited, sent or dismissed.
+  const PHONE_SEND_ACTS = Object.freeze({
+    retry: 'Retry',
+    route: 'Choose destination',
+    setup: 'Open setup',
+    account: 'Choose account',
+    accounts: 'Accounts',
+    pair: 'Pair'
+  });
+
+  function holdPhoneSend(message, act = '') {
+    const text = String(message || '').trim();
+    if (!text) return;
+    if (!S.isPhoneHome?.()) {
+      S.showToast?.(text);
       return;
     }
-    S.closeFloatingUiMenus?.();
-    closeSlashPopover();
-    menu.hidden = false;
-    S.$('phone-tools-more')?.setAttribute('aria-expanded', 'true');
+    phoneSendNote = { key: currentComposerDraftKey(), message: text, act: PHONE_SEND_ACTS[act] ? act : '' };
+    renderPhoneSendNote();
+  }
+
+  function clearPhoneSendNote() {
+    if (!phoneSendNote) return;
+    phoneSendNote = null;
+    renderPhoneSendNote();
+  }
+
+  function renderPhoneSendNote() {
+    const note = S.$('phone-send-note');
+    if (!note) return;
+    if (phoneSendNote && phoneSendNote.key !== currentComposerDraftKey()) phoneSendNote = null;
+    const show = Boolean(phoneSendNote && S.isPhoneHome?.());
+    if (note.hidden !== !show) note.hidden = !show;
+    if (!show) return;
+    const text = S.$('phone-send-note-text');
+    const want = phoneSendNote.message + ' Your draft is kept.';
+    if (text && text.textContent !== want) text.textContent = want;
+    const act = S.$('phone-send-note-act');
+    if (act) {
+      const label = PHONE_SEND_ACTS[phoneSendNote.act] || '';
+      act.hidden = !label;
+      if (act.textContent !== label) act.textContent = label;
+    }
+  }
+
+  function runPhoneSendNoteAct() {
+    const act = phoneSendNote?.act || '';
+    if (!act || S.isPinLocked?.() || S.isShellNavigationBlocked?.()) return;
+    if (act === 'retry') {
+      // Availability only: the held message is never replayed to test the connection
+      S.syncData({ force: true, toast: true }).then(() => {
+        if (isPhoneSettingsSheetOpen()) showPhoneChoice();
+      }).catch(() => {});
+    } else if (act === 'route') openPhoneSettingsSheet('route');
+    else if (act === 'setup' || act === 'account') openPhoneSettingsSheet('auto');
+    else if (act === 'accounts') S.switchTab?.('pulse');
+    else if (act === 'pair') S.switchTab?.('analytics');
+  }
+
+  // Context use sits in setup until the window is nearly full; then it is said beside the setup line, and a press
+  // opens the window's own panel, which holds the remedy (Run /compact). The wide-screen pill is not drawn on a phone.
+  const PHONE_CONTEXT_WARN_PCT = 90; // where the session cards already call a window critical (js/views.js)
+  function syncPhoneContext(ctx, isDraft) {
+    const row = S.$('phone-setup-context');
+    const warn = S.$('phone-context-warn');
+    if (!row || !warn) return;
+    const pct = Math.max(0, Math.round(Number(ctx?.pct) || 0));
+    const used = Number(ctx?.usedTokens) || 0;
+    const rowText = isDraft || used <= 0
+      ? 'Context window'
+      : 'Context window · ' + S.fmtCompact(used) + ' / ' + S.fmtCompact(ctx.limitTokens) + ' · ' + pct + '%';
+    if (row.textContent !== rowText) row.textContent = rowText;
+    const near = Boolean(!isDraft && used > 0 && (ctx.isSoftOverrun || pct >= PHONE_CONTEXT_WARN_PCT));
+    if (warn.hidden !== !near) warn.hidden = !near;
+    if (!near) return;
+    const text = ctx.isSoftOverrun ? 'Context over limit · Review' : 'Context ' + pct + '% full · Review';
+    if (warn.textContent !== text) warn.textContent = text;
+    const name = (ctx.isSoftOverrun ? 'Context window is over its limit' : 'Context window is ' + pct + '% full') +
+      '. Review and compact.';
+    if (warn.getAttribute('aria-label') !== name) warn.setAttribute('aria-label', name);
+  }
+
+  // The unread alert count of a chat on a phone, on the app menu's own button and its Alerts row (js/app.js
+  // updateAppBadgeCount). The session menu no longer carries a dot for it.
+  function syncPhoneAlertCount(count) {
+    const n = Math.max(0, Number(count) || 0);
+    const text = n > 99 ? '99+' : String(n);
+    const badge = S.$('phone-menu-count');
+    if (badge) {
+      if (badge.textContent !== text) badge.textContent = text;
+      if (badge.hidden !== !n) badge.hidden = !n;
+    }
+    const trigger = S.$('phone-chat-menu');
+    const name = n ? 'Menu, ' + n + ' unread alert' + (n === 1 ? '' : 's') : 'Menu';
+    if (trigger && trigger.getAttribute('aria-label') !== name) trigger.setAttribute('aria-label', name);
+    const row = S.$('phone-alert-count');
+    if (row && row.textContent !== (n ? text : '')) row.textContent = n ? text : '';
+  }
+
+  // Recording on a phone: elapsed time, Cancel (the text as it was before dictation) and Finish (keep what was said).
+  let voiceBarStartedAt = 0;
+  let voiceBarUndo = null; // { key, value } of the field when recording began
+  let voiceBarTimer = 0;
+
+  function voiceInputSupported() {
+    if (typeof window === 'undefined') return false;
+    if (window.__THEO_MOCK_SPEECH_REC || window.SpeechRecognition || window.webkitSpeechRecognition) return true;
+    const recorder = window.__THEO_MOCK_MEDIA_RECORDER || window.MediaRecorder;
+    const media = typeof window.__THEO_MOCK_GET_USER_MEDIA === 'function' || Boolean(navigator?.mediaDevices?.getUserMedia);
+    return Boolean(recorder && media);
+  }
+
+  function syncPhoneVoiceBar() {
+    const bar = S.$('phone-voice');
+    if (!bar) return;
+    const recording = isVoiceDictationActive();
+    const busy = recording || voiceTranscribing;
+    const show = Boolean(busy && S.isPhoneHome?.());
+    if (recording && !voiceBarStartedAt) {
+      voiceBarStartedAt = Date.now();
+      voiceBarUndo = { key: currentComposerDraftKey(), value: String(S.$('composer-input')?.value || '') };
+    }
+    if (!busy) {
+      voiceBarStartedAt = 0;
+      voiceBarUndo = null;
+    }
+    if (bar.hidden !== !show) bar.hidden = !show;
+    S.$('phone-tools')?.classList.toggle('is-voice', show);
+    const done = S.$('phone-voice-done');
+    if (done && done.hidden !== !recording) done.hidden = !recording;
+    const tick = () => {
+      const time = S.$('phone-voice-time');
+      if (!time) return;
+      const secs = Math.max(0, Math.floor((Date.now() - (voiceBarStartedAt || Date.now())) / 1000));
+      const want = voiceTranscribing && !recording ? 'Transcribing…' : Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
+      if (time.textContent !== want) time.textContent = want;
+    };
+    tick();
+    if (show && recording && !voiceBarTimer) voiceBarTimer = setInterval(tick, 500);
+    if ((!show || !recording) && voiceBarTimer) {
+      clearInterval(voiceBarTimer);
+      voiceBarTimer = 0;
+    }
+  }
+
+  function cancelPhoneVoice() {
+    const undo = voiceBarUndo;
+    stopVoiceDictation({ abortImmediately: true });
+    const inp = S.$('composer-input');
+    if (!inp || !undo || undo.key !== currentComposerDraftKey() || inp.value === undo.value) return;
+    inp.value = undo.value;
+    resizeComposerInput(inp);
+    updateComposerActionButton({ skipRecSync: true });
+    scheduleComposerDraftSave();
   }
 
   // The settings sheet needs the room the keyboard holds, so the keyboard goes first; closing the sheet leaves it down.
@@ -3422,6 +3591,10 @@
   S.handleComposerPickerClick = (e) => {
     const { $, prefs, appState, haptic, saveJson, STORAGE_KEYS, showToast, recordFreqUsage } = S;
     const modPop = $('model-picker-popover');
+    // A model, effort or account picked again is a new attempt: the reason the last send was held no longer stands
+    if (phoneSendNote && e.target.closest('[data-select-model-combo], [data-select-ai-model], [data-select-ai-effort], .vs-model-acct-pill')) {
+      phoneSendNote = null;
+    }
     const modTriggerBtn = e.target.closest('#composer-model-btn, #composer-account-btn');
     if (modTriggerBtn) {
       e.preventDefault();
@@ -3594,7 +3767,6 @@
     const trigger = S.$('composer-model-btn');
     if (!modPop || !trigger) return;
     const wasOpen = isPhoneSettingsSheetOpen();
-    closePhoneToolsMenu();
     closeComposerPlusMenu();
     closeSlashPopover();
     if (wasOpen && phoneSheetFrom === from) {
@@ -3628,6 +3800,7 @@
     tools.dataset.bound = '1';
     S.$('phone-reset-auto').addEventListener('click', () => {
       if (!S.isNewSessionMode() || S.isPinLocked?.()) return;
+      phoneSendNote = null;
       S.newDraftModelOverride = null;
       S.prefs.phoneAutoDraft = true;
       S.syncSavedNewDraftModelOverride?.();
@@ -3641,47 +3814,46 @@
         if (isPhoneSettingsSheetOpen()) showPhoneChoice();
       }).catch(() => {});
     });
+    // A press on the setup line, + or its menu never takes focus from the text: the selection is kept, an insertion
+    // lands at the caret, and a keyboard the owner dismissed is not brought back.
     const keepFocus = (ev) => {
-      if (document.activeElement === S.$('composer-input')) ev.preventDefault();
+      if (S.isPhoneHome?.() && document.activeElement === S.$('composer-input')) ev.preventDefault();
     };
-    tools.addEventListener('pointerdown', keepFocus);
-    tools.addEventListener('mousedown', keepFocus);
+    for (const el of [tools, S.$('phone-send-note'), S.$('btn-composer-attach'), S.$('composer-plus-menu')]) {
+      el?.addEventListener('pointerdown', keepFocus);
+      el?.addEventListener('mousedown', keepFocus);
+    }
     tools.addEventListener('click', (ev) => {
       const btn = ev.target?.closest?.('button');
       if (!btn || !tools.contains(btn)) return;
       // The press is answered here: the page's own "pressed outside" handling would shut the sheet it just opened
       ev.preventDefault();
       ev.stopPropagation();
-      if (btn.id === 'phone-auto' || btn.id === 'phone-route') {
-        openPhoneSettingsSheet(btn.id === 'phone-route' ? 'route' : 'auto');
-        return;
+      if (S.isPinLocked?.()) return;
+      if (btn.id === 'phone-auto') openPhoneSettingsSheet('auto');
+      else if (btn.id === 'phone-voice-cancel') cancelPhoneVoice();
+      else if (btn.id === 'phone-voice-done') stopVoiceDictation({ abortImmediately: false });
+      else if (btn.id === 'phone-context-warn') {
+        // The limit's own panel holds the remedy (Run /compact); it needs the room the keyboard holds
+        S.closeFloatingUiMenus?.();
+        releaseComposerKeyboardForSheet();
+        const ctxPop = S.$('ctx-popover');
+        if (ctxPop?.hidden) S.$('btn-ctx-window')?.click();
       }
-      if (btn.id === 'phone-tools-more') {
-        togglePhoneToolsMenu();
-        return;
-      }
-      const inMenu = Boolean(btn.closest('#phone-tools-menu'));
-      if (btn.id === 'phone-more-access') {
-        closePhoneToolsMenu(true); // its own onclick (syncComposerGitAndModeControls) has already run
-        return;
-      }
-      const target = btn.dataset.phoneTool ? S.$(btn.dataset.phoneTool) : null;
-      if (!target || target.disabled || S.isPinLocked?.()) return;
-      if (inMenu) closePhoneToolsMenu(btn.dataset.phoneToolSheet === '1');
-      else S.closeFloatingUiMenus?.();
-      if (btn.dataset.phoneToolSheet === '1') releaseComposerKeyboardForSheet();
-      target.click();
     });
-    tools.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'Escape') return;
-      const menu = S.$('phone-tools-menu');
-      if (!menu || menu.hidden) return;
+    S.$('phone-send-note')?.addEventListener('click', (ev) => {
+      const btn = ev.target?.closest?.('button');
+      if (!btn) return;
       ev.preventDefault();
       ev.stopPropagation();
-      closePhoneToolsMenu(true);
+      if (btn.id === 'phone-send-note-act') runPhoneSendNoteAct();
+      else clearPhoneSendNote();
     });
-    document.addEventListener('click', (ev) => {
-      if (!tools.contains(ev.target)) closePhoneToolsMenu();
+    S.$('btn-composer-plus-voice')?.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeComposerPlusMenu();
+      toggleVoiceDictation();
     });
     const modPop = S.$('model-picker-popover');
     if (modPop && typeof MutationObserver === 'function') {
@@ -4651,7 +4823,10 @@
       : !host || host.online === false ? 'This computer is unavailable. Reconnect or change the destination.'
       : missingFolder ? 'This workspace is unavailable on the selected computer. Choose a workspace.'
       : '';
-    return { deviceId, workspace, host, folders, problem, linked: Boolean(parent?.deviceId) };
+    // The step that clears it (holdPhoneSend): pair when no computer is known, wait out a connection, or choose again
+    const act = !problem ? '' : parentId && !parent ? 'retry' : !deviceId ? (hosts.length ? 'route' : 'pair')
+      : !host || host.online === false ? 'retry' : 'route';
+    return { deviceId, workspace, host, folders, problem, act, linked: Boolean(parent?.deviceId) };
   }
 
   function isPhoneDraftManual() {
@@ -4687,8 +4862,11 @@
   }
 
   let refreshingPhoneChoice = false;
-  function blockPhoneSend(message, refresh) {
-    S.showToast(message + ' Your draft is kept.');
+  // A choice the PC refused, by its code (js/models.js resolvePhoneDraftChoice): out-of-date news is retried, a
+  // sign-in is done under Accounts, anything the owner picked is picked again in setup.
+  const PHONE_CHOICE_ACTS = Object.freeze({ signin: 'accounts', pin: 'account', limit: 'account', model: 'setup', provider: 'setup' });
+  function blockPhoneSend(message, refresh, act = '') {
+    holdPhoneSend(message, refresh ? 'retry' : act);
     if (refresh) refreshPhoneAvailability();
   }
 
@@ -4756,20 +4934,26 @@
       if (destination && curRepo && !repoSel.value) repoSel.add(new Option(curRepo + ' (unavailable)', curRepo, true, true));
     }
 
-    // Keep the destination in one place, including the actual host selected by Auto.
-    const phoneRoute = S.$('phone-route');
-    if (phoneRoute) {
-      phoneRoute.hidden = !isNewDraft;
-      if (isNewDraft) {
-        const host = destination?.host?.name || String(devSel?.selectedOptions[0]?.textContent || 'Choose host').trim();
-        const workspace = String(repoSel?.selectedOptions[0]?.textContent || 'Choose workspace').trim();
-        const shortLabel = destination?.problem ? 'Choose destination'
-          : [destination?.host?.name || destination?.deviceId, destination?.workspace || 'Default'].filter(Boolean).join(' · ');
-        const lbl = S.$('phone-route-label') || phoneRoute;
-        if (lbl.textContent !== shortLabel) lbl.textContent = shortLabel;
-        phoneRoute.dataset.routeFull = host + ' \u00b7 ' + workspace;
-        phoneRoute.setAttribute('aria-label', 'Destination: ' + host + ', ' + workspace);
+    // Keep the destination in one place, including the actual host selected by Auto. The workspace leads; the
+    // computer follows when there is more than one to tell apart, or no named workspace to go by. A reply's target is
+    // fixed and named in the header, so the line does not repeat it.
+    phoneDraftShown = Boolean(isNewDraft);
+    const phoneTools = S.$('phone-tools');
+    if (phoneTools) {
+      const wantDraft = isNewDraft ? '1' : '0';
+      if (phoneTools.dataset.draft !== wantDraft) phoneTools.dataset.draft = wantDraft;
+      let routeLabel = '';
+      if (isNewDraft && destination) {
+        const hostName = destination.host?.name || destination.deviceId || '';
+        const hostCount = fleetDevices.filter((d) => d?.id && d.id !== 'all' && d.id !== 'auto').length;
+        routeLabel = destination.problem
+          ? 'Choose destination'
+          : [destination.workspace || 'Default workspace', (hostCount > 1 || !destination.workspace) && hostName]
+              .filter(Boolean)
+              .join(' · ');
       }
+      setPhoneSetupPart('phone-route-label', routeLabel);
+      S.$('phone-auto')?.classList.toggle('needs-route', Boolean(isNewDraft && destination?.problem));
     }
     const routeLblEl = S.$('composer-route-pill-label');
     const routeToggleBtn = S.$('btn-toggle-composer-route');
@@ -4902,30 +5086,27 @@
       const access = S.$('phone-setup-access');
       const control = [modeBtn, agyModeBtn, codexAccessBtn].find(b => b && !b.hidden);
       access.hidden = !control;
+      // Raised access is said on the setup line whenever it is on, whether or not it is the default
+      let raised = '';
       if (control) {
         const current = (control.querySelector('.agy-mode-long') || control).textContent.trim();
         const next = control === modeBtn ? ({Bypass:'Auto', Auto:'Plan', Plan:'Bypass'})[current] || 'Bypass'
           : control === agyModeBtn ? (current === 'Plan' ? 'Orchestrator' : 'Plan') : '';
-        const scope = control === modeBtn ? 'Fleet permissions' : control === agyModeBtn ? 'Mode' : 'Session access';
+        const fleetWide = control === modeBtn;
+        const scope = fleetWide ? 'Fleet permissions' : control === agyModeBtn ? 'Mode' : 'Session access';
         access.textContent = scope + ' · ' + current + (next ? '  ·  Switch to ' + next : '  ›');
+        if (fleetWide && modeBtn.dataset.curClaudeMode === 'bypassPermissions') raised = 'Bypass';
+        else if (control === codexAccessBtn && codexAccessBtn.dataset.curCodexAccess === 'full') raised = current;
         access.onclick = () => {
           if (control.hidden || control.disabled || S.isShellNavigationBlocked()) return;
+          // This one changes every connected computer, not only this draft: both ends and the reach are said first
+          if (fleetWide && !window.confirm('Change Claude Code permissions from ' + current + ' to ' + next +
+              ' on every connected computer?')) return;
           S.closeFloatingUiMenus();
           control.click();
         };
       }
-      // The sheet holds the Host and Repo selects themselves on a phone (syncPhoneComposerLayout), so its old
-      // "Workspace" button, which opened a second pair in the box, stays hidden.
-      const route = S.$('phone-setup-route');
-      if (route) route.hidden = true;
-      const moreAccess = S.$('phone-more-access');
-      if (moreAccess) {
-        moreAccess.hidden = !control;
-        if (control) {
-          moreAccess.textContent = access.textContent;
-          moreAccess.onclick = access.onclick;
-        }
-      }
+      setPhoneSetupPart('phone-access-label', raised);
     }
     syncPhoneComposerLayout();
 
@@ -5295,13 +5476,12 @@
 
   function renderNewSessionLaunchpadHtml(provKey, modelCfg, grpObj) {
     const cleanProv = S.sessionProviderOf(provKey);
-    const hint = '<span class="phone-only phone-draft-hint">What would you like to work on?</span>';
+    // The open space of an empty draft is the draft's own: the field's placeholder is the one prompt
     if (!grpObj) {
-      return `<div class="new-session-launchpad is-minimal is-empty" data-launchpad-prov="${cleanProv}">${hint}</div>`;
+      return `<div class="new-session-launchpad is-minimal is-empty" data-launchpad-prov="${cleanProv}"></div>`;
     }
     return `
       <div class="new-session-launchpad is-minimal" data-launchpad-prov="${cleanProv}">
-        ${hint}
         <div class="lp-head">
           <div class="lp-title">
             <span class="lp-group-chip">
@@ -6754,7 +6934,20 @@
     }
     const phoneTitle = S.$('phone-thread');
     phoneTitle.dataset.thread = activeRow?.id || '';
-    phoneTitle.lastElementChild.textContent = isNewDraft ? '' : [folderLabel, activeRow?.deviceName, activeRow?.statusLabel].filter(Boolean).join(' \u00b7 ');
+    // The chevron and the button role stay only where a press can switch (js/views.js owns the list and the guard)
+    const canSwitchPhone = phoneSwitchTargetExists();
+    phoneTitle.classList.toggle('no-switch', !canSwitchPhone);
+    if (canSwitchPhone) {
+      phoneTitle.setAttribute('role', 'button');
+      phoneTitle.setAttribute('tabindex', '0');
+      phoneTitle.setAttribute('aria-haspopup', 'dialog');
+      phoneTitle.setAttribute('aria-description', 'Switch session');
+    } else {
+      for (const attr of ['role', 'tabindex', 'aria-haspopup', 'aria-description']) phoneTitle.removeAttribute(attr);
+    }
+    // A new draft has no session menu on a phone: what it held is in setup (syncPhoneComposerLayout)
+    S.$('chat-more-wrap')?.classList.toggle('is-draft', Boolean(isNewDraft));
+    phoneTitle.lastElementChild.textContent =isNewDraft ? '' : [folderLabel, activeRow?.deviceName, activeRow?.statusLabel].filter(Boolean).join(' \u00b7 ');
     renderChatPlanFamilySwitcher(activeRow, isNewDraft);
 
     const activeTidForCompact = S.cleanTargetThreadId(activeRow?.id || S.prefs.selectedThreadId);
@@ -6892,6 +7085,7 @@
       }
     }
 
+    syncPhoneContext(ctx, isEffectiveDraftModel);
     try {
       renderContextPopover(ctx);
     } catch (err) {
@@ -12618,9 +12812,11 @@
         ? (S.OPUS_WORKLOAD_ROUTES || []).find((w) => w.id === S.activeOpusRouteWorkload)
         : null;
     const vw = typeof window !== 'undefined' ? window.innerWidth || 1024 : 1024;
-    const basePh =
-      activeOpusSpec?.hint ||
-      (vw <= 420 ? 'Ask anything, @ or /…' : 'Ask anything, @ to mention, / for actions');
+    // A phone shows one short prompt that never clips; @ and / are on + and still act when typed
+    const basePh = S.isPhoneHome?.()
+      ? 'Message…'
+      : activeOpusSpec?.hint ||
+        (vw <= 420 ? 'Ask anything, @ or /…' : 'Ask anything, @ to mention, / for actions');
     compInpEl.dataset.defaultPlaceholder = basePh;
     if (isNewDraft || !hasVisibleComposerSuggestion()) {
       compInpEl.placeholder = basePh;
@@ -17198,11 +17394,17 @@
     const voiceActive = Boolean(
       voiceBtn && (voiceBtn.classList.contains('is-recording') || voiceBtn.classList.contains('is-transcribing'))
     );
-    const showSendBtn = Boolean(hasDraft || shouldShowStop || shouldShowQueue);
-    const showVoiceBtn = Boolean(voiceActive || !hasDraft);
+    // Voice is offered only where this browser can record. Without it the slot holds Send, dimmed until there is a
+    // draft, so the row keeps its shape. A draft that already has text keeps dictation on + (phone).
+    // While recording into a draft the slot is Send alone: Cancel and Finish are on the recording line above it.
+    const voiceOk = !phoneBox || voiceActive || voiceInputSupported();
+    const showSendBtn = Boolean(hasDraft || shouldShowStop || shouldShowQueue || !voiceOk);
+    const showVoiceBtn = Boolean(voiceOk && (voiceActive ? !(phoneBox && hasDraft) : !hasDraft));
     if (voiceBtn) {
       voiceBtn.hidden = !showVoiceBtn;
     }
+    const plusVoice = S.$('btn-composer-plus-voice');
+    if (plusVoice) plusVoice.hidden = !(phoneBox && hasDraft && voiceOk && !voiceActive);
     const btn = S.$('composer-send-btn');
     if (btn) {
       const shouldBrighten = !shouldShowStop && !shouldShowQueue && hasDraft;
@@ -18384,7 +18586,7 @@
     );
 
     if (!isNewPre && S.threadsCache[S.prefs.selectedThreadId]?.cloudSend?.message) {
-      S.showToast('A previous prompt still needs confirmation. Check its delivery status first.');
+      holdPhoneSend('A previous prompt still needs confirmation. Check its delivery status first.');
       return;
     }
 
@@ -18431,7 +18633,7 @@
     // text stays in the box.
     const phoneTarget = isNewPre && S.isPhoneHome() && S.isNewSessionMode() ? phoneDraftDestination() : null;
     if (phoneTarget?.problem) {
-      blockPhoneSend(phoneTarget.problem);
+      blockPhoneSend(phoneTarget.problem, false, phoneTarget.act);
       if (!isPhoneSettingsSheetOpen()) openPhoneSettingsSheet('route');
       return;
     }
@@ -18443,13 +18645,15 @@
       choice = choice.fallback;
     }
     if (choice?.problem) {
-      blockPhoneSend(choice.problem, choice.stale);
+      blockPhoneSend(choice.problem, choice.stale, PHONE_CHOICE_ACTS[choice.code] || '');
       if (!isPhoneSettingsSheetOpen()) openPhoneSettingsSheet('auto');
       return;
     }
     const newProvPre = choice?.provider || S.newSessionProviderOfMode(S.prefs.composerMode);
     if (newProvPre && !S.LIVE_PROVIDERS.includes(newProvPre) && S.canStartProviderSession && !S.canStartProviderSession(newProvPre)) {
-      S.showToast?.(`${S.codexStartBlockedNote?.() || 'No PC can start this session right now.'} Your draft is kept.`);
+      const startNote = S.codexStartBlockedNote?.() || 'No PC can start this session right now.';
+      if (S.isPhoneHome()) holdPhoneSend(startNote, 'retry');
+      else S.showToast?.(`${startNote} Your draft is kept.`);
       return;
     }
 
@@ -18475,7 +18679,7 @@
       preparedFileAttachments = S.compactAttachmentsForCloudFallback(preparedFileAttachments);
       if (S.calcAttachmentsPayloadChars(preparedFileAttachments) > S.MAX_CLOUD_FALLBACK_CHARS) {
         renderComposerAttachments();
-        S.showToast('Attachment exceeds 250 KB Cloud Store fallback limit (connect live Edge WS for up to 8 MB)');
+        holdPhoneSend('Attachment exceeds 250 KB Cloud Store fallback limit (connect live Edge WS for up to 8 MB)', 'retry');
         return;
       }
     }
@@ -18522,6 +18726,10 @@
 
     composerAttachments = [];
     renderComposerAttachments();
+    // From here the message is on its way: a held-send reason no longer applies, and a second press that lands where
+    // Send was (the button turning into Stop under the finger, off a phone) is not read as Stop (bindComposerControls).
+    phoneSendNote = null;
+    lastComposerSendAt = performance.now();
 
     inp.value = '';
     inp.style.height = 'auto';
@@ -20777,7 +20985,16 @@
     // after the first touch clears the field, without delaying keyboard or AT activation.
     let lastPhoneSendTap = -Infinity;
     S.$('composer-send-btn')?.addEventListener('click', e => {
-      if (S.isPhoneHome() && e.detail > 0) lastPhoneSendTap = performance.now();
+      if (e.detail <= 0) return;
+      const now = performance.now();
+      if (S.isPhoneHome()) lastPhoneSendTap = now;
+      // Off a phone the same button becomes Stop once the draft has gone. A pointer press within 700 ms of the send it
+      // follows is the same gesture settling, never a request to stop the turn it started.
+      const inp = S.$('composer-input');
+      if (now - lastComposerSendAt < 700 && !String(inp?.value || '').trim() && composerAttachments.length === 0) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
     }, true);
     S.$('btn-composer-voice')?.addEventListener('click', (e) => {
       e.preventDefault();
@@ -20812,6 +21029,7 @@
     S.$('composer-device-select')?.addEventListener('change', (e) => {
       if (S.isPinLocked?.()) return;
       const val = e.target.value || 'auto';
+      phoneSendNote = null;
       S.prefs.composerTargetDevice = val;
       S.prefs.phoneDraftDeviceId = '';
       if (val !== 'auto') S.recordFreqUsage('devices', val);
@@ -20835,6 +21053,7 @@
     S.$('composer-repo-select')?.addEventListener('change', (e) => {
       if (S.isPinLocked?.()) return;
       const val = e.target.value || '';
+      phoneSendNote = null;
       S.prefs.composerRepoPrefix = val;
       if (S.isNewSessionMode?.()) syncSavedNewDraftRepoPrefix();
       if (val) S.recordFreqUsage('repos', val);
@@ -20913,6 +21132,7 @@
       el.style.height = 'auto';
       el.style.height = `${Math.min(132, el.scrollHeight)}px`;
       slashPopoverActiveIdx = 0;
+      if (!voiceProgrammaticInput) phoneSendNote = null; // an edited draft is a new attempt
       updateComposerActionButton({ skipRecSync: true });
       updateComposerSlashPopover();
       scheduleComposerDraftSave();
@@ -21338,6 +21558,7 @@
     attachMentionItemToComposer,
     bgTaskLogsCache,
     bindComposerControls,
+    syncPhoneAlertCount,
     bindChatTitleRename,
     resyncSessionsKeyboard,
     bindEditorTabTouchRename,

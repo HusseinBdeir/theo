@@ -254,9 +254,14 @@ module.exports = {
       await evalJs(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="__new__"]')?.click()`);
       await waitCond(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId === '__new__'`, 'reopened linked draft after split test');
 
+      const phoneBack = async () => {
+        await waitCond(`document.querySelector('#view-chat [data-phone-back]')?.offsetWidth > 0`, 'visible chat Back');
+        await evalJs(`document.querySelector('#view-chat [data-phone-back]').click()`);
+        await waitCond(`document.querySelector('#phone-toolbar')?.offsetWidth > 0`, 'Sessions after Back');
+      };
       // 4. Mobile Sessions view renders the linked draft card directly under its parent card, tapping opens it, Close Draft hides it.
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
-      await evalJs(`document.querySelector('.mobile-bottom-dock [data-tab="sessions"]')?.click()`);
+      await phoneBack();
       await waitCond(`Boolean(document.querySelector('#sessions-full-list .session-card.is-sub-card.is-linked-draft[data-session-id="__new__"]'))`, 'mobile linked draft card');
       const mobCards = await evalJs(`(() => {
         const g = document.querySelector('#sessions-full-list [data-session-group="g123-plan"]');
@@ -275,8 +280,24 @@ module.exports = {
         'tapping mobile linked draft card opens Chat in linked draft mode'
       );
 
+      // The desktop More route below still applies on desktop. On a phone the
+      // same parent must be editable from setup, without detaching on open.
+      await waitCond(`document.getElementById('phone-auto').offsetWidth > 0`, 'linked draft setup');
+      assert.strictEqual(await evalJs(`document.getElementById('btn-chat-more').offsetWidth`), 0);
+      await evalJs(`document.getElementById('phone-auto').click()`);
+      await waitCond(`document.getElementById('phone-setup-link')?.offsetWidth > 0`, 'link in setup');
+      await evalJs(`(() => {
+        const link = document.getElementById('phone-setup-link');
+        link.scrollIntoView({ block: 'center', behavior: 'instant' });
+        link.click();
+      })()`);
+      await waitCond(`document.getElementById('link-parent-close').offsetWidth > 0`, 'linked draft parent dialog');
+      assert.ok(await evalJs(`document.getElementById('model-picker-popover').hidden`));
+      await evalJs(`document.getElementById('link-parent-close').click()`);
+      assert.strictEqual(await evalJs(`JSON.parse(localStorage.getItem('theo_remote_prefs_v1')).newSessionParentId`), PLAN);
+
       // Return to Sessions, clear all openEditorTabs so candidateId is empty, and tap Close Draft -> stays on Sessions tab!
-      await evalJs(`document.querySelector('.mobile-bottom-dock [data-tab="sessions"]')?.click()`);
+      await phoneBack();
       await waitCond(`Boolean(document.querySelector('#sessions-full-list .session-card[data-session-id="__new__"] [data-phone-draft-menu]'))`, 'mobile linked draft actions button');
       await evalJs(`(() => {
         const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
@@ -694,7 +715,7 @@ module.exports = {
 
       // 7f. Mobile Sessions view: search matching PLAN and Active filter show linked draft card below parent card.
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, hasTouch: true }, sessionId);
-      await evalJs(`document.querySelector('.mobile-bottom-dock [data-tab="sessions"]')?.click()`);
+      await phoneBack();
       await waitCond(`Boolean(document.querySelector('#sessions-full-list .session-card.is-sub-card.is-linked-draft[data-session-id="__new__"]'))`, 'mobile linked draft shown before search/Active checks');
       await evalJs(`(() => {
         const inp = document.getElementById('sess-search-input');
@@ -719,7 +740,9 @@ module.exports = {
         return true;
       })()`);
       await waitCond(`Boolean(document.querySelector('#sessions-full-list [data-session-group="g123-plan"] .session-card[data-session-id="__new__"]'))`, 'mobile search cleared');
-      await evalJs(`document.getElementById('btn-sess-active-toggle')?.click()`);
+      await evalJs(`document.getElementById('phone-more').click()`);
+      await waitCond(`document.querySelector('#phone-filters[open] #btn-sess-active-toggle')?.offsetWidth > 0`, 'Active in Filters');
+      await evalJs(`document.getElementById('btn-sess-active-toggle').click()`);
       await waitCond(`Boolean(document.querySelector('#sessions-full-list .session-card.is-sub-card.is-linked-draft[data-session-id="__new__"]'))`, 'mobile Active toggle keeps linked draft under active parent');
       // The phone's Active results are flat across groups. Verify actual
       // adjacency before checking the membership of the original group.

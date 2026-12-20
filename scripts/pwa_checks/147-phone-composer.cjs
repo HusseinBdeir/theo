@@ -1,0 +1,486 @@
+'use strict';
+
+// #147. Exercise the rendered control at the tap point, including the second
+// tap after Send changes state. All commands and speech stay in this page.
+module.exports = {
+  async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, sleep }) {
+    const previous = [srv.mockStatePayload, srv.mockThreadHandler];
+    const send = (method, params) => cdp.send(method, params, sessionId);
+    const resize = width => send('Emulation.setDeviceMetricsOverride',
+      { width, height: 844, deviceScaleFactor: 2, mobile: true });
+    const wait = async (expr, label) => {
+      for (let i = 0; i < 100; i++) {
+        if (await evalJs(expr)) return;
+        await sleep(40);
+      }
+      throw Error('#147 timeout waiting for ' + label);
+    };
+    const now = Date.now();
+    const pc = { id: 'pc147', name: 'Studio', capabilities: ['claude'], online: true, local: true, lastSeen: now };
+    const account = { email: 'writer147@example.com', available: true };
+    const rows = ['Release notes', 'Review changes'].map((title, index) => ({
+      id: 'chat147-' + index, title, deviceId: pc.id, deviceName: pc.name, folder: 'Atlas',
+      provider: 'claude', model: 'Claude Opus 5.5', status: 'idle', dot: 'idle', open: true,
+      unread: index === 1, stepCount: 7, at: now - 60000 * (index + 1)
+    }));
+    const state = {
+      ok: true, generatedAt: now, device: { ...pc, role: 'host' }, devices: [pc],
+      groups: [], approvals: [], rows, workspaces: [{ id: 'Atlas', name: 'Atlas', path: 'C:/fixture/Atlas' }],
+      providers: { claude: { signedIn: true, account, models: ['Claude Opus 5.5'],
+        accounts: [{ id: 'claude:' + account.email, provider: 'claude', active: true, available: true,
+          account, usage: { at: now, limits: [{ key: 'weekly', label: 'Weekly', pct: 10 }] } }] } }
+    };
+    const threads = Object.fromEntries(rows.map((row, i) => [row.id, { ...row,
+      contextWindow: { usedTokens: i ? 950000 : 200000, limitTokens: 1000000 }, messages: [
+      { id: 'u147', role: 'user', text: 'Earlier question' },
+      { id: 'a147', role: 'assistant', text: 'Earlier answer' }
+    ] }]));
+    function install() {
+      window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
+      window.commands147 = [];
+      window.__THEO_TEST_QUARANTINE_RES = async cmd => {
+        commands147.push(structuredClone(cmd));
+        return { ok: true, mode: 'local_ws', out: { ok: true, threadId: cmd.threadId || 'sent147' } };
+      };
+      window.__THEO_MOCK_SPEECH_REC = class {
+        start() { window.rec147 = this; this.onstart?.(); }
+        stop() { this.onend?.(); }
+        abort() { this.onend?.(); }
+      };
+      window.q147 = selector => document.querySelector(selector);
+      window.shown147 = el => !!el?.getClientRects().length && getComputedStyle(el).visibility === 'visible';
+      window.point147 = selector => {
+        const el = q147(selector);
+        if (!shown147(el) || el.disabled) return null;
+        const { x, y, width, height } = el.getBoundingClientRect();
+        const cx = x + width / 2, cy = y + height / 2;
+        const hit = document.elementFromPoint(cx, cy);
+        return { x: cx, y: cy, width, height, hit: el.contains(hit), target: hit?.id || hit?.tagName };
+      };
+      window.input147 = q147('#composer-input');
+      window.type147 = (value, start = value.length, end = start) => {
+        input147.focus();
+        input147.value = value;
+        input147.setSelectionRange(start, end);
+        input147.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      };
+    }
+    const boot = async (width, prefs = {}, sessions = rows, overrides = {}) => {
+      const snap = srv.mockStatePayload = { ...state, rows: sessions, ...overrides };
+      srv.mockThreadHandler = sp => threads[sp.get('id')];
+      await resize(width);
+      await send('Page.navigate', { url: baseUrl + '/manifest.json' });
+      await sleep(200);
+      await evalJs('(' + function seed(snapshot, threads, extra) {
+        sessionStorage.removeItem('theo_pinned_nav_v1');
+        sessionStorage.removeItem('theo_toast_history_v1');
+        for (const key of ['theo_composer_drafts_v1', 'theo_remote_notifications_v1', 'theo_remote_checked_notifs_v1'])
+          localStorage.removeItem(key);
+        localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+          activeTab: 'sessions', lastNewSessionProvider: 'claude', ...extra
+        }));
+        localStorage.setItem('theo_remote_cache_v3', JSON.stringify({
+          state: snapshot, snapshot, threads, updatedAt: Date.now()
+        }));
+      } + ')(...' + JSON.stringify([snap, sessions.length ? threads : {}, prefs]) + ')');
+      await send('Page.navigate', { url: baseUrl + '/?nosse=1&allowprobe=1' });
+      await wait('document.readyState === "complete" && !!window.__theoTestWs', 'boot');
+      await evalJs('(' + install + ')()');
+      await sleep(300);
+    };
+    const touch = async ({ x, y }) => {
+      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    const target = async selector => {
+      const p = await evalJs('point147(' + JSON.stringify(selector) + ')');
+      assert.ok(p?.hit && p.width >= 44 && p.height >= 44, '#147 reachable 44px ' + selector + ' ' + JSON.stringify(p));
+      return p;
+    };
+    const tap = async selector => touch(await target(selector));
+    const startDraft = async () => {
+      await tap('#btn-sess-new-session');
+      await wait('document.activeElement === input147 && shown147(q147("#phone-auto"))', 'New focuses the message in one tap');
+      await sleep(300);
+    };
+
+    const page = (fn, ...args) => evalJs('(' + fn + ')(...' + JSON.stringify(args) + ')');
+    const visible = selector => evalJs('shown147(q147(' + JSON.stringify(selector) + '))');
+    const text = selector => page(s => q147(s).innerText.trim(), selector);
+    const pick = async selector => {
+      await page(s => q147(s).scrollIntoView({ block: 'center', behavior: 'instant' }), selector);
+      await sleep(100);
+      await tap(selector);
+      await sleep(180);
+    };
+    const setup = async () => {
+      await tap('#phone-auto');
+      await wait('shown147(q147("#model-picker-popover"))', 'setup on one tap');
+      await sleep(220);
+      assert.ok(await evalJs('q147("#model-picker-popover").contains(document.activeElement) && q147("#phone-auto").getAttribute("aria-expanded") === "true"'),
+        '#147 focus goes into setup');
+    };
+    const closeSetup = async () => {
+      await tap('#btn-close-model-picker');
+      await wait('!shown147(q147("#model-picker-popover"))', 'setup closed');
+      await sleep(180);
+    };
+    const plus = async () => {
+      await tap('#btn-composer-attach');
+      await wait('shown147(q147("#composer-plus-menu"))', 'Plus on one tap');
+      await sleep(180);
+    };
+    const attach = async () => {
+      // Replace the native file chooser, keeping the real button and change handler.
+      await page(() => {
+        q147('#composer-file-input').onclick = e => {
+          e.preventDefault();
+          const d = new DataTransfer();
+          d.items.add(new File(['proof'], 'proof.txt', { type: 'text/plain' }));
+          e.target.files = d.files;
+          e.target.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+      });
+      await plus();
+      await tap('#btn-composer-plus-file');
+      await wait('q147("#composer-attachments").innerText.includes("proof.txt")', 'attachment preview');
+    };
+
+    async function geometry() {
+      assert.match(await evalJs('input147.placeholder'), /^Message\u2026$/);
+      assert.strictEqual(await text('#chat-stream'), '', '#147 empty draft has no duplicate prompt');
+      assert.ok(!await visible('#btn-chat-more') && !await visible('#composer-send-btn'));
+      assert.match(await text('#phone-route-label'), /Default/i);
+      assert.strictEqual(await text('#phone-auto-label'), 'Auto');
+      assert.match(await text('#phone-access-label'), /bypass/i, '#147 elevated default');
+      const menuName = await evalJs('q147("#phone-chat-menu").getAttribute("aria-label")');
+      assert.match(menuName, /menu/i);
+      assert.match(menuName, /\b1\b.*alert/i, '#147 Menu names the unread alert count');
+      assert.strictEqual(await text('#phone-menu-count'), '1');
+      assert.ok(!await visible('#chat-more-alert-dot'));
+
+      // Double actual computed sizes, including px rules. Snapshot before
+      // applying them so a child never gets four times its original size.
+      for (const width of [320, 390, 432, 440]) {
+        await resize(width);
+        await sleep(180);
+        for (const scale of [1, 2]) {
+          const layout = await page(scale => {
+            const tools = q147('#phone-tools'), setup = q147('#phone-auto');
+            const fonts = Array.from(document.querySelectorAll('#phone-thread *, #phone-auto, #phone-auto *, #composer-input'),
+              el => [el, parseFloat(getComputedStyle(el).fontSize)]);
+            if (scale === 2) {
+              for (const [el, px] of fonts) el.style.setProperty('font-size', px * 2 + 'px', 'important');
+            }
+            const r = setup.getBoundingClientRect(), f = input147.getBoundingClientRect();
+            const route = q147('#phone-route-label'), access = q147('#phone-access-label');
+            const fits = el => shown147(el) && el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1 &&
+              el.scrollHeight <= el.clientHeight + 1;
+            return {
+              width: innerWidth, overflow: document.documentElement.scrollWidth - innerWidth,
+              oneButton: Array.from(tools.querySelectorAll('button')).filter(shown147).map(b => b.id),
+              full: r.width >= tools.clientWidth - 2 && r.width >= innerWidth - 40 && r.bottom <= f.top + 1,
+              destination: fits(route), access: fits(access), summary: fits(setup),
+              placeholder: input147.scrollWidth <= input147.clientWidth + 1,
+              inView: f.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth
+            };
+          }, scale);
+          assert.deepStrictEqual(layout, { width, overflow: 0, oneButton: ['phone-auto'], full: true,
+            destination: true, access: true, summary: true, placeholder: true, inView: true },
+          '#147 ' + width + 'px at ' + (scale * 100) + '% ' + JSON.stringify(layout));
+          for (const id of ['#phone-auto', '#btn-composer-attach', '#composer-input', '#btn-composer-voice',
+            '#phone-chat-menu', '#view-chat [data-phone-back]', '#phone-thread']) await target(id);
+          if (scale === 2) await page(() => {
+            for (const el of document.querySelectorAll('#phone-thread *, #phone-auto, #phone-auto *, #composer-input'))
+              el.style.removeProperty('font-size');
+          });
+        }
+      }
+      await resize(390);
+      await sleep(200);
+    }
+
+    async function typing() {
+      const voice = await target('#btn-composer-voice');
+      await evalJs('type147("left right", 5, 8)');
+      const action = await target('#composer-send-btn');
+      assert.ok(!await visible('#btn-composer-voice') && Math.abs(action.x - voice.x) <= 1 &&
+        Math.abs(action.y - voice.y) <= 1, '#147 Send replaces voice in place');
+      await setup();
+      assert.ok(await visible('#composer-device-select') && await visible('#composer-repo-select'));
+      assert.ok(await visible('#phone-setup-link') && await visible('#phone-setup-orchestrate') &&
+        await visible('#phone-setup-context'), '#147 new draft actions in setup');
+      await closeSetup();
+      assert.deepStrictEqual(await evalJs('[input147 === q147("#composer-input"), input147.selectionStart, input147.selectionEnd, input147.value]'),
+        [true, 5, 8, 'left right'], '#147 sheet preserves selection');
+      await evalJs('input147.blur()');
+      await setup();
+      await closeSetup();
+      assert.ok(await evalJs('document.activeElement === q147("#phone-auto") && input147.selectionStart === 5 && input147.selectionEnd === 8'),
+        '#147 dismissed keyboard stays dismissed');
+
+      for (const [key, opener, before, pos, expected] of [
+        ['@', '#btn-composer-mention', 'left right', 5, 'left @right'],
+        ['/', '#btn-composer-slash', 'right', 0, '/ right']
+      ]) {
+        await page((before, pos) => type147(before, pos), before, pos);
+        await plus();
+        assert.ok(await evalJs('document.activeElement === input147'), '#147 Plus keeps focus');
+        const labels = await text('#composer-plus-menu');
+        for (const label of ['Photo or file', 'Mention file', 'Commands']) assert.ok(labels.includes(label), labels);
+        await tap(opener);
+        await wait('shown147(q147("#composer-slash-popover"))', 'inline ' + key);
+        assert.deepStrictEqual(await evalJs('[input147.value, input147.selectionStart, document.activeElement === input147]'),
+          [expected, pos + 1, true], '#147 two-tap insertion');
+        await page((before, pos) => type147(before, pos), before, pos);
+        await send('Input.insertText', { text: key });
+        assert.deepStrictEqual(await evalJs('[input147.value, input147.selectionStart, shown147(q147("#composer-slash-popover"))]'),
+          [before.slice(0, pos) + key + before.slice(pos), pos + 1, true], '#147 typed ' + key);
+      }
+
+      await evalJs('type147("prefix ")');
+      await send('Input.imeSetComposition', { text: '東京', selectionStart: 2, selectionEnd: 2 });
+      await evalJs('window.__theoTestWs.renderAll()');
+      await send('Input.insertText', { text: '東京駅' });
+      assert.deepStrictEqual(await evalJs('[input147 === q147("#composer-input"), input147.value, input147.selectionStart]'),
+        [true, 'prefix 東京駅', 10], '#147 refresh during composition');
+      const initial = await evalJs('input147.clientHeight');
+      await send('Input.insertText', { text: '\nline'.repeat(24) });
+      await sleep(120);
+      const tall = await evalJs('[input147.clientHeight, input147.scrollHeight, input147.scrollTop, getComputedStyle(input147).overflowY]');
+      assert.ok(tall[0] > initial && tall[0] <= 180 && tall[1] > tall[0] &&
+        tall[1] - tall[2] <= tall[0] + 2 && /auto|scroll/.test(tall[3]), '#147 scroll to last line ' + JSON.stringify(tall));
+      await evalJs('type147("")');
+      assert.deepStrictEqual(await evalJs('commands147'), []);
+    }
+
+
+    async function voice() {
+      await tap('#btn-composer-voice');
+      await wait('shown147(q147("#phone-voice")) && !!window.rec147', 'mock recording');
+      await wait('/^0:0[1-9]$/.test(q147("#phone-voice-time").innerText)', 'elapsed recording time');
+      await evalJs('rec147.onresult({ transcript: "keep" })');
+      await tap('#phone-voice-done');
+      await wait('!shown147(q147("#phone-voice")) && input147.value === "keep"', 'Finish keeps dictation');
+      await plus();
+      await tap('#btn-composer-plus-voice');
+      await wait('shown147(q147("#phone-voice"))', 'dictation with text');
+      await evalJs('rec147.onresult({ transcript: "discard" })');
+      assert.match(await evalJs('input147.value'), /discard/);
+      await tap('#phone-voice-cancel');
+      await wait('!shown147(q147("#phone-voice")) && input147.value === "keep"', 'Cancel restores draft');
+      assert.deepStrictEqual(await evalJs('commands147'), []);
+      await page(() => {
+        for (const name of ['__THEO_MOCK_SPEECH_REC', 'SpeechRecognition', 'webkitSpeechRecognition', 'MediaRecorder'])
+          Object.defineProperty(window, name, { configurable: true, value: undefined });
+        type147('');
+      });
+      assert.ok(!await visible('#btn-composer-voice'), '#147 unsupported voice is absent');
+      await evalJs('type147("existing")');
+      await plus();
+      assert.ok(!await visible('#btn-composer-plus-voice'), '#147 no unsupported dictation in Plus');
+      await tap('#btn-composer-attach');
+    }
+
+    async function chooseWorkspace() {
+      await setup();
+      await target('#composer-repo-select');
+      await page(() => {
+        const repo = q147('#composer-repo-select');
+        repo.value = 'Atlas';
+        repo.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await closeSetup();
+      assert.match(await text('#phone-route-label'), /Atlas/);
+    }
+
+    async function manualSend() {
+      await boot(390);
+      await startDraft();
+      await chooseWorkspace();
+      await setup();
+      await pick('[data-select-model-combo="claude-opus-5-5:medium"]');
+      if (!await visible('#model-picker-popover')) await setup();
+      await pick('#model-picker-accounts [data-picker-select-account]');
+      if (await visible('#model-picker-popover')) await closeSetup();
+      assert.match(await text('#phone-auto-label'), /Opus/i);
+      assert.match(await text('#phone-pin-label'), /pinned.*writer147/i);
+      assert.match(await text('#phone-access-label'), /bypass/i);
+      await attach();
+      assert.strictEqual(await evalJs('input147.value'), '');
+      assert.ok(!await visible('#btn-composer-voice'));
+      await tap('#composer-send-btn');
+      await wait('commands147.length > 0', 'file-only send');
+      const sent = await evalJs('commands147');
+      assert.deepStrictEqual(sent.map(c => [c.type, c.newSession, c.targetDeviceId, c.workspace, c.provider,
+        c.model, c.effort, c.pinSessionAccount, c.accountId, c.attachments?.map(f => f.name)]),
+        [['send', true, pc.id, 'Atlas', 'claude', 'claude-opus-5-5', 'medium', true,
+          'claude:' + account.email, ['proof.txt']]], '#147 attachment-only send keeps explicit choices');
+    }
+
+    async function recovery() {
+      await boot(390);
+      await startDraft();
+      await chooseWorkspace();
+      await attach();
+      await page(() => {
+        type147('keep this');
+        window.__THEO_TEST_QUARANTINE_RES = async cmd => {
+          commands147.push(structuredClone(cmd));
+          return { ok: false, noRetry: true, error: 'Computer offline' };
+        };
+      });
+      await tap('#composer-send-btn');
+      await wait('input147.value === "keep this" && shown147(q147("#phone-send-note"))', 'inline refusal');
+      assert.match(await text('#phone-send-note-text'), /offline/i);
+      assert.match(await text('#composer-attachments'), /proof\.txt/);
+      assert.strictEqual(await evalJs('q147("#composer-repo-select").value'), 'Atlas');
+      assert.strictEqual(await text('#phone-send-note-act'), 'Retry');
+      await tap('#phone-send-note-act');
+      await sleep(500);
+      assert.deepStrictEqual(await evalJs('commands147.map(c => [c.type, c.workspace, c.prompt, c.attachments[0]?.name])'),
+        [['send', 'Atlas', 'keep this', 'proof.txt']], '#147 Retry checks availability without replaying');
+      assert.strictEqual(await evalJs('input147.value'), 'keep this');
+      assert.match(await text('#composer-attachments'), /proof\.txt/);
+    }
+
+    const reply = { activeTab: 'chat', composerMode: 'reply', selectedThreadId: rows[0].id, openEditorTabs: [rows[0].id] };
+    async function rapidTap(width) {
+      await boot(width, reply);
+      await evalJs('type147("reply once")');
+      await sleep(180);
+      const point = await target('#composer-send-btn');
+      await touch(point);
+      // Same coordinates even when the button or its meaning changed.
+      await sleep(85);
+      await touch(point);
+      await wait('commands147.length > 0', 'reply dispatch');
+      await sleep(500);
+      assert.deepStrictEqual(await evalJs('commands147.map(c => [c.type, c.threadId, c.newSession, c.prompt, c.action || ""])'),
+        [['send', rows[0].id, false, 'reply once', '']], '#147 second touch must not interrupt at ' + width);
+      assert.ok(await evalJs('!window.rec147'), '#147 no accidental microphone');
+      const stop = await visible('#btn-chat-stop') ? '#btn-chat-stop' : '#composer-send-btn.is-stop';
+      await target(stop);
+      assert.match(await page(s => q147(s).getAttribute('aria-label'), stop), /stop/i);
+    }
+
+
+    async function header() {
+      await boot(390, {}, []);
+      await startDraft();
+      assert.ok(await evalJs('q147("#phone-thread").tabIndex < 0 && !q147("#phone-thread").hasAttribute("aria-haspopup")'),
+        '#147 no switcher advertised with empty history');
+      await tap('#phone-thread');
+      assert.ok(!await visible('#phone-switcher'));
+      await boot(390);
+      await startDraft();
+      await setup();
+      await pick('#phone-setup-link');
+      await wait('shown147(q147("#link-parent-close"))', 'new draft link');
+      assert.ok(!await visible('#model-picker-popover'));
+      await tap('#link-parent-close');
+      await setup();
+      await pick('#phone-setup-orchestrate');
+      await wait('shown147(q147("#btn-auto-back-to-chat"))', 'Orchestration');
+      assert.ok(!await visible('#model-picker-popover'));
+      await tap('#btn-auto-back-to-chat');
+      await wait('shown147(input147)', 'back to draft');
+      await evalJs('type147("parked 147")');
+      await tap('#phone-thread');
+      await wait('shown147(q147("#phone-switcher"))', 'switch on title');
+      assert.ok(!await visible('#phone-index-open'));
+      await pick('[data-switch-session="chat147-0"]');
+      await wait('q147("#phone-thread").dataset.thread === "chat147-0"', 'reply target');
+      assert.match(await text('#phone-thread'), /Release notes[\s\S]*Atlas/);
+      assert.doesNotMatch(await text('#phone-auto'), /Atlas/);
+      assert.ok(!await visible('#phone-route-label') && !await visible('#phone-context-warn'));
+      await target('#btn-chat-more');
+      await setup();
+      assert.ok(!await visible('#composer-repo-select') && !await visible('#composer-device-select'),
+        '#147 route is fixed on replies');
+      assert.match(await text('#phone-setup-context'), /Context window.*%/i);
+      await closeSetup();
+      await tap('#phone-thread');
+      await wait('shown147(q147("#phone-switcher"))', 'resume parked draft');
+      const groups = await evalJs('Array.from(document.querySelectorAll("#phone-switch-list h3"), h => h.innerText)');
+      assert.strictEqual(groups[0], 'Unsent drafts');
+      await pick('[data-switch-session="__new__"]');
+      await wait('input147.value === "parked 147"', 'draft restored after switching');
+      assert.deepStrictEqual(await evalJs('commands147'), []);
+    }
+
+    async function contextWarning() {
+      await boot(390, { ...reply, selectedThreadId: rows[1].id, openEditorTabs: [rows[1].id] });
+      await wait('shown147(q147("#phone-context-warn"))', 'context warning');
+      assert.match(await text('#phone-context-warn'), /9[0-9]%/);
+      await tap('#phone-context-warn');
+      await wait('shown147(q147("#ctx-popover"))', 'context remedy');
+      await target('#btn-ctx-compact');
+      assert.deepStrictEqual(await evalJs('commands147'), [], '#147 opening context never compacts');
+    }
+
+    async function blocked(kind, remedy) {
+      const overrides = kind === 'pair' ? { devices: [], device: null } :
+        { devices: [{ ...pc, online: false, local: false }], device: null };
+      await boot(390, kind === 'pair' ? {} : { composerTargetDevice: pc.id }, [], overrides);
+      await startDraft();
+      await evalJs('type147("not delivered")');
+      await tap('#composer-send-btn');
+      await wait('shown147(q147("#phone-send-note"))', kind + ' guidance');
+      if (await visible('#model-picker-popover')) await closeSetup();
+      await target('#phone-send-note-act');
+      assert.strictEqual(await text('#phone-send-note-act'), remedy);
+      assert.match(await text('#phone-send-note-text'), /computer|connect/i);
+      assert.strictEqual(await evalJs('input147.value'), 'not delivered');
+      assert.deepStrictEqual(await evalJs('commands147'), []);
+    }
+
+    async function queued() {
+      await boot(390, reply);
+      await page(() => {
+        type147('waiting for connection');
+        window.__THEO_TEST_QUARANTINE_RES = async cmd => {
+          commands147.push(structuredClone(cmd));
+          return { ok: true, mode: 'queued' };
+        };
+      });
+      await tap('#composer-send-btn');
+      await wait('shown147(q147("#chat-stream [data-delivery-message]"))', 'queued delivery');
+      const status = await text('#chat-stream [data-delivery-message]');
+      assert.match(status, /saved on this device|queued/i);
+      assert.doesNotMatch(status, /\bsent\b/i);
+      assert.deepStrictEqual(await evalJs('commands147.map(c => [c.type, c.threadId])'), [['send', rows[0].id]]);
+    }
+
+    try {
+      await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      await boot(390);
+      await startDraft();
+      const tools = await evalJs('Array.from(document.querySelectorAll("#phone-tools button")).filter(shown147).map(b => b.id)');
+      assert.deepStrictEqual(tools, ['phone-auto'], '#147 one setup button above the field, got ' + tools.join(', '));
+      await geometry();
+      await typing();
+      await voice();
+      await header();
+      await contextWarning();
+      await manualSend();
+      await recovery();
+      await blocked('offline', 'Retry');
+      await blocked('pair', 'Pair');
+      for (const width of [390, 768]) await rapidTap(width);
+      await queued();
+      console.log('[PASS] Adversarial #147: phone setup, title, insertion, voice, context, routing, recovery and rapid Send taps');
+    } finally {
+      [srv.mockStatePayload, srv.mockThreadHandler] = previous;
+      await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+      await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await send('Page.navigate', { url: baseUrl + '/manifest.json' });
+      await sleep(200);
+      await evalJs('(' + function clear() {
+        sessionStorage.removeItem('theo_pinned_nav_v1');
+        for (const key of ['theo_composer_drafts_v1', 'theo_remote_prefs_v1', 'theo_remote_cache_v3',
+          'theo_remote_notifications_v1', 'theo_remote_checked_notifs_v1']) localStorage.removeItem(key);
+      } + ')()');
+    }
+  }
+};

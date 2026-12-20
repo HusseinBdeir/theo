@@ -50,7 +50,7 @@ module.exports = {
       const r = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); const cs = getComputedStyle(el); return { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right), height: Math.round(b.height), shown: cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && b.height > 0 }; };
       const root = document.documentElement;
       const stream = document.getElementById('chat-stream');
-      const more = document.getElementById('phone-tools-more');
+      const plus = document.getElementById('btn-composer-attach');
       return {
         open: root.classList.contains('composer-kb-open'),
         extras: root.classList.contains('composer-kb-extras'),
@@ -59,17 +59,16 @@ module.exports = {
         topbar: r(document.querySelector('.ide-workbench-topbar')),
         dock: r(document.getElementById('mobile-bottom-dock')),
         box: r(document.getElementById('composer-box')),
-        plus: r(document.getElementById('btn-composer-attach')),
+        plus: r(plus),
         input: r(document.getElementById('composer-input')),
         action: r(document.getElementById('composer-action-slot')),
         model: r(document.getElementById('phone-auto')),
         send: r(document.getElementById('composer-send-btn')),
         steer: r(document.getElementById('composer-steer-btn')),
-        route: r(document.getElementById('phone-route')),
+        summary: document.getElementById('phone-auto').innerText,
         selects: r(document.getElementById('composer-routing-row')),
         text: document.getElementById('composer-input').value,
-        more: r(more),
-        moreExpanded: more ? more.getAttribute('aria-expanded') : '',
+        plusExpanded: plus.getAttribute('aria-expanded'),
         dist: stream ? Math.round(stream.scrollHeight - stream.scrollTop - stream.clientHeight) : -1,
         overflow: stream ? stream.scrollHeight - stream.clientHeight : -1,
         typing: document.activeElement?.id === 'composer-input'
@@ -187,16 +186,22 @@ module.exports = {
       // 4. A previously expanded desktop preference cannot put selectors below the phone field.
       assert.ok(!pan106.selects.shown);
       const tools = await evalJs(`(async () => {
-        const more = document.getElementById('phone-tools-more');
-        more.click();
+        const plus = document.getElementById('btn-composer-attach');
+        const input = document.getElementById('composer-input');
+        input.value = 'At the caret';
+        input.setSelectionRange(3, 6);
+        plus.click();
         await ${frames106};
         const probe = window.__k106Probe();
-        const menu = document.getElementById('phone-tools-menu').getBoundingClientRect();
-        more.click();
+        const menu = document.getElementById('composer-plus-menu').getBoundingClientRect();
+        plus.click();
         await ${frames106};
-        return [probe.moreExpanded, menu.height > 0 && menu.bottom <= 608, window.__k106Probe().typing];
+        const result = [probe.plusExpanded, menu.height > 0 && menu.top >= 150 && menu.bottom <= 608,
+          window.__k106Probe().typing, input.selectionStart, input.selectionEnd];
+        input.value = '';
+        return result;
       })()`);
-      assert.deepStrictEqual(tools, ['true', true, true], 'More stays above the keyboard and retains the caret');
+      assert.deepStrictEqual(tools, ['true', true, true, 3, 6], 'Plus stays above the keyboard and retains the caret');
       // 5. A chat read part-way up keeps the same reply just above the box when the keyboard comes and goes
       const mid106 = await evalJs(`(async () => {
         window.__k106Kb(844, 0, 1);
@@ -264,16 +269,18 @@ module.exports = {
       await kb106(844, 0);
 
       // 11. New, with the route preference expanded and automatic account UI available.
+      await evalJs(`document.querySelector('#view-chat [data-phone-back]').click()`);
+      await waitCond106('document.getElementById("btn-sess-new-session").offsetWidth > 0', 'New visible after Back');
       await evalJs(`document.getElementById('btn-sess-new-session').click()`);
-      await waitCond106('window.__k106Probe().route.shown && window.__k106Probe().typing', 'new draft ready to type');
+      await waitCond106('window.__k106Probe().model.shown && /Default/i.test(window.__k106Probe().summary) && window.__k106Probe().typing', 'new draft ready to type');
       await enterText('Keep my draft');
       for (let i = 0; i < 10; ++i) {
         const top = i % 2 ? 150 : 0;
         const draft = await kb106(458, top);
         const gap = top + 458 - draft.send.bottom;
-        assert.ok(draft.route.shown && draft.route.bottom <= draft.input.top + 1 &&
+        assert.ok(draft.model.shown && /Default/i.test(draft.summary) && draft.model.bottom <= draft.input.top + 1 &&
           !draft.selects.shown && draft.send.shown && draft.send.right <= 390 &&
-          gap >= 0 && gap <= 8 && draft.send.bottom - draft.route.top <= 112 &&
+          gap >= 0 && gap <= 8 && draft.send.bottom - draft.model.top <= 112 &&
           draft.typing && draft.text === 'Keep my draft', JSON.stringify(draft));
         const closed = await kb106(844, 0);
         assert.deepStrictEqual([closed.open, closed.shell.top, closed.shell.bottom, closed.text],
