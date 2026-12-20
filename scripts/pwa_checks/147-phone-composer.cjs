@@ -567,7 +567,8 @@ module.exports = {
         await sleep(350);
         await inlineRemedy('Cancel queued send');
         assert.strictEqual(await evalJs('q147("#chat-stream").querySelectorAll("[data-delivery-cmd]").length'), 1);
-        assert.match(await text(status), /queued.*not sent.*Studio/is);
+        assert.match(await text(status), /queued for Studio.*not sent/is);
+        assert.ok(!await visible(status + ' [data-delivery-action="cancel"]'), '#147 one visible cancellation control');
         assert.deepStrictEqual(await pending(), queue, '#147 refreshing keeps the exact outbox item');
         assert.strictEqual(await evalJs('commands147.length'), 1);
         // This cancels only the local copy. The mock refuses any PC interrupt.
