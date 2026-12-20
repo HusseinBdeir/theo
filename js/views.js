@@ -994,6 +994,374 @@
     return { html, summary, attention, count: shown.length };
   }
 
+  // Browser work a paired PC runs for the owner (docs/browser-work.md, Wave 2 contract). This reads
+  // S.appState.browserWork = { deviceId, jobs: [{ id, threadId, kind, state, reason, updatedAt, startedAt,
+  // cancellable }] }, or null from an older Hub, and draws status only: the list carries no address, file or
+  // evidence. Its one command is a live cancel of one job by its ID through S.requestBrowserWork. Nothing here
+  // retries, resumes or keeps a command for later. PWA Speed keeps its own progress, cancel and retry.
+  function createBrowserWorkView() {
+    const esc = S.esc;
+    const STALE_MS = 30000;
+    const DISMISSED_KEY = 'theo_browser_work_dismissed_v1';
+    const KINDS = { public: 'Public browser task', signed: 'Signed-in browser task', suite: 'Browser suite' };
+    const STATES = {
+      queued: 'Waiting', opening: 'Opening', working: 'Working', cleaning: 'Finishing', completed: 'Completed',
+      cancelled: 'Cancelled', failed: 'Failed', uncertain: 'Outcome uncertain', interrupted: 'Interrupted'
+    };
+    const ACTIVE = new Set(['queued', 'opening', 'working', 'cleaning']);
+    const ATTENTION = new Set(['failed', 'uncertain', 'interrupted']);
+    const NOTES = {
+      uncertain: 'The action may have gone through. Check the receipt before trying again.',
+      interrupted: 'This task stopped before it finished. Continue in the conversation. THEO picks up only from a safe point.'
+    };
+    const pending = new Map();   // id -> token of the cancel in flight
+    const messages = new Map();  // id -> { text, state }: the outcome of the last cancel, until the job moves on
+    const overlay = new Map();   // id -> { raw, at }: the PC's reply to a cancel, until a snapshot catches up
+    const lastState = new Map(); // id -> state last seen
+    const collapsed = new Set(); // conversations whose progress the owner hid
+    const dismissed = new Set(readDismissed());
+    let overlayDevice = '', threadId = '', timer = null, lastSpeedKey = '';
+
+    function readDismissed() {
+      try {
+        const ids = JSON.parse(sessionStorage.getItem(DISMISSED_KEY) || '[]');
+        return Array.isArray(ids) ? ids.filter(id => typeof id === 'string').slice(-100) : [];
+      } catch {
+        return [];
+      }
+    }
+
+    // The Hub sends short safe text. Anything shaped like an address or a local path is dropped here too.
+    const clean = (text, max) => String(text ?? '')
+      .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[link removed]')
+      .replace(/(?:\b[a-z]:[\\/]|\\\\|\/(?:Users|home|tmp|var|private)\/)\S*/gi, '[path removed]')
+      .replace(/\s+/g, ' ').trim().slice(0, max);
+    const time = v => Number.isSafeInteger(v) && v > 0 ? v : 0;
+    const span = ms => {
+      const minutes = Math.floor(Math.max(0, ms) / 60000);
+      return !minutes ? 'less than a minute' : minutes < 60 ? minutes + ' min' :
+        Math.floor(minutes / 60) + ' hr ' + minutes % 60 + ' min';
+    };
+
+    function read(now) {
+      const bw = S.appState?.browserWork;
+      if (!bw || typeof bw.deviceId !== 'string' || !bw.deviceId || !Array.isArray(bw.jobs)) return null;
+      if (overlayDevice !== bw.deviceId) {
+        overlay.clear();
+        overlayDevice = bw.deviceId;
+      }
+      const offline = bw.offline === true || navigator.onLine === false || isRowHostOffline({ deviceId: bw.deviceId });
+      const jobs = [], seen = new Map();
+      const add = raw => {
+        if (!raw || typeof raw.id !== 'string' || !raw.id || raw.id.length > 120) return;
+        const known = seen.get(raw.id);
+        // Two rows with one ID cannot be told apart, so neither can be cancelled.
+        if (known) return void (known.ambiguous = true);
+        const state = Object.hasOwn(STATES, raw.state) ? raw.state : '';
+        const active = ACTIVE.has(state);
+        const updatedAt = time(raw.updatedAt);
+        const skew = active && updatedAt - now > STALE_MS;
+        const job = {
+          id: raw.id, deviceId: bw.deviceId, threadId: typeof raw.threadId === 'string' ? raw.threadId : '',
+          kind: Object.hasOwn(KINDS, raw.kind) ? raw.kind : '', state, reason: clean(raw.reason, 160),
+          updatedAt, startedAt: time(raw.startedAt), cancellable: raw.cancellable === true, ambiguous: false,
+          active, terminal: Boolean(state) && !active, skew, age: now - updatedAt,
+          stale: active && (!updatedAt || now - updatedAt > STALE_MS || skew), offline: active && offline
+        };
+        seen.set(job.id, job);
+        jobs.push(job);
+      };
+      for (const raw of bw.jobs.slice(0, 60)) {
+        const over = raw && typeof raw.id === 'string' ? overlay.get(raw.id) : null;
+        if (over && time(raw.updatedAt) >= time(over.raw.updatedAt)) overlay.delete(raw.id);
+        add(over && overlay.has(raw.id) ? over.raw : raw);
+      }
+      for (const [id, over] of overlay) {
+        if (seen.has(id)) continue;
+        if (now - over.at > STALE_MS) overlay.delete(id);
+        else add(over.raw);
+      }
+      return { deviceId: bw.deviceId, offline, jobs };
+    }
+
+    // A finished task opens its conversation's row again: the owner hid the progress, not the result.
+    function snapshot(now = Date.now()) {
+      const data = read(now);
+      const ids = new Set();
+      for (const job of data?.jobs || []) {
+        ids.add(job.id);
+        const before = lastState.get(job.id);
+        if (before !== undefined && before !== job.state && job.terminal && job.state !== 'cancelled' && job.threadId) {
+          collapsed.delete(job.threadId);
+        }
+        lastState.set(job.id, job.state);
+        if (messages.has(job.id) && messages.get(job.id).state !== job.state) messages.delete(job.id);
+      }
+      for (const id of lastState.keys()) if (!ids.has(id)) lastState.delete(id);
+      for (const id of messages.keys()) if (!ids.has(id)) messages.delete(id);
+      // PWA Speed repeats the live counts. Redraw an open panel when they change, also by the clock.
+      const key = speedKey(data);
+      if (key !== lastSpeedKey) {
+        lastSpeedKey = key;
+        queueMicrotask(() => S.pwaAudit?.repaint());
+      }
+      // Whichever surface drew, wake when the next row goes stale, and at least every 30 s while a task is
+      // active so the minutes stay true. Nothing runs in a hidden tab.
+      clearTimeout(timer);
+      timer = null;
+      let wait = overlay.size ? STALE_MS : Infinity;
+      for (const job of data?.jobs || []) {
+        if (job.active) wait = Math.min(wait, STALE_MS, job.stale ? STALE_MS : job.updatedAt + STALE_MS - now + 50);
+      }
+      if (wait < Infinity && !document.hidden) timer = setTimeout(paint, Math.max(250, wait));
+      return data;
+    }
+
+    const liveJobs = data => !data || data.offline ? [] : data.jobs.filter(j => j.active && !j.stale);
+    const speedKey = data => liveJobs(data).length ? data.deviceId + ' ' + countsText(liveJobs(data)) : '';
+
+    const attention = job => job.stale || ATTENTION.has(job.state) || !job.state;
+    const tone = job => attention(job) ? 'is-attention' : job.offline ? 'is-quiet' :
+      job.active ? job.state === 'queued' ? 'is-waiting' : 'is-live' : job.state === 'completed' ? 'is-done' : '';
+    const chip = job => job.stale ? 'Stale' : !job.state ? 'Status unknown' :
+      (job.offline ? 'Last known · ' : '') + STATES[job.state];
+    const rank = job => attention(job) ? 0 : job.active ? job.state === 'queued' ? 2 : 1 : 3;
+    const order = (a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt;
+
+    function countsText(jobs) {
+      const n = { working: 0, waiting: 0, attention: 0, finished: 0 };
+      for (const job of jobs) {
+        n[attention(job) ? 'attention' : job.state === 'queued' ? 'waiting' : job.active ? 'working' : 'finished']++;
+      }
+      return [n.working && n.working + ' working', n.waiting && n.waiting + ' waiting',
+        n.attention && n.attention + (n.attention === 1 ? ' needs attention' : ' need attention'),
+        n.finished && n.finished + ' finished'].filter(Boolean).join(' · ');
+    }
+
+    // Measured from the PC's own times. A quiet or disconnected PC never advances the clock.
+    function timeText(job, now) {
+      if (job.skew) return 'This device and the PC disagree on the time';
+      if (!job.active) return job.updatedAt && job.age >= 0 ? 'Updated ' + (job.age < 60000 ? 'just now' : span(job.age) + ' ago') : '';
+      const end = job.stale ? job.updatedAt : now;
+      const ran = job.startedAt && job.startedAt <= end ? span(end - job.startedAt) : '';
+      const queued = job.state === 'queued';
+      if (!job.stale) return ran ? (queued ? 'Waiting ' : 'Running ') + ran : '';
+      if (!job.updatedAt) return 'No update time from the PC';
+      return ['No update for ' + (job.age < 60000 ? 'over 30 seconds' : span(job.age)),
+        ran && (queued ? 'Waited ' : 'Ran ') + ran + ' before that'].filter(Boolean).join(' · ');
+    }
+
+    // Cancel needs a live path to the PC that owns the job and a fresh, unambiguous row.
+    function canCancel(job) {
+      return typeof S.requestBrowserWork === 'function' && job.active && job.cancellable && !job.stale &&
+        !job.offline && !job.ambiguous && !pending.has(job.id);
+    }
+
+    const sessionOf = id => id ? (S.appState?.rows || []).find(r => r && r.id === id && !r.draft) || null : null;
+
+    function button(act, text, id, { off = false, danger = false, label = '' } = {}) {
+      return `<button type="button" class="bw-btn${danger ? ' is-danger' : ''}" data-dp-key="bw-${act}-${esc(id)}"
+        data-bw-act="${act}" data-bw-id="${esc(id)}"${label ? ` aria-label="${esc(label)}"` : ''}${
+        off ? ' aria-disabled="true"' : ''}>${esc(text)}</button>`;
+    }
+
+    function jobHtml(job, now, where) {
+      const kind = KINDS[job.kind] || 'Browser task';
+      const session = where === 'thread' ? null : sessionOf(job.threadId);
+      const owner = where === 'thread' ? '' : session ? String(session.title || 'Untitled session').slice(0, 60) :
+        job.threadId ? 'Conversation not listed here' : 'Independent task';
+      const wired = typeof S.requestBrowserWork === 'function';
+      const busy = pending.has(job.id);
+      const notes = [
+        job.skew ? 'Controls are paused until the times agree.' :
+          job.stale ? 'The PC has not reported on this task for over 30 seconds. Controls are paused until it does.' :
+          job.offline ? 'The PC is offline. This is the last status it sent.' : '',
+        NOTES[job.state],
+        job.active && wired && !job.cancellable && job.state !== 'cleaning' ? 'This step cannot be cancelled.' : '',
+        job.ambiguous ? 'The PC listed this task twice. Controls are paused.' : '',
+        messages.get(job.id)?.text
+      ].filter(Boolean);
+      const meta = timeText(job, now);
+      const actions = [
+        job.active && wired && job.cancellable ? button('cancel', busy ? 'Cancelling…' : 'Cancel task', job.id,
+          { off: !canCancel(job), danger: true, label: (busy ? 'Cancelling… ' : 'Cancel task: ') + kind }) : '',
+        session ? `<button type="button" class="bw-btn" data-dp-key="bw-open-${esc(job.id)}" data-open-chat="${esc(session.id)}">Open conversation</button>` : '',
+        job.terminal ? button('dismiss', 'Dismiss', job.id, { label: 'Dismiss: ' + kind + ' ' + STATES[job.state].toLowerCase() }) : ''
+      ].join('');
+      return `<div class="bw-job ${tone(job)}" data-dp-key="bw-job-${esc(job.id)}" data-bw-job="${esc(job.id)}"
+          data-bw-state="${esc(job.stale ? 'stale' : job.state || 'unknown')}">
+        <div class="bw-job-head"><strong>${esc(kind)}</strong><span class="bw-chip" role="status">${esc(chip(job))}</span></div>
+        ${owner ? `<div class="bw-job-owner">${esc(owner)}</div>` : ''}
+        ${job.reason ? `<div class="bw-job-reason">${esc(job.reason)}</div>` : ''}
+        ${meta ? `<div class="bw-job-meta tabular">${esc(meta)}</div>` : ''}
+        <div class="bw-job-notes" role="status">${notes.map(n => `<div>${esc(n)}</div>`).join('')}</div>
+        ${actions ? `<div class="bw-actions">${actions}</div>` : ''}
+      </div>`;
+    }
+
+    // The conversation that asked sees one row it can open or fold. Folding hides progress and stops nothing.
+    function threadHtml(id, now) {
+      const data = snapshot(now);
+      const jobs = data ? data.jobs.filter(j => j.threadId === id && !dismissed.has(j.id)).sort(order) : [];
+      if (!jobs.length) return '';
+      const lead = jobs.length === 1 ? [chip(jobs[0]), jobs[0].reason].filter(Boolean).join(' · ') : countsText(jobs);
+      // dom-patch.js keeps a reader's own toggle and follows this flag when the app folds or opens the row.
+      const open = !collapsed.has(id);
+      return `<details class="bw-thread ${tone(jobs[0])}" data-dp-key="bw-thread" data-bw-thread="${esc(id)}"
+          data-rendered-open="${open ? 1 : 0}"${open ? ' open' : ''}>
+        <summary><span class="bw-sum-title">Browser work</span><span class="bw-sum-text${
+          jobs.length === 1 ? ' is-single' : ''}">${esc(lead)}</span></summary>
+        <div class="bw-list">${jobs.map(j => jobHtml(j, now, 'thread')).join('')}</div>
+        ${jobs.some(j => j.active) ? `<div class="bw-actions bw-keep">${button('keep', 'Keep working', id)}
+          <span class="bw-hint">Hides this progress. The task keeps running.</span></div>` : ''}
+      </details>`;
+    }
+
+    // Every browser task of the paired PC, beside the release line and PWA Speed.
+    function activityHtml(where) {
+      const now = Date.now();
+      const data = snapshot(now);
+      const jobs = data ? data.jobs.filter(j => !dismissed.has(j.id)).sort(order) : [];
+      if (!jobs.length) return '';
+      const shown = jobs.slice(0, 8);
+      const devices = typeof S.getUnifiedFleetDevices === 'function' ? S.getUnifiedFleetDevices() : [];
+      const pc = devices.length > 1 ? devices.find(d => d?.id === data.deviceId)?.name : '';
+      const pulse = where === 'pulse';
+      return `<section class="${pulse ? 'pwa-ready-card ' : ''}bw-activity" id="${pulse ? 'pulse' : 'ide'}-browser-work"
+          aria-label="Browser work">
+        <div class="bw-activity-head"><strong>Browser work${pc ? ' · ' + esc(String(pc).slice(0, 40)) : ''}</strong>
+          <span class="tabular">${esc(countsText(jobs))}</span></div>
+        <div class="bw-list">${shown.map(j => jobHtml(j, now, where)).join('')}</div>
+        ${jobs.length > shown.length ? `<div class="bw-hint">${jobs.length - shown.length} more not shown</div>` : ''}
+      </section>`;
+    }
+
+    // One line in PWA Speed, so the same counts show where the scan waits. No controls: Speed keeps its own.
+    function speedLine(deviceId) {
+      const data = snapshot();
+      const jobs = data?.deviceId === deviceId ? liveJobs(data) : [];
+      return jobs.length ? `<p data-dp-key="browser-work">Browser work on this PC · ${esc(countsText(jobs))}</p>` : '';
+    }
+
+    function paintThread() {
+      let el = document.getElementById('chat-browser-work');
+      if (!el) {
+        // Made on first use: a PC that sends no browser work leaves the composer dock as it was.
+        const anchor = threadId && threadHtml(threadId, Date.now()) ? document.getElementById('chat-wait-watch') : null;
+        if (!anchor) return;
+        el = document.createElement('div');
+        el.id = 'chat-browser-work';
+        el.hidden = true;
+        anchor.after(el);
+      }
+      S.domPatch.runWhenPointerFree(el, 'browser-work-thread', () => {
+        const html = threadId ? threadHtml(threadId, Date.now()) : '';
+        S.domPatch.setHtml(el, html);
+        el.hidden = !html;
+      });
+    }
+
+    function renderThread(row, isNewDraft) {
+      threadId = isNewDraft || !row?.id || row.id === '__new__' ? '' : String(row.id);
+      paintThread();
+    }
+
+    function paint() {
+      paintThread();
+      S.renderIdeReleaseLine?.();
+      const card = document.getElementById('pulse-browser-work');
+      if (S.prefs?.activeTab === 'pulse') {
+        const html = activityHtml('pulse');
+        if (!card) {
+          if (html) S.renderPulseView?.();
+        } else {
+          S.domPatch.runWhenPointerFree(card, 'browser-work-pulse', () => {
+            if (html) S.domPatch.setOuterHtml(card, html);
+            else card.remove();
+          });
+        }
+      }
+      snapshot();
+    }
+
+    async function cancel(id) {
+      const job = snapshot()?.jobs.find(j => j.id === id);
+      if (!job || !canCancel(job)) return paint();
+      const token = {};
+      pending.set(id, token);
+      messages.delete(id);
+      paint();
+      let text = '';
+      try {
+        const reply = await Promise.race([
+          S.requestBrowserWork(job.deviceId, { action: 'cancel', id }),
+          new Promise((_, reject) => setTimeout(reject, 20000, Error('No reply')))
+        ]);
+        if (pending.get(id) !== token) return;
+        if (!reply || reply.deviceId !== job.deviceId || typeof reply.ok !== 'boolean') throw Error('Unconfirmed');
+        const next = reply.browserWork;
+        if (next?.deviceId === job.deviceId && Array.isArray(next.jobs)) {
+          const at = Date.now();
+          for (const raw of next.jobs) if (raw && typeof raw.id === 'string') overlay.set(raw.id, { raw, at });
+        }
+        const now = snapshot()?.jobs.find(j => j.id === id);
+        text = !reply.ok ? 'Not cancelled. ' + (clean(reply.error, 120) || 'The PC declined the request.') :
+          now?.active ? 'Cancel requested. Waiting for the PC to stop the task.' : '';
+      } catch {
+        // No reply says nothing about whether the PC acted. The same ID can be cancelled again by hand.
+        text = 'No confirmation from the PC. Check the status here before trying again.';
+      } finally {
+        if (pending.get(id) === token) {
+          pending.delete(id);
+          const now = snapshot()?.jobs.find(j => j.id === id);
+          if (text && now) messages.set(id, { text, state: now.state });
+          paint();
+        }
+      }
+    }
+
+    // The pressed button is gone after the redraw. Keep focus in the same block, and for a keyboard press
+    // with nothing left there, on the control beside it (a tap must not open the phone keyboard).
+    function refocus(home, fallbacks, byKeyboard) {
+      const next = home?.isConnected && !home.hidden ? home.querySelector('summary, button') : null;
+      const target = next || (byKeyboard ? fallbacks.map(sel => document.querySelector(sel)).find(el => el && el.offsetWidth) : null);
+      target?.focus({ preventScroll: true });
+    }
+
+    document.addEventListener('click', e => {
+      const fold = e.target.closest?.('details.bw-thread > summary');
+      if (fold) {
+        // The browser toggles the row after this handler: record where it is going.
+        const row = fold.parentElement;
+        if (row.open) collapsed.add(row.dataset.bwThread);
+        else collapsed.delete(row.dataset.bwThread);
+        return;
+      }
+      const btn = e.target.closest?.('[data-bw-act]');
+      if (!btn || btn.getAttribute('aria-disabled') === 'true' || S.isPinLocked?.()) return;
+      const { bwAct: act, bwId: id } = btn.dataset;
+      const home = btn.closest('#chat-browser-work, .bw-activity');
+      if (act === 'cancel') return void cancel(id);
+      if (act === 'keep') {
+        collapsed.add(id);
+      } else if (act === 'dismiss') {
+        dismissed.add(id);
+        try {
+          sessionStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissed].slice(-100)));
+        } catch {}
+      } else return;
+      paint();
+      refocus(home, home?.id === 'chat-browser-work' ? ['#composer-input'] :
+        ['#ide-pwa-speed .speed-button', '#pulse-release-line-card .speed-button'], e.detail === 0);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && S.appState?.browserWork) paint();
+    });
+
+    return { renderThread, activityHtml, speedLine };
+  }
+  S.browserWork = createBrowserWorkView();
+
   // PWA Speed belongs to one Hub across the fleet. Keep form values and an
   // unconfirmed command in this tab, separate from the confirmed snapshots.
   function createPwaAuditPanel() {
@@ -1173,6 +1541,25 @@
       return minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + ' hr ' + minutes % 60 + ' min';
     }
 
+    // Optional run.prepared = { verified, changing }: apps whose build is verified, or still updating, while
+    // timing waits. It counts apps and never a result, so it stays out of the progress bar and the totals.
+    function prepared(run) {
+      const p = run?.prepared;
+      const left = Array.isArray(run?.remaining) ? run.remaining.length : run?.total - run?.done;
+      if (!p || stale() || ![p.verified, p.changing].every(n => Number.isSafeInteger(n) && n >= 0) ||
+          !(p.verified + p.changing > 0) || !(p.verified + p.changing <= left)) return null;
+      return p;
+    }
+
+    function preparedText(run, queued) {
+      const p = prepared(run);
+      if (!p) return '';
+      const later = p.changing ? (p.changing === 1 ? ' The updating app is timed after its release settles.' :
+        ' Updating apps are timed after their releases settle.') : '';
+      return `<p data-dp-key="prepared">${queued ? 'Ready means the build is verified. No app has been timed yet.' :
+        'Still to time · ' + p.verified + ' ready' + (p.changing ? ' · ' + p.changing + ' updating' : '') + '.'}${later}</p>`;
+    }
+
     function progress(run) {
       const waiting = !!run.waiting;
       const queued = waiting && !run.done;
@@ -1193,6 +1580,7 @@
       return `<div data-dp-key="progress">
         <div role="status">${esc(status)}${queued ? '' : ' · ' + esc(run.done) + ' of ' + esc(run.total) + ' finished'}</div>
         ${queued ? '' : `<progress aria-label="Apps finished" max="${esc(run.total)}" value="${esc(run.done)}"></progress>`}
+        ${preparedText(run, queued)}
         ${waiting ? `<p>${run.recheckAt ? 'Trying again ' + date(run.recheckAt) :
           run.waiting.startsWith('Quiet Host') ? 'THEO will continue when the PC is free. Turn off Quiet Host to allow checks.' :
           run.waiting.includes('being released') ? 'THEO will resume after the release.' :
@@ -1235,8 +1623,11 @@
         return { title, info: `<div data-dp-key="issues">${esc(blockerSummary(problem.blocker))}
           ${evidence}${blockedAddition(problem) ? '' : '<p>' + esc(investigationState(problem)) + '</p>'}</div>`, problem, stats, follow };
       }
-      if (audit.run) return { title: audit.run.waiting ?
-        audit.run.done ? 'Waiting to resume' : count(audit.run.total) + ' queued' : 'Check in progress', info: '' };
+      if (audit.run) {
+        const ready = audit.run.waiting && !audit.run.done && prepared(audit.run);
+        return { title: ready ? `Checking ${count(audit.run.total)} · ${ready.verified} ready, ${ready.changing} updating` :
+          audit.run.waiting ? audit.run.done ? 'Waiting to resume' : count(audit.run.total) + ' queued' : 'Check in progress', info: '' };
+      }
       if (audit.failure || gaps.length || audit.counts?.unchecked) {
         return { title: gaps.length ? `${count(gaps.length)} still to check` : 'Check incomplete',
           info: esc(audit.failure || (!retry && gaps[0] ? `${gaps[0].label} · ${gap(gaps[0]).reason || 'Incomplete'}` : '')), stats, follow };
@@ -1276,6 +1667,7 @@
         ${heading(result.title)}
         ${result.info ? `<div class="speed-summary">${result.info}</div>` : ''}
         ${result.stats ? `<p>${result.stats}</p>` : ''}${result.follow || ''}
+        ${stale() ? '' : S.browserWork.speedLine(audit.deviceId)}
         ${run ? progress(run) : ''}
         ${setup ? batchText(audit.enablePreview) : !off && !run ? `<p class="speed-next">${s.paused ? 'Saved time ' + esc(s.time) + ' Beirut' : next(s, audit.counts)}</p>` : ''}
         ${draft?.time ? `<p>Unsaved time · ${esc(draft.time)} Beirut</p>` : ''}
@@ -1921,7 +2313,11 @@
       }
       refresh();
     }
-    return { open, sync, button };
+    // The browser work line on the home screen changes without a new speed report.
+    function repaint() {
+      if (dialog.open) S.domPatch.runWhenPointerFree(body, 'pwa-speed', render);
+    }
+    return { open, sync, button, repaint };
   }
   S.pwaAudit = createPwaAuditPanel();
 
@@ -3152,7 +3548,7 @@
     ) {
       return `${migHtml}${S.renderQuickPairOnboardingCardHtml('pulse')}`;
     }
-    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseParityDueCardHtml()}${renderPulseReleaseLineCardHtml()}${renderPulseReleaseTiersCardHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
+    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseParityDueCardHtml()}${renderPulseReleaseLineCardHtml()}${S.browserWork.activityHtml('pulse')}${renderPulseReleaseTiersCardHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
     const nf = Object.assign({ ...S.DEFAULT_NOTIF }, S.prefs.notif || {});
     const perm = S.notifPerm();
     const active = Boolean(nf.enabled && S.pushSub && perm === 'granted');
@@ -4001,6 +4397,7 @@
   }
 
   function renderChatBgTasks(activeRow, threadDetail, provKey, isNewDraft) {
+    S.browserWork.renderThread(activeRow, isNewDraft);
     const strip = S.$('chat-wait-watch');
     if (strip) {
       const content = isNewDraft ? '' : waitWatchHtml(activeRow, true);

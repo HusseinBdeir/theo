@@ -14,6 +14,7 @@ scripts/efficiency/*
 !scripts/verify_design_tokens.cjs
 !scripts/verify_experience.cjs
 !scripts/_gate_browser.cjs
+!scripts/browser-work.mjs
 !scripts/_gate_pass_cache.cjs
 !scripts/verify_deploy_gate_sharing.cjs
 !scripts/verify_gate_pass_cache.cjs

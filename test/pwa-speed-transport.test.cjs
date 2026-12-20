@@ -7,6 +7,15 @@ const code = src.slice(src.indexOf('  async function requestPwaAudit('), src.ind
 const owner = 'theo-laptop';
 const ack = { ok: true, deviceId: owner, rev: 2, pwaAudit: { deviceId: owner, rev: 2 } };
 
+function checkConfirmed(reply) {
+  assert.ok(Number.isSafeInteger(reply.pwaAudit.confirmedAt));
+  assert.equal(reply.pwaAudit.offline, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(reply)), {
+    ...ack, pwaAudit:{...ack.pwaAudit, confirmedAt:reply.pwaAudit.confirmedAt, offline:false}
+  });
+  assert.equal(ack.pwaAudit.confirmedAt, undefined);
+}
+
 function request(context) {
   return vm.runInNewContext(code + 'requestPwaAudit', {
     crypto, AbortSignal, localWsDevice: { id: owner }, localWs: {}, edgeWs: { readyState: 1 },
@@ -27,7 +36,7 @@ test('local HTTP uses the authenticated bridge and preserves the request ID', as
     }
   });
   const cmd = { action: 'setMode', app: 'theo', mode: 'auto', requestId: crypto.randomUUID() };
-  assert.equal(await send(owner, cmd), ack);
+  checkConfirmed(await send(owner, cmd));
   assert.ok(Number.isSafeInteger(body.command.createdAt));
   assert.deepEqual(body, { type: 'pwaAudit', targetDeviceId: owner, command: { ...cmd, createdAt: body.command.createdAt } });
 });
@@ -62,5 +71,38 @@ test('state and command confirmations require the right host and revision', asyn
     assert.match(frame.cmd.command.requestId, /^[a-f0-9-]{36}$/);
     return { result: ack };
   } });
-  assert.equal(await send(owner, { action: 'state' }), ack);
+  checkConfirmed(await send(owner, { action: 'state' }));
+});
+
+test('browser cancellation uses only the selected live host and never retries a lost reply',async()=>{
+  const id=crypto.randomUUID();
+  const active={deviceId:owner,jobs:[{id,state:'queued'}]};
+  for (const route of ['http','local','relay','lost','wrong']) {
+    const localWs={},edgeWs={readyState:1};
+    let calls=0;
+    function confirm(cmd) {
+      calls++;
+      assert.equal(cmd.type,'browserWork');
+      assert.equal(cmd.targetDeviceId,owner);
+      assert.equal(cmd.command.id,id);
+      assert.equal(cmd.command.action,'cancel');
+      assert.ok(Number.isSafeInteger(cmd.command.createdAt));
+      if (route==='lost') throw Error('lost');
+      return {ok:true,deviceId:route==='wrong'?'peer':owner,browserWork:active};
+    }
+    const send=vm.runInNewContext(code+'requestBrowserWork',{
+      AbortSignal, localWsDevice:{id:owner},localWs,edgeWs,
+      isLocalWsAuthoritativeForDevice:()=>route==='local',edgeWsAuthed:route!=='http',
+      connMode:'local',localBridgeBase:'http://fixture.invalid',
+      sendWsRpc:async(socket,frame)=>{
+        assert.equal(socket,route==='local'?localWs:edgeWs);
+        return {result:confirm(frame.cmd)};
+      },
+      authFetchLocal:async(url,init)=>({json:()=>confirm(JSON.parse(init.body))})
+    });
+    const sent=send(owner,{id,action:'cancel'});
+    if(route==='lost'||route==='wrong') await assert.rejects(sent);
+    else assert.equal((await sent).browserWork,active);
+    assert.equal(calls,1);
+  }
 });

@@ -52,6 +52,7 @@ Keep automated browser checks headless and preserve isolated test profiles. For 
 ## Operations
 
 - [Automatic PWA Speed checks and recovery](docs/pwa-speed-retirement.md)
+- [Independent browser checks and safe cancellation](docs/browser-work-guide.md)
 - [Model comparisons and evidence](docs/model-evidence.md)
 - [Encrypted backups and the second-device sample](docs/recovery.md)
 

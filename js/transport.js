@@ -1948,6 +1948,18 @@
 
   // Keep the age of this PC's actual speed report, even when a peer
   // updates its own session list or the fleet is restored from storage.
+  function fleetBrowserWork(entries) {
+    const choices = [];
+    for (const [id, snap] of entries) {
+      const report = snap?.browserWork;
+      if (report?.deviceId !== id || !Array.isArray(report.jobs)) continue;
+      const offline = fleetDevicesMap.get(id)?.online === false;
+      choices.push({deviceId:id, offline, jobs:report.jobs.map(job=>offline ? {...job,cancellable:false} : job)});
+    }
+    return choices.sort((a,b)=>Number(b.jobs.some(j=>j.cancellable))-Number(a.jobs.some(j=>j.cancellable)) ||
+      (b.jobs[0]?.updatedAt||0)-(a.jobs[0]?.updatedAt||0))[0] || null;
+  }
+
   function fleetSpeedReport(entries) {
     const match = entries.find(([id, snap]) => snap?.pwaAudit?.deviceId === id);
     if (!match) return null;
@@ -2410,6 +2422,7 @@
       releaseQueue: mergedReleaseQueue,
       // Only the designated PC publishes the audit, including in compact snapshots.
       pwaAudit: fleetSpeedReport(entries),
+      browserWork: fleetBrowserWork(entries),
       mfgTopup: bestMfgTopup || null,
       pcSetup: sanitizeFleetPcSetup(primarySnap?.pcSetup),
       ...(bestHide3p
@@ -3509,6 +3522,30 @@
       throw Error('Unconfirmed speed request');
     }
     return { ...reply, pwaAudit: { ...reply.pwaAudit, confirmedAt: Date.now(), offline: false } };
+  }
+
+  async function requestBrowserWork(targetDeviceId, input) {
+    if (!['state','cancel'].includes(input.action) || !targetDeviceId || targetDeviceId === 'auto') throw Error('Missing browser task or host');
+    const command = { action: input.action, id: input.id, createdAt: Date.now() };
+    const cmd = { type: 'browserWork', targetDeviceId, command };
+    const localOwner = localWsDevice?.id === targetDeviceId;
+    const local = localOwner && isLocalWsAuthoritativeForDevice(targetDeviceId);
+    const edge = edgeWsAuthed && edgeWs?.readyState === 1;
+    const timeout = 15000;
+    let reply;
+    if (local || edge) {
+      const rpc = await sendWsRpc(local ? localWs : edgeWs, { type: 'rpc_cmd', targetDeviceId, cmd }, timeout);
+      reply = rpc?.result;
+    } else if (localOwner && connMode === 'local' && localBridgeBase) {
+      const res = await authFetchLocal(localBridgeBase + '/api/rpc', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cmd), signal: AbortSignal.timeout(timeout)
+      });
+      reply = await res.json();
+    }
+    if (reply?.deviceId!==targetDeviceId || reply.browserWork?.deviceId!==targetDeviceId)
+      throw Error('Browser activity unconfirmed. Reconnect to check this task.');
+    return reply;
   }
 
   async function requestAutoQueue(command) {
@@ -9714,7 +9751,7 @@
     getLiveStreamForThread: (tid) =>
       liveStreamsByThreadId.get(cleanTargetThreadId(tid) || String(tid || '').trim()) || null,
     getUnifiedFleetDevices,
-    requestAutoJob, requestAutoQueue, requestPwaAudit,
+    requestAutoJob, requestAutoQueue, requestPwaAudit, requestBrowserWork,
     autoQueueConnected: () => edgeWsAuthed && edgeWs?.readyState === 1,
     handleAccountSignInAct,
     hasAnyPairingCredentials,

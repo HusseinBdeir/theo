@@ -233,8 +233,11 @@ async function acquireLightSeat({ label = 'theo-gate', rootDir = '', priority = 
     const slotPath = candidates.find((p) => fs.existsSync(p));
     if (!slotPath) return { entered: false, waitedMs: 0, token: '', lockFile: '', leaveSync() {} };
     const mod = await import(pathToFileURL(slotPath).href);
+    // A scheduled measurement should yield to competing launches and let
+    // the next tick retry. Do not block the child for a whole seat timeout.
+    const timing = label.startsWith('pwa-audit-');
     return typeof mod.enterLightSuiteSync === 'function'
-      ? mod.enterLightSuiteSync({ label, priority })
+      ? mod.enterLightSuiteSync({ label, priority, ...(timing ? {waitMs: 250, pollMs: 40, quiet: true} : {}) })
       : { entered: false, waitedMs: 0, token: '', lockFile: '', leaveSync() {} };
   } catch {
     return { entered: false, waitedMs: 0, token: '', lockFile: '', leaveSync() {} };
@@ -357,6 +360,10 @@ async function openGateBrowserSession({
 
   const edgeExe = findEdgeBinary();
   const lightSeat = await acquireLightSeat({ label, rootDir, priority: false, skip: skipSeat });
+  if (!skipSeat && (!lightSeat.entered || lightSeat.failOpen || !lightSeat.token)) {
+    lightSeat.leaveSync();
+    throw Error('The browser gate requires a live seat. Retry when capacity returns.');
+  }
   let edgeProc = null;
   let userDataDir = '';
   let ownedCdp = null;

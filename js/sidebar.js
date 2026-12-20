@@ -6623,7 +6623,8 @@
     const statusBtn = S.$('ide-status-release');
     if (!secEl || !bodyEl) return;
     const speed = S.pwaAudit.button();
-    S.domPatch.setHtml(S.$('ide-pwa-speed'), speed);
+    // Browser tasks of the paired PC sit under PWA Speed (views.js createBrowserWorkView); '' from an older Hub.
+    S.domPatch.setHtml(S.$('ide-pwa-speed'), speed + S.browserWork.activityHtml('ide'));
     const q = releaseQueueWithShipNext(S.appState?.releaseQueue) || (speed ? {} : null);
     const list = (k) => (Array.isArray(q?.[k]) ? q[k] : []);
     const releasing = list('releasing');

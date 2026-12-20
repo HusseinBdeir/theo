@@ -14738,6 +14738,120 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   #pwa-speed section { padding: 14px; }
 }
 
+/* Browser work (views.js createBrowserWorkView): one row that folds, above the composer of the conversation
+   that asked, and the same rows under PWA Speed in the release popover and on Pulse. */
+#chat-browser-work:not([hidden]) {
+  flex: none;
+  width: min(760px, calc(100% - 24px));
+  max-height: 34vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  /* A control scrolled to by the keyboard clears the sticky fold control and keeps its focus ring. */
+  scroll-padding-block: 52px 8px;
+  margin: 0 auto 6px;
+}
+.bw-thread,
+.bw-activity {
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.bw-thread {
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--steel);
+  border-radius: var(--r-lg);
+  background: var(--bg-ink);
+}
+.bw-thread.is-live { border-left-color: var(--emerald); }
+.bw-thread.is-attention { border-left-color: var(--amber); }
+.bw-thread.is-done { border-left-color: var(--brass); }
+/* The fold control stays reachable while a long row scrolls under it. */
+.bw-thread > summary {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 7px 11px;
+  border-radius: var(--r-lg);
+  background: var(--bg-ink);
+  cursor: pointer;
+}
+.bw-sum-title { margin-right: 8px; color: var(--text-heading); font-weight: 650; }
+/* One open task already says this in its row. */
+.bw-thread[open] .bw-sum-text.is-single { display: none; }
+.bw-thread > summary:focus-visible { outline: 2px solid var(--brass); outline-offset: -2px; }
+.bw-btn:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
+.bw-list { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 8px; }
+.bw-activity .bw-list { padding: 0; }
+.bw-job {
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-left: 2px solid var(--steel);
+  border-radius: var(--r-md);
+  background: var(--bg-card);
+}
+.bw-job.is-live { border-left-color: var(--emerald); }
+.bw-job.is-attention { border-left-color: var(--amber); }
+.bw-job.is-done { border-left-color: var(--brass); }
+.bw-job.is-quiet { border-left-color: var(--text-muted); }
+.bw-job-head,
+.bw-activity-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+.bw-job-head strong,
+.bw-activity-head strong { color: var(--text-heading); font-weight: 650; }
+.bw-chip {
+  padding: 1px 8px;
+  border: 1px solid var(--chip-border);
+  border-radius: var(--r-pill);
+  background: var(--chip-bg);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.bw-job.is-live .bw-chip { border-color: var(--emerald-line); background: var(--emerald-soft); }
+.bw-job.is-attention .bw-chip { border-color: var(--amber-line); background: var(--amber-soft); }
+.bw-job-owner,
+.bw-job-meta,
+.bw-hint { color: var(--text-muted); font-size: var(--fs-sm); }
+.bw-job-reason { margin-top: 2px; color: var(--text-primary); }
+.bw-job-notes:empty { display: none; }
+.bw-job-notes > div { margin-top: 4px; }
+.bw-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.bw-keep { margin-top: 0; padding: 0 8px 8px; }
+.bw-btn {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 5px 11px;
+  border: 1px solid var(--chip-border);
+  border-radius: var(--r-md);
+  background: var(--chip-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.bw-btn:hover { background: var(--chip-hover-bg); }
+.bw-btn.is-danger { border-color: var(--crimson-line); background: var(--crimson-soft); color: var(--crimson); }
+.bw-btn[aria-disabled="true"] { opacity: .55; cursor: default; }
+.bw-activity-head { margin-bottom: 6px; }
+#ide-browser-work { margin-top: 8px; }
+#ide-browser-work .bw-list { max-height: 240px; overflow-y: auto; }
+#pulse-browser-work { padding: 10px 12px; border-left-color: var(--steel); }
+@media (max-width: 768px), (pointer: coarse) {
+  .bw-btn { min-height: 44px; }
+  .bw-thread > summary { min-height: 44px; padding-block: 11px; box-sizing: border-box; }
+}
+
 .pwa-ready-card {
   margin-bottom: 12px;
   border-radius: var(--r-lg);

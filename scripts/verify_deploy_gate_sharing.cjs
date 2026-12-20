@@ -573,6 +573,13 @@ async function runTests() {
         const check = 'pwa_checks/145-turn-rendering.cjs';
         fs.copyFileSync(path.join(__dirname, check), path.join(dir, check));
       }
+      // The gate hashes its turn fixtures outside scripts too. Without both
+      // files this case exercises a missing input instead of a changed deploy.
+      for (const rel of ['test/turn-fixtures/cases.json','test/turn-rendering.test.cjs']) {
+        const dst = path.resolve(selfEditScripts,'..',rel);
+        fs.mkdirSync(path.dirname(dst),{recursive:true});
+        fs.copyFileSync(path.join(REPO_ROOT,rel),dst);
+      }
       const selfEditHub = makeHubStub(path.join(tmpRoot, 'self-edit-hub'), tokenHub);
       fs.mkdirSync(path.join(selfEditHub, 'test'), { recursive: true });
       fs.writeFileSync(
