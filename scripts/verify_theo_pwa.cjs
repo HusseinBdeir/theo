@@ -8239,7 +8239,7 @@ async function main() {
           document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
           return { foundLabel, rowPinned, cmdSent };
         })()`);
-        assert.ok(cmdPalettePin.foundLabel.includes('Pin / Unpin Active Chat'), `Expected Pin / Unpin Active Chat in Cmd Palette, got: ${cmdPalettePin.foundLabel}`);
+        assert.ok(cmdPalettePin.foundLabel.includes('Pin or unpin this chat'), `Expected Pin or unpin this chat in Cmd Palette, got: ${cmdPalettePin.foundLabel}`);
         assert.strictEqual(cmdPalettePin.rowPinned, true);
         assert.strictEqual(cmdPalettePin.cmdSent?.action, 'pin');
         assert.strictEqual(cmdPalettePin.cmdSent?.threadId, 'pin-grp-new-unpinned');
@@ -8851,7 +8851,7 @@ async function main() {
           await new Promise((r) => setTimeout(r, 30));
           document.getElementById('open-cmd-palette')?.click();
           await new Promise((r) => setTimeout(r, 30));
-          [...document.querySelectorAll('#cmd-results button')].find(b => b.innerText.trim().startsWith('All commands'))?.click();
+          document.getElementById('cmd-all-commands').click();
           document.querySelector('#cmd-results [data-cmd-act="new-agy"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
           const prefsAfterCmd = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
@@ -10098,7 +10098,7 @@ async function main() {
       const cmdViewRoutes = await evalJs(`(async () => {
         document.getElementById('open-cmd-palette')?.click();
         await new Promise((r) => setTimeout(r, 30));
-        [...document.querySelectorAll('#cmd-results button')].find(b => b.innerText.trim().startsWith('All commands'))?.click();
+        document.getElementById('cmd-all-commands').click();
         const hasPulseCmd = Boolean(document.querySelector('#cmd-results [data-cmd-act="tab-pulse"]'));
         const hasSessCmd = Boolean(document.querySelector('#cmd-results [data-cmd-act="tab-sessions"]'));
         document.querySelector('#cmd-results [data-cmd-act="tab-sessions"]')?.click();
@@ -10638,7 +10638,7 @@ async function main() {
           await new Promise((r) => setTimeout(r, 30));
           const recentFirst = Boolean(document.querySelector('#cmd-results button')?.dataset.cmdThread)
             && !document.querySelector('#cmd-results [data-cmd-act^="tab-"]');
-          [...document.querySelectorAll('#cmd-results button')].find(b => b.innerText.trim().startsWith('All commands'))?.click();
+          document.getElementById('cmd-all-commands').click();
           const cmdActs = Array.from(document.querySelectorAll('#cmd-results [data-cmd-act]')).map((b) => b.dataset.cmdAct);
           const hasAll4Views = ['tab-pulse', 'tab-sessions', 'tab-workspaces', 'tab-analytics'].every((v) => cmdActs.includes(v));
           document.getElementById('cmd-close')?.click();
@@ -21484,10 +21484,13 @@ async function main() {
         })()`);
         await waitCond49(() => evalJs(`Boolean(!document.getElementById('cmd-modal')?.hidden && document.querySelector('#cmd-results [data-cmd-act="toggle-quiet-host"]'))`), 'cmd-modal exposes toggle-quiet-host');
         const cmdText49 = await evalJs(`document.querySelector('#cmd-results [data-cmd-act="toggle-quiet-host"]')?.textContent || ''`);
-        assert.ok(/Disable Quiet Host \(1-Lane Desk Mode · ends in (2h|1h 59m)\)/.test(cmdText49), `Cmd+K title mismatch: "${cmdText49}"`);
+        assert.ok(/Turn off Quiet Host[\s\S]*Office Desktop[\s\S]*ends in (2h|1h 59m)[\s\S]*one lane at a time/.test(cmdText49), `Cmd+K title mismatch: "${cmdText49}"`);
 
         await evalJs(`(() => { document.querySelector('#cmd-results [data-cmd-act="toggle-quiet-host"]')?.click(); return true; })()`);
-        await waitCond49(() => evalJs(`document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-desk"]')?.getAttribute('aria-pressed') === 'false'`), 'Cmd+K toggle disables Quiet Host');
+        assert.strictEqual(await evalJs(`document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-desk"]').getAttribute('aria-pressed')`), 'true', 'Selecting a host command must not change host state');
+        assert.strictEqual(await evalJs(`document.querySelector('#cmd-confirm:not([hidden]) #cmd-confirm-text')?.textContent`), 'Turn off Quiet Host on Office Desktop?');
+        await evalJs(`document.getElementById('cmd-confirm-run').click()`);
+        await waitCond49(() => evalJs(`document.querySelector('#pulse-fleet-strip [data-quiet-toggle="dev49-desk"]')?.getAttribute('aria-pressed') === 'false'`), 'Confirmed Cmd+K toggle disables Quiet Host');
 
         // Clock-skewed peer (dev49-lap started 60s ahead in the future): toggling peer flips updatedAt > peerSkewAt49 and updates Cmd+K
         await evalJs(`(() => {
@@ -21567,7 +21570,7 @@ async function main() {
           }
           return true;
         })()`);
-        await waitCond49(() => evalJs(`(document.querySelector('#cmd-results [data-cmd-act="toggle-quiet-host"]')?.textContent || '').includes('Enable Quiet Host for 2h (1-Lane Desk Mode)')`), 'Cmd+K offers Enable for 2h after the end');
+        await waitCond49(() => evalJs(`(document.querySelector('#cmd-results [data-cmd-act="toggle-quiet-host"]')?.textContent || '').includes('Turn on Quiet Host for 2 hours')`), 'Cmd+K offers Enable for 2h after the end');
         await evalJs(`(() => { document.getElementById('cmd-modal-close')?.click(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; })()`);
 
         // Verify peer cache persists across offline reload + single deduplicated outbox item when offline
