@@ -23743,6 +23743,19 @@ async function main() {
       }
     }
 
+    const revealReplies = async () => {
+      const opened = await evalJs(`(() => {
+        const strip = document.getElementById('composer-suggest-strip');
+        if (!strip.hidden || strip.getClientRects().length) return 'already open';
+        document.getElementById('btn-composer-attach').click();
+        const button = document.getElementById('btn-composer-suggestions');
+        if (!button.getClientRects().length) return 'missing menu item';
+        button.click();
+        return strip.getClientRects().length && document.getElementById('composer-plus-menu').hidden ? 'opened' : 'failed';
+      })()`);
+      assert.strictEqual(opened, 'opened', 'Replies appear only on request');
+    };
+
     // Adversarial #56: Prompt Suggestions (Claude Pass-Through, Deterministic Extractor, Workers AI Fallback, Tab/Space/LeftArrow Fill & Mobile Parity)
     {
       const now54 = Date.now();
@@ -23935,7 +23948,8 @@ async function main() {
           document.getElementById('mobile-sync-btn')?.click();
           return true;
         })()`);
-        await waitCond54(`Boolean(document.querySelector('#composer-suggest-strip [data-suggest-fill]'))`, 'phase suggestion strip visible');
+        await waitCond54(`Boolean(document.querySelector('#composer-suggest-strip [data-suggest-fill]'))`, 'phase suggestions available');
+        await revealReplies();
 
         // 1. Deterministic Phase 3 + #1/#2 chips & zero [title]
         const phaseCheck = await evalJs(`(() => {
@@ -23995,7 +24009,7 @@ async function main() {
           inp.focus();
           return true;
         })()`);
-        await waitCond54(`!document.getElementById('composer-suggest-strip')?.hidden`, 'strip returns when cleared');
+        await waitCond54(`document.getElementById('composer-input').placeholder === 'Commence Phase 3'`, 'phase shortcut returns when cleared');
         await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', text: ' ', unmodifiedText: ' ', windowsVirtualKeyCode: 32 }, sessionId);
         await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }, sessionId);
         assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Commence Phase 3', 'Empty Space must fill suggestion');
@@ -24007,7 +24021,7 @@ async function main() {
           inp.focus();
           return true;
         })()`);
-        await waitCond54(`!document.getElementById('composer-suggest-strip')?.hidden`, 'strip returns again');
+        await waitCond54(`document.getElementById('composer-input').placeholder === 'Commence Phase 3'`, 'phase shortcut returns again');
         await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 }, sessionId);
         await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 }, sessionId);
         assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Commence Phase 3', 'Empty ArrowLeft must fill suggestion');
@@ -24019,7 +24033,8 @@ async function main() {
           inp.dispatchEvent(new Event('input', { bubbles: true }));
           return true;
         })()`);
-        await waitCond54(`Boolean(document.querySelector('#composer-suggest-strip [data-suggest-fill="Work on #2"]'))`, 'secondary chip visible');
+        await waitCond54(`Boolean(document.querySelector('#composer-suggest-strip [data-suggest-fill="Work on #2"]'))`, 'secondary chip available');
+        await revealReplies();
         await evalJs(`(() => { document.querySelector('#composer-suggest-strip [data-suggest-fill="Work on #2"]')?.click(); return true; })()`);
         assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Work on #2', 'Pill click must fill secondary chip');
 
@@ -24030,7 +24045,7 @@ async function main() {
           inp.focus();
           return true;
         })()`);
-        await waitCond54(`!document.getElementById('composer-suggest-strip')?.hidden`, 'strip visible before Escape');
+        await revealReplies();
         await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, sessionId);
         await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, sessionId);
         assert.strictEqual(await evalJs(`Boolean(document.getElementById('composer-suggest-strip')?.hidden)`), true, 'Escape must dismiss strip for that turn');
@@ -24055,10 +24070,25 @@ async function main() {
         // 6. Switch to Agreement thread ("Yes, proceed") & Claude thread (live promptSuggestion), plus dismiss button
         await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-agree"]')?.click(); return true; })()`);
         await waitCond54(`document.getElementById('composer-input')?.placeholder === 'Yes, proceed'`, 'Agreement thread deterministic suggestion');
+        await revealReplies();
         await evalJs(`(() => { document.querySelector('#composer-suggest-strip [data-suggest-dismiss]')?.click(); return true; })()`);
         assert.strictEqual(await evalJs(`Boolean(document.getElementById('composer-suggest-strip')?.hidden)`), true, 'Dismiss button hides strip');
 
         await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-claude"]')?.click(); return true; })()`);
+        const checkCollapsed = async text => {
+          await waitCond54(`document.querySelector('#composer-suggest-strip .is-primary')?.dataset.suggestFill === ${JSON.stringify(text)}`, 'generated reply available');
+          assert.strictEqual(await evalJs(`(() => {
+            const input = document.getElementById('composer-input');
+            if (input.placeholder !== input.dataset.defaultPlaceholder) return 'placeholder';
+            for (const key of ['Tab', ' ', 'ArrowLeft']) {
+              input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+              if (input.value) return key;
+            }
+            return 'collapsed';
+          })()`), 'collapsed');
+        };
+        await checkCollapsed('Run npm test across theo-hub');
+        await revealReplies();
         await waitCond54(`document.getElementById('composer-input')?.placeholder === 'Run npm test across theo-hub'`, 'Claude live promptSuggestion pass-through');
 
         // 7. Workers AI fallback on open-ended Gemini turn + cache dedup + ai_error backoff + Private/ skip
@@ -24067,6 +24097,8 @@ async function main() {
           document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-open-ai"]')?.click();
           return true;
         })()`);
+        await checkCollapsed('Deploy the worker and verify health');
+        await revealReplies();
         await waitCond54(`document.getElementById('composer-input')?.placeholder === 'Deploy the worker and verify health'`, 'Workers AI suggestion arrives & updates DOM surgically');
         assert.strictEqual(suggestCalls54.length, 1, 'Open-ended turn should invoke /api/suggest-prompt once');
         // Re-trigger input/focus cycle and ensure cached (no duplicate network call)
@@ -24093,19 +24125,21 @@ async function main() {
 
         // Busy session suppression: when a thread transitions to working, strip hides
         busyOverride54 = true;
-        srv.mockStatePayload.rows[0].status = 'working';
+        const phaseRow = srv.mockStatePayload.rows.find(r => r.id === thrPhase.id);
+        phaseRow.status = 'working';
         await evalJs(`(() => {
           document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-phase"]')?.click();
           document.getElementById('mobile-sync-btn')?.click();
           return true;
         })()`);
-        await waitCond54(`Boolean(document.getElementById('composer-suggest-strip')?.hidden)`, 'Working session must suppress suggestion strip');
+        await waitCond54(`document.getElementById('composer-suggest-strip').hidden && document.getElementById('btn-composer-suggestions').hidden`, 'Working session must suppress suggestions');
         busyOverride54 = false;
-        srv.mockStatePayload.rows[0].status = 'completed';
+        phaseRow.status = 'completed';
 
         // 8. Mobile 390x844 dark & light geometry check (0px overflow, 0 [title])
         await evalJs(`(() => { document.querySelector('#ide-editor-tabs [data-editor-tab-id="p54-open-ai"]')?.click(); return true; })()`);
-        await waitCond54(`!document.getElementById('composer-suggest-strip')?.hidden`, 're-open AI suggestion for mobile geometry');
+        await checkCollapsed('Deploy the worker and verify health');
+        await revealReplies();
         for (const theme54 of ['dark', 'light']) {
           await evalJs(`(() => { document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme54)}); return true; })()`);
           await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
@@ -24926,6 +24960,7 @@ async function main() {
         assert.deepStrictEqual(neu57.fills, ['Work on #1', 'Work on #2'], JSON.stringify(neu57));
         assert.strictEqual(await evalJs(`document.body.innerText.includes('Ship the release') && !/previous request stopped on a usage limit|engine stopped before|may have been cut off/i.test(document.body.innerText)`), true, 'Only the owner prompt appears in chat');
         assert.strictEqual(neu57.titles, 0);
+        await revealReplies();
         if (process.env.THEO_PWA_SHOT_DIR) {
           // Opt-in visual check: only the reply's numbered suggestions.
           const box58 = await evalJs(`(() => {
@@ -24943,7 +24978,8 @@ async function main() {
         assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), 'Work on #1', 'Reply choice fills the composer');
         assert.strictEqual(await evalJs(`Boolean(document.getElementById('composer-suggest-strip')?.hidden)`), true, 'Strip hides once the box holds text');
         await evalJs(`(() => { const inp = document.getElementById('composer-input'); inp.value = ''; inp.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
-        await waitCond57(`!document.getElementById('composer-suggest-strip')?.hidden`, 'strip back after clearing');
+        await waitCond57(`(${stripState57}).fills.includes('Work on #1')`, 'choices available after clearing');
+        assert.ok((await evalJs(stripState57)).hidden);
         await new Promise((r) => setTimeout(r, 900));
         // Reopen the same conversation with the legacy browser data still present.
         for (let boot57 = 0; boot57 < 2; boot57 += 1) {
@@ -24968,6 +25004,7 @@ async function main() {
         for (const theme57 of ['dark', 'light']) {
           await evalJs(`(() => { document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme57)}); return true; })()`);
           await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+          if (theme57 === 'dark') await revealReplies();
           const mob57 = await evalJs(`(() => {
             const strip = document.getElementById('composer-suggest-strip');
             const rect = strip?.getBoundingClientRect();

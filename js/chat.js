@@ -13148,7 +13148,7 @@
     '<svg class="suggest-pill-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 3.5v4.2a2 2 0 0 1-2 2H4"/><path d="M6.8 7L4 9.7l2.8 2.8"/></svg>';
   const SUGGEST_DISMISS_SVG =
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
-  let activeComposerSuggestionState = { threadId: '', turnKey: '', primary: '', chips: [] };
+  let activeComposerSuggestionState = { threadId: '', turnKey: '', primary: '', expanded: false };
   let lastRenderedSuggestSig = '';
   const dismissedSuggestionTurnKeys = new Set();
 
@@ -13457,25 +13457,7 @@
         new RegExp(`\\bnext\\s+${lbl}\\b`, 'i').test(cleanBody);
     }
 
-    // Tier 1: Live Claude prompt_suggestion pass-through (never while working)
-    const isWorkingRow = activeRow?.status === 'working' || threadDetail?.status === 'working';
-    const liveClaudeSug = !isWorkingRow
-      ? sanitizeClientSuggestedPrompt(threadDetail?.promptSuggestion || activeRow?.promptSuggestion || '')
-      : '';
-    if (liveClaudeSug) {
-      const liveChips = chips.filter((c) => c.toLowerCase() !== liveClaudeSug.toLowerCase());
-      if (planPrompt && liveChips.length < 3 && liveClaudeSug.toLowerCase() !== planPrompt.toLowerCase()) {
-        liveChips.push(planPrompt);
-      }
-      return {
-        primary: liveClaudeSug,
-        chips: liveChips.slice(0, 3),
-        source: 'claude_live',
-        cleanBody
-      };
-    }
-
-    // Tier 2: Deterministic tail cues on last 2 non-empty paragraphs
+    // Shared handoff cues take precedence over generated follow-ups.
     const paras = cleanBody
       .split(/\n{2,}/)
       .map((p) => p.replace(/\s+/g, ' ').trim())
@@ -13523,15 +13505,19 @@
       }
     }
 
+    const live = activeRow?.status !== 'working' && threadDetail?.status !== 'working'
+      ? sanitizeClientSuggestedPrompt(threadDetail?.promptSuggestion || activeRow?.promptSuggestion || '')
+      : '';
+    if (primary && live) pushChip(live);
     return {
-      primary,
+      primary: primary || live,
       chips: chips.filter((c) => !primary || c.toLowerCase() !== primary.toLowerCase()).slice(0, 3),
-      source: primary ? 'deterministic' : 'none',
+      source: primary ? 'deterministic' : live ? 'provider' : 'none',
       cleanBody
     };
   }
 
-  function applyComposerSuggestionDom(primary, chips, tid, turnKey, defaultPh) {
+  function applyComposerSuggestionDom(primary, chips, tid, turnKey, defaultPh, handoff = false) {
     const stripEl = S.$('composer-suggest-strip');
     const inp = S.$('composer-input');
     const cleanPrimary = sanitizeClientSuggestedPrompt(primary);
@@ -13546,20 +13532,23 @@
       cleanChips.push(cc);
       if (cleanChips.length >= 3) break;
     }
-    activeComposerSuggestionState = {
-      threadId: tid || '',
-      turnKey: turnKey || '',
-      primary: cleanPrimary,
-      chips: cleanChips
-    };
+    const available = Boolean(cleanPrimary || cleanChips.length);
+    const showButton = S.$('btn-composer-suggestions');
+    // Opening the row applies only to this answer. A draft or session change collapses it.
+    const previous = activeComposerSuggestionState;
+    const expanded = available && previous.expanded && previous.threadId === tid && previous.turnKey === turnKey;
+    if (showButton) showButton.hidden = !available || expanded;
+    // Keyboard shortcuts must never fill an invisible generated suggestion.
+    const visiblePrimary = expanded || handoff ? cleanPrimary : '';
+    activeComposerSuggestionState = { threadId: tid, turnKey, expanded, primary: visiblePrimary };
 
     if (inp) {
-      inp.placeholder = cleanPrimary || defaultPh;
-      inp.classList.toggle('has-prompt-suggestion', Boolean(cleanPrimary));
+      inp.placeholder = visiblePrimary || defaultPh;
+      inp.classList.toggle('has-prompt-suggestion', Boolean(visiblePrimary));
     }
 
     if (!stripEl) return;
-    if (!cleanPrimary && cleanChips.length === 0) {
+    if (!available) {
       if (!stripEl.hidden) stripEl.hidden = true;
       if (lastRenderedSuggestSig !== '') {
         stripEl.innerHTML = '';
@@ -13587,12 +13576,11 @@
       stripEl.innerHTML = parts.join('');
       lastRenderedSuggestSig = sig;
     }
-    stripEl.hidden = false;
+    stripEl.hidden = !expanded;
   }
 
   function syncComposerPromptSuggestions() {
     const inp = S.$('composer-input');
-    const stripEl = S.$('composer-suggest-strip');
     const defaultPh =
       inp?.dataset?.defaultPlaceholder || 'Ask anything, @ to mention workspace, / for actions…';
 
@@ -13608,9 +13596,8 @@
 
     const tid = String(S.prefs.selectedThreadId || '').trim();
     const slashPop = S.$('composer-slash-popover');
-    const plusMenu = S.$('composer-plus-menu');
     const qDock = S.$('chat-question-dock');
-    const hasOpenPop = Boolean((slashPop && !slashPop.hidden) || (plusMenu && !plusMenu.hidden));
+    const hasOpenPop = Boolean(slashPop && !slashPop.hidden);
     const hasOpenQ = Boolean(qDock && !qDock.hidden);
     const hasDraft = Boolean(String(inp.value || '') !== '' || composerAttachments.length > 0);
     const isEditingSentTurn = Boolean(activeUserTurnEdit && activeUserTurnEdit.threadId === tid);
@@ -13694,7 +13681,7 @@
       }
     }
 
-    applyComposerSuggestionDom(primary, chips, tid, turnKey, defaultPh);
+    applyComposerSuggestionDom(primary, chips, tid, turnKey, defaultPh, det.source === 'deterministic');
   }
 
   function getPrimaryComposerSuggestion() {
@@ -20745,6 +20732,15 @@
       e.preventDefault();
       e.stopPropagation();
       insertComposerTriggerChar('@');
+    });
+    S.$('btn-composer-suggestions')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (S.isPinLocked?.()) return;
+      closeComposerPlusMenu();
+      activeComposerSuggestionState.expanded = true;
+      syncComposerPromptSuggestions();
+      S.$('composer-input')?.focus({ preventScroll: true });
     });
     S.$('btn-composer-plus-route')?.addEventListener('click', (e) => {
       e.preventDefault();

@@ -293,6 +293,16 @@ async function composer(left, right) {
   const prompt = 'Implement the plan';
   const commands = [];
   await api.withMockRemoteDispatchForTest(async () => {
+    thread.promptSuggestion = 'Run synthetic test with nested RARs';
+    select(left);
+    check(strip.hidden && !strip.getClientRects().length && input.placeholder === input.dataset.defaultPlaceholder,
+      'generated reply visible before request');
+    document.getElementById('btn-composer-attach').click();
+    document.getElementById('btn-composer-suggestions').click();
+    check(!strip.hidden && input.placeholder === thread.promptSuggestion, 'generated reply missing on request');
+    select(right);
+    select(left);
+    check(strip.hidden && input.placeholder !== thread.promptSuggestion, 'generated reply reopened on return');
     thread.messages = [
       thread.messages[0],
       { id: 'plan', role: 'assistant', text: progress + '\n\n' + answer, publicSegments: [
@@ -301,7 +311,7 @@ async function composer(left, right) {
     ];
     select(left);
     for (const key of ['Tab', 'ArrowLeft', ' ', 'Escape']) {
-      check(!input.value && !strip.hidden && input.placeholder === prompt, 'suggestion must use the answer');
+      check(!input.value && strip.hidden && input.placeholder === prompt, 'suggestion must use the answer');
       input.focus();
       input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
       if (key === 'Escape') {

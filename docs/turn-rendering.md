@@ -30,6 +30,10 @@ Codex supplies public phase labels on supported records. Claude, Antigravity and
 - For a new provider, register capabilities in both projects and supply equivalent synthetic cases for every scenario in `test/turn-fixtures/cases.json`. Include read-only providers. Keep `future-test` unregistered. Never add real account data to the examples.
 - The Hub parity guard checks the registry and send capabilities. The PWA fast test checks the complete fixture matrix. The browser check compares markup, accessible actions and styles across providers. Review changes to expected content by hand. Capture desktop and phone examples before and after intentional layout changes.
 
+## Suggested replies
+
+All providers keep the suggested reply row collapsed. Use **+** then **Show suggested replies** to reveal it for the current answer. Starting a draft or switching sessions closes the row. Generated suggestions stay out of the placeholder and keyboard shortcuts until revealed. Shared cues from the answer, such as "Implement the plan", still work in the empty input. Selecting a reply fills a draft without sending it.
+
 ## Verify a change
 
 Run `node --test test/turn-rendering.test.cjs`, `node scripts/verify_gate_pass_cache.cjs`, `node scripts/verify_experience.cjs` and `node scripts/verify_theo_pwa.cjs` from the PWA checkout. Check 145 exercises all providers and the fictional one, including reload, narrow screens and interactions. Check 94 protects activity order. Check 56 protects draft-only suggestion acceptance. Use isolated headless profiles and mock clipboard writes.
