@@ -5823,6 +5823,11 @@
         return;
       }
 
+      const viewBtn = e.target.closest('#acct-details-modal .acct-details-nav button');
+      if (viewBtn) {
+        S.selectDetailsView(viewBtn.getAttribute('aria-controls'));
+        return;
+      }
       const acctDetailsAct = e.target.closest('[data-acct-details-act]');
       if (acctDetailsAct) {
         e.preventDefault();
@@ -8191,7 +8196,7 @@
   // files, each one loaded). Anything short of that (no answer, an older worker, a mixed or half-loaded page, a
   // cache with a hole, the controller changing again meanwhile) reloads once, as before.
   // The stamp below moves with every other ?v= (pwa-version.py), so this file knows the build it shipped in.
-  const THEO_SHELL_STAMP = 'js/app.js?v=155.130.0';
+  const THEO_SHELL_STAMP = 'js/app.js?v=155.130.1';
   const SHELL_PROOF_TIMEOUT_MS = 2000;
   const SHELL_LOAD_WAIT_MS = 4000;
 
@@ -8349,7 +8354,7 @@
       );
 
       navigator.serviceWorker
-        .register('sw.js?v=155.130.0', { updateViaCache: 'none' })
+        .register('sw.js?v=155.130.1', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

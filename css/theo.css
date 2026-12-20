@@ -15678,55 +15678,160 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   border-color: var(--claude-line);
 }
 
-.acct-details-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 12px;
+#acct-details-modal {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
-
-.acct-details-item {
-  padding: 9px 10px;
-  border-radius: var(--r-md);
-  background: var(--bg-ink);
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.acct-details-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+#acct-details-modal .cmd-dialog {
+  max-width: 812px;
+  max-height: 100%;
+  overflow: hidden;
   font-size: var(--fs-md);
-  font-weight: 600;
-}
-
-.acct-details-meta {
-  font-size: var(--fs-xs);
-  color: var(--text-secondary);
-}
-
-.acct-capacity {
-  overflow-wrap: anywhere;
-  line-height: 1.55;
-}
-
-.acct-capacity summary {
-  cursor: pointer;
-  padding-block: 6px;
-  font-weight: 600;
   color: var(--text-primary);
+  line-height: 1.45;
+  --details-pad: 22px;
 }
-
-.acct-details-foot {
+.acct-details-head, .acct-details-nav, .acct-details-foot {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  flex: none;
+  padding-inline: var(--details-pad);
+  gap: 10px;
+}
+.acct-details-head { padding-block: 14px 4px; }
+#acct-details-title {
+  flex: 1;
+  color: var(--text-heading);
+  font-size: var(--fs-2xl);
+  line-height: 1.2;
+}
+.acct-details-head button, .acct-details-nav button, .acct-details-foot button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  border: 0;
+  border-radius: var(--r-md);
+  font: inherit;
+  font-weight: 500;
+  min-height: 34px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+#acct-details-modal button:hover { background: var(--tint-3); color: var(--text-heading); }
+#acct-details-close { font-size: var(--fs-2xl); width: 34px; }
+.acct-details-nav {
+  border-bottom: 1px solid var(--border-subtle);
+  gap: 22px;
+}
+.acct-details-nav button {
+  padding: 0;
+  min-height: 42px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.acct-details-nav button[aria-pressed="true"] {
+  color: var(--text-heading);
+  border-bottom-color: var(--steel);
+  font-weight: 600;
+}
+.acct-details-nav span, .acct-default {
+  background: var(--tint-2);
+  font-size: var(--fs-sm);
+  border-radius: var(--r-sm);
+  padding: 0 5px;
+}
+#acct-details-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: 0 var(--details-pad) 10px;
+  background: var(--bg-ink);
+}
+.acct-details-section h3 {
+  display: flex;
+  align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  margin: 0;
+  padding: 16px 0 4px;
+  font-size: var(--fs-lg);
+  color: var(--text-heading);
+}
+.acct-details-section .prov-glyph, .acct-details-section svg { width: 17px; height: 17px; }
+.acct-details-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(390px, 1.38fr);
+  column-gap: 22px;
+  align-items: center;
+  padding: 10px 0;
+}
+.acct-details-item + .acct-details-item, .acct-host-row, .acct-details-foot {
+  border-top: 1px solid var(--border-subtle);
+}
+.acct-details-section + .acct-details-section { border-top: 1px solid var(--tint-3); }
+.acct-identity strong, .acct-host-row strong {
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  color: var(--text-heading);
+}
+.acct-default { margin-left: 4px; color: var(--text-primary); }
+.acct-details-meta { color: var(--text-secondary); font-size: var(--fs-sm); margin-top: 2px; }
+.acct-reading-line {
+  display: grid;
+  grid-template-columns: 86px minmax(36px, 1fr) 73px 124px;
+  gap: 8px;
+  align-items: center;
+  font-size: var(--fs-sm);
+}
+.acct-reading-line + .acct-reading-line { margin-top: 5px; }
+.acct-reading-line strong { color: var(--text-heading); font-weight: 600; text-align: right; }
+.acct-reading-line span:last-child { text-align: right; color: var(--text-secondary); }
+.acct-reading-status { grid-column: 2 / -1; }
+.acct-track {
+  height: 6px;
+  background: var(--tint-2);
+  border-radius: var(--r-pill);
+  overflow: hidden;
+  color: var(--steel);
+}
+.acct-track.warn { color: var(--amber); }
+.acct-track.crit { color: var(--crimson); }
+.acct-track i { display: block; height: 100%; background: currentColor; border-radius: inherit; }
+.acct-capacity { grid-column: 1 / -1; line-height: 1.55; }
+.acct-capacity summary { cursor: pointer; padding-block: 5px; color: var(--text-primary); }
+.acct-host-row { padding: 14px 0; }
+.acct-host-row > div { flex: 1; min-width: 120px; }
+.acct-connection { margin-left: 6px; color: var(--text-secondary); }
+.acct-connection.online { color: var(--emerald); }
+#details-computers p, #details-accounts p { margin: 16px 0; }
+.acct-details-foot { justify-content: flex-end; padding-block: 12px; }
+.acct-details-foot button {
+  padding: 0 12px;
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+}
+#acct-details-modal [data-acct-details-act="add"] {
+  background: var(--text-heading);
+  color: var(--bg-ink);
+}
+#acct-details-modal [data-acct-details-act="add"]:hover { opacity: .85; }
+@media (max-width: 740px) {
+  #acct-details-modal .cmd-dialog { --details-pad: 14px; }
+  .acct-details-item { grid-template-columns: minmax(0, 1fr); row-gap: 7px; }
+  .acct-readings:empty { display: none; }
+  .acct-details-head { gap: 2px; padding-block: 4px 0; }
+  #acct-details-title { font-size: var(--fs-xl); }
+  #acct-details-modal button { min-height: 44px; }
+  .acct-details-foot { padding-block: 8px; gap: 6px; }
+  .acct-details-foot button { flex: 1; padding: 0 2px; }
+}
+@media (max-width: 460px) {
+  #acct-details-modal { padding-inline: 8px; }
+  .acct-reading-line { grid-template-columns: 84px 1fr auto; }
+  .acct-reading-line span:last-child:not(.acct-reading-status) { grid-column: 2 / -1; margin-top: -6px; }
+  .acct-details-head [data-model-guide] { font-size: var(--fs-sm); padding-inline: 4px; }
 }
 
 @media (max-width: 768px) {

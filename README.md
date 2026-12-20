@@ -23,7 +23,7 @@ Changes save locally and sync with the push subscription when connected. Muting 
 
 Open **•••** for **Details** and **Sort by quota**. Sorting is available when a provider has multiple accounts. Turn it off to restore manual order. In compact rows, ★ marks the default login only when the provider has multiple accounts. Open another account and choose **Set as default** to change it.
 
-When one provider has a backup and the other has a single signed-in account, **Details** labels the latter **Only login**. Use **Details** to toggle **Quiet** for a connected computer. Open an Antigravity account to hide or show its Claude and GPT quota bars. Use **Add** to connect another account at any time.
+In **Details**, compare accounts by provider. Bars show the percentage used and when it resets. Where short and weekly windows are listed separately, each has its own bar. A combined pool shows its most used window. **Refresh usage** requests new readings. **Computers** shows connection status and setup for each computer. Choose **Quiet** there to reduce browser concurrency for two hours. Open an Antigravity account in the sidebar to hide or show its Claude and GPT quota bars.
 
 ## Windows setup and checks
 

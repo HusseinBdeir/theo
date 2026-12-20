@@ -3248,18 +3248,38 @@
     `;
   }
 
+  function selectDetailsView(id) {
+    const modal = S.$('acct-details-modal');
+    for (const btn of modal.querySelectorAll('.acct-details-nav button')) {
+      const target = btn.getAttribute('aria-controls');
+      btn.setAttribute('aria-pressed', String(target === id));
+      S.$(target).hidden = target !== id;
+    }
+    modal.querySelector('.acct-details-foot').hidden = id !== 'details-accounts';
+    S.$('acct-details-body').scrollTop = 0;
+  }
+
+  let detailsOpener;
   function openAccountDetailsModal() {
     const modal = S.$('acct-details-modal');
     if (!modal) return;
-    renderAccountDetailsModal();
     const wasHidden = modal.hidden;
     modal.hidden = false;
-    if (wasHidden) S.pushUiHistoryState('acct-details-modal');
+    renderAccountDetailsModal();
+    if (wasHidden) {
+      detailsOpener = document.activeElement;
+      selectDetailsView('details-accounts');
+      S.$('acct-details-close').focus({ preventScroll: true });
+      S.pushUiHistoryState('acct-details-modal');
+    }
   }
 
   function closeAccountDetailsModal() {
     const modal = S.$('acct-details-modal');
-    if (modal) modal.hidden = true;
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    if (detailsOpener?.isConnected) detailsOpener.focus({ preventScroll: true });
+    detailsOpener = null;
   }
 
   function renderCapacityEvidence(acct, now, expanded) {
@@ -3274,19 +3294,19 @@
       const name = w.kind === 'weekly' ? 'Weekly' : w.kind === 'short' ? 'Short window' : 'Model limit';
       const time = new Date(w.resetMs).toLocaleString();
       const cost = Number.isFinite(w.upper) && w.upper > 0 && Number.isFinite(w.typical) && w.typical > 0
-        ? ' ? ' + w.typical.toPrecision(2) + ' to ' + w.upper.toPrecision(2) + ' points per similar turn' : '';
+        ? ' \u00b7 ' + w.typical.toPrecision(2) + ' to ' + w.upper.toPrecision(2) + ' points per similar turn' : '';
       const left = w.remainingPct > 0 && w.remainingPct < 1 ? '<1' : Math.floor(w.remainingPct);
-      return '<div>' + S.esc(name + ' ? ' + left + '% left ? resets ' + time +
-        ' ? ' + w.samples + ' samples' + cost) + '</div>';
+      return '<div>' + S.esc(name + ' \u00b7 ' + left + '% left, resets ' + time +
+        ' \u00b7 ' + w.samples + ' samples' + cost) + '</div>';
     });
     if (lines.some(line => !line)) return '';
     const ready = report.ready === true && Number.isSafeInteger(report.turns) && report.turns >= 0 &&
       Number.isSafeInteger(report.typical) && report.typical >= report.turns;
-    const estimate = ready ? 'About ' + report.turns + '?' + report.typical + ' similar turns' : 'Learning';
+    const estimate = ready ? 'About ' + report.turns + '\u2013' + report.typical + ' similar turns' : 'Learning';
     return '<details class="acct-capacity acct-details-meta"' + (expanded ? ' open' : '') + '>' +
-      '<summary>Auto ? ' + estimate + '</summary>' +
+      '<summary>Auto &middot; ' + estimate + '</summary>' +
       '<div>Last request checked at ' + S.esc(new Date(report.at).toLocaleTimeString()) +
-      (report.mode === 'adaptive' ? ' ? Forecast enabled' : ' ? Observation only') + '</div>' +
+      (report.mode === 'adaptive' ? ' \u00b7 Forecast enabled' : ' \u00b7 Observation only') + '</div>' +
       lines.join('') + (ready ? '<div>Estimates include recorded commitments. Actual usage varies.</div>' :
         '<div>Auto uses current balances and reset times while it learns.</div>') + '</details>';
   }
@@ -3300,7 +3320,33 @@
     return S.computeProviderStandbyNotice(counts);
   }
 
+  function detailsUsage(pool, info) {
+    const known = !info.accountUsageStale && !info.quotaNotice &&
+      (pool.state === 'fresh' || pool.state === 'exhausted') && Number.isFinite(pool.usedPct);
+    if (!known) {
+      const status = pool.state === 'ineligible' ? pool.summaryText
+        : info.quotaNotice || (info.accountUsageStale ? info.freshnessLabel : pool.summaryText);
+      return `<div class="acct-reading-line"><span>${S.esc(pool.shortLabel)}</span><span class="acct-reading-status">${S.esc(status || 'Usage unknown')}</span></div>`;
+    }
+    // Keep the pool summary unless every window can be identified unambiguously.
+    const windows = pool.bars.filter(bar => bar.windowLabel && bar.known && !bar.stale);
+    if (info.pools.length === 1 && windows.length === 2 && pool.bars.length === 2 &&
+        windows[0].windowLabel !== windows[1].windowLabel) {
+      return windows.map(bar => detailsMeter(bar.windowLabel, bar.pct, bar.resetText)).join('');
+    }
+    return detailsMeter(pool.shortLabel, pool.usedPct, pool.resetText);
+  }
+
+  function detailsMeter(label, value, reset) {
+    const pct = Math.max(0, Math.min(100, value));
+    const tone = pct >= 90 ? 'crit' : pct >= 78 ? 'warn' : '';
+    return `<div class="acct-reading-line tabular"><span>${S.esc(label)}</span>
+      <span class="acct-track ${tone}" aria-hidden="true"><i style="width:${pct}%"></i></span>
+      <strong>${pct}% used</strong><span>${S.esc(reset || 'Reset unknown')}</span></div>`;
+  }
+
   function renderAccountDetailsModal() {
+    if (S.$('acct-details-modal')?.hidden) return;
     const bodyEl = S.$('acct-details-body');
     if (!bodyEl) return;
     const { ordered } = S.getOrderedPulseQuotaCards();
@@ -3319,7 +3365,11 @@
               : 'Setup state pending';
             const pwrTxt = S.formatHostPowerBadge ? S.formatHostPowerBadge(d) : '';
             const isQuiet = Boolean(d.hostPower?.quietHost);
-            return `<div class="acct-details-meta acct-host-row"><span>${d.online ? '●' : '○'} <strong>${S.esc(d.name || d.id)}</strong>${pwrTxt ? ` · ${S.esc(pwrTxt)}` : ''} · ${S.esc(setupTxt)}</span><button type="button" class="fleet-quiet-pill tabular ${isQuiet ? 'active' : ''}" data-quiet-toggle="${S.esc(d.id)}" data-quiet-variant="modal" aria-pressed="${isQuiet ? 'true' : 'false'}"${S.quietPillAria ? ` aria-label="${S.esc(S.quietPillAria(d))}"` : ''}>${S.esc(S.quietPillLabel ? S.quietPillLabel(d, 'modal') : isQuiet ? 'Quiet ON' : 'Quiet')}</button></div>`;
+            return `<div class="acct-host-row">
+              <div><strong>${S.esc(d.name || d.id)}</strong> <span class="acct-connection${d.online ? ' online' : ''}">${d.online ? 'Online' : 'Offline'}</span>
+              <div class="acct-details-meta">${pwrTxt ? S.esc(pwrTxt) + ' &middot; ' : ''}${S.esc(setupTxt)}</div></div>
+              <button type="button" class="fleet-quiet-pill tabular ${isQuiet ? 'active' : ''}" data-quiet-toggle="${S.esc(d.id)}" data-quiet-variant="modal" aria-pressed="${isQuiet}" aria-label="${S.esc(S.quietPillAria(d))}">${S.esc(S.quietPillLabel(d, 'modal'))}</button>
+            </div>`;
           })
           .join('')
       : '<div class="acct-details-meta">No paired host connected yet.</div>';
@@ -3328,61 +3378,49 @@
     const expanded = new Set(Array.from(bodyEl.querySelectorAll('.acct-capacity[open]'),
       el => el.closest('[data-details-account-id]')?.dataset.detailsAccountId));
     const onlyLogin = syncAccountStandbyNotice(visibleRows);
-    const acctsHtml = visibleRows.length
-      ? visibleRows
-          .map(({ acct, provKey, isArraySource, snapshotStale, snapshotAt }) => {
-            const sameProvCards = visibleRows.filter((x) => x.provKey === provKey).map((x) => x.acct);
-            const info = S.inspectAccountUsageCard(acct, provKey, {
-              nowMs,
-              hide3p: /*parity:third_party_quota_toggle*/ provKey === 'antigravity' && S.isThirdPartyQuotaHidden(),
-              sameProvCards,
-              isArraySource: isArraySource !== false,
-              snapshotStale: Boolean(snapshotStale),
-              snapshotAt: Number(snapshotAt || 0)
-            });
-            const statusTags = [
-              info.signedIn && provKey === onlyLogin ? '<span class="ide-plan-tag">Only login</span>' : '',
-              info.isDefault ? '<span class="ide-acct-live-pill">Default</span>' : '',
-              info.runningCount > 0 ? `<span class="ide-plan-tag tabular">Running ${info.runningCount}</span>` : '',
-              `<span class="ide-plan-tag">${S.esc(info.eligibilityLabel)}</span>`
-            ]
-              .filter(Boolean)
-              .join(' ');
-            const poolSummary = info.signedIn
-              ? info.pools.map((p) => `${p.shortLabel}: ${p.summaryText}`).join(' · ')
-              : 'Not signed in';
-            return `
-              <div class="acct-details-item" data-details-account-id="${S.esc(info.id)}">
-                <div class="acct-details-top">
-                  <span>${S.esc(info.providerLabel)}${info.identityShort ? ` · ${S.esc(info.identityShort)}` : ''}</span>
-                  <span>${statusTags}</span>
-                </div>
-                <div class="acct-details-meta">${S.esc(info.identityFull)} · ${S.esc(info.shortPlan)}${info.freshnessLabel ? ` · ${S.esc(info.freshnessLabel)}` : ''}</div>
-                <div class="acct-details-meta">${S.esc(poolSummary)}</div>
-                ${info.signedIn && !snapshotStale ? renderCapacityEvidence(acct, nowMs, expanded.has(info.id)) : ''}
-              </div>
-            `;
-          })
-          .join('')
-      : '<div class="acct-details-meta">No signed-in accounts synced yet.</div>';
-
-    bodyEl.innerHTML = `
-      <div class="acct-details-section">
-        <div class="acct-details-heading">Connected accounts (${visibleRows.length})</div>
-        ${acctsHtml}
-      </div>
-      <div class="acct-details-section">
-        <div class="acct-details-heading">Host storage &amp; setup</div>
-        <div class="acct-details-item">
-          <div class="acct-details-meta">Tokens stay encrypted in host local vault storage; OAuth URLs and home paths are excluded from remote snapshots.</div>
-          ${hostListHtml}
-        </div>
-      </div>
-      <div class="acct-details-foot">
-        <button type="button" class="btn-ghost-sm" data-acct-details-act="refresh">↻ Refresh Quotas</button>
-        <button type="button" class="btn-brass-sm" data-acct-details-act="add">+ Add Account</button>
-      </div>
-    `;
+    const groups = new Map();
+    for (const row of visibleRows) {
+      if (!groups.has(row.provKey)) groups.set(row.provKey, []);
+      groups.get(row.provKey).push(row);
+    }
+    const sections = [];
+    for (const [provKey, rows] of groups) {
+      const sameProvCards = rows.map(row => row.acct);
+      const cards = rows.map(({ acct, isArraySource, snapshotStale, snapshotAt }) => {
+        const info = S.inspectAccountUsageCard(acct, provKey, {
+          nowMs, sameProvCards, isArraySource: isArraySource !== false, snapshotStale: Boolean(snapshotStale),
+          snapshotAt: Number(snapshotAt || 0),
+          hide3p: /*parity:third_party_quota_toggle*/ provKey === 'antigravity' && S.isThirdPartyQuotaHidden()
+        });
+        const showNickname = info.nickname && info.nickname !== info.shortEmail && info.nickname !== info.identityFull;
+        const meta = [info.shortPlan, info.signedIn && provKey === onlyLogin && 'Only login',
+          info.runningCount && `${info.runningCount} running`,
+          info.signedIn && !info.quotaNotice && !info.accountUsageStale && info.freshnessLabel];
+        const usage = info.signedIn ? info.pools.map(pool => detailsUsage(pool, info)).join('') : '';
+        return `<div class="acct-details-item" data-details-account-id="${S.esc(info.id)}">
+          <div class="acct-identity">
+            <strong>${showNickname ? S.esc(info.nickname) + ' &middot; ' : ''}${S.esc(info.identityFull)}</strong>
+            ${info.isDefault && rows.length > 1 ? '<span class="acct-default">Default</span>' : ''}
+            <div class="acct-details-meta">${meta.filter(Boolean).map(S.esc).join(' &middot; ')}</div>
+            ${!info.eligible || !info.allPoolsEligible ? `<div class="acct-warning">${S.esc(info.eligibilityLabel)}</div>` : ''}
+          </div>
+          <div class="acct-readings">${usage}</div>
+          ${info.signedIn && !snapshotStale ? renderCapacityEvidence(acct, nowMs, expanded.has(info.id)) : ''}
+        </div>`;
+      });
+      sections.push(`<section class="acct-details-section">
+        <h3><span class="prov-glyph" aria-hidden="true">${S.PROVIDER_ICONS[provKey] || ''}</span>${S.esc(S.providerLabel(provKey))}</h3>
+        ${cards.join('')}
+      </section>`);
+    }
+    S.$('acct-details-modal').querySelector('[aria-controls="details-accounts"] span').textContent = visibleRows.length;
+    S.$('acct-details-modal').querySelector('[aria-controls="details-computers"] span').textContent = fleetHosts.length;
+    S.domPatch.setHtml(S.$('details-accounts'), sections.join('') ||
+      '<p>No accounts yet. Choose Add account to connect one.</p>');
+    S.domPatch.setHtml(S.$('details-computers'), `
+      <p>Select Quiet to reduce browser activity on a computer for two hours. Select it again to turn it off early.</p>
+      ${hostListHtml}
+      <p class="acct-details-meta">Each computer stores its own encrypted sign-in tokens. Remote snapshots exclude sign-in links and home folder paths.</p>`);
   }
 
   function renderIdeHostHealthCards() {
@@ -7870,6 +7908,7 @@
 
     // 1. Accounts & Usage compact VS Code Hub cards + Pending Login + Exception Host Health Cards
     renderIdePendingLoginBanner();
+    renderAccountDetailsModal();
     renderIdeHostHealthCards();
     const hide3pSide = S.isThirdPartyQuotaHidden();
     const sideSortBtn = S.$('ide-acct-sort-btn');
@@ -10698,6 +10737,8 @@
     noteRowOverride,
     openAccountContextMenu,
     openAccountDetailsModal,
+    renderAccountDetailsModal,
+    selectDetailsView,
     openAddAccountTray,
     openBulkGroupSheet,
     openEditorTabContextMenu,

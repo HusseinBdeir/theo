@@ -358,7 +358,8 @@ module.exports = {
       await evalJs(`(() => { document.querySelector('#ide-context-menu [data-acct-menu-act="details"]')?.click(); return true; })()`);
       await waitCond118(`(() => { const m = document.getElementById('acct-details-modal'); return Boolean(m && !m.hidden); })()`, 'details sheet');
       const details118 = await evalJs(`(() => {
-        const items = Array.from(document.querySelectorAll('#acct-details-body .acct-details-item')).map((el) => el.textContent.replace(/\\s+/g, ' ').trim());
+        const items = Array.from(document.querySelectorAll('#acct-details-body .acct-details-item')).map((el) =>
+          el.closest('section').querySelector('h3').textContent.trim() + ' ' + el.textContent.replace(/\\s+/g, ' ').trim());
         document.getElementById('acct-details-close')?.click();
         return items.filter((t) => /codex118/.test(t));
       })()`);

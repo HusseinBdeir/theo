@@ -35166,6 +35166,29 @@ async function main() {
           };
         })()`);
         assert.deepStrictEqual(details21, { quiet: true, only: ['claude'] });
+        for (const width of [1440, 390, 320]) {
+          await cdp.send('Emulation.setDeviceMetricsOverride',
+            { width, height: width === 320 ? 568 : 900, deviceScaleFactor: 1, mobile: width < 640 }, sessionId);
+          const layout = await evalJs(`(() => {
+            const modal = document.getElementById('acct-details-modal');
+            const body = document.getElementById('acct-details-body');
+            const accounts = document.getElementById('details-accounts');
+            const fits = () => body.scrollWidth <= body.clientWidth && modal.scrollWidth <= innerWidth;
+            const rows = Array.from(accounts.querySelectorAll('.acct-details-item'));
+            const usage = rows.every(row => row.textContent.includes('% used') && !row.textContent.includes('Eligible'));
+            const groups = accounts.querySelectorAll('section h3').length;
+            body.scrollTop = body.scrollHeight;
+            const footer = modal.querySelector('.acct-details-foot').getBoundingClientRect();
+            const visible = footer.bottom <= innerHeight && footer.top >= body.getBoundingClientRect().bottom - 1;
+            const accountFit = fits();
+            modal.querySelector('[aria-controls="details-computers"]').click();
+            const computers = accounts.hidden && !!body.querySelector('[data-quiet-toggle]').offsetWidth && fits();
+            modal.querySelector('[aria-controls="details-accounts"]').click();
+            return [rows.length, groups, usage, visible, accountFit, computers, !accounts.hidden];
+          })()`);
+          assert.deepStrictEqual(layout, [3, 2, true, true, true, true, true], 'Account details at ' + width);
+        }
+        await evalJs(`document.getElementById('acct-details-close').click()`);
 
         // 1 Antigravity / 2 Claude on mobile Pulse + blocking overdue parityDue styling -> 0px overflow
         const blockingSnap = buildState79({
