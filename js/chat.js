@@ -5097,7 +5097,9 @@
         access.textContent = scope + ' · ' + current + (next ? '  ·  Switch to ' + next : '  ›');
         if (fleetWide && modeBtn.dataset.curClaudeMode === 'bypassPermissions') raised = 'Bypass';
         else if (control === codexAccessBtn && codexAccessBtn.dataset.curCodexAccess === 'full') raised = current;
-        access.onclick = () => {
+        access.onclick = event => {
+          // Only the forwarded click should reach the document's menu handlers.
+          event.stopPropagation();
           if (control.hidden || control.disabled || S.isShellNavigationBlocked()) return;
           // This one changes every connected computer, not only this draft: both ends and the reach are said first
           if (fleetWide && !window.confirm('Change Claude Code permissions from ' + current + ' to ' + next +
@@ -6947,7 +6949,7 @@
     }
     // A new draft has no session menu on a phone: what it held is in setup (syncPhoneComposerLayout)
     S.$('chat-more-wrap')?.classList.toggle('is-draft', Boolean(isNewDraft));
-    phoneTitle.lastElementChild.textContent =isNewDraft ? '' : [folderLabel, activeRow?.deviceName, activeRow?.statusLabel].filter(Boolean).join(' \u00b7 ');
+    phoneTitle.lastElementChild.textContent = isNewDraft ? '' : [folderLabel, activeRow?.deviceName, activeRow?.statusLabel].filter(Boolean).join(' \u00b7 ');
     renderChatPlanFamilySwitcher(activeRow, isNewDraft);
 
     const activeTidForCompact = S.cleanTargetThreadId(activeRow?.id || S.prefs.selectedThreadId);
@@ -19507,7 +19509,13 @@
       if ((res?.busy || res?.out?.busy) && !S.isHeadlessBrowser) {
         S.syncData?.({ toast: false })?.catch?.(() => {});
       }
-      S.showToast(res.error || res.out?.error || 'Failed to send message');
+      const reason = res.error || res.out?.error || 'Failed to send message';
+      if (S.isPhoneHome() && draftOwnerNow === currentComposerDraftKey()) {
+        const blocked = res.out?.blocked || res.blocked || '';
+        const remedy = /pair|untrusted/.test(blocked) ? 'pair'
+          : /account|quota|sign_in/.test(blocked) ? 'account' : 'retry';
+        holdPhoneSend(reason, remedy);
+      } else S.showToast(reason);
       return;
     }
 
@@ -21044,6 +21052,7 @@
         (S.appState?.rows || []).find((r) => r.id === S.prefs.selectedThreadId) || null,
         S.isNewSessionMode?.()
       );
+      syncPhoneComposerLayout(); // the setup line's own name and a held-send reason follow the new destination
       if (S.isNewSessionMode?.()) {
         if (S.isPhoneHome()) showPhoneChoice();
         S.syncNewDraftStandbyPrestage?.();
@@ -21064,6 +21073,7 @@
           (S.appState?.rows || []).find((r) => r.id === S.prefs.selectedThreadId) || null,
           false
         );
+        syncPhoneComposerLayout();
       }
     });
 

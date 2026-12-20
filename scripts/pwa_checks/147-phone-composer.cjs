@@ -142,6 +142,8 @@ module.exports = {
         };
       });
       await plus();
+      // Account/model confirmation toasts may still be fading over this row.
+      await wait('point147("#btn-composer-plus-file")?.hit', 'file action clear of toasts');
       await tap('#btn-composer-plus-file');
       await wait('q147("#composer-attachments").innerText.includes("proof.txt")', 'attachment preview');
     };
@@ -149,10 +151,11 @@ module.exports = {
     async function geometry() {
       assert.match(await evalJs('input147.placeholder'), /^Message\u2026$/);
       assert.strictEqual(await text('#chat-stream'), '', '#147 empty draft has no duplicate prompt');
-      assert.ok(!await visible('#btn-chat-more') && !await visible('#composer-send-btn'));
+      assert.ok(!await visible('#btn-chat-more') && !await visible('#composer-send-btn'), '#147 no draft More or empty Send');
       assert.match(await text('#phone-route-label'), /Default/i);
       assert.strictEqual(await text('#phone-auto-label'), 'Auto');
       assert.match(await text('#phone-access-label'), /bypass/i, '#147 elevated default');
+      await checkChevron(true);
       const menuName = await evalJs('q147("#phone-chat-menu").getAttribute("aria-label")');
       assert.match(menuName, /menu/i);
       assert.match(menuName, /\b1\b.*alert/i, '#147 Menu names the unread alert count');
@@ -201,12 +204,30 @@ module.exports = {
     }
 
     async function typing() {
+      // Reproduce viewport shrink independently of focus. Opening setup
+      // releases its fit, even before the browser reports the keyboard down.
+      await page(() => {
+        const vv = new EventTarget();
+        Object.assign(vv, { height: 844, width: innerWidth, offsetTop: 0, offsetLeft: 0, scale: 1, pageTop: 0, pageLeft: 0 });
+        input147.blur();
+        Object.defineProperty(window, 'visualViewport', { configurable: true, value: vv });
+        window.keyboard147 = height => {
+          vv.height = height;
+          vv.dispatchEvent(new Event('resize'));
+          window.dispatchEvent(new Event('resize'));
+        };
+        input147.focus();
+        keyboard147(458);
+      });
+      await wait('document.documentElement.classList.contains("composer-kb-open")', 'keyboard fit');
       const voice = await target('#btn-composer-voice');
       await evalJs('type147("left right", 5, 8)');
       const action = await target('#composer-send-btn');
       assert.ok(!await visible('#btn-composer-voice') && Math.abs(action.x - voice.x) <= 1 &&
         Math.abs(action.y - voice.y) <= 1, '#147 Send replaces voice in place');
       await setup();
+      assert.ok(await evalJs('!document.documentElement.classList.contains("composer-kb-open")'), '#147 setup releases keyboard fit');
+      await evalJs('keyboard147(844)');
       assert.ok(await visible('#composer-device-select') && await visible('#composer-repo-select'));
       assert.ok(await visible('#phone-setup-link') && await visible('#phone-setup-orchestrate') &&
         await visible('#phone-setup-context'), '#147 new draft actions in setup');
@@ -244,13 +265,21 @@ module.exports = {
       await send('Input.insertText', { text: '東京駅' });
       assert.deepStrictEqual(await evalJs('[input147 === q147("#composer-input"), input147.value, input147.selectionStart]'),
         [true, 'prefix 東京駅', 10], '#147 refresh during composition');
+      await evalJs('keyboard147(458)');
+      await wait('document.documentElement.classList.contains("composer-kb-open")', 'multiline keyboard');
       const initial = await evalJs('input147.clientHeight');
       await send('Input.insertText', { text: '\nline'.repeat(24) });
       await sleep(120);
       const tall = await evalJs('[input147.clientHeight, input147.scrollHeight, input147.scrollTop, getComputedStyle(input147).overflowY]');
       assert.ok(tall[0] > initial && tall[0] <= 180 && tall[1] > tall[0] &&
         tall[1] - tall[2] <= tall[0] + 2 && /auto|scroll/.test(tall[3]), '#147 scroll to last line ' + JSON.stringify(tall));
-      await evalJs('type147("")');
+      for (const selector of ['#composer-input', '#composer-send-btn']) {
+        const p = await target(selector);
+        assert.ok(p.y + p.height / 2 <= 458, '#147 last line and Send clear the keyboard');
+      }
+      await evalJs('keyboard147(844); type147("")');
+      await wait('!document.documentElement.classList.contains("composer-kb-open") && point147("#btn-composer-voice")?.y > 790',
+        'voice back in the resting slot after keyboard dismissal');
       assert.deepStrictEqual(await evalJs('commands147'), []);
     }
 
@@ -318,28 +347,34 @@ module.exports = {
           'claude:' + account.email, ['proof.txt']]], '#147 attachment-only send keeps explicit choices');
     }
 
-    async function recovery() {
+    async function recovery(accountRefused = false) {
       await boot(390);
       await startDraft();
       await chooseWorkspace();
       await attach();
-      await page(() => {
+      await page(accountRefused => {
         type147('keep this');
         window.__THEO_TEST_QUARANTINE_RES = async cmd => {
           commands147.push(structuredClone(cmd));
-          return { ok: false, noRetry: true, error: 'Computer offline' };
+          return accountRefused
+            ? { ok: false, noRetry: true, blocked: 'account_limit', error: 'Account at limit' }
+            : { ok: false, noRetry: true, error: 'Computer offline' };
         };
-      });
+      }, accountRefused);
       await tap('#composer-send-btn');
       await wait('input147.value === "keep this" && shown147(q147("#phone-send-note"))', 'inline refusal');
-      assert.match(await text('#phone-send-note-text'), /offline/i);
+      assert.match(await text('#phone-send-note-text'), accountRefused ? /account at limit/i : /offline/i);
       assert.match(await text('#composer-attachments'), /proof\.txt/);
       assert.strictEqual(await evalJs('q147("#composer-repo-select").value'), 'Atlas');
-      assert.strictEqual(await text('#phone-send-note-act'), 'Retry');
+      assert.strictEqual(await text('#phone-send-note-act'), accountRefused ? 'Choose account' : 'Retry');
       await tap('#phone-send-note-act');
+      if (accountRefused) {
+        await wait('shown147(q147("#model-picker-accounts [data-picker-select-account]"))', 'Choose account opens choices');
+        await closeSetup();
+      }
       await sleep(500);
       assert.deepStrictEqual(await evalJs('commands147.map(c => [c.type, c.workspace, c.prompt, c.attachments[0]?.name])'),
-        [['send', 'Atlas', 'keep this', 'proof.txt']], '#147 Retry checks availability without replaying');
+        [['send', 'Atlas', 'keep this', 'proof.txt']], '#147 recovery must never replay a refused send');
       assert.strictEqual(await evalJs('input147.value'), 'keep this');
       assert.match(await text('#composer-attachments'), /proof\.txt/);
     }
@@ -370,6 +405,7 @@ module.exports = {
       await startDraft();
       assert.ok(await evalJs('q147("#phone-thread").tabIndex < 0 && !q147("#phone-thread").hasAttribute("aria-haspopup")'),
         '#147 no switcher advertised with empty history');
+      await checkChevron(false);
       await tap('#phone-thread');
       assert.ok(!await visible('#phone-switcher'));
       await boot(390);
@@ -394,7 +430,14 @@ module.exports = {
       assert.match(await text('#phone-thread'), /Release notes[\s\S]*Atlas/);
       assert.doesNotMatch(await text('#phone-auto'), /Atlas/);
       assert.ok(!await visible('#phone-route-label') && !await visible('#phone-context-warn'));
-      await target('#btn-chat-more');
+      await tap('#btn-chat-more');
+      await wait('shown147(q147("#phone-index-open"))', 'Jump in session menu');
+      await pick('#phone-index-open');
+      await wait('q147("#phone-index").open', 'Jump to conversation');
+      assert.ok(!await visible('#chat-more-menu'));
+      assert.match(await text('#phone-index .phone-index-list'), /Earlier question/);
+      await tap('#phone-index [data-phone-close]');
+      await checkChevron(true);
       await setup();
       assert.ok(!await visible('#composer-repo-select') && !await visible('#composer-device-select'),
         '#147 route is fixed on replies');
@@ -452,6 +495,31 @@ module.exports = {
       assert.deepStrictEqual(await evalJs('commands147.map(c => [c.type, c.threadId])'), [['send', rows[0].id]]);
     }
 
+
+    // Measure the painted arrow relative to the letters, not the full-width
+    // switch target. The header's right edge can be a long way from a short title.
+    async function checkChevron(switchable) {
+      const { root } = await send('DOM.getDocument', { depth: 0 });
+      const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: '#phone-thread' });
+      const { node } = await send('DOM.describeNode', { nodeId });
+      const arrow = node.pseudoElements?.find(el => el.pseudoType === 'after');
+      assert.strictEqual(!!arrow, switchable, '#147 chevron only on a switchable title');
+      if (!switchable) return;
+      const { model } = await send('DOM.getBoxModel', { backendNodeId: arrow.backendNodeId });
+      const title = await page(() => {
+        const range = document.createRange();
+        range.selectNodeContents(q147('#chat-session-title'));
+        const { right, top, bottom } = range.getBoundingClientRect();
+        return { right, top, bottom, role: q147('#phone-thread').getAttribute('role') };
+      });
+      const x = (model.border[0] + model.border[4]) / 2;
+      const y = (model.border[1] + model.border[5]) / 2;
+      assert.strictEqual(title.role, 'button');
+      assert.ok(x > title.right && x - title.right <= 24 && y >= title.top && y <= title.bottom,
+        '#147 chevron next to title ' + JSON.stringify({ title, x, y }));
+      assert.ok(await page((x, y) => q147('#phone-thread').contains(document.elementFromPoint(x, y)), x, y));
+    }
+
     try {
       await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       await boot(390);
@@ -465,6 +533,7 @@ module.exports = {
       await contextWarning();
       await manualSend();
       await recovery();
+      await recovery(true);
       await blocked('offline', 'Retry');
       await blocked('pair', 'Pair');
       for (const width of [390, 768]) await rapidTap(width);

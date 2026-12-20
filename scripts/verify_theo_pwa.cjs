@@ -18958,7 +18958,7 @@ async function main() {
         assert.strictEqual(proseAndResetRes.proseProv, 'antigravity', 'Prose must prefer Antigravity 3P (100% free) over Claude Wk (38% free)');
         assert.strictEqual(proseAndResetRes.proseLabel, 'Claude Opus 5.5 (High)');
         assert.strictEqual(/Opus/i.test(proseAndResetRes.resetLabel), false, 'Switching to Gemini tab after Opus route must keep its Gemini default');
-        assert.strictEqual(proseAndResetRes.resetPlaceholder.includes('Ask anything'), true, 'Regular new session must reset Opus route placeholder');
+        assert.strictEqual(proseAndResetRes.resetPlaceholder, 'Message…', 'Regular new session must reset Opus route placeholder');
         assert.strictEqual(proseAndResetRes.slashProv, 'antigravity');
         assert.strictEqual(proseAndResetRes.slashLabel, 'Claude Opus 5.5 (High)');
 

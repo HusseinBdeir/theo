@@ -265,6 +265,14 @@ module.exports = {
       const running = await kb106(458, 0);
       assert.ok(running.send.shown && running.steer.shown && running.send.bottom <= 458 &&
         running.steer.bottom <= 458 && running.send.right <= 390, JSON.stringify(running));
+      const actions = await evalJs(`['composer-send-btn', 'composer-steer-btn', 'btn-chat-stop'].map(id => {
+        const el = document.getElementById(id);
+        const box = el.getBoundingClientRect();
+        return { label: el.getAttribute('aria-label'), size: Math.min(box.width, box.height),
+          reachable: el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) };
+      })`);
+      assert.deepStrictEqual(actions.map(a => a.label.split(/[^a-z]+/i)[0]), ['Queue', 'Steer', 'Stop']);
+      assert.ok(actions.every(a => a.size >= 44 && a.reachable), '#106 running controls ' + JSON.stringify(actions));
       await enterText('');
       await kb106(844, 0);
 

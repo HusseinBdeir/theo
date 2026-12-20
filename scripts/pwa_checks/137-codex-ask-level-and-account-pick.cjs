@@ -128,6 +128,9 @@ module.exports = {
       await sleep(250);
       await evalJs(`((snap, prefs) => {
         sessionStorage.removeItem('theo_pinned_nav_v1');
+        // The prior desktop account move is waiting for a host receipt. A
+        // fresh phone fixture starts from its own confirmed account mark.
+        if (${mobile}) sessionStorage.removeItem('theo.pendingCodexMoves.v1');
         localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
         localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
         return true;
@@ -539,7 +542,7 @@ module.exports = {
       await closeSelector();
       await boot(390, 844, true, { ...DESKTOP, selectedThreadId: 'p137-run' });
       assert.match(await setup(), /ask each time/i);
-      assert.match(await evalJs("document.querySelector('#phone-setup-account').innerText"), /Work/i);
+      assert.match(await evalJs("document.querySelector('#phone-setup-account').innerText"), /longmanufacturingusername137.*Pinned/i);
       await accounts('#phone-setup-account');
       await shot('session-accounts-phone.png');
       await closeSelector();
@@ -547,7 +550,10 @@ module.exports = {
       const overflow = await evalJs(`document.documentElement.scrollWidth - window.innerWidth`);
       assert.ok(overflow <= 0, `#137 the composer row still fits a 390 px phone: ${overflow}`);
       await evalJs("document.querySelector('#phone-setup-access').click()");
-      await waitCond(`!document.getElementById('ide-context-menu').hidden`, 'phone access sheet');
+      await waitCond(`(() => {
+        const menu = document.getElementById('ide-context-menu');
+        return !menu.hidden && menu.offsetWidth > 0 && menu.getAnimations().every(a => a.playState !== 'running');
+      })()`, 'phone access sheet settled');
       assert.ok(await evalJs("document.getElementById('model-picker-popover').hidden"), 'setup gives way to access');
       const sheet = await menu();
       assert.deepStrictEqual([sheet.open, sheet.sheet, sheet.inside, sheet.items.length, /not a security wall/.test(sheet.limit)], [true, true, true, 4, true], `#137 on a phone the menu is a sheet inside the screen, its limit shown: ${JSON.stringify(sheet)}`);
@@ -559,8 +565,8 @@ module.exports = {
       assert.strictEqual((await menu()).open, false, '#137 access sheet closes after a pick');
       assert.match(await setup(), /work in folder/i);
       await closeSelector();
-      assert.deepStrictEqual((await sent()).filter(c => c.subAction === 'setCodexAccess').map(c => [c.id, c.access]),
-        [['p137-run', 'folder']], '#137 only the chosen level reaches the original session');
+      assert.deepStrictEqual((await sent()).filter(c => c.subAction === 'setCodexAccess').map(c => [c.threadId, c.sessionId, c.access, c.targetDeviceId, c.liveOnly]),
+        [['p137-run', 'p137-run', 'folder', PC.id, true]], '#137 only the chosen level reaches the original session');
 
       console.log('[PASS] Adversarial #137: a Codex session\'s ask level is chosen on its own composer pill and kept by its PC, and a new Codex session starts on the account picked for it');
     } finally {

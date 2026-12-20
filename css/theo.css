@@ -27715,8 +27715,11 @@ html.phone-home.sessions-kb-open:has(#view-sessions.active:not(.is-select-mode))
 .phone-home #view-chat #ide-workbench-topbar .chat-header { padding:0; min-height:44px; }
 .phone-home #phone-thread { min-width:0; flex:1; }
 .phone-home #phone-thread > * { display:block; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
-.phone-home #view-chat #phone-thread #chat-session-title { display:block; font-size:var(--fs-lg); font-weight:600; max-width:100%; }
-.phone-home #phone-thread small { color:var(--text-secondary); font-size:var(--fs-sm); }
+.phone-home #view-chat #phone-thread #chat-session-title {
+  display:block; flex:0 1 auto; font-size:var(--fs-lg); font-weight:600; max-width:calc(100% - 20px);
+}
+.phone-home #view-chat #phone-thread.no-switch #chat-session-title { max-width:100%; }
+.phone-home #phone-thread small { order:1; flex:0 0 100%; color:var(--text-secondary); font-size:var(--fs-sm); }
 .phone-home #view-chat #btn-chat-more { height:44px; width:44px; }
 .phone-home #view-chat #btn-chat-stop { min-height:44px; }
 .phone-home #chat-more-menu .ctx-menu-item { min-height:44px; }
@@ -27812,9 +27815,12 @@ html.phone-home.sessions-kb-open:has(#view-sessions.active:not(.is-select-mode))
   font-size:var(--fs-md); line-height:1.45; color:var(--text-primary); overflow-wrap:anywhere;
   display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
 }
-.phone-home #phone-thread { position:relative; padding:4px 20px 4px 0; min-height:44px; cursor:pointer; }
+.phone-home #phone-thread {
+  display:flex; flex-wrap:wrap; align-items:center; align-content:center;
+  position:relative; padding:4px 0; min-height:44px; cursor:pointer;
+}
 .phone-home #phone-thread::after {
-  content:""; position:absolute; top:40%; right:6px; width:7px; height:7px;
+  content:""; flex:none; margin:0 0 3px 10px; width:7px; height:7px;
   border:solid var(--brass); border-width:0 2px 2px 0; transform:rotate(45deg);
 }
 .phone-sheet { overscroll-behavior:contain; }
@@ -28140,36 +28146,45 @@ html.phone-home #phone-voice > #phone-voice-done {
 /* One reason a send was held, with the step that clears it. It sits above the setup line and wraps. */
 html.phone-home #view-chat #composer-box > #phone-send-note {
   order: 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 4px;
-  padding: 4px 0 4px 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: start;
+  padding-left: 12px;
   border: 1px solid color-mix(in srgb, var(--amber) 36%, transparent);
   border-radius: var(--r-lg);
   background: var(--amber-soft);
 }
 html.phone-home #phone-send-note-text {
-  flex: 1 1 160px;
+  grid-area: 1 / 1;
+  align-self: center;
   min-width: 0;
-  padding: 6px 0;
+  padding: 8px 0;
   color: var(--text-primary);
-  font-size: var(--fs-md);
+  font-size: var(--fs-lg);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
 html.phone-home #phone-send-note > #phone-send-note-act {
-  flex: none;
+  grid-area: 2 / 1 / 3 / 3;
+  justify-self: start;
+  margin-left: -12px;
   padding: 0 12px;
   color: var(--brass);
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 html.phone-home #phone-send-note > #phone-send-note-close {
-  flex: none;
+  grid-area: 1 / 2;
   display: grid;
   place-items: center;
   width: 44px;
   padding: 0;
   color: var(--text-secondary);
+}
+/* + is the one way to insert on a phone, so its rows are full touch targets */
+html.phone-home #composer-plus-menu .composer-plus-item {
+  min-height: 44px;
+  font-size: var(--fs-lg);
 }
 html.phone-home #phone-send-note-close .ui-icon {
   width: 16px;
@@ -28194,6 +28209,22 @@ html.phone-home #view-chat #composer-box #composer-action-slot > .composer-send-
 }
 html.phone-home .composer-send-btn:not(.is-queue) > .send-queue-label {
   display: none;
+}
+
+/* Give the visible controls themselves the full hit area, including touch tablets. */
+.phone-home #model-picker-popover button,
+.phone-home :is(#link-parent-close, #btn-auto-back-to-chat, #btn-ctx-compact, #btn-chat-stop) {
+  min-width:44px;
+  min-height:44px;
+}
+.phone-home #model-picker-popover :is(.vs-model-inline-efforts, .vs-model-acct-pills) { flex-wrap:wrap; }
+.phone-home #model-picker-popover .vs-model-menu-head { flex-wrap:wrap; }
+.phone-home #model-picker-popover .vs-model-close-btn { flex:0 0 44px; }
+.phone-home #composer-plus-menu .composer-plus-item { font-size:var(--fs-lg); }
+@media (min-width:700px) and (max-width:1024px) and (pointer:coarse) {
+  html:not(.phone-home) #composer-action-slot,
+  html:not(.phone-home) #composer-action-slot > button,
+  html:not(.phone-home) #btn-chat-stop { min-height:44px; min-width:44px; }
 }
 
 /* The field row: +, the rounded field, then a slot of one width that holds voice or Send */
@@ -28228,12 +28259,12 @@ html.phone-home #view-chat #composer-box .composer-input-row.is-multiline {
 html.phone-home #view-chat #composer-box .composer-input-row:focus-within {
   border-color: var(--border-strong);
 }
-/* 16 px keeps iOS from zooming the page on focus. One line is 42 px inside the border; the field grows upward to
+/* 16 px keeps iOS from zooming the page on focus. One line is 44 px inside the border; the field grows upward to
    four lines (two in a short landscape), then scrolls in itself. */
 html.phone-home #view-chat #composer-box #composer-input {
   font-size: var(--fs-xl);
   line-height: 22px;
-  min-height: 42px;
+  min-height: 44px;
   max-height: 108px;
   padding: 10px 0;
   overflow-y: auto;
@@ -28265,14 +28296,9 @@ html.phone-home #view-chat #composer-box #composer-action-slot {
 html.phone-home #view-chat #composer-box #composer-action-slot > button {
   position: relative;
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--r-pill);
-}
-html.phone-home #view-chat #composer-box #composer-action-slot > button::before {
-  content: "";
-  position: absolute;
-  inset: -2px;
 }
 html.phone-home #view-chat #composer-box #composer-action-slot > button svg {
   width: 20px;
@@ -28327,7 +28353,6 @@ html.phone-home #phone-setup > #composer-routing-row .route-pill-lbl {
   overflow-wrap: anywhere;
 }
 .phone-home #phone-thread small:empty { display:none; }
-.phone-home #phone-thread:has(small:empty) { display:flex; align-items:center; }
 /* The chevron belongs to a title that switches. With nowhere to switch it is a plain heading. */
 .phone-home #phone-thread.no-switch { padding-right:0; cursor:default; }
 .phone-home #phone-thread.no-switch::after { content:none; }

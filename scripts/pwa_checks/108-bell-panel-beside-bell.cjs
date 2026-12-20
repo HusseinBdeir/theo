@@ -596,7 +596,7 @@ module.exports = {
       }
 
       stage108 = '9';
-      // 9. Phone, chat tab (no top bar): Menu > Alerts opens it under the More button; the pop-ups survive the
+      // 9. Phone, chat tab (no top bar): Menu > Alerts opens it under the Menu button; the pop-ups survive the
       //    reload a new version makes (this tab's own list)
       // A Clear all made in another tab (its stamp in localStorage): this tab's pop-ups from before it are left out,
       // later ones stay, and the same words again start a new entry rather than reviving the cleared one
