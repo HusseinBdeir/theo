@@ -94,7 +94,10 @@ module.exports = {
     };
     const target = async selector => {
       const p = await evalJs('point147(' + JSON.stringify(selector) + ')');
-      assert.ok(p?.hit && p.width >= 44 && p.height >= 44, '#147 reachable 44px ' + selector + ' ' + JSON.stringify(p));
+      // A translated 44px menu row can measure 43.999992px while it enters.
+      // Ignore floating-point noise smaller than a single Blink layout unit (1/64px).
+      const meetsMinimum = size => Math.round(size * 1000) >= 44000;
+      assert.ok(p?.hit && meetsMinimum(p.width) && meetsMinimum(p.height), '#147 reachable 44px ' + selector + ' ' + JSON.stringify(p));
       return p;
     };
     const tap = async selector => touch(await target(selector));
