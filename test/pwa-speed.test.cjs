@@ -181,7 +181,12 @@ async function exercise(cdp, phone, automatic = false) {
     assert.equal(await js('audit.schedule.time'), '');
     await js(`window.drop=true; act('save')`);
     assert.match(await js(`$q('#speed-feedback').textContent`), /Pending.*No confirmation/);
-    await js(`act('close'); pushAudit(); $q('${trigger}').click()`);
+    await js(`act('close'); pushAudit()`);
+    if (phone) {
+      await js(`$q('.mobile-topbar .phone-menu-trigger').click(); $q('#phone-menu[open] [data-phone-go="pulse"]').click()`);
+      assert.ok(await js(`$q('${trigger}').offsetWidth > 0`));
+    }
+    await js(`$q('${trigger}').click()`);
     assert.equal(await js(`$q('#speed-time').value`), '21:30');
     await js(`window.drop=false; act('retry')`);
     assert.equal(await js(`new Set(calls.filter(f=>f.cmd.command.action==='setTime').map(f=>f.cmd.command.requestId)).size`), 1);
