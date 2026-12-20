@@ -1767,7 +1767,7 @@ async function main() {
     }
     console.log('[PASS] Matrix: 7 viewports × 2 themes × 5 tabs + 3 modals (0px overflow, 0 [title], 0 XSS)');
 
-    // Adversarial Check #1: Sessions uses recency, command palette keeps frequency ranking
+    // Adversarial Check #1: Sessions and Search THEO both default to recency
     const freqCheck = await evalJs(`(async () => {
       document.querySelector('[data-tab="sessions"]')?.click();
       const inp = document.getElementById('sess-search-input');
@@ -1793,10 +1793,10 @@ async function main() {
     );
     assert.strictEqual(
       freqCheck.cmdThreads[0],
-      'sess-beta',
-      `Frequency-first violation in #cmd-modal: expected sess-beta first, got ${JSON.stringify(freqCheck.cmdThreads)}`
+      'sess-alpha',
+      `Search THEO must list the newest session first, got ${JSON.stringify(freqCheck.cmdThreads)}`
     );
-    console.log('[PASS] Adversarial #1: Sessions search by recency and command palette by frequency');
+    console.log('[PASS] Adversarial #1: Sessions and Search THEO by recency');
 
     // Adversarial Check #2: Legacy v55 plaintext PIN -> v56 SHA-256 migration, Ctrl+K bypass block, & 360px landscape keypad reachability (#17)
     for (const h of [390, 360]) {
@@ -8851,6 +8851,7 @@ async function main() {
           await new Promise((r) => setTimeout(r, 30));
           document.getElementById('open-cmd-palette')?.click();
           await new Promise((r) => setTimeout(r, 30));
+          [...document.querySelectorAll('#cmd-results button')].find(b => b.innerText.trim().startsWith('All commands'))?.click();
           document.querySelector('#cmd-results [data-cmd-act="new-agy"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
           const prefsAfterCmd = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
@@ -10097,6 +10098,7 @@ async function main() {
       const cmdViewRoutes = await evalJs(`(async () => {
         document.getElementById('open-cmd-palette')?.click();
         await new Promise((r) => setTimeout(r, 30));
+        [...document.querySelectorAll('#cmd-results button')].find(b => b.innerText.trim().startsWith('All commands'))?.click();
         const hasPulseCmd = Boolean(document.querySelector('#cmd-results [data-cmd-act="tab-pulse"]'));
         const hasSessCmd = Boolean(document.querySelector('#cmd-results [data-cmd-act="tab-sessions"]'));
         document.querySelector('#cmd-results [data-cmd-act="tab-sessions"]')?.click();
@@ -10398,7 +10400,7 @@ async function main() {
       console.log('[PASS] Adversarial #28: Phase 3 (v92) Desktop Workbench Default, 1-Sidebar Shell, Single-Control Rule, Header Inline Rename & Copy Scrub verified');
     }
 
-    // Adversarial Check #29: Phase 4 (v93) 3-Tab Functional Inspector, Session-True Git Workspace, Standalone routing, Hardened /compact, Cloud Store Attachment Cap & Pinned ⌘K Go-to-View Routes
+    // Adversarial Check #29: Phase 4 (v93) 3-Tab Functional Inspector, Session-True Git Workspace, Standalone routing, Hardened /compact, Cloud Store Attachment Cap & ⌘K navigation via All commands
     {
       try {
         await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
@@ -10625,15 +10627,18 @@ async function main() {
         assert.strictEqual(p4Check.compactMode, 'direct', 'Dispatch directly even for existing sessions with legacy preferences');
         assert.strictEqual(p4Check.compactCmdSent && p4Check.optimisticCompactShown, true, '/compact must dispatch and show optimistic /compact pill');
 
-        // Verify post-compaction token refresh drop (380k -> 92k) on [cp-post, a-summary], Pinned ⌘K Go to View routes, Attachment Cloud guard & Chunk-failure rollback
+        // Verify post-compaction token refresh drop (380k -> 92k) on [cp-post, a-summary], ⌘K routes in All commands, Attachment Cloud guard & Chunk-failure rollback
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
         await new Promise((r) => setTimeout(r, 700));
         const p4PostCompactAndCmdAndAttach = await evalJs(`(async () => {
           const ctxPillAfterCompact = document.getElementById('ctx-pill-label')?.textContent?.trim() || '';
 
-          // Folded #1: Unfiltered ⌘K with 20 high-frequency threads MUST still pin all 4 Go-to-View routes
+          // Folded #1: Recent sessions precede navigation, even with 20 high-frequency threads.
           document.getElementById('open-cmd-palette')?.click();
           await new Promise((r) => setTimeout(r, 30));
+          const recentFirst = Boolean(document.querySelector('#cmd-results button')?.dataset.cmdThread)
+            && !document.querySelector('#cmd-results [data-cmd-act^="tab-"]');
+          [...document.querySelectorAll('#cmd-results button')].find(b => b.innerText.trim().startsWith('All commands'))?.click();
           const cmdActs = Array.from(document.querySelectorAll('#cmd-results [data-cmd-act]')).map((b) => b.dataset.cmdAct);
           const hasAll4Views = ['tab-pulse', 'tab-sessions', 'tab-workspaces', 'tab-analytics'].every((v) => cmdActs.includes(v));
           document.getElementById('cmd-close')?.click();
@@ -10704,7 +10709,7 @@ async function main() {
           window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
           return {
             ctxPillAfterCompact,
-            hasAll4Views,
+            recentFirst, hasAll4Views,
             zeroGhostAfter8Mb,
             hasCloudWarn,
             hasOverCapPill,
@@ -10720,7 +10725,8 @@ async function main() {
         })()`);
 
         assert.ok(p4PostCompactAndCmdAndAttach.ctxPillAfterCompact.includes('92k'), `Post-compaction context pill must refresh to 92k even when assistant summary follows checkpoint and row still cached 380k, got: ${p4PostCompactAndCmdAndAttach.ctxPillAfterCompact}`);
-        assert.strictEqual(p4PostCompactAndCmdAndAttach.hasAll4Views, true, 'Folded #1: unfiltered ⌘K must keep all 4 Go-to-View routes pinned even with 20 high-frequency threads');
+        assert.strictEqual(p4PostCompactAndCmdAndAttach.recentFirst, true, '⌘K must lead with a recent session and omit forced routes');
+        assert.strictEqual(p4PostCompactAndCmdAndAttach.hasAll4Views, true, 'All commands must expose all 4 routes even with 20 high-frequency threads');
         assert.strictEqual(p4PostCompactAndCmdAndAttach.zeroGhostAfter8Mb, true, '>8 MB file must be rejected with 0 ghost attachment pills');
         assert.strictEqual(p4PostCompactAndCmdAndAttach.hasCloudWarn && p4PostCompactAndCmdAndAttach.hasOverCapPill, true, 'Cloud fallback must warn and highlight oversized binary attachments');
         assert.strictEqual(p4PostCompactAndCmdAndAttach.cloudBlockedSend && p4PostCompactAndCmdAndAttach.draftPreserved, true, 'Cloud fallback must block oversized send while preserving composer draft');
@@ -10794,7 +10800,7 @@ async function main() {
           return ov;
         })()`);
         assert.strictEqual(mobOverflowP4, 0, '0px horizontal overflow on 390x844 mobile with #chat-more-menu open');
-        console.log('[PASS] Adversarial #29: Phase 4 (v93) 3-Tab Inspector, Session Workspace Truth, Standalone routing, Offline Gating, Hardened /compact, Chunk Rollback, Attachment Cloud Guard & Pinned ⌘K Views verified');
+        console.log('[PASS] Adversarial #29: Phase 4 (v93) 3-Tab Inspector, Session Workspace Truth, Standalone routing, Offline Gating, Hardened /compact, Chunk Rollback, Attachment Cloud Guard & ⌘K navigation verified');
       } finally {
         srv.mockStatePayload = null;
         await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }, sessionId).catch(() => {});
@@ -19415,20 +19421,14 @@ async function main() {
           const menuOpen = document.getElementById('chat-more-menu')?.hidden === false;
           const moreClosedPopovers = Boolean(modelWasOpen && menuOpen && document.getElementById('model-picker-popover')?.hidden === true);
 
-          // Theme popover dynamically positioned below topbar
-          document.getElementById('btn-chat-more-theme')?.click();
-          await new Promise((r) => setTimeout(r, 30));
-          const palPop = document.getElementById('theme-palette-popover');
-          const palRect = palPop?.getBoundingClientRect();
-          const palOk = Boolean(palPop && !palPop.hidden && palRect.top >= 36 && palRect.bottom <= 844 && palRect.right <= 390);
-          document.getElementById('btn-close-palette')?.click();
-
-          // More -> Search opens #cmd-modal
+          // Search is global. Close session actions before opening the app menu.
           document.getElementById('btn-chat-more')?.click();
+          document.getElementById('phone-chat-menu').click();
           await new Promise((r) => setTimeout(r, 20));
-          document.getElementById('btn-chat-more-search')?.click();
+          document.querySelector('#phone-menu[open] [data-phone-action="mobile-cmd-btn"]').click();
           await new Promise((r) => setTimeout(r, 30));
-          const cmdOpened = document.getElementById('cmd-modal')?.hidden === false;
+          const cmdOpened = document.getElementById('cmd-modal')?.hidden === false &&
+            !document.querySelector('#phone-menu[open]') && document.getElementById('chat-more-menu').hidden;
           document.getElementById('cmd-close')?.click();
 
           // Touch long-press on active tab (>500ms) starts inline rename on .ide-tab-title; movement cancels
@@ -19488,6 +19488,19 @@ async function main() {
           const hasSurfaceNode = Boolean(document.querySelector('.pwa-status-bar-surface'));
           document.documentElement.classList.remove('ios-standalone');
 
+          // Appearance now lives in Settings. Exercise the visible phone entry.
+          document.querySelector('.mobile-topbar .phone-menu-trigger').click();
+          document.querySelector('#phone-menu[open] [data-phone-go="analytics"]').click();
+          await new Promise((r) => setTimeout(r, 60));
+          const appearance = document.getElementById('btn-palette-picker');
+          appearance.scrollIntoView({block:'center'});
+          if (appearance.offsetWidth) appearance.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const palPop = document.getElementById('theme-palette-popover');
+          const palRect = palPop?.getBoundingClientRect();
+          const palOk = Boolean(palPop && !palPop.hidden && palRect.top >= 36 && palRect.bottom <= 844 && palRect.right <= 390);
+          document.getElementById('btn-close-palette')?.click();
+
           return {
             dotShown,
             menuOpen,
@@ -19511,7 +19524,7 @@ async function main() {
         assert.strictEqual(interProbe.menuOpen, true, '#btn-chat-more must open #chat-more-menu');
         assert.strictEqual(interProbe.moreClosedPopovers, true, 'Opening #chat-more-menu must close other open floating popovers');
         assert.strictEqual(interProbe.palOk, true, '#theme-palette-popover must stay inside 390x844 bounds below unified bar');
-        assert.strictEqual(interProbe.cmdOpened, true, '#btn-chat-more-search must open #cmd-modal');
+        assert.strictEqual(interProbe.cmdOpened, true, 'Search THEO must replace Menu with #cmd-modal');
         assert.strictEqual(interProbe.movedDidNotEdit, true, 'Sliding finger >8px during touch hold must cancel long-press rename');
         assert.strictEqual(interProbe.touchRenameStarted, true, 'Touch long-press >=500ms on active tab must start inline rename ' + JSON.stringify(interProbe.phoneRenameState));
         assert.strictEqual(interProbe.touchRenamedTxt, 'Mobile Renamed Stream', 'Touch inline rename Enter must update active tab title');

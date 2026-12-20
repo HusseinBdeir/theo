@@ -158,7 +158,13 @@ async function exercise(cdp, phone, automatic = false) {
     await js('window.omitSpeed=false');
     await js("act('close')");
     if (phone) {
-      await js(`$q('.mobile-topbar .phone-menu-trigger').click(); $q('#phone-menu[open] [data-phone-speed]').click()`);
+      await js(`$q('.mobile-topbar .phone-menu-trigger').click(); $q('#phone-menu[open] [data-phone-go="analytics"]').click()`);
+      await js(`(() => {
+        const speed = $q('#view-analytics [data-open-pwa-speed]');
+        const diagnostics = speed.closest('details');
+        if (diagnostics && !diagnostics.open) diagnostics.querySelector('summary').click();
+        if (speed.offsetWidth) speed.click();
+      })()`);
       assert.equal(await js(`$q('#phone-menu').open`), false);
     } else {
       await js(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'k', ctrlKey:true, bubbles:true}));

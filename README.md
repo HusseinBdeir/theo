@@ -23,6 +23,12 @@ Check #147 exercises the phone controls, recovery and rapid taps with simulated 
 
 On desktop and phone, search results show the most recently active session first. Linked sessions use their own activity time. Conversation matches appear alongside title matches, with a snippet or an **in chat** shortcut. Clear the search to restore pins, groups and linked sessions under their parents.
 
+## Search THEO
+
+Open **Menu → Search THEO** or press **Ctrl+K** or **⌘K** on desktop. Choose a recent conversation, type a title, or enter at least three characters to also search message text. For tools, choose **All commands** or type the action name. Use **Find** in a conversation to search just that thread.
+
+Use **Menu → Settings & devices** for appearance and open **Diagnostics** there for manual sync and PWA Speed.
+
 ## Session alerts
 
 Open the bell and tap **Push settings** (the sliders) or open **All push settings**. Standalone and parent sessions are on by default. Turn on **Sub-sessions** to include linked workers. The three choices apply to this browser's bell, badge, pop-ups, chimes and Web Push. Existing push categories still apply. Other alerts, including account usage and daily briefings, have separate controls.

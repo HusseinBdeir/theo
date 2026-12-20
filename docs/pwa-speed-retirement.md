@@ -1,6 +1,6 @@
 # Operating PWA Speed after the switch
 
-On a phone, open **Menu ? PWA Speed**. On desktop, press **Ctrl+K** and choose **PWA Speed**. The designated PC runs the checks. Turning on automatic checks includes a first check and saves the daily time in Beirut. A one-time check leaves the schedule unchanged. Pausing keeps the schedule, history and open problems.
+On a phone, open **Menu → Settings & devices → Diagnostics → PWA Speed**. On desktop, press **Ctrl+K** and choose **PWA Speed**. The designated PC runs the checks. Turning on automatic checks includes a first check and saves the daily time in Beirut. A one-time check leaves the schedule unchanged. Pausing keeps the schedule, history and open problems.
 
 **Queued** means the Hub has saved the request and is waiting to measure the apps. Release tests or Quiet Host can hold the queue. The wait can last longer than the refresh interval. Leave the PC awake and choose **Continue in background** to close the panel. The queued check can start as soon as the PC is available, without waiting for the next daily check.
 
