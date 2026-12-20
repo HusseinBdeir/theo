@@ -2404,7 +2404,7 @@
                     <span style="display:inline-flex;flex-wrap:wrap;gap:8px">
                       ${sid && t.id ? `<button type="button" class="insp-mini-btn" data-bg-act="refresh-log" data-sess-id="${S.esc(sid)}" data-task-id="${S.esc(t.id)}" data-prov="${provKey}">↻ Tail</button>` : ''}
                       ${hasLinkedSession ? `<button type="button" class="insp-mini-btn" data-open-conv="${S.esc(linkedConvId)}">Open Thread</button>` : ''}
-                      ${t.state === 'running' && sid && (t.fullId || t.id) ? `<button type="button" class="ide-bg-stop" style="display:inline-flex" aria-label="Stop ${S.esc(titleTxt)}" data-bg-act="stop-task" data-sess-id="${S.esc(sid)}" data-task-id="${S.esc(t.fullId || t.id)}" data-prov="${provKey}">■ Stop</button>` : ''}
+                      ${t.state === 'running' && sid && (t.fullId || t.id) ? `<button type="button" class="insp-mini-btn" style="color:var(--crimson)" aria-label="Stop ${S.esc(titleTxt)}" data-bg-act="stop-task" data-sess-id="${S.esc(sid)}" data-task-id="${S.esc(t.fullId || t.id)}" data-prov="${provKey}">■ Stop</button>` : ''}
                     </span>
                   </div>
                 </div>
