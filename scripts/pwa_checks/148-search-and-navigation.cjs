@@ -383,6 +383,9 @@ module.exports = {
     async function approvals() {
       await boot({ ...snap, rows: [review, ...rows], approvals: [approval] });
       const card = '#sessions-full-list [data-session-id="review148"]';
+      assert.ok(await visible('#phone-menu-count-top'));
+      assert.strictEqual(await text('#phone-menu-count-top'), '1');
+      assert.match(await evalJs('q148("#phone-top-menu").getAttribute("aria-label")'), /menu.*\b1\b.*alert/i);
       await tap('[data-phone-status="needs_input"]');
       await tap(card + ' [data-review-request]', true);
       await wait('q148("#phone-review").open', 'approval from Sessions');
@@ -400,12 +403,15 @@ module.exports = {
       };
       await checkDecision('#phone-review');
       assert.match(await text('#phone-review'), /Atlas\/summary\.txt/);
+      assert.ok(await evalJs('q148("#phone-review").contains(document.activeElement) && !document.activeElement.matches("[data-approve-act]")'),
+        '#148 opening Review must not focus a decision');
       await tap('#phone-review [data-phone-close]');
       assert.ok(!await visible('#phone-review'));
       await tap('[data-phone-status="all"]');
       assert.ok(!await visible('#phone-clear') && await visible('#sessions-full-list [data-session-id="latest148"]'));
       await menu();
-      await tap('#phone-menu [data-phone-action="mobile-push-btn"]');
+      assert.strictEqual(await text('#phone-alert-count'), '1');
+      await tap('#phone-menu-alerts');
       await wait('visible148(q148("#notif-modal"))', 'Alerts');
       assert.ok(!await visible('#phone-menu'));
       const alerts = await page(() => all148('#notif-modal-body [data-notif-open]').filter(el =>
@@ -416,6 +422,9 @@ module.exports = {
       assert.ok(!await visible('#notif-modal') && !await visible('#phone-menu'));
       await checkDecision('#view-chat');
       assert.deepStrictEqual(await evalJs('window.__theoTestWs.getState().approvals.map(a => a.id)'), ['ask148']);
+      await back();
+      assert.ok(await visible('#view-sessions.active') && !await visible('#notif-modal') && !await visible('#phone-menu'));
+      assert.strictEqual(await evalJs('q148("#phone-waiting").innerText.trim()'), '1', '#148 reading leaves the request pending');
       await noActions('reading approval');
     }
 
@@ -430,7 +439,7 @@ module.exports = {
         offlineHosts: [{ deviceId: 'other', deviceName: 'Office', mode: 'recent_only' }] });
       assert.match(await text('#cmd-modal'), /Limited history/);
       assert.match(await text('#cmd-status'), /partial history/i);
-      await page(() => Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }) && true);
+      await page(() => { Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }); });
       await input('offline148');
       await release('offline148', 'offline');
       assert.match(await text('#cmd-status'), /offline/i);
@@ -461,6 +470,14 @@ module.exports = {
       assert.strictEqual(await text('#cmd-title'), 'Search THEO');
       assert.strictEqual(await evalJs('document.activeElement.id'), 'cmd-input');
       assert.strictEqual(await evalJs('history.state?.overlay'), 'cmd-modal');
+      // A state-changing match must not run just because it ranked first.
+      await input('> Switch dark or daylight theme');
+      assert.strictEqual((await results())[0]?.act, 'theme');
+      const theme = await evalJs('document.documentElement.dataset.theme');
+      await key('Enter');
+      assert.ok(await visible('#cmd-modal'));
+      assert.match(await text('#cmd-status'), /Enter again/i);
+      assert.strictEqual(await evalJs('document.documentElement.dataset.theme'), theme);
       await input('> Fleet Claude Mode: Plan');
       const choice = (await results())[0];
       assert.strictEqual(choice?.act, 'claude-mode-plan', '#148 privileged command discoverable by old name');
@@ -712,7 +729,9 @@ module.exports = {
       await tap('#phone-filters [data-status-filter="open"]', true);
       if (await visible('#phone-filters')) await tap('#phone-filters [data-phone-close]', true);
       assert.match(await text('#phone-clear'), /Open tabs/i);
-      assert.match(await text('#phone-clear') + ' ' + await text('#phone-more'), /\b1\b/);
+      assert.ok(await visible('#phone-filter-count'));
+      assert.strictEqual(await text('#phone-filter-count'), '1');
+      assert.match(await evalJs('q148("#phone-more").getAttribute("aria-label")'), /filters.*\b1\b/i);
       await tap('#sess-search-input');
       await input('budget', '#sess-search-input');
       await release('budget', { ok: true, results: [hit('exact148', 'budget', 'Old name')] });
@@ -721,15 +740,16 @@ module.exports = {
       assert.strictEqual(await evalJs('all148("#sessions-full-list [data-open-search-hit=exact148]").length'), 1);
       assert.match(await text(card), /2 in chat/i);
       await tap('#phone-clear');
-      assert.ok(!await visible('#phone-clear'));
+      assert.ok(!await visible('#phone-clear') && !await visible('#phone-filter-count'));
       assert.strictEqual(await evalJs('q148("#sess-search-input").value'), 'budget');
       await tap('#sess-search-clear');
       assert.strictEqual(await evalJs('q148("#sess-search-input").value'), '');
       await tap('#phone-search-cancel');
       assert.ok(await visible('#btn-sess-new-session'));
       assert.match(await text('#phone-clear'), /Open tabs/i, '#148 Cancel restores the pre-search filter');
+      assert.strictEqual(await text('#phone-filter-count'), '1');
       await tap('#phone-clear');
-      assert.ok(!await visible('#phone-clear'));
+      assert.ok(!await visible('#phone-clear') && !await visible('#phone-filter-count'));
       await noActions('filter and clear');
     }
 

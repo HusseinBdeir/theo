@@ -2480,8 +2480,11 @@
       // One record per request. The live notice and the PC's push file a request under its session
       // (theo-app-<session>): where that entry exists it is this request's record, and stays unread while the
       // request waits. A second request of the same session is a different event and keeps its own entry.
+      // An entry read before this request was made belongs to an earlier request of the session.
       const sessTag = a.sessionId && a.sessionId !== a.id ? `theo-app-${a.sessionId}` : '';
-      if (sessTag && !activeApprovalTags.has(sessTag) && next.some((x) => x && (x.id === sessTag || x.tag === sessTag))) {
+      const sessNote = sessTag && !activeApprovalTags.has(sessTag) ? next.find((x) => x && (x.id === sessTag || x.tag === sessTag)) : null;
+      const madeAt = Number(a.createdAt || a.ts || 0);
+      if (sessNote && (!sessNote.checked || !madeAt || Number(sessNote.ts || 0) >= madeAt)) {
         activeApprovalTags.add(sessTag);
         const twin = next.findIndex((x) => x && (x.id === tag || x.tag === tag));
         if (twin >= 0) {
@@ -5333,10 +5336,13 @@
         e.preventDefault();
         e.stopPropagation();
         const sid = openHitBtn.dataset.openSearchHit || '';
+        // Read the match and its words first: closing Search THEO clears its transcript search
+        const ts = S.transcriptSearchState || {};
+        const hitGroup = ts.hitBySessionId?.get?.(sid) || null;
+        const asked = { query: String(ts.query || ''), includeOutput: Boolean(ts.includeOutput) };
         if ($('cmd-modal') && !$('cmd-modal').hidden) S.closeCommandPalette();
-        const hitGroup = S.transcriptSearchState?.hitBySessionId?.get?.(sid) || null;
         if (sid) {
-          await S.openSessionAtSearchHit?.(sid, hitGroup);
+          await S.openSessionAtSearchHit?.(sid, hitGroup, asked);
         }
         return;
       }

@@ -3489,9 +3489,11 @@
       if (tasksRow.textContent !== want) tasksRow.textContent = want;
       setHidden('phone-tasks', !tasksPill || tasksPill.hidden);
     }
+    // A repository: a workspace this computer lists, a branch on the row, or the change strip already showing
     const workspace = saved ? S.resolveSessionWorkspaceContext?.(activeRow, threadDetail) : null;
+    const listed = Boolean(workspace?.wsId && (S.appState?.workspaces || []).some((w) => w && w.id === workspace.wsId));
     const gitStrip = S.$('composer-git-strip');
-    setHidden('phone-git', saved && !(workspace?.wsId || activeRow?.branch || (gitStrip && !gitStrip.hidden)));
+    setHidden('phone-git', saved && !(listed || activeRow?.branch || (gitStrip && !gitStrip.hidden)));
     const pct = Math.max(0, Math.round(Number(ctx?.pct) || 0));
     const useful = saved && !isReadOnlySession(activeRow.id) && Number(ctx?.usedTokens) > 0 && (ctx.isSoftOverrun || pct >= 50);
     setHidden('btn-chat-more-compact', !useful);
@@ -3525,14 +3527,15 @@
   function syncPhoneAlertCount(count) {
     const n = Math.max(0, Number(count) || 0);
     const text = n > 99 ? '99+' : String(n);
-    const badge = S.$('phone-menu-count');
-    if (badge) {
+    // Both menu buttons (a chat's bar and the top bar of the other views) carry it
+    for (const badge of document.querySelectorAll('.phone-menu-count')) {
       if (badge.textContent !== text) badge.textContent = text;
       if (badge.hidden !== !n) badge.hidden = !n;
     }
-    const trigger = S.$('phone-chat-menu');
     const name = n ? 'Menu, ' + n + ' unread alert' + (n === 1 ? '' : 's') : 'Menu';
-    if (trigger && trigger.getAttribute('aria-label') !== name) trigger.setAttribute('aria-label', name);
+    for (const trigger of document.querySelectorAll('.phone-menu-trigger')) {
+      if (trigger.getAttribute('aria-label') !== name) trigger.setAttribute('aria-label', name);
+    }
     const row = S.$('phone-alert-count');
     if (row && row.textContent !== (n ? text : '')) row.textContent = n ? text : '';
   }
@@ -19865,7 +19868,9 @@
     );
   }
 
-  async function openSessionAtSearchHit(sessionId, hitGroup) {
+  // `asked` is the search as it stood when the match was pressed ({ query, includeOutput }): the caller reads it
+  // before closing Search THEO, which clears the shared transcript search (js/app.js).
+  async function openSessionAtSearchHit(sessionId, hitGroup, asked = null) {
     const sid = String(sessionId || '').trim();
     if (!sid) return null;
     const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
@@ -19877,11 +19882,11 @@
         ? [hitGroup.bestHit]
         : [];
     const targetHit = hits[0] || null;
-    const tsQuery = String(S.transcriptSearchState?.query || '').trim();
+    const tsQuery = String(asked?.query || S.transcriptSearchState?.query || '').trim();
     activeChatSearchJump = {
       sessionId: sid,
       query: tsQuery,
-      includeOutput: Boolean(S.transcriptSearchState?.includeOutput),
+      includeOutput: Boolean(asked ? asked.includeOutput : S.transcriptSearchState?.includeOutput),
       provider,
       deviceId,
       hits,

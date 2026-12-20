@@ -54,7 +54,7 @@ module.exports = {
         panel: r(p),
         rail: r(document.getElementById('rail-push-btn')),
         mobileBell: r(document.getElementById('mobile-push-btn')),
-        homeMenu: r(document.querySelector('.mobile-topbar .phone-menu-trigger')),
+        homeMenu: r(document.getElementById('phone-top-menu')),
         chatMenu: r(document.querySelector('#view-chat .phone-menu-trigger')),
         side: r(document.getElementById('ide-explorer-sidebar')),
         dock: r(document.getElementById('mobile-bottom-dock')) || r(document.querySelector('.phone-home #phone-toolbar')),
@@ -86,7 +86,8 @@ module.exports = {
       const action = document.querySelector('#phone-menu[open] ' + ${JSON.stringify(selector)});
       if (!action?.offsetWidth) throw Error('#108 missing Menu route: ${selector}');
       action.click();
-      if (document.getElementById('phone-menu').open) throw Error('#108 Menu left behind overlay'); }`;
+      if (document.getElementById('phone-menu').open) throw Error('#108 Menu left behind overlay');
+    }`;
     const openAlerts108 = menuAction108('#phone-menu-alerts');
     const frames108 = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 20))))`;
     const step108 = async (body) => evalJs(`(async () => { ${body}; await ${frames108}; return window.__n108Probe(); })()`);
@@ -449,7 +450,7 @@ module.exports = {
       //    is open never covers it
       await load108(390, 844, true, { activeTab: 'pulse', theme: 'dark', themeUserSet: true });
       const p8 = await step108(openAlerts108);
-      assert.ok(p8.open && p8.panel && p8.homeMenu && p8.dock, `#108 phone opened: ${JSON.stringify(p8)}`);
+      assert.ok(p8.open && p8.panel && p8.homeMenu && !p8.mobileBell && p8.dock, `#108 phone opened: ${JSON.stringify(p8)}`);
       assert.deepStrictEqual(
         {
           underMenu: p8.panel.top >= p8.homeMenu.bottom && p8.panel.top - p8.homeMenu.bottom <= 14,
@@ -492,7 +493,7 @@ module.exports = {
         log.unshift({ id: 'theo-done-n108-x', tag: 'theo-done-n108-unread', threadId: 'n108-unread', provider: 'claude', tab: 'chat', title: '✓ Live — Bell panel build', body: 'Shipped.', ts: Date.now(), checked: false });
         localStorage.setItem('theo_remote_notifications_v1', JSON.stringify(log));
         const out = {};
-        ${openAlerts108};
+        ${openAlerts108}
         await settle();
         document.querySelector('#notif-modal-body [data-notif-open="theo-done-n108-x"]').click();
         await settle();
@@ -502,7 +503,7 @@ module.exports = {
         out.alertBack = where();
         window.__theoTestWs.showToast('Session finished: Bell panel build', { threadId: 'n108-unread', provider: 'claude', tab: 'chat' });
         document.getElementById('toast-stack').textContent = '';
-        ${openAlerts108};
+        ${openAlerts108}
         await settle();
         Array.from(document.querySelectorAll('#notif-modal-body .notif-item-row.is-nav')).find((r) => (r.querySelector('.notif-item-text')?.textContent || '') === 'Session finished: Bell panel build')?.click();
         await settle();
@@ -510,7 +511,7 @@ module.exports = {
         history.back();
         await settle();
         out.popupBack = where();
-        ${openAlerts108};
+        ${openAlerts108}
         await settle();
         document.getElementById('notif-panel-gear').click();
         await settle();
@@ -522,7 +523,7 @@ module.exports = {
         out.settingsBack = where();
         // A push opened while the panel is up (the app opens its chat without an entry of its own), then a plain close:
         // the panel's entry becomes the chat's, so Back still returns to Sessions inside the app
-        ${openAlerts108};
+        ${openAlerts108}
         await settle();
         window.__theoTestWs.applyNotificationNav({ threadId: 'n108-open', provider: 'antigravity', tab: 'chat', clicked: true });
         await settle();
@@ -608,7 +609,7 @@ module.exports = {
         const kept = [{ id: 'popup-n108-before', text: 'Before the clear', ts: T - 5000, n: 1 }, { id: 'popup-n108-after', text: 'After the clear', ts: T + 3000, n: 1 }];
         sessionStorage.setItem('theo_toast_history_v1', JSON.stringify(kept));
         localStorage.setItem('theo_notif_cleared_at_v1', String(T));`);
-      const p9 = await step108(menuAction108('[data-phone-action="mobile-push-btn"]'));
+      const p9 = await step108(openAlerts108);
       assert.ok(p9.open && p9.chatMenu && !p9.mobileBell, `#108 chat tab opened without a bell: ${JSON.stringify(p9)}`);
       assert.deepStrictEqual(
         { underMenu: p9.panel.top >= p9.chatMenu.bottom && p9.panel.top - p9.chatMenu.bottom <= 14, column: p9.panel.left === 8 && p9.panel.right === 382, kept: p9.rows.some((r) => r.kind === 'popup' && r.text === 'After the clear') },
@@ -677,7 +678,7 @@ module.exports = {
         const view = () => document.querySelector('.view-pane.active')?.dataset?.view || '';
         if (view() !== 'sessions') { history.back(); await settle(); }
         const start = { view: view(), tab: history.state?.theoTab || '' };
-        ${openAlerts108};
+        ${openAlerts108}
         await settle();
         ${menuAction108('[data-phone-go="workspaces"]')}
         await settle();
@@ -699,7 +700,7 @@ module.exports = {
         const settle = () => new Promise((r) => setTimeout(r, 300));
         const view = () => document.querySelector('.view-pane.active')?.dataset?.view || '';
         const out = {};
-        ${openAlerts108};
+        ${openAlerts108}
         await settle();
         ${menuAction108('[data-phone-action="mobile-cmd-btn"]')}
         await settle();
@@ -707,7 +708,7 @@ module.exports = {
         history.back();
         await settle();
         out.paletteBack = { open: !document.getElementById('cmd-modal').hidden, view: view(), path: location.pathname, overlay: history.state?.overlay || '' };
-        ${openAlerts108};
+        ${openAlerts108}
         await settle();
         document.getElementById('notif-modal-close').click();
         window.__theoTestWs.applyNotificationNav({ threadId: 'n108-open', provider: 'antigravity', tab: 'chat', clicked: true });

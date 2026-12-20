@@ -34,7 +34,8 @@ module.exports = {
           const test = window.__theoTestWs;
           test.setAppStateForTest(${JSON.stringify(snap)});
           test.renderAll();
-          const menu = [...document.querySelectorAll('.phone-menu-trigger')].find(el => el.offsetWidth);
+          const menu = document.getElementById('phone-top-menu');
+          if (!menu?.offsetWidth) throw Error('#146 missing visible Menu');
           menu.click();
           const alerts = document.querySelector('#phone-menu[open] #phone-menu-alerts');
           if (!alerts?.offsetWidth) throw Error('#146 missing Alerts route');
@@ -42,12 +43,19 @@ module.exports = {
           if (document.getElementById('phone-menu').open) throw Error('#146 Menu behind Alerts');
           document.getElementById('notif-panel-gear').click();
           const area = document.getElementById('notif-panel-settings');
-          window.read146 = () => ({
-            choices: Array.from(area.querySelectorAll('[data-nf]'), el => el.checked),
-            shown: ['solo146','root146','child146'].map(id => document.getElementById('notif-modal-body').textContent.includes(id)),
-            count: document.getElementById('mobile-push-badge').textContent,
-            fits: area.clientWidth > 0 && area.scrollWidth <= area.clientWidth + 1
-          });
+          window.read146 = () => {
+            const count = document.getElementById('mobile-push-badge').textContent;
+            const badge = document.getElementById('phone-menu-count-top');
+            const name = count === '0' ? 'Menu' : 'Menu, ' + count + ' unread alert' + (count === '1' ? '' : 's');
+            if (badge.textContent !== count || !!badge.offsetWidth !== (count !== '0') || menu.getAttribute('aria-label') !== name)
+              throw Error('#146 Menu count or accessible name out of sync');
+            return {
+              choices: Array.from(area.querySelectorAll('[data-nf]'), el => el.checked),
+              shown: ['solo146','root146','child146'].map(id => document.getElementById('notif-modal-body').textContent.includes(id)),
+              count,
+              fits: area.clientWidth > 0 && area.scrollWidth <= area.clientWidth + 1
+            };
+          };
           return window.read146();
         })()`);
       };

@@ -67,7 +67,7 @@
   // The chat's Alerts row closes Menu before opening the panel. Return focus to the
   // visible trigger, including after a breakpoint change while the panel is open.
   function notificationAnchor() {
-    return firstShownEl(notifAnchorEl, S.$('rail-push-btn'), S.$('mobile-push-btn'), S.$('phone-chat-menu'));
+    return firstShownEl(notifAnchorEl, S.$('rail-push-btn'), S.$('mobile-push-btn'), S.$('phone-chat-menu'), S.$('phone-top-menu'));
   }
 
   // Placed when it opens and on every window resize. Width 380 to 440 px (the sidebar's width when wider), one
@@ -6143,9 +6143,8 @@
         return;
       }
       if (btn.matches('.phone-menu-trigger')) {
-        // Alerts is here where the bell is not (a chat). Reconnect is offered only while there is a connection
-        // problem to act on: offline, or messages still queued on this device. Manual Sync is under Settings.
-        S.$('phone-menu-alerts').hidden = S.prefs.activeTab !== 'chat';
+        // Alerts is in the menu on every phone view, with its count. Reconnect is offered only while there is a
+        // connection problem to act on: offline, or messages still queued on this device. Manual Sync is under Settings.
         const offline = navigator.onLine === false || Boolean(S.isSurfaceOffline?.() && S.hasAnyPairingCredentials?.());
         const queued = S.outbox?.length || 0;
         const reconnect = S.$('phone-menu-reconnect');
@@ -6994,6 +6993,11 @@
       const clear = S.$('phone-clear');
       clear.hidden = !filters.length;
       clear.textContent = filters.join(' / ') + '  \u00b7  Clear filters \u00d7';
+      // The Filters button says how many are on, in figures and in its name
+      const filterCount = S.$('phone-filter-count');
+      filterCount.hidden = !filters.length;
+      filterCount.textContent = filters.length ? String(filters.length) : '';
+      S.$('phone-more').setAttribute('aria-label', filters.length ? `Filters, ${filters.length} on` : 'Filters');
     }
     const chipCounts = {
       all: provRows.filter((r) => !r.archived).length,
@@ -8257,11 +8261,12 @@
         : devices.length
           ? `${online.length} of ${devices.length} computer${devices.length === 1 ? '' : 's'} online`
           : 'Looking for your computers';
-    const connAct = !paired
-      ? '<button type="button" class="btn-brass-sm" id="settings-pair" data-settings-act="pair">Pair</button>'
-      : offline
-        ? '<button type="button" class="btn-brass-sm" id="settings-reconnect" data-settings-act="reconnect">Reconnect</button>'
-        : '';
+    // Pairing stays one press away whenever nothing is connected, paired before or not
+    const connAct = (paired && offline
+      ? '<button type="button" class="btn-brass-sm" id="settings-reconnect" data-settings-act="reconnect">Reconnect</button>'
+      : '') + (!paired || offline
+      ? `<button type="button" class="${paired ? 'btn-ghost-sm' : 'btn-brass-sm'}" id="settings-pair" data-settings-act="pair">Pair</button>`
+      : '');
     const claudeOn = hasSignedInProviderRemote('claude');
     const mode = claudeOn ? (S.CLAUDE_PERM_MODES || []).find((x) => x.id === S.getEffectiveClaudePermissionMode()) : null;
     S.domPatch.setHtml(box, `
@@ -8278,7 +8283,7 @@
           <span class="settings-appearance-title">Connection</span>
           <span class="settings-appearance-sub">${S.esc(connText)}</span>
         </span>
-        ${connAct}
+        <span class="settings-summary-acts">${connAct}</span>
       </div>
       ${mode ? `<div class="settings-summary-row" id="settings-permission">
         <span class="settings-summary-copy">
@@ -8353,14 +8358,17 @@
           : null;
 
       const hide3pSettings = S.isThirdPartyQuotaHidden();
+      // A provider's own controls show only where that provider is signed in (docs/premium-experience.md Wave 3)
+      const showClaudeControls = hasSignedInProviderRemote('claude');
+      const showAgyControls = hasSignedInProviderRemote('antigravity');
       pairingGrid.innerHTML = `
-        <div class="pairing-card claude-fleet-mode-card" id="settings-claude-mode-card">
+        <div class="pairing-card claude-fleet-mode-card" id="settings-claude-mode-card"${showClaudeControls ? '' : ' hidden'}>
           <div class="eyebrow">Fleet Claude Permission Mode</div>
           <p class="meta-timestamp" style="margin:6px 0">One tap switches Claude Code across every paired PC, phone CLI run, and open tab through THEO Store on Cloudflare. A PC that is offline picks up the new mode as soon as it reconnects.</p>
-          ${S.renderClaudeModeSelectorHtml('settings')}
+          ${showClaudeControls ? S.renderClaudeModeSelectorHtml('settings') : ''}
         </div>
 
-        <div class="pairing-card" id="settings-agy-3p-quota-card">
+        <div class="pairing-card" id="settings-agy-3p-quota-card"${showAgyControls ? '' : ' hidden'}>
           <div class="eyebrow">Antigravity Quota Display</div>
           <p class="meta-timestamp" style="margin:6px 0">Show Gemini models together with the separate Claude &amp; GPT third-party quota pool, or hide the third-party pool across all THEO views.</p>
           <div class="claude-mode-seg is-wide" role="group" aria-label="Antigravity third-party quota visibility">
@@ -8873,7 +8881,7 @@
       hint,
       host,
       S.providerLabel(S.providerOfFeature(r.provider, 'provider_ui_label')),
-      r.archived ? 'History' : phoneState(r, ctx.requests),
+      r.archived ? 'History' : String(phoneState(r, ctx.requests)).replace(/^idle$/i, ''),
       S.shortSidebarAge(S.getRowLastWorkedMs(r))
     ].filter(Boolean))].join(' · ');
     const hit = ctx.hitById ? ctx.hitById.get(r.id) : null;

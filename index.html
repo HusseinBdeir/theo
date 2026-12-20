@@ -387,8 +387,11 @@
           <button type="button" class="icon-btn" id="mobile-theme-btn" aria-label="Toggle Theme">
             <svg viewBox="0 0 20 20"><path d="M10 3a7 7 0 1 0 7 7c0-.4-.04-.8-.1-1.2A5.5 5.5 0 0 1 11.2 3.1C10.8 3.04 10.4 3 10 3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
           </button>
-          <button type="button" class="phone-only phone-menu-trigger" aria-haspopup="dialog" aria-label="Menu">
+          <!-- On an upright phone Alerts lives in this menu on every view, so the menu button carries the unread
+               count here too and the separate bell is not drawn (css/theo.css; js/chat.js syncPhoneAlertCount). -->
+          <button type="button" class="phone-only phone-menu-trigger" id="phone-top-menu" aria-haspopup="dialog" aria-label="Menu">
             <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+            <span class="push-count-badge tabular phone-menu-count" id="phone-menu-count-top" aria-hidden="true" hidden>0</span>
           </button>
         </div>
       </header>
@@ -537,6 +540,7 @@
             <button data-phone-status="working">Running <b id="phone-running"></b></button>
             <button id="phone-more" aria-haspopup="dialog" aria-label="Filters">
               <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 7h10m4 0h4M3 17h4m4 0h10M15 4v6M9 14v6"/></svg>
+              <b id="phone-filter-count" class="tabular" aria-hidden="true" hidden></b>
             </button>
           </nav>
           <button class="phone-only" id="phone-clear" hidden></button>
@@ -745,7 +749,7 @@
                  bell of the other views is not on this bar. -->
             <button type="button" class="phone-only phone-menu-trigger" id="phone-chat-menu" aria-haspopup="dialog" aria-label="Menu">
             <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
-            <span class="push-count-badge tabular" id="phone-menu-count" aria-hidden="true" hidden>0</span>
+            <span class="push-count-badge tabular phone-menu-count" id="phone-menu-count" aria-hidden="true" hidden>0</span>
           </button>
           </div>
 

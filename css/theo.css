@@ -28358,10 +28358,18 @@ html.phone-home #phone-setup > #composer-routing-row .route-pill-lbl {
 .phone-home #phone-thread.no-switch::after { content:none; }
 
 /* The unread alert count of a chat rides on the app menu's own button and is named on its Alerts row */
-.phone-home #phone-chat-menu { position:relative; }
-.phone-home #phone-menu-count {
+.phone-home .phone-menu-trigger { position:relative; }
+.phone-home .phone-menu-count {
   top:3px; right:1px; padding-inline:3px; border:0; pointer-events:none;
   background:var(--brass); color:var(--bg-obsidian);
+}
+/* An upright phone has one way to Alerts on every view, Menu, so the separate bell is not drawn there. A phone on
+   its side and a tablet keep the bell, and then the top bar's menu button does not repeat its count. */
+@media (max-width: 699px) {
+  html.phone-home #mobile-push-btn { display:none !important; }
+}
+@media (min-width: 700px) {
+  .phone-home #phone-menu-count-top { display:none !important; }
 }
 .phone-home #phone-alert-count:not(:empty) {
   display:inline-block; min-width:18px; margin-left:6px; padding:1px 5px; border-radius:var(--r-pill);
@@ -28828,4 +28836,37 @@ html.ios-standalone.phone-home #cmd-modal .cmd-dialog {
    takes its own height and the view takes the rest, so a short list never stretches the bar or leaves a gap. */
 html.phone-home .app-shell {
   grid-template-rows: minmax(0, 1fr) auto;
+}
+
+/* Sessions filters: the count of filters that are on rides on the Filters button */
+.phone-home #phone-scope #phone-more { position: relative; }
+.phone-home #phone-filter-count {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--r-pill);
+  background: var(--brass);
+  color: var(--bg-obsidian);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+.phone-home #phone-filter-count[hidden],
+.pairing-card[hidden] {
+  display: none !important;
+}
+.settings-summary-acts {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.phone-home .settings-summary-acts > button {
+  min-height: 44px;
+  min-width: 44px;
 }
