@@ -8851,7 +8851,7 @@ async function main() {
           await new Promise((r) => setTimeout(r, 30));
           document.getElementById('open-cmd-palette')?.click();
           await new Promise((r) => setTimeout(r, 30));
-          document.getElementById('cmd-all-commands').click();
+          document.querySelector('#cmd-results [data-cmd-kind="more"]').click();
           document.querySelector('#cmd-results [data-cmd-act="new-agy"]')?.click();
           await new Promise((r) => setTimeout(r, 30));
           const prefsAfterCmd = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
@@ -10098,7 +10098,7 @@ async function main() {
       const cmdViewRoutes = await evalJs(`(async () => {
         document.getElementById('open-cmd-palette')?.click();
         await new Promise((r) => setTimeout(r, 30));
-        document.getElementById('cmd-all-commands').click();
+        document.querySelector('#cmd-results [data-cmd-kind="more"]').click();
         const hasPulseCmd = Boolean(document.querySelector('#cmd-results [data-cmd-act="tab-pulse"]'));
         const hasSessCmd = Boolean(document.querySelector('#cmd-results [data-cmd-act="tab-sessions"]'));
         document.querySelector('#cmd-results [data-cmd-act="tab-sessions"]')?.click();
@@ -10638,7 +10638,7 @@ async function main() {
           await new Promise((r) => setTimeout(r, 30));
           const recentFirst = Boolean(document.querySelector('#cmd-results button')?.dataset.cmdThread)
             && !document.querySelector('#cmd-results [data-cmd-act^="tab-"]');
-          document.getElementById('cmd-all-commands').click();
+          document.querySelector('#cmd-results [data-cmd-kind="more"]').click();
           const cmdActs = Array.from(document.querySelectorAll('#cmd-results [data-cmd-act]')).map((b) => b.dataset.cmdAct);
           const hasAll4Views = ['tab-pulse', 'tab-sessions', 'tab-workspaces', 'tab-analytics'].every((v) => cmdActs.includes(v));
           document.getElementById('cmd-close')?.click();
