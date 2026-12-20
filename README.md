@@ -31,6 +31,12 @@ Search asks you to confirm a fleet permission change before applying it to all c
 
 Use **Menu → Settings & devices** for appearance and open **Diagnostics** there for manual sync and PWA Speed.
 
+## Files, Git and tasks
+
+Open **Files & Preview** from a conversation to inspect a path, then use **Git** to see the working tree or **Tasks** to see what is running. Deleted files can still have a diff. The actions after the changed files prepare a message for review or a commit. You can edit the message before sending it.
+
+In **Tasks**, stopping an individual task or all running tasks asks for confirmation and names the conversation. A queued prompt on your phone has a separate **Cancel queued send** action. After cancelling, **Restore draft** brings it back without sending it.
+
 ## Session alerts
 
 On a phone, choose **Menu → Alerts**. On larger screens, open the bell. Tap **Push settings** (the sliders) or open **All push settings**. Standalone and parent sessions are on by default. Turn on **Sub-sessions** to include linked workers. The three choices apply to this browser's bell, badge, pop-ups, chimes and Web Push. Existing push categories still apply. Other alerts, including account usage and daily briefings, have separate controls.

@@ -3094,7 +3094,10 @@ async function main() {
       document.querySelector('#ide-inspector-pane [data-insp-tab="git"]')?.click();
       await new Promise((r) => setTimeout(r, 60));
       const gitFilesRendered = document.querySelectorAll('#ide-inspector-body .studio-git-file-row').length >= 2;
-      document.querySelector('#ide-inspector-subbar [data-git-prompt-action="commit"]')?.click();
+      const commitPrompt = document.querySelector('#ide-inspector-body .insp-bulk-actions [data-git-prompt-action="commit"]');
+      const commitAfterFiles = Boolean(commitPrompt?.offsetWidth &&
+        (document.querySelector('#ide-inspector-body .studio-git-file-row').compareDocumentPosition(commitPrompt) & Node.DOCUMENT_POSITION_FOLLOWING));
+      commitPrompt?.click();
       const gitCommitPrompted = String(document.getElementById('composer-input')?.value || '').includes('Summarize all uncommitted');
 
       // 3. Verify retired Canvas/Lens bar are gone and Files & Preview tab holds file chips
@@ -3166,7 +3169,7 @@ async function main() {
         hasChangeSetStrip,
         diffOpenedFromChip,
         quotedInComposer,
-        gitFilesRendered,
+        gitFilesRendered, commitAfterFiles,
         gitCommitPrompted,
         studioLensGone,
         canvasTabGone,
@@ -3214,7 +3217,8 @@ async function main() {
     assert.strictEqual(v60Probe.diffOpenedFromChip, true, 'Clicking .turn-cs-chip must open Diff view in Split Inspector');
     assert.strictEqual(v60Probe.quotedInComposer, true, 'Clicking @L button in Code Inspector must quote @file#L in composer');
     assert.strictEqual(v60Probe.gitFilesRendered, true, 'Git tab must render modified working tree files');
-    assert.strictEqual(v60Probe.gitCommitPrompted, true, 'Summarize & Commit in Git tab must populate composer prompt');
+    assert.ok(v60Probe.commitAfterFiles, 'The whole-tree commit prompt belongs after the changes');
+    assert.strictEqual(v60Probe.gitCommitPrompted, true, 'The commit prompt in Git must populate the composer');
     assert.strictEqual(v60Probe.studioLensGone, true, '#studio-lens-bar must be removed in Phase 4');
     assert.strictEqual(v60Probe.canvasTabGone, true, 'Retired Canvas tab must be removed in Phase 4');
     assert.strictEqual(v60Probe.filesTabHasChips, true, 'Files & Preview tab must render file chips');

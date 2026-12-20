@@ -4982,6 +4982,7 @@
         const act = gitPromptBtn.dataset.gitPromptAction;
         const inp = $('composer-input');
         if (inp) {
+          if (window.innerWidth <= 1024 && prefs.inspectorOpen) S.setInspectorOpen(false);
           S.insertComposerPrefill(
             act === 'commit'
               ? 'Summarize all uncommitted working tree changes and stage a clean, verified commit.'
@@ -6081,6 +6082,18 @@
           showToast(out ? 'Refreshed live task log' : 'Synced latest task snapshot');
           S.fetchThreadDetail(sid, prov).catch(() => {});
           return;
+        }
+        if (bgActBtn.closest('#ide-inspector-pane') && (act === 'stop-task' || act === 'stop-session-all')) {
+          const row = (appState?.rows || []).find(r => r.id === sid);
+          const { runningTasks, runningCount } = S.getSessionBackgroundTasks(row, S.threadsCache[sid]);
+          const task = runningTasks.find(t => (t.fullId || t.id) === tid);
+          if (!runningCount || (act === 'stop-task' && !task)) {
+            showToast('The task list changed. Refresh to see what is running.');
+            return;
+          }
+          const subject = act === 'stop-session-all' ? `all ${runningCount} running tasks`
+            : `“${task.subagentRole || task.summary || task.command || tid}”`;
+          if (!window.confirm(`Stop ${subject} in “${row?.title || sid}”?`)) return;
         }
         if (act === 'stop-task' && sid && tid) {
           await S.cancelSingleBgTask(sid, tid, prov);

@@ -1576,6 +1576,10 @@
       .join('');
   }
 
+  function isDeletedChange(status) {
+    return /^(?:deleted|removed|[ MADRCU?]?D|D[ MADRCU?])$/i.test(String(status || '').trim());
+  }
+
   function renderSplitInspector(activeRow, threadDetail, messages, provKey, isNewDraft, skipAutoFetch = false) {
     return S.runViewBoundary(
       'inspector',
@@ -1719,7 +1723,9 @@
       const cacheKey = parsed.filePath
         ? `${sid || wsId || 'global'}::${parsed.filePath.replace(/\\/g, '/')}`
         : '';
-      const deliverableKind = getDeliverableKindClient(parsed.filePath);
+      const samePath = value => String(value || '').replace(/\\/g, '/') === parsed.filePath.replace(/\\/g, '/');
+      const deleted = liveWsFiles.some(f => isDeletedChange(f?.status) && samePath(f.path));
+      const deliverableKind = deleted ? '' : getDeliverableKindClient(parsed.filePath);
       const pageCacheKey = `${cacheKey}::p${activeDeliverablePage}`;
       const cached = cacheKey ? filePreviewCache.get(cacheKey) : null;
       const delivCached =
@@ -1740,7 +1746,7 @@
                 : tf.gitStatus
                   ? ` <span class="tabular" style="opacity:0.75">${S.esc(tf.gitStatus)}</span>`
                   : '';
-              return `<button type="button" class="insp-mini-btn${isCur ? ' active' : ''}" data-preview-file="${S.esc(tf.target)}">${S.esc(tf.displayBase)}${statSuffix}</button>`;
+              return `<button type="button" class="insp-mini-btn${isCur ? ' active' : ''}" data-preview-file="${S.esc(tf.target)}" aria-label="${S.esc(tf.target)}"${isCur ? ' aria-current="true"' : ''}>${S.esc(tf.displayBase)}${statSuffix}</button>`;
             })
             .join('')}</div>`
         : '';
@@ -1781,7 +1787,7 @@
         : '';
       const diffText = String(cached?.gitDiff ?? cached?.diffPatch ?? cached?.diff ?? '');
       const hasDiff = Boolean(diffText.trim());
-      const hasSource = Boolean(
+      const hasSource = !deleted && Boolean(
         (cached && cached.ok && typeof cached.content === 'string' && !cached.fallbackOnly) ||
           (delivCached && delivCached.ok && typeof delivCached.sourceHtml === 'string')
       );
@@ -1819,29 +1825,33 @@
 
       if (subbarEl) {
         subbarEl.hidden = false;
-        const previewBtnHtml = deliverableKind
+        const fileMissing = deleted || missingWorkspaceFile(delivCached) || missingWorkspaceFile(cached);
+        const canUseFile = !fileMissing && (hasSource || delivCached?.ok || (cached?.ok && !cached.isBinary));
+        const previewBtnHtml = deliverableKind && !fileMissing
           ? `<button type="button" class="insp-mini-btn${effectiveMode === 'preview' ? ' active' : ''}" data-insp-view-mode="preview">Preview</button>`
           : '';
-        const sourceBtnHtml = allowSourceTab
+        const sourceBtnHtml = allowSourceTab && !fileMissing && (deliverableKind || hasDiff) && !cached?.isBinary && (hasSource || !cached)
           ? `<button type="button" class="insp-mini-btn${effectiveMode === 'source' ? ' active' : ''}" data-insp-view-mode="source">Source</button>`
           : '';
-        const fullStageBtnHtml = deliverableKind
+        const fullStageBtnHtml = effectiveMode === 'preview' && delivCached?.ok && !fileMissing
           ? `<button type="button" class="insp-mini-btn${S.prefs.inspectorFullStage ? ' active' : ''}" data-insp-full-stage="1">${S.prefs.inspectorFullStage ? 'Split' : 'Full Stage'}</button>`
           : '';
-        const copyOrShareHtml = deliverableKind
+        const copyOrShareHtml = deliverableKind && delivCached?.ok && !fileMissing
           ? `<button type="button" class="insp-mini-btn" data-insp-dlv-export="${S.esc(actionPath)}">${window.navigator?.standalone ? 'Share' : 'Download'}</button>`
-          : `<button type="button" class="insp-mini-btn" data-insp-copy-code="${S.esc(cacheKey)}">Copy</button>`;
+          : hasDiff || (canUseFile && cached?.content)
+            ? `<button type="button" class="insp-mini-btn" data-insp-copy-code="${S.esc(cacheKey)}">${effectiveMode === 'diff' ? 'Copy diff' : 'Copy'}</button>`
+            : '';
         subbarEl.innerHTML = `
           <span class="insp-sub-path">
-            <span class="insp-sub-path-txt">${S.esc(displayPath)}${S.esc(rangeSuffix)}</span>
+            <bdi class="insp-sub-path-txt" dir="ltr">${S.esc(displayPath)}${S.esc(rangeSuffix)}</bdi>
           </span>
           <span class="insp-sub-actions">
             ${previewBtnHtml}
             ${sourceBtnHtml}
-            <button type="button" class="insp-mini-btn${effectiveMode === 'diff' ? ' active' : ''}" data-insp-view-mode="diff" ${hasDiff ? '' : 'disabled'}>Diff</button>
+            ${hasDiff && !deleted ? `<button type="button" class="insp-mini-btn${effectiveMode === 'diff' ? ' active' : ''}" data-insp-view-mode="diff">Diff</button>` : ''}
             ${fullStageBtnHtml}
-            <button type="button" class="insp-mini-btn" data-step-mention-file="${S.esc(displayPath)}">@ Mention</button>
-            ${!deliverableKind ? `<button type="button" class="insp-mini-btn" data-insp-ask-review="${S.esc(displayPath)}">Ask AI Review</button>` : ''}
+            ${canUseFile ? `<button type="button" class="insp-mini-btn" data-step-mention-file="${S.esc(actionPath)}">@ Mention</button>` : ''}
+            ${canUseFile && !deliverableKind ? `<button type="button" class="insp-mini-btn" data-insp-ask-review="${S.esc(displayPath)}">Ask AI Review</button>` : ''}
             ${copyOrShareHtml}
           </span>
         `;
@@ -1919,9 +1929,9 @@
             <div class="insp-deliverable-bar">
               <span class="insp-deliverable-label">${S.esc(delivCached.file || displayPath)}${delivCached.isSvg ? ' · SVG' : ' · Image'}</span>
               <span class="insp-deliverable-grp">
-                <button type="button" class="insp-mini-btn" data-insp-dlv-zoom="out">−</button>
-                <button type="button" class="insp-mini-btn${activeDeliverableZoomPct === 0 ? ' active' : ''}" data-insp-dlv-zoom="fit">${activeDeliverableZoomPct === 0 ? 'Fit' : `${activeDeliverableZoomPct}%`}</button>
-                <button type="button" class="insp-mini-btn" data-insp-dlv-zoom="in">+</button>
+                <button type="button" class="insp-mini-btn" data-insp-dlv-zoom="out" aria-label="Zoom out">−</button>
+                <button type="button" class="insp-mini-btn${activeDeliverableZoomPct === 0 ? ' active' : ''}" data-insp-dlv-zoom="fit" aria-label="Fit preview">${activeDeliverableZoomPct === 0 ? 'Fit' : `${activeDeliverableZoomPct}%`}</button>
+                <button type="button" class="insp-mini-btn" data-insp-dlv-zoom="in" aria-label="Zoom in">+</button>
                 ${canOpenBridgeApp ? `<button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(actionPath)}">Open App</button>` : ''}
               </span>
             </div>
@@ -2039,7 +2049,7 @@
               ${delivCached.blobUrl ? '' : `<button type="button" class="insp-mini-btn${activeDeliverableDeckMode === 'single' ? ' active' : ''}" data-insp-dlv-deck-mode="single">Single</button><button type="button" class="insp-mini-btn${activeDeliverableDeckMode === 'all' ? ' active' : ''}" data-insp-dlv-deck-mode="all">All</button>`}
             </span>
             <span class="insp-deliverable-grp">
-              ${delivCached.blobUrl ? '' : `<button type="button" class="insp-mini-btn" data-insp-dlv-zoom="out">−</button><button type="button" class="insp-mini-btn${activeDeliverableZoomPct === 0 ? ' active' : ''}" data-insp-dlv-zoom="fit">${activeDeliverableZoomPct === 0 ? 'Fit' : `${activeDeliverableZoomPct}%`}</button><button type="button" class="insp-mini-btn" data-insp-dlv-zoom="in">+</button>`}
+              ${delivCached.blobUrl ? '' : `<button type="button" class="insp-mini-btn" data-insp-dlv-zoom="out" aria-label="Zoom out">−</button><button type="button" class="insp-mini-btn${activeDeliverableZoomPct === 0 ? ' active' : ''}" data-insp-dlv-zoom="fit" aria-label="Fit preview">${activeDeliverableZoomPct === 0 ? 'Fit' : `${activeDeliverableZoomPct}%`}</button><button type="button" class="insp-mini-btn" data-insp-dlv-zoom="in" aria-label="Zoom in">+</button>`}
               ${canOpenBridgeApp ? `<button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(actionPath)}">${appBtnLabel}</button>` : ''}
             </span>
           </div>
@@ -2117,6 +2127,15 @@
         }
       }
 
+      if (deleted && !hasDiff) {
+        bodyEl.innerHTML = `${pillsHtml}<div class="insp-empty">${S.renderSurfaceStateHtml({
+          kind: 'empty', title: 'File deleted',
+          detail: 'There is no current file to open. Refresh Git to check for a newer version.',
+          actionLabel: 'Refresh Git', actionAttrs: 'data-studio-cap-refresh="1"'
+        })}</div>`;
+        return;
+      }
+
       if (cached && (!cached.ok || cached.isBinary) && !hasDiff) {
         const isOff = Boolean(!cached.isBinary && S.isSurfaceOffline?.());
         const errStateHtml = cached.isBinary
@@ -2181,25 +2200,23 @@
         wsCtx.matchedWs || {
           name: (activeRow?.folder && !/^workspace$/i.test(activeRow.folder) ? activeRow.folder : '') || (wsId !== 'auto' ? wsId : 'Workspace'),
           branch: 'main',
-          dirtyCount: touchedFiles.length,
-          modifiedFiles: touchedFiles.map((tf) => ({ status: 'M', path: tf.filePath })),
+          dirtyCount: 0,
+          modifiedFiles: [],
           recentCommits: []
         };
       const isNoGitWs = Boolean(wsInfo?.noGit || wsInfo?.id === 'theo-memory');
-      const modFiles = isNoGitWs
-        ? []
-        : Array.isArray(wsInfo.modifiedFiles) && wsInfo.modifiedFiles.length
-          ? wsInfo.modifiedFiles
-          : touchedFiles.map((tf) => ({ status: tf.isEdit ? 'M' : 'R', path: tf.filePath }));
+      // A file read in a session is not evidence of an uncommitted change.
+      const modFiles = isNoGitWs ? [] : liveWsFiles.filter(f => f?.path);
+      const changeCount = Math.max(Number(wsInfo.dirtyCount) || 0, modFiles.length);
+      const hasReport = !S.isSurfaceOffline?.() && !studioCap?.fallbackOnly && (studioCap?.workspace || wsCtx.matchedWs);
       const commits = isNoGitWs ? [] : Array.isArray(wsInfo.recentCommits) ? wsInfo.recentCommits : [];
 
       if (subbarEl) {
         subbarEl.hidden = false;
         subbarEl.innerHTML = `
-          <span class="insp-sub-path"><span class="insp-sub-path-txt">${S.esc(wsInfo.name || wsId)} · <code class="md-inline-code">${S.esc(isNoGitWs ? 'Vault Sync' : wsInfo.branch || 'main')}</code>${isNoGitWs ? '' : ` · ${modFiles.length} changed`}</span></span>
+          <span class="insp-sub-path"><span class="insp-sub-path-txt">${S.esc(wsInfo.name || wsId)} · <code class="md-inline-code">${S.esc(isNoGitWs ? 'Vault Sync' : wsInfo.branch || 'main')}</code>${isNoGitWs ? '' : hasReport || changeCount ? ` · ${changeCount} changed` : ' · Status unavailable'}</span></span>
           <span class="insp-sub-actions">
             <button type="button" class="insp-mini-btn" data-studio-cap-refresh="1">↻ Refresh</button>
-            ${isNoGitWs ? '' : `<button type="button" class="insp-mini-btn" data-git-prompt-action="commit">Summarize &amp; Commit</button>`}
           </span>
         `;
       }
@@ -2216,17 +2233,16 @@
 
       const modHtml = modFiles.length
         ? modFiles
-            .slice(0, 24)
             .map(
               (f) => `
               <div class="studio-git-file-row">
                 <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;flex:1">
-                  <span class="studio-git-status">${S.esc(f.status || 'M')}</span>
-                  <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${S.esc(f.path)}</span>
+                  <span class="studio-git-status">${isDeletedChange(f.status) ? 'Deleted' : S.esc(f.status || 'M')}</span>
+                  <bdi class="mono" dir="ltr" style="min-width:0;overflow-wrap:anywhere">${S.esc(f.path)}</bdi>
                 </span>
                 <span style="display:inline-flex;gap:4px;flex-shrink:0">
-                  <button type="button" class="insp-mini-btn" data-preview-file="${S.esc(f.path)}" data-preview-mode="diff">Diff</button>
-                  <button type="button" class="insp-mini-btn" data-step-mention-file="${S.esc(f.path)}">@ Mention</button>
+                  <button type="button" class="insp-mini-btn" data-preview-file="${S.esc(f.path)}" data-preview-mode="diff" aria-label="Inspect ${S.esc(f.path)}">Inspect</button>
+                  ${isDeletedChange(f.status) ? '' : `<button type="button" class="insp-mini-btn" data-step-mention-file="${S.esc(f.path)}" aria-label="Mention ${S.esc(f.path)}">@ Mention</button>`}
                 </span>
               </div>
             `
@@ -2234,8 +2250,8 @@
             .join('')
         : S.renderSurfaceStateHtml({
             kind: 'empty',
-            title: 'Working tree clean',
-            detail: 'Zero uncommitted files.'
+            title: !hasReport || changeCount ? 'Changes unavailable' : 'Working tree clean',
+            detail: !hasReport ? 'Reconnect and refresh to see this workspace.' : changeCount ? 'Refresh to load the changed paths.' : ''
           });
 
       const commitsHtml = commits.length
@@ -2261,10 +2277,14 @@
       bodyEl.innerHTML = `
         <div class="studio-lens-section">
           <div class="studio-lens-head">
-            <span class="studio-lens-title">Working Tree Changes (${modFiles.length})</span>
-            <button type="button" class="insp-mini-btn" data-git-prompt-action="review">Ask AI to Review All</button>
+            <span class="studio-lens-title">Working Tree Changes (${changeCount})</span>
           </div>
           ${modHtml}
+          ${modFiles.length ? `<div class="insp-bulk-actions" role="group" aria-label="Draft a prompt for the entire working tree">
+            <span class="meta-timestamp">Draft a prompt for all changes</span>
+            <button type="button" class="insp-mini-btn" data-git-prompt-action="review">Review all</button>
+            <button type="button" class="insp-mini-btn" data-git-prompt-action="commit">Summarize &amp; commit</button>
+          </div>` : ''}
         </div>
         <div class="studio-lens-section">
           <div class="studio-lens-head">
@@ -2322,7 +2342,6 @@
         <span class="insp-sub-path"><span class="insp-sub-path-txt">${allTasks.length} Task${allTasks.length === 1 ? '' : 's'}${runningCount > 0 ? ` (${runningCount} Live)` : ''} · ${outlineItems.length} Outline · ${rankedChecks.length} Check${rankedChecks.length === 1 ? '' : 's'}</span></span>
         <span class="insp-sub-actions">
           <button type="button" class="insp-mini-btn" data-insp-refresh-agents="1">↻ Refresh</button>
-          ${runningCount > 0 && sid ? `<button type="button" class="insp-mini-btn" style="color:var(--crimson)" data-bg-act="stop-session-all" data-sess-id="${S.esc(sid)}" data-prov="${provKey}">■ Stop All</button>` : ''}
         </span>
       `;
     }
@@ -2344,17 +2363,19 @@
           )
           .join('');
 
+    const taskRank = t => activeInspectorAgentId && (t.id === activeInspectorAgentId || t.fullId === activeInspectorAgentId)
+      ? 0 : t.state === 'running' ? 1 : 2;
     const agentsHtml =
       allTasks.length === 0
         ? S.renderSurfaceStateHtml({
             kind: S.isSurfaceOffline?.() ? 'offline' : 'empty',
-            title: S.isSurfaceOffline?.() ? 'Bridge offline' : 'No side agents or tasks',
+            title: S.isSurfaceOffline?.() ? 'Bridge offline' : 'No background tasks',
             detail: S.isSurfaceOffline?.()
               ? 'Reconnect to inspect background tasks for this session.'
-              : 'No Side Agents or background tasks recorded in this session yet.',
+              : 'Tasks started in this conversation will appear here.',
             ...(S.isSurfaceOffline?.() ? { actionLabel: 'Reconnect', actionAttrs: 'data-ui-state-act="reconnect"' } : {})
           })
-        : allTasks
+        : allTasks.slice().sort((a, b) => taskRank(a) - taskRank(b))
             .map((t) => {
               const stInfo = S.getBgStateBadgeInfo(t.state, t);
               const cacheKey = `${sid}:${t.id}`;
@@ -2365,7 +2386,7 @@
                 t.outputPreview ||
                 (t.state === 'running'
                   ? 'Agent/task is running — click Tail to load live output.'
-                  : 'Completed cleanly.');
+                  : 'No output recorded.');
               const linkedConvId = String(t.subagentConversationId || '').trim();
               const hasLinkedSession = Boolean(
                 linkedConvId && (S.appState?.rows || []).some((r) => r && r.id === linkedConvId)
@@ -2378,12 +2399,12 @@
                   </div>
                   ${t.command ? `<div class="meta-timestamp mono" style="white-space:pre-wrap;word-break:break-word">${S.esc(String(t.command).slice(0, 260))}</div>` : ''}
                   <pre class="insp-agent-log mono" data-bg-log-key="${S.esc(cacheKey)}">${S.esc(liveOut)}</pre>
-                  <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-                    <span class="meta-timestamp tabular">${S.esc(t.id)}${t.startedAt ? ` · ${S.esc(S.timeAgo(t.startedAt))}` : ''}</span>
-                    <span style="display:inline-flex;gap:5px">
-                      <button type="button" class="insp-mini-btn" data-bg-act="refresh-log" data-sess-id="${S.esc(sid)}" data-task-id="${S.esc(t.id)}" data-prov="${provKey}">↻ Tail</button>
+                  <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px">
+                    <span class="meta-timestamp tabular" style="overflow-wrap:anywhere">${S.esc(t.id)}${t.startedAt ? ` · ${S.esc(S.timeAgo(t.startedAt))}` : ''}</span>
+                    <span style="display:inline-flex;flex-wrap:wrap;gap:8px">
+                      ${sid && t.id ? `<button type="button" class="insp-mini-btn" data-bg-act="refresh-log" data-sess-id="${S.esc(sid)}" data-task-id="${S.esc(t.id)}" data-prov="${provKey}">↻ Tail</button>` : ''}
                       ${hasLinkedSession ? `<button type="button" class="insp-mini-btn" data-open-conv="${S.esc(linkedConvId)}">Open Thread</button>` : ''}
-                      ${t.state === 'running' ? `<button type="button" class="ide-bg-stop" style="display:inline-flex" data-bg-act="stop-task" data-sess-id="${S.esc(sid)}" data-task-id="${S.esc(t.fullId || t.id)}" data-prov="${provKey}">■ Stop</button>` : ''}
+                      ${t.state === 'running' && sid && (t.fullId || t.id) ? `<button type="button" class="ide-bg-stop" style="display:inline-flex" aria-label="Stop ${S.esc(titleTxt)}" data-bg-act="stop-task" data-sess-id="${S.esc(sid)}" data-task-id="${S.esc(t.fullId || t.id)}" data-prov="${provKey}">■ Stop</button>` : ''}
                     </span>
                   </div>
                 </div>
@@ -2455,7 +2476,15 @@
         ? S.renderLiveFocusBannerHtml?.(latestFocus, Boolean(liveStream?.status === 'working')) || ''
         : '';
 
+    const taskSection = `<div class="studio-lens-section">
+      <div class="studio-lens-head"><span class="studio-lens-title">Background Tasks &amp; Subagents (${allTasks.length})</span></div>
+      ${agentsHtml}
+      ${runningCount > 1 && sid ? `<div class="insp-bulk-actions">
+        <button type="button" class="insp-mini-btn" style="color:var(--crimson)" data-bg-act="stop-session-all" data-sess-id="${S.esc(sid)}" data-prov="${provKey}">Stop all ${runningCount} running tasks</button>
+      </div>` : ''}
+    </div>`;
     bodyEl.innerHTML = `
+      ${runningCount || activeInspectorAgentId ? taskSection : ''}
       ${
         planStepsHtml
           ? `<div class="studio-lens-section"><div class="studio-lens-head"><span class="studio-lens-title">Live Plan Steps (${latestChecklist.filter((s) => s.status === 'done').length}/${latestChecklist.length || 1})</span></div>${planStepsHtml}</div>`
@@ -2465,10 +2494,7 @@
         <div class="studio-lens-head"><span class="studio-lens-title">Turn &amp; Artifact Outline (${outlineItems.length})</span></div>
         ${outlineHtml}
       </div>
-      <div class="studio-lens-section">
-        <div class="studio-lens-head"><span class="studio-lens-title">Background Tasks &amp; Subagents (${allTasks.length})</span></div>
-        ${agentsHtml}
-      </div>
+      ${runningCount || activeInspectorAgentId ? '' : taskSection}
       <div class="studio-lens-section">
         <div class="studio-lens-head"><span class="studio-lens-title">Workspace Verification Checks (${rankedChecks.length})</span></div>
         ${checksHtml}
