@@ -160,9 +160,8 @@ async function exercise(cdp, phone, automatic = false) {
     if (phone) {
       await js(`$q('.mobile-topbar .phone-menu-trigger').click(); $q('#phone-menu[open] [data-phone-go="analytics"]').click()`);
       await js(`(() => {
-        const speed = $q('#view-analytics [data-open-pwa-speed]');
-        const diagnostics = speed.closest('details');
-        if (diagnostics && !diagnostics.open) diagnostics.querySelector('summary').click();
+        $q('#settings-diagnostics > summary').click();
+        const speed = $q('#settings-diagnostics[open] [data-open-pwa-speed]');
         if (speed.offsetWidth) speed.click();
       })()`);
       assert.equal(await js(`$q('#phone-menu').open`), false);
@@ -277,6 +276,7 @@ async function exerciseAutomatic({ js, send, phone }) {
   assert.match(await body(), /Planner/);
   assert.equal(await js(`$q('[data-speed="investigate"]')`), null);
   await js(`act('close'); $q('${phone ? '[data-phone-go="analytics"]' : '#rail-settings-btn'}').click()`);
+  await activate('#settings-diagnostics > summary');
   await activate('#view-analytics [data-open-pwa-speed]');
   assert.match(await body(), /Automatic checks are off[\s\S]*9 apps[\s\S]*3 AM Beirut/);
   assert.doesNotMatch(await body(), /0 excluded|View apps/);
