@@ -380,11 +380,12 @@ module.exports = {
     const approval = { id: 'ask148', approvalId: 'ask148', sessionId: 'review148', provider: 'claude',
       title: 'Review Atlas report', kind: 'command', toolName: 'Read', detail: 'Atlas/summary.txt', createdAt: now - 1000 };
     const review = row('review148', 'Prepare report', 2, { status: 'waiting', dot: 'waiting' });
-    async function approvals() {
-      await boot({ ...snap, rows: [review, ...rows], approvals: [approval] });
+    async function approvals(unread = false) {
+      const pending = unread ? { ...review, unread: true, needsInput: true, at: approval.createdAt } : review;
+      await boot({ ...snap, rows: [pending, ...rows], approvals: [approval] });
       const card = '#sessions-full-list [data-session-id="review148"]';
       assert.ok(await visible('#phone-menu-count-top'));
-      assert.strictEqual(await text('#phone-menu-count-top'), '1');
+      assert.strictEqual(await text('#phone-menu-count-top'), '1', '#148 one unread event for the pending request');
       assert.match(await evalJs('q148("#phone-top-menu").getAttribute("aria-label")'), /menu.*\b1\b.*alert/i);
       await tap('[data-phone-status="needs_input"]');
       await tap(card + ' [data-review-request]', true);
@@ -417,6 +418,21 @@ module.exports = {
       const alerts = await page(() => all148('#notif-modal-body [data-notif-open]').filter(el =>
         /Prepare report|Review Atlas report|approval needed/i.test(el.innerText)).map(el => el.dataset.notifOpen));
       assert.strictEqual(alerts.length, 1, '#148 one alert per approval ' + await text('#notif-modal-body'));
+      if (unread) {
+        const entries = () => page(() => all148('#notif-modal-body [data-notif-open]').map(row =>
+          [row.dataset.notifOpen, row.classList.contains('unchecked')]));
+        assert.deepStrictEqual(await entries(), [[alerts[0], true]], '#148 no synthetic reply for the request itself');
+        assert.doesNotMatch(await text('#notif-modal-body'), /New reply/i);
+        await tap('#notif-panel-check-all');
+        assert.deepStrictEqual(await entries(), [[alerts[0], false]], '#148 Mark all read retains the alert');
+        assert.ok(!await visible('#phone-menu-count-top'));
+        await tap('#notif-modal-close');
+        await menu();
+        assert.strictEqual(await text('#phone-alert-count'), '');
+        await tap('#phone-menu-alerts');
+        assert.deepStrictEqual(await entries(), [[alerts[0], false]], '#148 reopening keeps the request read');
+        assert.deepStrictEqual(await evalJs('window.__theoTestWs.getState().approvals.map(a => a.id)'), ['ask148']);
+      }
       await tap('#notif-modal-body [data-notif-open="' + alerts[0] + '"]');
       await wait('q148("#phone-thread").dataset.thread === "review148"', 'alert opens original thread');
       assert.ok(!await visible('#notif-modal') && !await visible('#phone-menu'));
@@ -426,6 +442,24 @@ module.exports = {
       assert.ok(await visible('#view-sessions.active') && !await visible('#notif-modal') && !await visible('#phone-menu'));
       assert.strictEqual(await evalJs('q148("#phone-waiting").innerText.trim()'), '1', '#148 reading leaves the request pending');
       await noActions('reading approval');
+    }
+
+    async function distinctReply() {
+      // A real reply, or a newer unread turn with no preview, is a separate event.
+      for (const event of [{ at: approval.createdAt, lastAssistantText: 'The summary is ready' }, { at: now }]) {
+        const pending = { ...review, unread: true, needsInput: true, ...event };
+        await boot({ ...snap, rows: [pending, ...rows], approvals: [approval] });
+        assert.strictEqual(await text('#phone-menu-count-top'), '2', '#148 distinct unread activity counts separately');
+        await menu();
+        await tap('#phone-menu-alerts');
+        const items = await page(() => all148('#notif-modal-body [data-notif-open].unchecked').map(el => el.innerText));
+        assert.strictEqual(items.length, 2);
+        assert.strictEqual(items.filter(t => /approval needed/i.test(t)).length, 1);
+        assert.strictEqual(items.filter(t => /New reply/i.test(t)).length, 1);
+        if (event.lastAssistantText) assert.ok(items.some(t => t.includes(event.lastAssistantText)));
+        await tap('#notif-modal-close');
+        await noActions('separate reply');
+      }
     }
 
     async function feedback() {
@@ -674,20 +708,49 @@ module.exports = {
       assert.deepStrictEqual(ids(await results()), cases.filter(r => r.title === title).map(r => r.id).sort());
       await tap('#cmd-close');
       assert.deepStrictEqual(await saved(), before, '#148 grouping is presentation only');
+      const list = '#sessions-full-list';
+      const summary = list + ' .sess-passed-checks > summary';
+      const shown = () => page(() => all148('#sessions-full-list .session-card[data-session-id]').map(el => el.dataset.sessionId).sort());
+      assert.ok(await visible(summary), '#148 Sessions folds verified checks in the same group');
+      assert.match(await text(summary), /\b2\b.*show all/is);
+      assert.deepStrictEqual(await shown(), ids(collapsed), '#148 failed, waiting, unverified and actionable stay visible');
+      await tap(summary, true);
+      assert.deepStrictEqual(await shown(), cases.map(r => r.id).sort());
+      assert.deepStrictEqual(await page(() => all148('.sess-passed-checks[open] .session-card').map(el => el.dataset.sessionId).sort()),
+        [...marked].sort(), '#148 inspect exactly the verified checks');
+      await tap(summary, true);
+      await tap('#sess-search-input');
+      await input('read-only link check', '#sess-search-input');
+      await release('read-only link check', { ok: true, results: [] });
+      assert.ok(!await visible(summary));
+      assert.deepStrictEqual(await shown(), cases.filter(r => r.id !== 'human148').map(r => r.id).sort());
+      assert.deepStrictEqual(await saved(), before);
       await noActions('verified checks');
     }
 
     async function destinations() {
-      await boot();
+      const codexAccount = { email: 'studio148@example.com', available: true };
+      const codex = { signedIn: true, account: codexAccount,
+        accounts: [{ id: 'codex:' + codexAccount.email, provider: 'codex', active: true, available: true,
+          account: codexAccount, usage: { at: now, limits: [{ key: 'weekly', label: 'Weekly', pct: 35 }] } }] };
+      await boot({ ...snap, providers: { ...snap.providers, codex } });
       for (const [id, view] of [['repos', 'workspaces'], ['accounts', 'pulse'], ['settings', 'analytics']]) {
         await menu();
         await tap('#phone-menu-' + id);
         await wait('visible148(q148("#view-' + view + '.active"))', 'app destination ' + id);
         assert.ok(!await visible('#phone-menu') && !await evalJs('history.state?.overlay'));
         if (id === 'settings') {
-          const summary = await text('#settings-summary');
-          assert.match(summary, /fixture148/i);
-          assert.match(summary, /90% (?:left|available|remaining)/i);
+          for (const [provider, identity, capacity] of [
+            ['claude', /Claude.*fixture148/i, /90% (?:left|available|remaining)/i],
+            ['codex', /Codex.*studio148/i, /65% (?:left|available|remaining)/i]
+          ]) {
+            const selector = '#settings-summary [data-summary-prov="' + provider + '"]';
+            assert.ok(await visible(selector), '#148 Settings shows the signed-in ' + provider + ' account');
+            const summary = await text(selector);
+            assert.match(summary, identity);
+            assert.match(summary, capacity);
+          }
+          assert.doesNotMatch(await text('#settings-summary'), /Antigravity/i);
           assert.match(await text('#settings-permission'), /every connected computer/i);
           assert.ok(await visible('#settings-appearance #btn-palette-picker'));
           assert.ok(await visible('#view-analytics a[href="/recovery/"]'));
@@ -746,11 +809,44 @@ module.exports = {
       assert.strictEqual(await evalJs('q148("#sess-search-input").value'), '');
       await tap('#phone-search-cancel');
       assert.ok(await visible('#btn-sess-new-session'));
-      assert.match(await text('#phone-clear'), /Open tabs/i, '#148 Cancel restores the pre-search filter');
-      assert.strictEqual(await text('#phone-filter-count'), '1');
-      await tap('#phone-clear');
-      assert.ok(!await visible('#phone-clear') && !await visible('#phone-filter-count'));
+      assert.ok(!await visible('#phone-clear') && !await visible('#phone-filter-count'),
+        '#148 Cancel must not resurrect explicitly cleared Open tabs');
+      assert.ok(await visible('#sessions-full-list [data-session-id="second148"]'));
       await noActions('filter and clear');
+    }
+
+    async function projectFilters() {
+      const matching = [row('project148', 'Budget notes', 1), row('provider148', 'Budget forecast', 2, { provider: 'antigravity' }),
+        row('folder148', 'Budget totals', 3, { folder: 'Cedar' })];
+      await boot({ ...snap, rows: matching });
+      await tap('#phone-more');
+      await page(() => {
+        const project = q148('#phone-project');
+        if (!visible148(project)) throw Error('Missing Project filter');
+        project.value = 'Atlas';
+        project.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await tap('#phone-filters [data-prov="claude"]', true);
+      if (await visible('#phone-filters')) await tap('#phone-filters [data-phone-close]', true);
+      const shown = () => page(() => all148('#sessions-full-list .session-card').map(el => el.dataset.sessionId).sort());
+      assert.strictEqual(await text('#phone-filter-count'), '2');
+      assert.deepStrictEqual(await shown(), ['project148']);
+      await tap('#sess-search-input');
+      await input('budget', '#sess-search-input');
+      await release('budget', { ok: true, results: [] });
+      await tap('#phone-clear');
+      await release('budget', { ok: true, results: [] });
+      assert.strictEqual(await evalJs('q148("#sess-search-input").value'), 'budget');
+      const all = matching.map(r => r.id).sort();
+      assert.deepStrictEqual(await shown(), all);
+      await tap('#phone-search-cancel');
+      assert.deepStrictEqual(await shown(), all, '#148 Cancel keeps all projects and providers after Clear');
+      assert.ok(!await visible('#phone-clear') && !await visible('#phone-filter-count'));
+      await tap('#phone-more');
+      assert.strictEqual(await evalJs('q148("#phone-project").value'), '');
+      assert.ok(await visible('#phone-filters [data-prov="all"].active'));
+      await tap('#phone-filters [data-phone-close]', true);
+      await noActions('provider and project clear');
     }
 
     async function names() {
@@ -802,7 +898,10 @@ module.exports = {
       await boot();
       await deepReturn();
       await filters();
+      await projectFilters();
       await approvals();
+      await approvals(true);
+      await distinctReply();
       await sessionActions();
       await destinations();
       await disconnected();

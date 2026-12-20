@@ -3,7 +3,7 @@
 // #147. Exercise the rendered control at the tap point, including the second
 // tap after Send changes state. All commands and speech stay in this page.
 module.exports = {
-  async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, sleep }) {
+  async run({ assert, evalJs, cdp, sessionId, srv, baseUrl, sleep, repoRoot, rootDir }) {
     const previous = [srv.mockStatePayload, srv.mockThreadHandler];
     const send = (method, params) => cdp.send(method, params, sessionId);
     const resize = width => send('Emulation.setDeviceMetricsOverride',
@@ -347,6 +347,22 @@ module.exports = {
           'claude:' + account.email, ['proof.txt']]], '#147 attachment-only send keeps explicit choices');
     }
 
+    async function inlineRemedy(label) {
+      // Measure before touching any other UI or waiting for a toast to go away.
+      assert.ok(!await visible('#model-picker-popover'), '#147 Setup must not cover ' + label);
+      const clear = await page(() => ['#phone-send-note-text', '#phone-send-note-act'].every(selector => {
+        const el = q147(selector);
+        if (!shown147(el)) return false;
+        const box = el.getBoundingClientRect();
+        if (box.top < 0 || box.left < 0 || box.bottom > visualViewport.height || box.right > innerWidth) return false;
+        return [0.15, 0.5, 0.85].every(x => [0.25, 0.75].every(y =>
+          el.contains(document.elementFromPoint(box.left + box.width * x, box.top + box.height * y))));
+      }));
+      assert.ok(clear, '#147 readable reason and unobscured ' + label);
+      await target('#phone-send-note-act');
+      assert.strictEqual(await text('#phone-send-note-act'), label);
+    }
+
     async function recovery(accountRefused = false) {
       await boot(390);
       await startDraft();
@@ -366,7 +382,7 @@ module.exports = {
       assert.match(await text('#phone-send-note-text'), accountRefused ? /account at limit/i : /offline/i);
       assert.match(await text('#composer-attachments'), /proof\.txt/);
       assert.strictEqual(await evalJs('q147("#composer-repo-select").value'), 'Atlas');
-      assert.strictEqual(await text('#phone-send-note-act'), accountRefused ? 'Choose account' : 'Retry');
+      await inlineRemedy(accountRefused ? 'Choose account' : 'Retry');
       await tap('#phone-send-note-act');
       if (accountRefused) {
         await wait('shown147(q147("#model-picker-accounts [data-picker-select-account]"))', 'Choose account opens choices');
@@ -470,12 +486,108 @@ module.exports = {
       await evalJs('type147("not delivered")');
       await tap('#composer-send-btn');
       await wait('shown147(q147("#phone-send-note"))', kind + ' guidance');
-      if (await visible('#model-picker-popover')) await closeSetup();
-      await target('#phone-send-note-act');
-      assert.strictEqual(await text('#phone-send-note-act'), remedy);
+      await inlineRemedy(remedy);
       assert.match(await text('#phone-send-note-text'), /computer|connect/i);
       assert.strictEqual(await evalJs('input147.value'), 'not delivered');
       assert.deepStrictEqual(await evalJs('commands147'), []);
+    }
+
+    // Exercise the same fallback as a disconnected new draft. As in #67,
+    // isolate transport.js with no sockets, no bridge and a fake relay. Only
+    // its queue and storage belong to the page. Keep headless quarantine on.
+    async function queuedDraft() {
+      await boot(390, { composerTargetDevice: pc.id });
+      await startDraft();
+      await chooseWorkspace();
+      await attach();
+      const prompt = 'Keep this offline brief';
+      await page(value => type147(value), prompt);
+      const source = require('fs').readFileSync(require('path').join(repoRoot || rootDir, 'js', 'transport.js'), 'utf8');
+      const start = source.indexOf('  function cleanTargetThreadId(');
+      const end = source.indexOf('  async function flushOutbox()', start);
+      assert.ok(start >= 0 && end > start && source.slice(start, end).includes('async function dispatchRemoteCommand('));
+      const priorOutbox = await evalJs('localStorage.getItem("theo_remote_outbox_v1")');
+      await evalJs(`(() => {
+        const api = window.__theoTestWs.getModelRecommenderApi();
+        const cloudCfg = { url: '/fixture147', key: 'fixture' };
+        const localWsAuthed = false, edgeWsAuthed = false, localWsDevice = null, connMode = 'offline';
+        const refreshCloudConfig = () => {};
+        let cloudCmdChain = Promise.resolve();
+        window.relay147 = [];
+        const fetch = async (url, opts) => {
+          relay147.push([url, JSON.parse(opts.body).op]);
+          return Response.json({ ok: false, error: 'Fixture unavailable' }, { status: 503 });
+        };
+        window.mock147 = api.withMockRemoteDispatchForTest(
+          () => new Promise(resolve => { window.done147 = resolve; }),
+          async function(request) {
+            commands147.push(structuredClone(request));
+            if (request.type !== 'send') throw Error('Unexpected command ' + request.type);
+            const host = this;
+            const S = {
+              prefs: host.prefs, appState: host.appState, commandProviderRefusal: host.commandProviderRefusal,
+              STORAGE_KEYS: host.STORAGE_KEYS, saveJson: host.saveJson, recordFreqUsage: () => {},
+              get outbox() { return host.outbox; }, set outbox(value) { host.outbox = value; }
+            };
+            const renderOutboxBadge = host.renderOutboxBadge;
+            ${source.slice(start, end)}
+            return dispatchRemoteCommand(request);
+          });
+      })()`);
+      try {
+        await tap('#composer-send-btn');
+        await wait('commands147.length > 0', 'offline send');
+        await wait('JSON.parse(localStorage.getItem("theo_remote_outbox_v1") || "[]").length > 0', 'persisted outbox');
+        await sleep(700);
+        const pending = () => evalJs('JSON.parse(localStorage.getItem("theo_remote_outbox_v1") || "[]")');
+        const queue = await pending();
+        const summary = await page(() => ({
+          attempts: commands147.length, relay: relay147,
+          stop: shown147(q147('#btn-chat-stop')) || shown147(q147('#composer-send-btn.is-stop')),
+          transcript: q147('#chat-stream').innerText, note: shown147(q147('#phone-send-note')) && q147('#phone-send-note').innerText
+        }));
+        console.log('#147 offline new draft', JSON.stringify({ queued: queue.length, ...summary }));
+        assert.deepStrictEqual(summary.relay, [['/fixture147', 'get_control']], '#147 relay failed before submission');
+        assert.strictEqual(queue.length, 1, '#147 exactly one pending command');
+        const [item] = queue;
+        assert.deepStrictEqual([item.type, item.newSession, item.prompt, item.provider, item.targetDeviceId, item.workspace,
+          item.attachments.map(f => [f.name, f.textContent])], ['send', true, prompt, 'claude', pc.id, 'Atlas', [['proof.txt', 'proof']]]);
+        assert.strictEqual(item.id, await evalJs('commands147[0].cmdId'));
+        assert.ok(!summary.stop, '#147 a draft held only on this device must not offer Stop');
+        assert.ok(summary.transcript.includes(prompt) && summary.transcript.includes('proof.txt'));
+        const status = '#chat-stream [data-delivery-cmd="' + item.id + '"][data-delivery-stage="saved"]';
+        assert.ok(await visible(status), '#147 local status on the matching message');
+        assert.match(await text(status), /queued.*not sent/i);
+        assert.match(await text('#phone-send-note-text'), /queued.*not sent.*Studio/is);
+        await inlineRemedy('Cancel queued send');
+        await evalJs('window.__theoTestWs.renderAll()');
+        await sleep(350);
+        await inlineRemedy('Cancel queued send');
+        assert.strictEqual(await evalJs('q147("#chat-stream").querySelectorAll("[data-delivery-cmd]").length'), 1);
+        assert.match(await text(status), /queued.*not sent.*Studio/is);
+        assert.deepStrictEqual(await pending(), queue, '#147 refreshing keeps the exact outbox item');
+        assert.strictEqual(await evalJs('commands147.length'), 1);
+        // This cancels only the local copy. The mock refuses any PC interrupt.
+        await tap('#phone-send-note-act');
+        await wait('q147("#phone-send-note-act").innerText.trim() === "Restore draft"', 'restore local draft');
+        assert.deepStrictEqual(await pending(), [], '#147 cancelled command cannot replay');
+        await inlineRemedy('Restore draft');
+        await tap('#phone-send-note-act');
+        await wait('input147.value === ' + JSON.stringify(prompt), 'queued text restored');
+        assert.match(await text('#composer-attachments'), /proof\.txt/);
+        assert.strictEqual(await evalJs('q147("#composer-repo-select").value'), 'Atlas');
+        assert.strictEqual(await evalJs('q147("#composer-device-select").value'), pc.id);
+        assert.deepStrictEqual(await evalJs('commands147.map(c => c.cmdId)'), [item.id], '#147 no replay or Stop');
+        assert.deepStrictEqual(await evalJs('relay147'), summary.relay);
+        assert.deepStrictEqual(await pending(), []);
+      } finally {
+        await evalJs('done147(); mock147');
+        await page(previousOutbox => {
+          for (const cmd of commands147) localStorage.removeItem('theo_delivery_v1:' + cmd.cmdId);
+          if (previousOutbox === null) localStorage.removeItem('theo_remote_outbox_v1');
+          else localStorage.setItem('theo_remote_outbox_v1', previousOutbox);
+        }, priorOutbox);
+      }
     }
 
     async function queued() {
@@ -538,6 +650,7 @@ module.exports = {
       await blocked('pair', 'Pair');
       for (const width of [390, 768]) await rapidTap(width);
       await queued();
+      await queuedDraft();
       console.log('[PASS] Adversarial #147: phone setup, title, insertion, voice, context, routing, recovery and rapid Send taps');
     } finally {
       [srv.mockStatePayload, srv.mockThreadHandler] = previous;
