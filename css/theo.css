@@ -29453,3 +29453,43 @@ html[data-theme="light"].phone-home #phone-scope #phone-waiting:not(:empty) {
   background: var(--brass-deep);
   color: var(--bg-obsidian);
 }
+
+/* The phone's thread bar holds a 16 px title over a 14 px line inside 52 px */
+.phone-home #view-chat #phone-thread #chat-session-title {
+  line-height: 1.4;
+}
+.phone-home #phone-thread small {
+  line-height: 1.35;
+}
+.phone-home #view-chat .turn-foot-assistant {
+  margin-inline-start: -13px;
+}
+
+/* A touched tablet: the chat's bar is 44 px high so Search, the panel switch and the session's actions are full
+   boxes inside it, and the tabs beside them are as tall */
+@media (hover: none), (pointer: coarse) {
+  html:not(.phone-home) #view-chat .ide-workbench-topbar,
+  html:not(.phone-home) #view-chat .ide-workbench-topbar .ide-editor-tabs-bar,
+  html:not(.phone-home) #view-chat .ide-workbench-topbar .chat-header {
+    height: 44px;
+    min-height: 44px;
+  }
+  html:not(.phone-home) #view-chat .ide-workbench-topbar .chat-header-actions {
+    gap: 0;
+  }
+  html:not(.phone-home) #view-chat .ide-workbench-topbar :is(#btn-chat-more, #btn-chat-quick-switch) {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  html:not(.phone-home) #view-chat .ide-workbench-topbar :is(.bg-tasks-pill, .inspector-toggle-pill, .btn-chat-stop, .chat-conn-pill) {
+    height: 44px;
+    min-width: 44px;
+    justify-content: center;
+  }
+  html:not(.phone-home) #view-chat .ide-workbench-topbar #btn-chat-more .ui-icon {
+    width: 18px;
+    height: 18px;
+  }
+}
