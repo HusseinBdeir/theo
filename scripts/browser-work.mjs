@@ -62,7 +62,7 @@ export async function withBrowserWork(urls, inspect, options={}) {
   if (signedIn) {
     const helper=await moduleAt(path.join(installed,'theo-browser-mcp.mjs'));
     if (!helper.MANAGED_THEO_CHECK) throw Error('Update the signed-in browser helper first');
-    return helper.withTheoCheck(addresses,inspect,{waitMs,signal,onStatus,threadId,readOnly,requireSeat:true});
+    return helper.withTheoCheck(addresses,inspect,{waitMs,signal,onStatus,threadId,readOnly,requireSeat:true,deferWrite:options.deferWrite});
   }
   const {default:work}=await moduleAt(path.join(process.env.THEO_HUB_ROOT || path.join(os.homedir(),'.theo','hub'),'browser-work.js'));
   return work.run('public',async (abort,working,cleaning)=>{
@@ -124,7 +124,7 @@ export async function runBrowserTask(request, handlers={}, options={}) {
       (!signedIn && accountKey) || (intent==='submit' && (!recordKey || typeof handlers.receipt!=='function')))
     throw Error('Unsupported browser scope');
   const origins=addresses.map(url=>new URL(url).origin);
-  return withBrowserWork(addresses, async(pages,abort)=>{
+  return withBrowserWork(addresses, async(pages,abort,beginWrite)=>{
     const check=async()=>{
       abort.throwIfAborted();
       const redirected=()=>pages.some((page,i)=>new URL(page.url()).origin!==origins[i]);
@@ -143,10 +143,11 @@ export async function runBrowserTask(request, handlers={}, options={}) {
     await check();
     // The entire signed-in profile is reserved through receipt verification.
     // Never run perform twice, including after a transport failure.
+    beginWrite();
     try { await handlers.perform(pages,abort,recordKey); } catch { abort.throwIfAborted(); }
     await check();
     const result=await handlers.receipt(pages,recordKey,abort);
     if (result?.status!=='confirmed') throw Error('Outcome uncertain. Verify the receipt before retrying.');
     return result;
-  },{signal,threadId,signedIn,readOnly:intent!=='submit',waitMs:Math.min(budget,600000),onStatus:options.onStatus});
+  },{signal,threadId,signedIn,deferWrite:intent==='submit',readOnly:intent!=='submit',waitMs:Math.min(budget,600000),onStatus:options.onStatus});
 }

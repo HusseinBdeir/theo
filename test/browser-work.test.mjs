@@ -70,7 +70,7 @@ test('signed-in recovery checks identity, destination and a receipt before any r
     'export const MANAGED_THEO_CHECK=true;',
     'export function withTheoCheck(urls,inspect,{signal,requireSeat}) {',
     "  if (!requireSeat) throw Error('Seat not required');",
-    '  return inspect(urls.map(url=>({url:()=>url.endsWith("/login") ? "https://other.invalid/" : url})),signal);',
+    '  return inspect(urls.map(url=>({url:()=>url.endsWith("/login") ? "https://other.invalid/" : url})),signal,()=>{});',
     '}'
   ].join('\n'));
   const {default:system}=await import('node:os');

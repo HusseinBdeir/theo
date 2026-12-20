@@ -30,6 +30,6 @@ Resume explicitly with the same scope after sign-in. An origin change stops the 
 
 ## Host setup
 
-Use the updated Hub and ISABI slot helper on the same PC. The pilot permits compatible public checks to share up to two light seats. Timing stays exclusive. Existing suites keep their own isolated profiles. Never open visible browser windows or attach to the owner's personal profile.
+Use the updated Hub and ISABI slot helper on the same PC. A host missing the slot helper cannot run Speed. Restore the helper before retrying. The pilot permits compatible public checks to share up to two light seats. The pilot stage shares public seats. The signed stage adds managed sign-in access. The protected stage adds Speed checks at trial boundaries. Timing stays exclusive. A queued signed-in action may time out while a release owns the host. Check the task status before retrying. Existing suites keep their own isolated profiles. Never open visible browser windows or attach to the owner's personal profile.
 
 Run `node --test test/browser-work.test.mjs test/pwa-speed-transport.test.cjs` with `THEO_HUB_ROOT` and `ISABI_APP_SRC` set to matching sources when testing before installation. Run `node scripts/verify_deploy_gate_sharing.cjs` for the nested release gates.
