@@ -386,7 +386,13 @@ module.exports = {
       assert.match(await text('#phone-send-note-text'), accountRefused ? /account at limit/i : /offline/i);
       assert.match(await text('#composer-attachments'), /proof\.txt/);
       assert.strictEqual(await evalJs('q147("#composer-repo-select").value'), 'Atlas');
-      await inlineRemedy(accountRefused ? 'Choose account' : 'Retry');
+      if (!accountRefused) {
+        await tap('#composer-send-btn');
+        await sleep(120);
+        assert.strictEqual(await evalJs('commands147.length'), 1, '#147 rapid refusal must not send the restored draft twice');
+        assert.match(await text('#phone-send-note-text'), /send again/i);
+      }
+      await inlineRemedy(accountRefused ? 'Choose account' : 'Retry connection');
       await tap('#phone-send-note-act');
       if (accountRefused) {
         await wait('shown147(q147("#model-picker-accounts [data-picker-select-account]"))', 'Choose account opens choices');
@@ -651,7 +657,7 @@ module.exports = {
       await manualSend();
       await recovery();
       await recovery(true);
-      await blocked('offline', 'Retry');
+      await blocked('offline', 'Retry connection');
       await blocked('pair', 'Pair');
       for (const width of [390, 768]) await rapidTap(width);
       await queued();

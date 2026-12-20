@@ -29424,9 +29424,17 @@ html.phone-home #view-chat #chat-composer-form {
   color: var(--text-secondary);
 }
 
-/* Daylight: the warm accent as text is too light on ivory (about 4:1). Words and marks that carry meaning on a phone
-   take the deeper brass there (5:1 and more); fills, borders and the dark palettes keep the accent as it is. */
-html[data-theme="light"].phone-home :is(
+/* Daylight on ivory: use deeper brass for text and counts, with darker secondary text on the panels. */
+html[data-theme="light"] :is(#cmd-results, #model-picker-popover, .approval-card, #phone-review, #ide-inbox-detail) {
+  --text-muted: var(--text-secondary);
+}
+html[data-theme="light"] :is(.approval-tool-badge, #model-picker-popover .vs-model-item-tag.tag-1m) {
+  color: var(--brass-deep);
+}
+html[data-theme="light"] .btn-approve {
+  background: color-mix(in srgb, var(--emerald) 78%, var(--text-primary));
+}
+html[data-theme="light"] :is(
   #sessions-full-list .phone-state.is-request,
   #phone-scope #phone-waiting:not(:empty),
   #phone-clear,
@@ -29449,7 +29457,7 @@ html[data-theme="light"].phone-home :is(
 ) {
   color: var(--brass-deep);
 }
-html[data-theme="light"].phone-home #phone-scope #phone-waiting:not(:empty) {
+html[data-theme="light"].phone-home :is(#phone-scope #phone-waiting:not(:empty), .phone-menu-count, #phone-alert-count:not(:empty)) {
   background: var(--brass-deep);
   color: var(--bg-obsidian);
 }
@@ -29531,5 +29539,37 @@ html[data-theme="light"].phone-home #phone-scope #phone-waiting:not(:empty) {
     outline: 2px solid var(--brass);
     outline-offset: -4px;
     border-radius: var(--r-md);
+  }
+}
+
+/* Find stays legible beside three independent touch targets. A history jump gets a second line on narrow screens. */
+@media (hover: none), (pointer: coarse), (max-width: 699px) {
+  #chat-search-nav-bar {
+    padding: 4px 8px;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  #chat-search-nav-bar .chat-find-input {
+    height: 44px;
+    font-size: var(--fs-xl);
+  }
+  #chat-search-nav-bar .chat-find-input:focus-visible {
+    outline: 2px solid var(--brass);
+    outline-offset: -2px;
+  }
+  #chat-search-nav-bar .chat-search-nav-actions {
+    flex-wrap: wrap;
+    max-width: 100%;
+    margin-inline-start: auto;
+  }
+  #chat-search-nav-bar :is(.chat-search-nav-btn, .chat-search-jump-latest) {
+    min-width: 44px;
+    min-height: 44px;
+    height: auto;
+    font-size: var(--fs-lg);
+  }
+  #chat-search-nav-bar .chat-search-nav-btn svg {
+    width: 18px;
+    height: 18px;
   }
 }

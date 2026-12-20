@@ -362,6 +362,69 @@ module.exports = {
       await noActions('search return');
     }
 
+    // Without a query, opening a closed session moves it into the open tabs
+    // above the viewport. Preserve the reading position independently of focus.
+    async function reorderedReturn() {
+      const history = Array.from({ length: 42 }, (_, i) =>
+        row('deep148-' + i, 'Review settings ' + i, 4 + i / 60000, { open: i < 3 }));
+      await boot({ ...snap, rows: history });
+      const position = () => {
+        const top = Math.max(q148('#view-container').getBoundingClientRect().top,
+          q148('#phone-scope').getBoundingClientRect().bottom);
+        const bottom = q148('#phone-toolbar').getBoundingClientRect().top;
+        const cards = all148('#sessions-full-list .session-card[data-session-id]').map(el => {
+          const r = el.getBoundingClientRect();
+          return { id: el.dataset.sessionId, y: r.top, end: r.bottom, open: el.dataset.openTab === '1' };
+        });
+        const anchor = cards.find(r => r.end > top && r.y < bottom);
+        const chosen = cards.find(r => !r.open && r.y > top + 140 && r.end < bottom);
+        const el = document.activeElement;
+        const rect = el.getBoundingClientRect();
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        const focus = el.closest('#sessions-full-list .session-card')?.dataset.sessionId;
+        return { anchor, chosen, top, focus, focusY: rect.top,
+          visible: !!focus && y >= top && y < bottom && el.contains(document.elementFromPoint(x, y)) };
+      };
+      await evalJs('q148("#view-container").scrollTop = 1150');
+      await sleep(180);
+      const before = await page(position);
+      assert.ok(before.anchor && before.chosen && await evalJs('q148("#view-container").scrollTop > 900'));
+      const selected = '#sessions-full-list [data-session-id="' + before.chosen.id + '"]';
+      await tap(selected + ' .sess-title');
+      await wait('q148("#phone-thread").dataset.thread === ' + JSON.stringify(before.chosen.id), 'deep closed session');
+      await tap('#btn-chat-more');
+      await tap('#btn-chat-more-find');
+      await input('budget', '#chat-find-input');
+      await wait('all148("#chat-stream mark.chat-search-mark").length === 2', 'Find before Escape');
+      assert.strictEqual(await active(), 'chat-find-input');
+      const targets = await page(() => ['prev', 'next', 'close'].map(action => {
+        const el = q148('#chat-search-nav-bar [data-chat-search-nav="' + action + '"]');
+        const { left, top, width, height } = el.getBoundingClientRect();
+        const x = Math.round(left + width / 2), y = Math.round(top + height / 2);
+        const hit = (x, y) => el.contains(document.elementFromPoint(x, y));
+        let reachable = innerWidth === 390 && visible148(el) && !el.disabled && width >= 44 && height >= 44;
+        for (let i = -22; i < 22 && reachable; i++) reachable = hit(x + i, y) && hit(x, y + i);
+        return { action, width, height, reachable };
+      }));
+      await key('Escape');
+      assert.ok(!await visible('#chat-search-nav-bar') && !await visible('#chat-more-menu'));
+      const escapeFocus = await active();
+
+      await tap('#view-chat [data-phone-back]');
+      await wait('visible148(q148("#view-sessions.active"))', 'Back to reordered Sessions');
+      await sleep(220);
+      const after = await page(position);
+      const moved = await page(s => q148(s).getBoundingClientRect().bottom, selected);
+      console.log('#148 reordered return', JSON.stringify({ before: before.anchor, after, moved, escapeFocus, targets }));
+      assert.ok(moved < after.top, '#148 opened session must have moved above the visible list');
+      assert.strictEqual(after.anchor?.id, before.anchor.id, '#148 first visible session survives reordering');
+      assert.ok(Math.abs(after.anchor.y - before.anchor.y) <= 1, '#148 restore first visible row within 1px');
+      assert.deepStrictEqual({ escapeFocus, visibleRowFocus: after.visible },
+        { escapeFocus: 'btn-chat-more', visibleRowFocus: true }, '#148 Escape returns to More and Back focuses a visible row');
+      assert.ok(targets.every(t => t.reachable), '#148 44px Find controls ' + JSON.stringify(targets));
+      await noActions('reordered session return');
+    }
+
     async function jumpToMatch() {
       await search();
       await input('budget');
@@ -944,6 +1007,7 @@ module.exports = {
       await noActions('search feedback');
       await boot();
       await deepReturn();
+      await reorderedReturn();
       await filters();
       await projectFilters();
       await approvals();

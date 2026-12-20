@@ -3409,7 +3409,7 @@
   // were; nothing is sent again from here. It belongs to the draft it was raised for and leaves when that draft is
   // edited, sent or dismissed.
   const PHONE_SEND_ACTS = Object.freeze({
-    retry: 'Retry',
+    retry: 'Retry connection',
     route: 'Choose destination',
     setup: 'Open setup',
     account: 'Choose account',
@@ -3484,7 +3484,8 @@
     if (note.dataset.kind !== kind) note.dataset.kind = kind;
     if (!show) return;
     const text = S.$('phone-send-note-text');
-    const want = phoneSendNote ? phoneSendNote.message + ' Your draft is kept.' : delivery.message;
+    const guidance = phoneSendNote?.act === 'retry' ? ' Draft kept. Send again when ready.' : ' Your draft is kept.';
+    const want = phoneSendNote ? phoneSendNote.message + guidance : delivery.message;
     if (text && text.textContent !== want) text.textContent = want;
     const act = S.$('phone-send-note-act');
     if (act) {
@@ -3694,8 +3695,8 @@
           S.lastModelAnchorEl = modTriggerBtn;
           const accounts = modTriggerBtn.id === 'composer-account-btn';
           modPop.classList.toggle('accounts-only', accounts);
-          modPop.setAttribute('aria-label', accounts ? 'Session account' : 'Model and Thinking Level Selector');
-          $('btn-close-model-picker')?.setAttribute('aria-label', accounts ? 'Close accounts' : 'Close Model Selector');
+          modPop.setAttribute('aria-label', accounts ? 'Session account' : S.isPhoneHome() ? 'Setup' : 'Model and Thinking Level Selector');
+          $('btn-close-model-picker')?.setAttribute('aria-label', accounts ? 'Close accounts' : S.isPhoneHome() ? 'Close Setup' : 'Close Model Selector');
           if (!accounts) S.preparePickerRanking();
         }
         S.renderChatView(false);
@@ -19686,12 +19687,29 @@
     S.reconcileIdeMicroTip?.();
   }
 
-  function openChatFindBar(initialQuery = '') {
+  // Find opened from the session's actions hands the keyboard back to that button when it is dismissed from inside
+  // the bar (Escape, its Close). Focus moves without a scroll, and off the field, so a phone lowers its keyboard.
+  let chatFindFromMore = false;
+  function dismissChatFindBar() {
+    const navBar = S.$('chat-search-nav-bar');
+    const held = Boolean(navBar && !navBar.hidden && navBar.contains(document.activeElement));
+    const back = held && chatFindFromMore ? S.$('btn-chat-more') : null;
+    chatFindFromMore = false;
+    clearChatSearchHighlight();
+    if (back?.isConnected && back.offsetWidth) {
+      try {
+        back.focus({ preventScroll: true });
+      } catch {}
+    }
+  }
+
+  function openChatFindBar(initialQuery = '', opts = {}) {
     const sid = S.cleanTargetThreadId?.(S.prefs.selectedThreadId || '');
     if (!sid || S.isNewSessionMode?.()) {
       S.showToast?.('Open a session thread to search inside it');
       return false;
     }
+    chatFindFromMore = opts.from === 'more';
     const q = String(initialQuery || activeChatSearchJump?.query || '').trim();
     activeChatSearchJump = {
       sessionId: sid,
@@ -19787,7 +19805,7 @@
         if (ev.key === 'Escape') {
           ev.preventDefault();
           ev.stopPropagation();
-          clearChatSearchHighlight();
+          dismissChatFindBar();
         } else if (ev.key === 'Enter') {
           ev.preventDefault();
           ev.stopPropagation();
@@ -19996,7 +20014,7 @@
     if (!activeChatSearchJump) return;
     const sid = activeChatSearchJump.sessionId;
     if (act === 'close') {
-      clearChatSearchHighlight();
+      dismissChatFindBar();
       return;
     }
     if (act === 'latest') {
@@ -20175,7 +20193,7 @@
       e.preventDefault();
       e.stopPropagation();
       S.closeFloatingUiMenus?.();
-      openChatFindBar('');
+      openChatFindBar('', { from: 'more' });
       return true;
     }
     if (e.target.closest('#btn-chat-more-rename')) {
@@ -21133,7 +21151,9 @@
       // Off a phone the same button becomes Stop once the draft has gone. A pointer press within 700 ms of the send it
       // follows is the same gesture settling, never a request to stop the turn it started.
       const inp = S.$('composer-input');
-      if (now - lastComposerSendAt < 700 && !String(inp?.value || '').trim() && composerAttachments.length === 0) {
+      // A fast refusal can also put the same unsent draft back under that finger.
+      const empty = !String(inp?.value || '').trim() && composerAttachments.length === 0;
+      if (now - lastComposerSendAt < 700 && (empty || phoneSendNote)) {
         e.preventDefault();
         e.stopImmediatePropagation();
       }
@@ -21710,6 +21730,7 @@
     cleanCheckpointPreview,
     cleanUserPromptPreview,
     clearChatSearchHighlight,
+    dismissChatFindBar,
     closeComposerPlusMenu,
     closeInlineImageLightbox,
     closeMermaidLightbox,

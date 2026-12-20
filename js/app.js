@@ -2372,7 +2372,11 @@
     const railDot = $('rail-push-dot');
     if (railDot) railDot.hidden = railCount > 0;
     const moreAlertDot = $('chat-more-alert-dot');
-    if (moreAlertDot) moreAlertDot.hidden = count <= 0;
+    if (moreAlertDot) {
+      moreAlertDot.hidden = count <= 0;
+      const hint = count > 0 && !S.isPhoneHome() ? `More session actions, ${count} unread alert${count === 1 ? '' : 's'}` : 'More session actions';
+      $('btn-chat-more')?.setAttribute('aria-label', hint);
+    }
     S.syncPhoneAlertCount?.(count);
     const moreAlertsMeta = $('chat-more-alerts-meta');
     if (moreAlertsMeta) {

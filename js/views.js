@@ -371,6 +371,16 @@
     const form = S.$('chat-composer-form');
     if (box(form)) for (const c of form.children) obstacles.push(box(c));
     for (const id of TOAST_FOOT_IDS) obstacles.push(box(S.$(id)));
+    // Approve and Deny of a request shown in the thread: while that row shows in the lower half of the screen a toast
+    // goes above it, never over the two buttons. A row scrolled out of its pane, or higher up, is not in the way.
+    for (const row of document.querySelectorAll('#view-chat :is(#chat-stream, #chat-split-stream) .approval-actions')) {
+      const r = box(row);
+      const pane = r && box(row.closest('#chat-stream, #chat-split-stream'));
+      if (!pane) continue;
+      const top = Math.max(r.top, pane.top);
+      const bottom = Math.min(r.bottom, pane.bottom, vh);
+      if (bottom - top > 1 && (top + bottom) / 2 > vh / 2) obstacles.push({ top, bottom, left: r.left, right: r.right });
+    }
     // A question panel lifted over a phone keyboard (chat.js syncQuestionDockKeyboard) shows its card away from the
     // place the panel keeps in the column, and above the screen's lower half in landscape: the card itself is in the
     // way, wherever it sits, so a toast goes above it or waits.
@@ -6623,9 +6633,13 @@
       const scopeBottom = S.$('phone-scope').getBoundingClientRect().bottom;
       const card = Array.from(S.$('sessions-full-list').querySelectorAll('.session-card[data-session-id]'))
         .find(el => el.getBoundingClientRect().bottom > Math.max(top, scopeBottom));
-      // `row` is the session being opened: Back returns focus to its row in the same filtered list
+      // `row` is the session being opened: Back returns focus to its row in the same filtered list. `rowY` is where
+      // that row (or the row of the pressed control) was, for when opening it moves it out of sight.
+      const row = to === 'chat' ? String(S.prefs.selectedThreadId || '') : '';
+      const left = (row && S.$('sessions-full-list').querySelector('.session-card[data-session-id="' + CSS.escape(row) + '"]')) ||
+        document.activeElement?.closest?.('#sessions-full-list .session-card[data-session-id]');
       phoneAnchor = { id: card?.dataset.sessionId, y: card?.getBoundingClientRect().top, scroll: list.scrollTop,
-        focus: document.activeElement, row: to === 'chat' ? String(S.prefs.selectedThreadId || '') : '' };
+        focus: document.activeElement, row, rowY: left?.getBoundingClientRect().top };
     }
     S.$('phone-review').close();
     S.$('phone-index').close();
@@ -6642,14 +6656,36 @@
         if (S.prefs.activeTab !== 'sessions') return;
         const card = anchor.id && S.$('sessions-full-list').querySelector('[data-session-id="' + CSS.escape(anchor.id) + '"]');
         list.scrollTop = card ? list.scrollTop + card.getBoundingClientRect().top - anchor.y : anchor.scroll;
-        // Focus goes back to the control that was pressed when it is still there, else to the row that was opened.
-        // Never with a scroll: the list is already where it was.
-        const opened = anchor.row && S.$('sessions-full-list').querySelector('.session-card[data-session-id="' + CSS.escape(anchor.row) + '"]');
-        if (anchor.focus?.isConnected && anchor.focus.tagName === 'BUTTON') anchor.focus.focus({preventScroll:true});
-        else if (opened) {
-          opened.tabIndex = -1;
-          opened.focus({preventScroll:true});
+        // Focus goes back to the control that was pressed when it is still there, else to the row that was opened,
+        // whichever shows in full. Opening a session can move its row out of sight (above the list's window, behind
+        // the filters): focus then takes the fully shown row nearest to where that row was. Never with a scroll: the
+        // list is already where it was.
+        const rows = S.$('sessions-full-list');
+        const listBox = list.getBoundingClientRect();
+        const bar = S.$('phone-toolbar');
+        const shownTop = Math.max(listBox.top, S.$('phone-scope').getBoundingClientRect().bottom);
+        const shownBottom = Math.min(listBox.bottom, window.innerHeight, bar?.offsetHeight ? bar.getBoundingClientRect().top : Infinity);
+        const inFull = el => {
+          if (!el?.isConnected) return false;
+          const r = el.getBoundingClientRect();
+          if (!r.width || !r.height) return false;
+          return rows.contains(el) ? r.top >= shownTop - 0.5 && r.bottom <= shownBottom + 0.5 : r.top >= 0 && r.bottom <= window.innerHeight;
+        };
+        const opened = anchor.row && rows.querySelector('.session-card[data-session-id="' + CSS.escape(anchor.row) + '"]');
+        const pressed = anchor.focus?.tagName === 'BUTTON' ? anchor.focus : null;
+        let target = [pressed, opened].find(inFull);
+        if (!target) {
+          const was = Number.isFinite(anchor.rowY) ? anchor.rowY : Number.isFinite(anchor.y) ? anchor.y : shownTop;
+          let gap = Infinity;
+          for (const el of rows.querySelectorAll('.session-card[data-session-id]')) {
+            if (!inFull(el)) continue;
+            const d = Math.abs(el.getBoundingClientRect().top - was);
+            if (d < gap) { gap = d; target = el; }
+          }
         }
+        if (!target) return;
+        if (target.tagName !== 'BUTTON') target.tabIndex = -1;
+        target.focus({preventScroll:true});
       });
     }
   }
@@ -9863,7 +9899,7 @@
       S.renderSplitWatchPane();
       return;
     }
-    if (shown('chat-search-nav-bar')) return void S.clearChatSearchHighlight?.();
+    if (shown('chat-search-nav-bar')) return void (S.dismissChatFindBar || S.clearChatSearchHighlight)?.();
     if (S.isSessionSelectMode?.()) S.setSessionSelectMode(false);
   }
 
