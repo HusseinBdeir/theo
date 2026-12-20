@@ -33,3 +33,17 @@ Resume explicitly with the same scope after sign-in. An origin change stops the 
 Use the updated Hub and ISABI slot helper on the same PC. A host missing the slot helper cannot run Speed. Restore the helper before retrying. The pilot permits compatible public checks to share up to two light seats. The pilot stage shares public seats. The signed stage adds managed sign-in access. The protected stage adds Speed checks at trial boundaries. Timing stays exclusive. A queued signed-in action may time out while a release owns the host. Check the task status before retrying. Existing suites keep their own isolated profiles. Never open visible browser windows or attach to the owner's personal profile.
 
 Run `node --test test/browser-work.test.mjs test/pwa-speed-transport.test.cjs` with `THEO_HUB_ROOT` and `ISABI_APP_SRC` set to matching sources when testing before installation. Run `node scripts/verify_deploy_gate_sharing.cjs` for the nested release gates.
+
+## Evidence for the single-PC pilot
+
+On 20 December 2026, P tested the same local 300 ms response and isolated headless input in alternating serial and paired runs on AC power. Start time runs from submission of the two jobs to admission of the second job. It includes the time that job spent waiting for the first in serial runs. Navigation measures the DOMContentLoaded event separately. The historical nine-app wait of 306 seconds was a scheduler delay.
+
+Only two compatible public jobs may overlap. The results below cover 30 complete matched pairs on each implementation, with 60 navigations in each arm. The upstream baseline has no public helper. Each comparison therefore uses serial execution of the same helper, browser and fixture on the same host.
+
+- Earlier local candidate b59ed7e. Median start fell from 1,310 to 75 ms and p95 from 2,603 to 99 ms. Median navigation went from 319.7 to 321.2 ms and p95 from 326.5 to 329.1 ms.
+- Integrated client 79013ef, Hub 8e55dfa and slot 70851f9. Median start fell from 1,436 to 192 ms and p95 from 2,184 to 239 ms. Median navigation went from 317.5 to 318.8 ms and p95 from 326.3 to 326.9 ms. Both timing changes were under 1%. No eligible job timed out in the accepted pairs.
+- Two integrated collection attempts hit the harness's 10-second admission limit during competing suites. The comparison excludes interrupted pairs. The resumed collection kept four complete pairs from the second attempt, allowed the normal 120-second admission wait and discarded seven more interruptions. A busy host can delay a job beyond these measurements.
+- Five simulated protected windows allowed five direct HTTP reads. Four thread identities completed 30 public and 15 signed callbacks without duplicate actions or leftover seats. Signed access remained serial. Account checks and uncertain receipts used fixtures. These checks do not establish that any particular live account is signed in.
+- The redacted nine-app replay retained eight ready builds and measured none while blocked. It started a stable app at the next poll at 315 seconds and the changing app at 555 seconds. The restart preserved the run and the 03:00 schedule. These times are replay results. The original report was left alone.
+
+Use exclusive timing for release and Speed samples. No overlap with other suites or sensitive profiles was qualified. During rollback remove the host opt-in, let active work drain, and check any uncertain outcomes before another action. Keep the existing schedule and run.
