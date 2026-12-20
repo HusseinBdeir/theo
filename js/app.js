@@ -8461,7 +8461,7 @@
         if (val && val.includes('⌘')) el.setAttribute(attr, swap(val));
       }
     });
-    document.querySelectorAll('kbd, #btn-chat-quick-switch').forEach((el) => {
+    document.querySelectorAll('kbd').forEach((el) => {
       if (el.childElementCount === 0 && el.textContent.includes('⌘')) el.textContent = swap(el.textContent);
     });
   }

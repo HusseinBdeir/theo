@@ -11662,7 +11662,8 @@ async function main() {
                 idleRowColour: idleRow ? getComputedStyle(idleRow).color : 'missing',
                 primaryColour: colourOf('var(--text-primary)'),
                 connHeight: Math.round(rect(document.getElementById('rail-conn-btn')).height),
-                quickSwitch: (document.getElementById('btn-chat-quick-switch')?.textContent || '').trim(),
+                quickSwitch: document.getElementById('btn-chat-quick-switch')?.dataset.microTip,
+                sidebarSearch: document.getElementById('open-cmd-palette')?.dataset.microTip,
                 appleKeyboard: /Mac|iPhone|iPad|iPod/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '') || matchMedia('(pointer: coarse)').matches,
                 task
               };
@@ -11908,7 +11909,9 @@ async function main() {
         assert.strictEqual(p8.task.sameLine, true, 'A side task title and its session must share one line');
         assert.ok(p8.task.popHeight <= 121 && p8.task.bodyScrolls, `Eight side tasks must scroll inside a short status-bar popover (popover ${p8.task.popHeight}px, scrolls ${p8.task.bodyScrolls})`);
         assert.ok(p32.sessionsHeight >= 450, `Session list must keep at least half of a 900px window (got ${p32.sessionsHeight})`);
-        assert.strictEqual(p8.quickSwitch, p8.appleKeyboard ? '⌘K' : 'Ctrl+K', `The switch-session hint must name this keyboard's key (got "${p8.quickSwitch}")`);
+        const searchKey = p8.appleKeyboard ? '⌘K' : 'Ctrl+K';
+        assert.strictEqual(p8.quickSwitch, `Search THEO (${searchKey})`, 'Collapsed search must name the platform shortcut');
+        assert.strictEqual(p8.sidebarSearch, `Search and commands (${searchKey})`, 'Sidebar search must name the same shortcut');
 
         // (m) A sidebar section the viewer collapses is remembered, and forgotten again once reopened
         const sec32 = await evalJs(`(async () => {
