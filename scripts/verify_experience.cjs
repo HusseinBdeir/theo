@@ -3700,7 +3700,8 @@ async function runExperienceGate(opts = {}) {
           const switcher = shown('#phone-switcher') && !document.querySelector('[data-switch-session="wb-sess-input"]');
           click('[data-switch-session="wb-sess-run-1"]');
           const switched = !shown('#phone-switcher') && document.querySelector('#phone-thread').dataset.thread === 'wb-sess-run-1';
-          click('#phone-thread');
+          click('#btn-chat-more');
+          if (!shown('#chat-more-menu #phone-index-open')) throw Error('Conversation index missing from session actions');
           click('#phone-index-open');
           const jump = shown('#phone-index') && shown('.phone-index-list button');
           click('.phone-index-list button');

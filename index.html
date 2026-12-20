@@ -419,7 +419,6 @@
       </dialog>
       <dialog class="phone-sheet" id="phone-switcher" aria-labelledby="phone-switch-title">
         <header><h2 id="phone-switch-title">Switch session</h2><button data-phone-close>Done</button></header>
-        <button type="button" id="phone-index-open" aria-haspopup="dialog">Jump within this conversation</button>
         <div id="phone-switch-list"></div>
         <button data-phone-go="sessions">Back to sessions</button>
       </dialog>
@@ -707,6 +706,7 @@
                       <span>Find in Thread</span>
                       <kbd class="meta-timestamp">⌘F</kbd>
                     </button>
+                    <button type="button" class="ctx-menu-item phone-only" id="phone-index-open" role="menuitem" aria-haspopup="dialog">Jump within conversation</button>
                     <button type="button" class="ctx-menu-item" id="btn-chat-more-rename" data-chat-more-act="rename" role="menuitem">
                       <span>Rename Session</span>
                       <span class="meta-timestamp">F2</span>

@@ -19402,7 +19402,10 @@ async function main() {
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1` }, sessionId);
         await wait(550);
         const interProbe = await evalJs(`(async () => {
-          const dotShown = Boolean(document.getElementById('chat-more-alert-dot') && !document.getElementById('chat-more-alert-dot').hidden);
+          const badge = document.querySelector('#phone-chat-menu #phone-menu-count');
+          const dotShown = Boolean(badge?.offsetWidth && Number(badge.textContent) > 0 &&
+            document.getElementById('phone-chat-menu').getAttribute('aria-label').includes(badge.textContent) &&
+            !document.getElementById('chat-more-alert-dot')?.offsetWidth);
           // Opening #btn-chat-more must close other open floating popovers
           document.getElementById('composer-model-btn')?.click();
           await new Promise((r) => setTimeout(r, 20));
@@ -19504,7 +19507,7 @@ async function main() {
             hasSurfaceNode
           };
         })()`);
-        assert.strictEqual(interProbe.dotShown, true, 'Unread alerts must show #chat-more-alert-dot in unified bar');
+        assert.strictEqual(interProbe.dotShown, true, 'Unread alerts belong on the app menu, with a spoken count');
         assert.strictEqual(interProbe.menuOpen, true, '#btn-chat-more must open #chat-more-menu');
         assert.strictEqual(interProbe.moreClosedPopovers, true, 'Opening #chat-more-menu must close other open floating popovers');
         assert.strictEqual(interProbe.palOk, true, '#theme-palette-popover must stay inside 390x844 bounds below unified bar');
@@ -19608,7 +19611,7 @@ async function main() {
             border: cs?.borderTopWidth || '',
             chatConnHidden: Boolean(chatConn && chatConn.hidden),
             mobConnHidden: Boolean(mobConn && mobConn.hidden),
-            alertDotHiddenDesktop: getComputedStyle(document.getElementById('chat-more-alert-dot')).display === 'none',
+            alertDotHiddenDesktop: !document.getElementById('chat-more-alert-dot')?.offsetWidth && !document.getElementById('phone-menu-count')?.offsetWidth,
             mobileOnlyMenuCount: Array.from(document.querySelectorAll('#chat-more-menu .chat-more-mobile-only')).filter((el) => getComputedStyle(el).display !== 'none').length,
             overflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
           };
@@ -22991,6 +22994,8 @@ async function main() {
           { name: '390x844-dark', width: 390, height: 844, mobile: true, theme: 'dark' },
           { name: '390x844-light', width: 390, height: 844, mobile: true, theme: 'light' },
           { name: '320x568', width: 320, height: 568, mobile: true, theme: 'dark' },
+          { name: '432x932', width: 432, height: 932, mobile: true, theme: 'light' },
+          { name: '440x956', width: 440, height: 956, mobile: true, theme: 'dark' },
           { name: '768x1024', width: 768, height: 1024, mobile: true, theme: 'dark' },
           { name: '844x390-land', width: 844, height: 390, mobile: true, theme: 'dark' },
           { name: '1440x900', width: 1440, height: 900, mobile: false, theme: 'dark' }
@@ -23048,8 +23053,11 @@ async function main() {
               const lpR = lp?.getBoundingClientRect();
               return {
                 toolsAbove: Boolean(tools?.height && tools.bottom <= field.top + 1 &&
-                  visible('phone-auto') && visible('phone-tools-more') && visible('btn-composer-attach') &&
-                  visible('btn-composer-voice') && (visible('phone-route') === (${JSON.stringify(scenario)} === 'new-session'))),
+                  visible('phone-auto') && !visible('phone-tools-more') && !visible('phone-route') &&
+                  !visible('phone-mention') && !visible('phone-slash') && visible('btn-composer-attach') &&
+                  visible('btn-chat-more') === (${JSON.stringify(scenario)} !== 'new-session')),
+                promptFits: inp.scrollHeight <= inp.clientHeight + 1 &&
+                  !document.querySelector('.phone-draft-hint')?.offsetHeight,
                 boxH: box ? Math.round(box.getBoundingClientRect().height) : 999,
                 flexWrap: bar ? getComputedStyle(bar).flexWrap : '',
                 btnCount: btns.length,
@@ -23079,7 +23087,8 @@ async function main() {
             if (vp.width <= 768) {
               assert.strictEqual(m53.inpFontSize, '16px', `${vp.name}: mobile #composer-input font-size must be 16px to prevent iOS auto-zoom`);
             }
-            const expPlaceholder = vp.width <= 420 ? 'Ask anything, @ or /…' : 'Ask anything, @ to mention, / for actions';
+            if (phone) assert.ok(m53.promptFits, vp.name + ': one uncut prompt');
+            const expPlaceholder = phone ? 'Message…' : 'Ask anything, @ to mention, / for actions';
             assert.strictEqual(m53.placeholder, expPlaceholder, `${vp.name}: responsive placeholder mismatch ("${m53.placeholder}")`);
             if (scenario === 'new-session') {
               assert.strictEqual(m53.lpPresent, true, `${vp.name}: launchpad container must render`);
@@ -23088,11 +23097,24 @@ async function main() {
           }
         }
 
-        // Functional checks at 390x844: + menu, Route toggle, Voice Dictation + late result + switch stop, Clipboard Paste, PIN guards & Recent chip click
+        // The desktop Plus menu retains its route toggle. The phone uses Setup.
+        const routeToggle = await evalJs(`(async () => {
+          const press = id => document.getElementById(id).click();
+          press('btn-composer-attach');
+          press('btn-composer-plus-route');
+          await new Promise(r => setTimeout(r, 30));
+          const expanded = !document.getElementById('composer-routing-row').hidden;
+          press('btn-toggle-composer-route');
+          await new Promise(r => setTimeout(r, 30));
+          return expanded && document.getElementById('composer-routing-row').hidden;
+        })()`);
+        assert.ok(routeToggle, 'Desktop route toggle opens and collapses');
+        // Functional checks at 390x844: + menu, setup, Voice Dictation + late result + switch stop, Clipboard Paste, PIN guards & Recent chip click
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
         const fn53 = await evalJs(`(async () => {
-          // 1) + Menu opens, closes competing popovers, triggers / slash popover, toggles Route, and closes on outside click / Escape
-          document.getElementById('composer-model-btn')?.click();
+          // 1) Plus and Setup close one another. Only Setup contains the destination.
+          await new Promise(r => setTimeout(r, 100));
+          document.getElementById('phone-auto').click();
           await new Promise((r) => setTimeout(r, 25));
           const modelWasOpen = document.getElementById('model-picker-popover')?.hidden === false;
           document.getElementById('btn-composer-attach')?.click();
@@ -23100,13 +23122,13 @@ async function main() {
           const plusOpen = document.getElementById('composer-plus-menu')?.hidden === false;
           const plusClosedModel = modelWasOpen && document.getElementById('model-picker-popover')?.hidden === true;
 
-          document.getElementById('btn-composer-plus-route')?.click();
-          await new Promise((r) => setTimeout(r, 25));
-          const routeOpened = document.getElementById('composer-routing-row')?.hidden === false;
+          document.getElementById('phone-auto').click();
+          await new Promise((r) => setTimeout(r, 80));
+          const routeOpened = Boolean(document.querySelector('#phone-setup #composer-repo-select')?.offsetWidth);
           const plusClosedAfterAction = document.getElementById('composer-plus-menu')?.hidden === true;
-          document.getElementById('btn-toggle-composer-route')?.click();
-          await new Promise((r) => setTimeout(r, 25));
-          const routeClosedAgain = document.getElementById('composer-routing-row')?.hidden === true;
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 60));
+          const routeClosedAgain = !document.getElementById('composer-routing-row').offsetWidth;
 
           document.getElementById('btn-composer-attach')?.click();
           await new Promise((r) => setTimeout(r, 20));
@@ -23387,9 +23409,9 @@ async function main() {
         })()`);
         assert.strictEqual(fn53.plusOpen, true, '+ button must open #composer-plus-menu');
         assert.strictEqual(fn53.plusClosedModel, true, 'Opening + menu must close competing popovers');
-        assert.strictEqual(fn53.routeOpened, true, 'Target host & workspace in + menu must expand #composer-routing-row');
-        assert.strictEqual(fn53.plusClosedAfterAction, true, 'Clicking + menu item must close menu');
-        assert.strictEqual(fn53.routeClosedAgain, true, 'Toggling #btn-toggle-composer-route must collapse #composer-routing-row');
+        assert.strictEqual(fn53.routeOpened, true, 'Setup must show the workspace selector');
+        assert.strictEqual(fn53.plusClosedAfterAction, true, 'Opening Setup must close Plus');
+        assert.strictEqual(fn53.routeClosedAgain, true, 'Dismissing Setup must hide routing controls');
         assert.strictEqual(fn53.slashPopOpened, true, 'Run slash action in + menu must open #composer-slash-popover');
         assert.strictEqual(fn53.recordingOn, true, 'Mic click must activate .is-recording and aria-pressed=true');
         assert.strictEqual(fn53.afterVoiceText, 'Check status please', 'Voice dictation must append cleanly to existing draft');

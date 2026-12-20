@@ -4,7 +4,7 @@
   window.__theoRegisterModule('views', (S) => {
   // Notifications panel (owner 2026-12-12, "Build #1": the bell "opens a panel beside it (like VS Code)" instead of
   // the centred window). It opens beside what opened it: above the sidebar status bar's bell on a desktop, under the
-  // top bar's bell on a phone or tablet, under the chat's More button where no bell shows (a phone's chat tab hides
+  // top bar's bell on a phone or tablet, under the chat's Menu button where no bell shows (a phone's chat tab hides
   // the top bar). A bell press opens it and the next closes it; a press outside, Escape or Back close it too. It
   // lists the alerts (unread first) and every pop-up this tab has shown (showToast in app.js), so one that went after
   // 3 seconds can be read later; Clear all empties both, and the push settings sit behind the gear. The ids keep their
@@ -64,6 +64,12 @@
     return null;
   }
 
+  // The chat's Alerts row closes Menu before opening the panel. Return focus to the
+  // visible trigger, including after a breakpoint change while the panel is open.
+  function notificationAnchor() {
+    return firstShownEl(notifAnchorEl, S.$('rail-push-btn'), S.$('mobile-push-btn'), S.$('phone-chat-menu'));
+  }
+
   // Placed when it opens and on every window resize. Width 380 to 440 px (the sidebar's width when wider), one
   // column with 8 px margins on a phone; its height stops below the top bar and above the phone's bottom tabs.
   function placeNotifPanel() {
@@ -73,7 +79,7 @@
     const vh = window.innerHeight;
     const narrow = vw <= 640;
     const margin = narrow ? 8 : 12;
-    const anchor = firstShownEl(notifAnchorEl, S.$('rail-push-btn'), S.$('mobile-push-btn'), S.$('btn-chat-more'));
+    const anchor = notificationAnchor();
     const ar = anchor ? anchor.getBoundingClientRect() : null;
     const shown = (el) => {
       if (!el || el.hidden) return null;
@@ -447,7 +453,7 @@
       modal.hidden = true;
       if (!opts.fromBack && !opts.navigating) settleNotifHistoryAfterNav();
       if (hadFocus && !opts.outside && !opts.navigating) {
-        const back = firstShownEl(notifAnchorEl, S.$('rail-push-btn'), S.$('mobile-push-btn'), S.$('btn-chat-more'));
+        const back = notificationAnchor();
         try {
           back?.focus({ preventScroll: true });
         } catch {}
@@ -675,7 +681,7 @@
     // The head counts what the bell it hangs from counts: the desktop sidebar's bell leaves out requests still
     // waiting (the Inbox is their home, app.js updateAppBadgeCount); the phone's bell and the Home Screen badge do not.
     const fromSidebarBell = Boolean(
-      firstShownEl(notifAnchorEl, S.$('rail-push-btn'), S.$('mobile-push-btn'), S.$('btn-chat-more'))?.closest?.('#ide-explorer-sidebar')
+      notificationAnchor()?.closest?.('#ide-explorer-sidebar')
     );
     const headCount = fromSidebarBell ? S.computeTheoUnreadBadgeCount(items, { excludeLiveApprovals: true, alerts }) : badgeCount;
 
@@ -5921,7 +5927,8 @@
       review.close();
     }, true);
     S.$('phone-index-open').onclick = () => {
-      switcher.close();
+      if (S.isShellNavigationBlocked() || S.isNewSessionMode()) return;
+      S.closeFloatingUiMenus();
       S.outlineRail.openPhoneIndex(index);
     };
     const thread = S.$('phone-thread');
@@ -6084,7 +6091,7 @@
       if (!phoneMedia.matches || S.isShellNavigationBlocked()) return;
       if (thread.contains(e.target) && !S.activeIdeRename && !e.target.isContentEditable) {
         S.closeFloatingUiMenus();
-        showPhoneSwitcher(switcher);
+        if (S.canSwitchPhoneSession()) showPhoneSwitcher(switcher);
         return;
       }
       const btn = e.target.closest('button');
@@ -6255,17 +6262,23 @@
     return true;
   }
 
-  function phoneSwitchRows() {
+  function phoneSwitchFilter() {
     const hideDesktop = S.isClaudeDesktopHidden?.();
     const current = S.$('phone-thread').dataset.thread;
-    return (S.appState?.rows || []).filter(r => r?.id && !r.archived && !r.draft &&
-      r.id !== current && !(hideDesktop && S.isClaudeDesktopRow(r)));
+    return r => r?.id && !r.archived && !r.draft &&
+      r.id !== current && !(hideDesktop && S.isClaudeDesktopRow(r));
   }
+
+  function phoneSwitchRows() {
+    return (S.appState?.rows || []).filter(phoneSwitchFilter());
+  }
+
+  S.canSwitchPhoneSession = () => (S.appState?.rows || []).some(phoneSwitchFilter()) ||
+    Boolean(!S.isNewSessionMode() && S.getParkedNewDraftProv());
 
   // Snapshot order while the sheet is open so a live update can't move a target under a finger.
   function showPhoneSwitcher(sheet) {
     const list = S.$('phone-switch-list');
-    S.$('phone-index-open').hidden = S.isNewSessionMode();
     const requests = collectPhoneRequests();
     const groups = new Map(['Needs you', 'Unsent drafts', 'Open tabs', 'Running', 'Recent'].map(name => [name, []]));
     const parked = !S.isNewSessionMode() && S.getParkedNewDraftProv();
