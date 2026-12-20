@@ -150,11 +150,12 @@ module.exports = {
           const r = el.getBoundingClientRect(), title = el.querySelector('.sess-title'), state = el.querySelector('.phone-state');
           const button = el.querySelector('[data-sess-ctx-menu]');
           const p = point149(button);
+          const glyph = button.querySelector('svg').getBoundingClientRect();
           return { complete: r.top >= top && r.bottom <= bottom && p?.hit, left: r.left, right: innerWidth - r.right,
             title: parseFloat(getComputedStyle(title).fontSize), meta: parseFloat(getComputedStyle(state).fontSize),
             lines: el.querySelectorAll('.sess-meta-text > *').length, label: state.innerText.trim(),
             ordered: title.getBoundingClientRect().bottom <= state.getBoundingClientRect().top + 1,
-            touch: p.touch, more: [p.width, p.height], name: button.getAttribute('aria-label') };
+            icon: [glyph.width, glyph.height], touch: p.touch, more: [p.width, p.height], name: button.getAttribute('aria-label') };
         });
         return { complete: rows.filter(r => r.complete).length, rows };
       }, cards);
@@ -168,6 +169,7 @@ module.exports = {
       assert.match(await text(card(3) + ' .phone-state'), /failed|not sent/i);
       assert.match(await text(card(4) + ' .phone-state'), /running tests/i);
       assert.ok(layout.rows.every(r => r.title >= 16 && r.meta >= 14 && (!r.complete || r.touch)));
+      assert.ok(first.icon.every(n => n >= 18 && n <= 20), '#149 action icon size');
       assert.ok(first.left >= 16 && first.left === first.right);
       const before = await page(s => all149(s).map(el => el.getBoundingClientRect().top), cards);
       await page(() => {
@@ -237,7 +239,7 @@ module.exports = {
         assert.deepStrictEqual(info.unnamed, [], '#149 named actions');
         assert.ok(info.top >= 0 && info.bottom <= h + 1 && info.left >= 0 && info.right <= w + 1 && info.overflow <= 1);
         assert.ok(phone ? info.backdrop && Math.abs(info.bottom - h) <= 1 && info.actions.every(n => n >= 44)
-          : !info.backdrop && info.anchor, '#149 sheet on phone, anchored menu otherwise');
+          : !info.backdrop && info.anchor && (w !== 768 || info.actions.every(n => n >= 44)), '#149 sheet on phone, anchored menu otherwise');
         assert.ok(info.focus && info.actions.length && !info.motion);
         await key('End', 35);
         assert.ok(await page(() => {
