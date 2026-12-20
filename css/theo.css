@@ -28886,3 +28886,51 @@ html.phone-home .app-shell {
 .sess-passed-checks[open] > summary span:first-child,
 .sess-passed-checks:not([open]) > summary span:last-child { display: none; }
 .sess-passed-checks > summary span { text-decoration: underline; }
+
+/* Wave 3 follow-up (phone delivery states; docs/premium-experience.md).
+   The note beside the box: its dismiss mark sits on the first line of the text, whatever the text wraps to. */
+html.phone-home #phone-send-note-text {
+  align-self: start;
+  padding: 12px 0 8px;
+}
+html.phone-home #phone-send-note > #phone-send-note-close {
+  align-self: start;
+  height: 44px;
+}
+/* A prompt queued on this device is waiting, not wrong: the note is calm, and cancelling is offered, not urged */
+html.phone-home #view-chat #composer-box > #phone-send-note[data-kind="queued"] {
+  border-color: var(--steel-line);
+  background: var(--steel-soft);
+}
+html.phone-home #phone-send-note[data-kind="queued"] > #phone-send-note-act {
+  color: var(--text-primary);
+}
+/* The thread's own status for a prompt that has not left this device: marked off from messages that were sent */
+.phone-home #view-chat .turn-bubble[data-cloud-send][data-delivery-stage="saved"] {
+  border: 1px dashed var(--steel-line);
+  background: var(--steel-soft);
+}
+.phone-home #view-chat .turn-bubble[data-cloud-send] .delivery-lead {
+  font-weight: 600;
+}
+.phone-home #view-chat .turn-bubble[data-cloud-send] .btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+/* Keyboard hints are for keyboards: a touch session menu shows no shortcut keys beside Find and Rename */
+.phone-home #chat-more-menu :is(#btn-chat-more-find kbd, #btn-chat-more-rename > .meta-timestamp) {
+  display: none;
+}
+@media (hover: none), (pointer: coarse) {
+  #chat-more-menu :is(#btn-chat-more-find kbd, #btn-chat-more-rename > .meta-timestamp) {
+    display: none;
+  }
+}
+
+/* The composer owns the action until its note is dismissed. The status stays with the waiting message. */
+.phone-home #view-chat:has(#phone-send-note[data-kind="queued"]:not([hidden])) #chat-stream [data-delivery-stage="saved"] [data-delivery-action="cancel"],
+.phone-home #view-chat:has(#phone-send-note[data-kind="failed"]:not([hidden])) #chat-stream [data-cloud-send="failed"] [data-delivery-action="restore"] { display: none; }
+.phone-home #view-chat #chat-stream .turn-bubble[data-delivery-stage="saved"] {
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+}

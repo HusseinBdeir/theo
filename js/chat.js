@@ -3428,8 +3428,46 @@
     renderPhoneSendNote();
   }
 
+  // A prompt of the open thread that has not been delivered is said beside the box as well as in the thread: still
+  // in this device's outbox (queued: nothing has reached a computer, so there is nothing to stop), or not sent after
+  // a failure. Its text, files and destination stay with the thread's own status, which holds the one handler for
+  // each step ("Cancel queued send", "Restore draft"): the note presses that button, so nothing is sent, replayed
+  // or restored by a second path. A delivery that is only unconfirmed gets no shortcut here: its status says to
+  // check the session first.
+  const phoneDeliveryNoteDismissed = new Set();
+  function phoneDeliveryNote() {
+    if (S.isNewSessionMode?.()) return null;
+    const tid = String(S.prefs.selectedThreadId || '');
+    const d = tid ? S.threadsCache?.[tid]?.cloudSend : null;
+    if (!d?.cmdId) return null;
+    const queued = Boolean(S.outbox?.some((c) => c && c.id === d.cmdId));
+    const failed = !queued && d.state === 'failed' && Boolean(d.message);
+    if (!queued && !failed) return null;
+    const key = d.cmdId + ':' + (queued ? 'queued' : 'failed');
+    if (phoneDeliveryNoteDismissed.has(key)) return null;
+    return {
+      key,
+      tid,
+      cmdId: d.cmdId,
+      queued,
+      message: queued
+        ? `Queued on this phone. Not sent yet. It goes to ${deliveryPcName(d.deviceId || d.targetDeviceId)} when the connection is back.`
+        : String(d.text || 'This message was not sent.').trim() + (/\bsaved\b/i.test(String(d.text || '')) ? '' : ' Your message and files are saved.'),
+      action: queued ? 'cancel' : 'restore',
+      label: queued ? 'Cancel queued send' : 'Restore draft'
+    };
+  }
+
   function clearPhoneSendNote() {
-    if (!phoneSendNote) return;
+    if (!phoneSendNote) {
+      // Dismissing the note about a queued or failed prompt hides the note only: the thread's status stays
+      const delivery = phoneDeliveryNote();
+      if (!delivery) return;
+      if (phoneDeliveryNoteDismissed.size > 64) phoneDeliveryNoteDismissed.clear();
+      phoneDeliveryNoteDismissed.add(delivery.key);
+      renderPhoneSendNote();
+      return;
+    }
     phoneSendNote = null;
     renderPhoneSendNote();
   }
@@ -3438,21 +3476,31 @@
     const note = S.$('phone-send-note');
     if (!note) return;
     if (phoneSendNote && phoneSendNote.key !== currentComposerDraftKey()) phoneSendNote = null;
-    const show = Boolean(phoneSendNote && S.isPhoneHome?.());
+    const phone = Boolean(S.isPhoneHome?.());
+    const delivery = phone && !phoneSendNote ? phoneDeliveryNote() : null;
+    const show = Boolean(phone && (phoneSendNote || delivery));
     if (note.hidden !== !show) note.hidden = !show;
+    const kind = !show ? '' : phoneSendNote ? 'held' : delivery.queued ? 'queued' : 'failed';
+    if (note.dataset.kind !== kind) note.dataset.kind = kind;
     if (!show) return;
     const text = S.$('phone-send-note-text');
-    const want = phoneSendNote.message + ' Your draft is kept.';
+    const want = phoneSendNote ? phoneSendNote.message + ' Your draft is kept.' : delivery.message;
     if (text && text.textContent !== want) text.textContent = want;
     const act = S.$('phone-send-note-act');
     if (act) {
-      const label = PHONE_SEND_ACTS[phoneSendNote.act] || '';
+      const label = phoneSendNote ? PHONE_SEND_ACTS[phoneSendNote.act] || '' : delivery.label;
       act.hidden = !label;
       if (act.textContent !== label) act.textContent = label;
     }
   }
 
   function runPhoneSendNoteAct() {
+    if (!phoneSendNote) {
+      const delivery = phoneDeliveryNote();
+      if (!delivery || S.isPinLocked?.() || S.isShellNavigationBlocked?.()) return;
+      // Use the same guarded action even when the reader has scrolled away from the status row.
+      return performDeliveryAction(delivery.tid, delivery.cmdId, delivery.action);
+    }
     const act = phoneSendNote?.act || '';
     if (!act || S.isPinLocked?.() || S.isShellNavigationBlocked?.()) return;
     if (act === 'retry') {
@@ -17378,7 +17426,11 @@
     const sending = S.threadsCache[S.prefs.selectedThreadId]?.cloudSend;
     // On a phone the action slot is only ever Send or voice: Stop stays on the top bar, never where Send is pressed.
     const phoneBox = Boolean(S.isPhoneHome?.());
-    const wantsStop = isReplyMode && !hasDraft && (running || ['sending', 'waiting', 'checking'].includes(sending?.state));
+    // A prompt still in this device's outbox has reached no computer: on a phone there is nothing to stop, and its
+    // own status and the note beside the box offer "Cancel queued send". One on its way, or held by the PC, keeps Stop.
+    const queuedHere = phoneBox && Boolean(sending && S.outbox?.some((c) => c && c.id === sending.cmdId));
+    const wantsStop = isReplyMode && !hasDraft &&
+      (running || (!queuedHere && ['sending', 'waiting', 'checking'].includes(sending?.state)));
     const shouldShowStop = wantsStop && !phoneBox;
     const curSelId = String(S.prefs.selectedThreadId || '').trim();
     const canQueueSession = Boolean(curSelId && curSelId !== '__new__' && curSelId !== '__home__' && !curSelId.startsWith('draft-'));
@@ -18396,11 +18448,15 @@
       : pcHoldsDelivery(d) ? button('cancel', 'Cancel') : '';
     const preview = recover ? '<details><summary>Saved prompt</summary><div class="turn-text">' +
       S.esc(d.message.text) + '</div></details>' : '';
+    // A prompt still in this device's outbox is named as queued and not sent, with where it will go: beside the
+    // message above it, which is otherwise drawn like one that left.
+    const lead = offline ? '<strong class="delivery-lead">Queued for ' +
+      S.esc(deliveryPcName(d.deviceId || d.targetDeviceId)) + '. Not sent yet.</strong> ' : '';
     // One status per prompt: it names its command and the message it belongs to, whatever else the session shows.
     const html = '<div class="turn-bubble" role="status" data-cloud-send="' + S.esc(d.state) +
       '" data-delivery-stage="' + S.esc(deliveryStage(d)) + '" data-delivery-cmd="' + S.esc(d.cmdId) +
       '" data-delivery-message="' + S.esc(d.message?.id || '') + '">' +
-      S.esc(d.text) + preview + (actions ? '<div>' + actions + '</div>' : '') + '</div>';
+      lead + S.esc(d.text) + preview + (actions ? '<div>' + actions + '</div>' : '') + '</div>';
     return [{ key: 'cloud-send:' + tid, sig: html, html, stepSpecs: null }];
   }
 
@@ -18408,6 +18464,10 @@
     const btn = ev.target?.closest?.('[data-delivery-action]');
     if (!btn || S.isPinLocked?.()) return;
     const { deliveryThread: tid, deliveryId: cmdId, deliveryAction: action } = btn.dataset;
+    return performDeliveryAction(tid, cmdId, action);
+  }
+
+  async function performDeliveryAction(tid, cmdId, action) {
     // After a reload the file bodies come back from the durable outbox: a restore waits for them.
     if (action === 'restore' && !deliveryFiles.has(cmdId)) await deliveryOutboxReady;
     const thread = S.threadsCache[tid];
@@ -18657,8 +18717,9 @@
     // text stays in the box.
     const phoneTarget = isNewPre && S.isPhoneHome() && S.isNewSessionMode() ? phoneDraftDestination() : null;
     if (phoneTarget?.problem) {
+      // The reason and its remedy show beside the box. The setup sheet opens from that button, not by itself: opened
+      // here it covered the note it was meant to answer.
       blockPhoneSend(phoneTarget.problem, false, phoneTarget.act);
-      if (!isPhoneSettingsSheetOpen()) openPhoneSettingsSheet('route');
       return;
     }
     let choice = phoneTarget && phoneDraftChoice(phoneTarget, rawText);
@@ -18669,8 +18730,7 @@
       choice = choice.fallback;
     }
     if (choice?.problem) {
-      blockPhoneSend(choice.problem, choice.stale, PHONE_CHOICE_ACTS[choice.code] || '');
-      if (!isPhoneSettingsSheetOpen()) openPhoneSettingsSheet('auto');
+      blockPhoneSend(choice.problem, choice.stale, PHONE_CHOICE_ACTS[choice.code] || (choice.code === 'attachment' ? '' : 'setup'));
       return;
     }
     const newProvPre = choice?.provider || S.newSessionProviderOfMode(S.prefs.composerMode);
@@ -19586,7 +19646,11 @@
       return;
     }
     // A live stream needs no notice (the reply starts in the pane at once); the slower routes say where the prompt went.
-    if (res.mode !== 'local_ws' && res.mode !== 'edge_ws') {
+    // Only a prompt that is in this device's outbox is called queued: on a phone the thread and the note beside the
+    // box already say so, and a test browser's held command (never sent, never queued) says what it is.
+    if (res.mode === 'quarantined') {
+      S.showToast('Held by this test browser. Nothing was sent or queued.');
+    } else if (res.mode !== 'local_ws' && res.mode !== 'edge_ws' && !(res.mode === 'queued' && S.isPhoneHome())) {
       S.showToast(
         res.mode === 'cloud'
           ? `Queued. Waiting for confirmation.`
