@@ -29301,8 +29301,8 @@ html.phone-home #phone-send-note[data-kind="queued"] > #phone-send-note-act {
   padding-right: max(16px, env(safe-area-inset-right));
 }
 html.phone-home #view-chat #chat-composer-form {
-  padding-left: max(6px, env(safe-area-inset-left));
-  padding-right: max(6px, env(safe-area-inset-right));
+  padding-left: max(8px, env(safe-area-inset-left));
+  padding-right: max(8px, env(safe-area-inset-right));
 }
 
 /* Sessions: a title and one quiet line, with the row's actions a full 44 px box beside both lines */
@@ -29475,7 +29475,10 @@ html[data-theme="light"].phone-home #phone-scope #phone-waiting:not(:empty) {
     min-height: 44px;
   }
   html:not(.phone-home) #view-chat .ide-workbench-topbar .chat-header-actions {
-    gap: 0;
+    gap: 4px;
+  }
+  html:not(.phone-home) #view-chat .ide-workbench-topbar :is(#btn-toggle-inspector, #btn-chat-more, #btn-chat-quick-switch)::before {
+    content: none;
   }
   html:not(.phone-home) #view-chat .ide-workbench-topbar :is(#btn-chat-more, #btn-chat-quick-switch) {
     width: 44px;
@@ -29491,5 +29494,42 @@ html[data-theme="light"].phone-home #phone-scope #phone-waiting:not(:empty) {
   html:not(.phone-home) #view-chat .ide-workbench-topbar #btn-chat-more .ui-icon {
     width: 18px;
     height: 18px;
+  }
+}
+/* An attachment waiting in the composer, on a phone or a touched tablet: opening it and removing it are each a full
+   44 px box inside a chip with little padding of its own; a long file name shortens before the chip leaves the row */
+@media (hover: none), (pointer: coarse), (max-width: 699px), (max-width: 1024px) and (max-height: 540px) and (orientation: landscape) {
+  #view-chat .composer-attach-pill {
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0 0 0 8px;
+  }
+  #view-chat .composer-attach-pill > :is(.composer-attach-thumb, .composer-attach-kind, .composer-attach-meta),
+  #view-chat .composer-attach-view > :is(.composer-attach-thumb, .composer-attach-kind) {
+    flex: none;
+  }
+  #view-chat .composer-attach-view {
+    flex: 0 1 auto;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  #view-chat .composer-attach-name {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  #view-chat .composer-attach-remove {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--r-md);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--fs-lg);
+  }
+  #view-chat :is(.composer-attach-view, .composer-attach-remove):focus-visible {
+    outline: 2px solid var(--brass);
+    outline-offset: -4px;
+    border-radius: var(--r-md);
   }
 }

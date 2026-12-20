@@ -52,16 +52,21 @@ module.exports = {
         // Sample whole CSS pixels inside the required 44px square. Chrome
         // rounds a half-pixel at the shared edge into the adjacent button.
         const hit = (dx, dy) => el.contains(document.elementFromPoint(x + dx, y + dy));
+        const misses = [];
         const axis = (cx, cy) => {
+          const probe = (px, py) => {
+            const target = document.elementFromPoint(px, py);
+            if (!el.contains(target)) misses.push([px, py, target?.id || target?.className || 'outside']);
+          };
           for (let i = -22; i < 22; i++) {
-            if (!el.contains(document.elementFromPoint(cx + i, cy)) ||
-                !el.contains(document.elementFromPoint(cx, cy + i))) return false;
+            probe(cx + i, cy);
+            probe(cx, cy + i);
           }
-          return true;
+          return !misses.length;
         };
         const touch = width >= 44 && height >= 44 && x >= 22 && y >= 22 &&
           x + 22 <= innerWidth && y + 22 <= innerHeight && axis(Math.round(x), Math.round(y));
-        return { x, y, width, height, hit: hit(0, 0), touch };
+        return { x, y, width, height, hit: hit(0, 0), touch, misses };
       };
       window.actions149 = [];
       window.confirmations149 = [];

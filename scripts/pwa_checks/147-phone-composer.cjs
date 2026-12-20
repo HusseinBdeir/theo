@@ -149,6 +149,7 @@ module.exports = {
       await wait('point147("#btn-composer-plus-file")?.hit', 'file action clear of toasts');
       await tap('#btn-composer-plus-file');
       await wait('q147("#composer-attachments").innerText.includes("proof.txt")', 'attachment preview');
+      await target('#composer-attachments .composer-attach-remove');
     };
 
     async function geometry() {
