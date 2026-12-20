@@ -2283,9 +2283,16 @@
     }
     const checkedSet = loadCheckedNotifKeys();
     let liveExtra = 0;
+    const sessNoticeUsed = new Set();
     for (const a of excludeLiveApprovals ? [] : appState?.approvals || []) {
       if (!a || !a.id || !alerts.allows(a.sessionId)) continue;
       const appTag = `theo-app-${a.id}`;
+      // A request already on record under its session's tag is that one alert, not a second (seedUncheckedTheoNotifications)
+      const sessTag = a.sessionId && a.sessionId !== a.id ? `theo-app-${a.sessionId}` : '';
+      if (sessTag && !sessNoticeUsed.has(sessTag) && (seenApprovalTags.has(sessTag) || checkedSet.has(sessTag))) {
+        sessNoticeUsed.add(sessTag);
+        continue;
+      }
       if (!seenApprovalTags.has(appTag) && !checkedSet.has(appTag)) {
         liveExtra++;
       }
@@ -2470,6 +2477,19 @@
       if (!a || !a.id) continue;
       const tag = `theo-app-${a.id}`;
       activeApprovalTags.add(tag);
+      // One record per request. The live notice and the PC's push file a request under its session
+      // (theo-app-<session>): where that entry exists it is this request's record, and stays unread while the
+      // request waits. A second request of the same session is a different event and keeps its own entry.
+      const sessTag = a.sessionId && a.sessionId !== a.id ? `theo-app-${a.sessionId}` : '';
+      if (sessTag && !activeApprovalTags.has(sessTag) && next.some((x) => x && (x.id === sessTag || x.tag === sessTag))) {
+        activeApprovalTags.add(sessTag);
+        const twin = next.findIndex((x) => x && (x.id === tag || x.tag === tag));
+        if (twin >= 0) {
+          next.splice(twin, 1);
+          changed = true;
+        }
+        continue;
+      }
       if (checkedSet.has(tag) || !alerts.allows(a.sessionId)) continue;
       if (!next.some((x) => x && (x.id === tag || x.tag === tag))) {
         const isQ = a.kind === 'question' || /question/i.test(String(a.toolName || ''));
@@ -4038,7 +4058,7 @@
   function pushUiHistoryState(overlay = '', phoneFrom = '') {
     if (suppressHistoryPush) return;
     // Held while the notifications panel's step back off its own entry is on its way, made once it lands (views.js).
-    if (S.deferNotifHistoryPush?.(overlay)) return;
+    if (S.deferNotifHistoryPush?.(overlay, phoneFrom)) return;
     try {
       const fallbackTab = window.innerWidth >= 1025 ? 'chat' : 'pulse';
       history.pushState({ theoTab: prefs.activeTab || fallbackTab, overlay, ...(phoneFrom ? {phoneFrom} : {}) }, '');
@@ -5568,7 +5588,7 @@
       if (e.target.closest('[data-open-cmd-palette]')) {
         e.preventDefault();
         e.stopPropagation();
-        S.openCommandPalette();
+        S.openCommandPalette(e.target.closest('[data-open-cmd-palette]'));
         return;
       }
 
@@ -7545,30 +7565,9 @@
       if (isPinLocked()) e.preventDefault();
     });
     $('cmd-close')?.addEventListener('click', S.closeCommandPalette);
-    $('cmd-input')?.addEventListener('input', (e) => {
-      S.scheduleTranscriptSearch(e.target.value, { provider: 'all' });
-      S.renderCommandPaletteResults(e.target.value);
-    });
-    $('cmd-modal')?.addEventListener('keydown', (e) => {
-      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Enter') return;
-      const items = Array.from($('cmd-results')?.querySelectorAll('.cmd-item') || []);
-      if (!items.length) return;
-      const ae = document.activeElement;
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        const curIdx = items.indexOf(ae);
-        const nextIdx =
-          curIdx < 0
-            ? e.key === 'ArrowDown'
-              ? 0
-              : items.length - 1
-            : (curIdx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-        items[nextIdx]?.focus();
-      } else if (e.key === 'Enter' && ae === $('cmd-input')) {
-        e.preventDefault();
-        items[0]?.click();
-      }
-    });
+    $('cmd-input')?.addEventListener('input', (e) => S.handleCommandPaletteInput(e.target.value));
+    // Selection, Enter and the Tab loop of Search THEO: js/views.js handleCommandPaletteKeydown
+    $('cmd-modal')?.addEventListener('keydown', (e) => S.handleCommandPaletteKeydown(e));
     window.addEventListener('keydown', (e) => {
       if (isPinLocked()) return;
       if (e.key !== 'Escape' && !(e.key === 'Enter' && e.target?.closest?.('#auth-first-gate')) && isShellNavigationBlocked()) return;
@@ -7746,64 +7745,8 @@
           }
         }
       } else if (e.key === 'Escape') {
-        const ctxWasOpen = Boolean($('ide-context-menu') && !$('ide-context-menu').hidden);
-        closeFloatingUiMenus();
-        S.stopVoiceDictation?.({ abortImmediately: true });
-        S.closeSlashPopover();
-        S.closeCommandPalette();
-        S.closeConnModal();
-        S.closeNotifModal();
-        if ($('link-parent-modal') && !$('link-parent-modal').hidden) {
-          S.closeLinkParentModal?.();
-        }
-        if ($('acct-signin-modal') && !$('acct-signin-modal').hidden) {
-          S.closeAccountSignInModal();
-        }
-        if ($('acct-details-modal') && !$('acct-details-modal').hidden) {
-          S.closeAccountDetailsModal();
-        }
-        if ($('shortcuts-modal') && !$('shortcuts-modal').hidden) {
-          S.closeShortcutsModal?.();
-        }
-        if (S.addAccountTrayState) {
-          S.closeAddAccountTray();
-        }
-        if (S.activeInlineAcctEdit) {
-          const prevSurf = S.activeInlineAcctEdit.surface;
-          S.activeInlineAcctEdit = null;
-          if (prevSurf === 'sidebar') S.renderIdeSidebar();
-          else S.renderPulseView();
-        }
-        if (S.activeIdeRename) {
-          S.finishIdeInlineRename(false);
-        }
-        if (prefs.inspectorOpen && prefs.inspectorFullStage) {
-          prefs.inspectorFullStage = false;
-          saveJson(STORAGE_KEYS.PREFS, prefs);
-          S.renderChatView(false);
-        } else if (
-          prefs.inspectorOpen &&
-          (window.innerWidth <= 1024 ||
-            document.activeElement?.closest?.('#ide-inspector-pane') ||
-            $('ide-inspector-pane')?.classList.contains('is-deliverable-wide'))
-        ) {
-          S.setInspectorOpen(false);
-        }
-        if (
-          prefs.splitWatchOpen &&
-          (window.innerWidth <= 900 || document.activeElement?.closest?.('#chat-split-watch-pane'))
-        ) {
-          prefs.splitWatchOpen = false;
-          saveJson(STORAGE_KEYS.PREFS, prefs);
-          S.renderSplitWatchPane();
-        }
-        const searchNavBar = $('chat-search-nav-bar');
-        if (searchNavBar && !searchNavBar.hidden) {
-          S.clearChatSearchHighlight?.();
-        }
-        if (!ctxWasOpen && S.isSessionSelectMode?.()) {
-          S.setSessionSelectMode(false);
-        }
+        // One layer per press, the top one, with focus back to its opener: js/views.js handleEscapeKey
+        S.handleEscapeKey(e);
       }
     });
 
@@ -7835,7 +7778,7 @@
       }
       const cmdModal = $('cmd-modal');
       if (cmdModal && !cmdModal.hidden) {
-        S.closeCommandPalette();
+        S.backOutOfCommandPalette();
         return;
       }
       const connModal = $('conn-modal');

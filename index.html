@@ -395,15 +395,17 @@
 
       <dialog class="phone-sheet" id="phone-menu" aria-labelledby="phone-menu-title">
         <header><h2 id="phone-menu-title">Menu</h2><button data-phone-close>Done</button></header>
-        <button data-phone-go="sessions">Sessions</button>
-        <button data-phone-action="mobile-push-btn">Alerts <b id="phone-alert-count" class="tabular"></b></button>
-        <button data-phone-action="mobile-cmd-btn">Search and commands</button>
-        <button data-phone-go="workspaces">Repositories &amp; Git</button>
-        <button type="button" data-phone-speed aria-haspopup="dialog" aria-controls="pwa-speed">PWA Speed</button>
-        <button data-phone-go="pulse">Accounts &amp; usage</button>
-        <button data-phone-go="analytics">Settings &amp; devices</button>
-        <button data-phone-action="mobile-vault-btn">Memory Vault &#8599;</button>
-        <button data-phone-action="mobile-sync-btn">Sync now</button>
+        <!-- Everyday rows first (docs/premium-experience.md Wave 3). Back already leads to Sessions from every phone
+             view, so the menu has no Sessions row. PWA Speed and manual Sync live in Settings, under Diagnostics;
+             Reconnect shows here only while there is a connection problem to act on (js/views.js). -->
+        <button type="button" id="phone-menu-reconnect" data-phone-action="mobile-sync-btn" hidden>Reconnect</button>
+        <button type="button" id="phone-menu-search" data-phone-action="mobile-cmd-btn">Search THEO</button>
+        <button type="button" id="phone-menu-alerts" data-phone-action="mobile-push-btn">Alerts <b id="phone-alert-count" class="tabular"></b></button>
+        <button type="button" id="phone-menu-repos" data-phone-go="workspaces">Repositories</button>
+        <button type="button" id="phone-menu-accounts" data-phone-go="pulse">Accounts &amp; usage</button>
+        <button type="button" id="phone-menu-settings" data-phone-go="analytics">Settings &amp; devices</button>
+        <h3 id="phone-menu-resources">Resources</h3>
+        <button type="button" id="phone-menu-vault" data-phone-action="mobile-vault-btn" aria-describedby="phone-menu-vault-note">Memory Vault &#8599; <small id="phone-menu-vault-note">Opens outside THEO</small></button>
       </dialog>
       <dialog class="phone-sheet" id="phone-filters" aria-labelledby="phone-filter-title">
         <header><h2 id="phone-filter-title">Filter sessions</h2><button data-phone-close>Done</button></header>
@@ -694,56 +696,47 @@
                 <div class="chat-more-wrap" id="chat-more-wrap">
                   <button type="button" class="ide-mini-icon-btn chat-more-btn" id="btn-chat-more" data-micro-tip="More session actions" aria-label="More session actions" aria-haspopup="menu" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.5" cy="8" r="1.1"/></svg><span class="chat-more-alert-dot chat-more-mobile-only" id="chat-more-alert-dot" hidden aria-hidden="true"></span></button>
                   <div class="chat-more-menu" id="chat-more-menu" role="menu" aria-label="Session actions" hidden>
-                    <button type="button" class="ctx-menu-item phone-only" data-phone-action="btn-composer-orchestrate" role="menuitem">Orchestrate</button>
-                    <button type="button" class="ctx-menu-item phone-only" id="phone-git" data-open-git-review="" role="menuitem">Project &amp; Git</button>
-                    <button type="button" class="ctx-menu-item phone-only" data-phone-action="btn-toggle-inspector" role="menuitem">Inspector</button>
-                    <button type="button" class="ctx-menu-item phone-only" data-phone-action="btn-bg-tasks" id="phone-tasks" role="menuitem">Background tasks</button>
-                    <button type="button" class="ctx-menu-item" id="btn-chat-more-search" data-chat-more-act="search" data-open-cmd-palette="1" role="menuitem">
-                      <span>Search &amp; Switch</span>
-                      <kbd class="meta-timestamp">⌘K</kbd>
-                    </button>
+                    <!-- What belongs to this thread, everyday rows first (docs/premium-experience.md Wave 3): Find, Jump,
+                         Files & Preview, running Tasks with their count, Rename, Git review where there is a
+                         repository; then the session's own tools under one label. Global search, theme, the Vault and
+                         manual sync are app matters (the app menu, Settings); a tablet, which has no app menu on this
+                         bar, keeps its named Alerts row. -->
                     <button type="button" class="ctx-menu-item" id="btn-chat-more-find" data-chat-more-act="find-in-thread" role="menuitem">
-                      <span>Find in Thread</span>
+                      <span>Find in chat</span>
                       <kbd class="meta-timestamp">⌘F</kbd>
                     </button>
                     <button type="button" class="ctx-menu-item phone-only" id="phone-index-open" role="menuitem" aria-haspopup="dialog">Jump within conversation</button>
+                    <button type="button" class="ctx-menu-item phone-only" id="btn-chat-more-files" data-phone-action="btn-toggle-inspector" role="menuitem">Files &amp; Preview</button>
+                    <button type="button" class="ctx-menu-item phone-only" data-phone-action="btn-bg-tasks" id="phone-tasks" role="menuitem">Tasks</button>
                     <button type="button" class="ctx-menu-item" id="btn-chat-more-rename" data-chat-more-act="rename" role="menuitem">
-                      <span>Rename Session</span>
+                      <span>Rename</span>
                       <span class="meta-timestamp">F2</span>
+                    </button>
+                    <button type="button" class="ctx-menu-item phone-only" id="phone-git" data-open-git-review="" role="menuitem">Git review</button>
+                    <div class="ctx-menu-sep" role="separator"></div>
+                    <div class="ctx-menu-group-label" id="chat-more-tools-label">Session tools</div>
+                    <button type="button" class="ctx-menu-item" id="btn-chat-more-link" data-chat-more-act="link-parent" role="menuitem">
+                      <span>Link under Plan…</span>
+                      <span class="meta-timestamp" id="chat-more-link-meta">Sub-session</span>
+                    </button>
+                    <button type="button" class="ctx-menu-item phone-only" id="btn-chat-more-orchestrate" data-phone-action="btn-composer-orchestrate" role="menuitem">Orchestrate</button>
+                    <button type="button" class="ctx-menu-item" id="btn-chat-more-compact" data-chat-more-act="compact" role="menuitem">
+                      <span>Compact context</span>
+                      <span class="meta-timestamp" id="chat-more-compact-meta">/compact</span>
                     </button>
                     <button type="button" class="ctx-menu-item" id="btn-more-split-view" role="menuitem">
                       <span id="btn-more-split-view-label">Split Editor Right</span>
                       <span class="meta-timestamp" id="chat-more-split-view-state">Off</span>
                     </button>
                     <button type="button" class="ctx-menu-item split-watch-btn" id="btn-split-watch" role="menuitemcheckbox" aria-checked="false" aria-pressed="false">
-                      <span>Parallel Split-Watch</span>
+                      <span>Watch another session</span>
                       <span class="meta-timestamp" id="chat-more-split-state">Off</span>
-                    </button>
-                    <button type="button" class="ctx-menu-item" id="btn-chat-more-compact" data-chat-more-act="compact" role="menuitem">
-                      <span>Run /compact</span>
-                      <span class="meta-timestamp">Context</span>
-                    </button>
-                    <button type="button" class="ctx-menu-item" id="btn-chat-more-link" data-chat-more-act="link-parent" role="menuitem">
-                      <span>Link under Plan…</span>
-                      <span class="meta-timestamp" id="chat-more-link-meta">Sub-session</span>
                     </button>
                     <div class="ctx-menu-sep chat-more-mobile-only" role="separator"></div>
                     <button type="button" class="ctx-menu-item chat-more-mobile-only" id="btn-chat-more-alerts" data-chat-more-act="alerts" role="menuitem">
-                      <span>Alerts &amp; Push</span>
-                      <span class="meta-timestamp tabular" id="chat-more-alerts-meta">Off</span>
+                      <span>Alerts</span>
+                      <span class="meta-timestamp tabular" id="chat-more-alerts-meta">None</span>
                     </button>
-                    <button type="button" class="ctx-menu-item chat-more-mobile-only" id="btn-chat-more-sync" data-chat-more-act="sync" role="menuitem">
-                      <span>Sync Now</span>
-                      <span class="meta-timestamp">Relay</span>
-                    </button>
-                    <button type="button" class="ctx-menu-item chat-more-mobile-only" id="btn-chat-more-theme" data-chat-more-act="theme" role="menuitem">
-                      <span>Theme &amp; Palette</span>
-                      <span class="meta-timestamp" id="chat-more-theme-meta">Dark</span>
-                    </button>
-                    <a class="ctx-menu-item chat-more-mobile-only" id="btn-chat-more-vault" href="https://memory.husseinbdeir.workers.dev/" target="_blank" rel="noopener external" role="menuitem">
-                      <span>Memory Vault</span>
-                      <span class="meta-timestamp">Vault</span>
-                    </a>
                   </div>
                 </div>
               </div>
@@ -1153,9 +1146,10 @@
             </div>
           </div>
 
-          <button type="button" class="speed-button speed-settings" data-open-pwa-speed aria-haspopup="dialog" aria-controls="pwa-speed">
-            <strong>PWA Speed</strong><span>Automatic checks and app performance</span><span aria-hidden="true">›</span>
-          </button>
+          <!-- Where things stand, first: the account in use, what capacity is left, any restriction, the connection
+               and the permission scope, each with the step that changes it (js/views.js renderSettingsSummary).
+               Sign-in, pairing and recovery stay reachable from here when nothing is connected. -->
+          <div class="section-block" id="settings-summary" aria-label="Account, capacity and connection"></div>
           <div id="auto-settings-slot">
             <details class="section-block theo-auto-fleet-picker" id="theo-auto">
               <summary class="settings-appearance-title" id="theo-auto-summary">Orchestration</summary>
@@ -1229,17 +1223,44 @@
           <!-- Web Push Notifications & Lock-Screen Alerts -->
           <div class="section-block" id="push-settings-panel"></div>
 
-          <!-- Devices & Pairing -->
-          <div class="section-block ledger-panel">
-            <div class="section-head">
+          <!-- Resources: destinations outside THEO, labelled as such -->
+          <div class="section-block settings-appearance-block" id="settings-resources">
+            <div class="settings-appearance-row">
+              <span class="settings-appearance-copy">
+                <span class="settings-appearance-title">Memory Vault</span>
+                <span class="settings-appearance-sub">Reports, notes and documents. Opens outside THEO.</span>
+              </span>
+              <a class="btn-ghost-sm" id="settings-vault-link" href="https://memory.husseinbdeir.workers.dev/" target="_blank" rel="noopener external">Open &#8599;</a>
+            </div>
+          </div>
+
+          <!-- Diagnostics: checks and a manual refresh, opened on demand. The app menu offers Reconnect only while
+               there is a connection problem to act on. -->
+          <details class="section-block" id="settings-diagnostics">
+            <summary class="settings-appearance-title">Diagnostics</summary>
+            <p class="settings-appearance-sub">Speed checks, a manual sync and connection details. Nothing here is needed day to day.</p>
+            <button type="button" class="speed-button speed-settings" data-open-pwa-speed aria-haspopup="dialog" aria-controls="pwa-speed">
+              <strong>PWA Speed</strong><span>Automatic checks and app performance</span><span aria-hidden="true">›</span>
+            </button>
+            <div class="settings-diagnostics-acts">
+              <button type="button" class="btn-ghost-sm" id="btn-sync-now">Sync now</button>
+              <button type="button" class="btn-ghost-sm" id="btn-settings-connection" data-open-conn-modal="1">Connection details</button>
+            </div>
+          </details>
+
+          <!-- Devices & Pairing: the summary above says how things stand; the detail opens on demand. It starts open
+               on a wide screen and whenever this browser is unpaired or offline (js/views.js renderSettingsSummary). -->
+          <details class="section-block ledger-panel" id="settings-devices">
+            <summary class="section-head">
               <div>
                 <h2 class="section-title">Devices &amp; Pairing</h2>
                 <div class="brass-rule-single"></div>
               </div>
-            </div>
+              <span class="meta-timestamp" id="settings-devices-state"></span>
+            </summary>
             <div class="pairing-grid" id="pairing-grid"></div>
-            <p class="meta-timestamp tabular">THEO <span dir="ltr" data-product-build="155.131.0">v3.27.0</span></p>
-          </div>
+          </details>
+          <p class="meta-timestamp tabular" id="settings-version">THEO <span dir="ltr" data-product-build="155.131.0">v3.27.0</span></p>
         </section>
       </main>
 
@@ -1401,16 +1422,28 @@
     <div class="notif-panel-body" id="notif-modal-body"></div>
   </div>
 
-  <!-- ⌘K Command Palette Modal -->
-  <div class="cmd-modal" id="cmd-modal" hidden>
-    <div class="cmd-dialog">
+  <!-- Search THEO (⌘K): sessions and tools in one place (docs/premium-experience.md Wave 3; js/views.js). Focus stays
+       in the input; the selected row is named by aria-activedescendant, so a phone keeps its keyboard and a result
+       that arrives late never moves the selection. On a phone it is a sheet resting on the keyboard: the title, the
+       input and Close stay put and only the results scroll. A permission change is confirmed in #cmd-confirm. -->
+  <div class="cmd-modal" id="cmd-modal" data-cmd-mode="default" hidden>
+    <div class="cmd-dialog" role="dialog" aria-modal="true" aria-labelledby="cmd-title">
+      <strong class="cmd-title" id="cmd-title">Search THEO</strong>
       <div class="cmd-input-row">
-        <svg class="cmd-search-icon" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M13 13l4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-        <input type="text" id="cmd-input" placeholder="Search all sessions, what was said, repos, or commands…" autocomplete="off">
-        <button type="button" class="cmd-esc" id="cmd-close">ESC</button>
+        <svg class="cmd-search-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M13 13l4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <input type="text" id="cmd-input" role="combobox" aria-expanded="true" aria-controls="cmd-results" aria-autocomplete="list" aria-labelledby="cmd-title" placeholder="Search sessions and tools…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+        <button type="button" class="cmd-esc" id="cmd-close" aria-label="Close search"><span>Close</span><kbd aria-hidden="true">Esc</kbd></button>
       </div>
       <div class="brass-rule-single"></div>
-      <div class="cmd-results" id="cmd-results"></div>
+      <div class="cmd-confirm" id="cmd-confirm" role="group" aria-labelledby="cmd-confirm-text" hidden>
+        <span id="cmd-confirm-text"></span>
+        <span class="cmd-confirm-acts">
+          <button type="button" id="cmd-confirm-cancel">Cancel</button>
+          <button type="button" id="cmd-confirm-run">Change</button>
+        </span>
+      </div>
+      <div class="cmd-status" id="cmd-status" role="status" aria-live="polite" hidden></div>
+      <div class="cmd-results" id="cmd-results" role="listbox" aria-labelledby="cmd-title"></div>
     </div>
   </div>
 

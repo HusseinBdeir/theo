@@ -161,9 +161,9 @@
     notifStepTimer = setTimeout(finishNotifHistoryStep, 3000);
     history.back();
   }
-  function deferNotifHistoryPush(overlay) {
+  function deferNotifHistoryPush(overlay, phoneFrom = '') {
     if (!notifHistoryStepPending) return false;
-    notifHeldPushes.push({ overlay: String(overlay || ''), tab: S.prefs.activeTab || 'pulse' });
+    notifHeldPushes.push({ overlay: String(overlay || ''), tab: S.prefs.activeTab || 'pulse', phoneFrom: String(phoneFrom || '') });
     return true;
   }
   // Each held push is made with the tab it was asked for, unless it no longer stands: an overlay closed meanwhile,
@@ -186,7 +186,7 @@
       const st = history.state;
       if (st && st.theoTab === h.tab && (st.overlay || '') === h.overlay) continue;
       try {
-        history.pushState({ theoTab: h.tab, overlay: h.overlay }, '');
+        history.pushState({ theoTab: h.tab, overlay: h.overlay, ...(h.phoneFrom ? { phoneFrom: h.phoneFrom } : {}) }, '');
       } catch {}
     }
     try {
@@ -6143,9 +6143,16 @@
         return;
       }
       if (btn.matches('.phone-menu-trigger')) {
-        menu.querySelector('[data-phone-go="sessions"]').hidden = S.prefs.activeTab === 'sessions';
-        menu.querySelector('[data-phone-action="mobile-push-btn"]').hidden = S.prefs.activeTab !== 'chat';
+        // Alerts is here where the bell is not (a chat). Reconnect is offered only while there is a connection
+        // problem to act on: offline, or messages still queued on this device. Manual Sync is under Settings.
+        S.$('phone-menu-alerts').hidden = S.prefs.activeTab !== 'chat';
+        const offline = navigator.onLine === false || Boolean(S.isSurfaceOffline?.() && S.hasAnyPairingCredentials?.());
+        const queued = S.outbox?.length || 0;
+        const reconnect = S.$('phone-menu-reconnect');
+        reconnect.hidden = !offline && !queued;
+        reconnect.textContent = offline ? (queued ? `Reconnect · ${queued} queued` : 'Reconnect') : `Sync now · ${queued} queued`;
         S.closeFloatingUiMenus();
+        if (isCommandPaletteOpen()) closeCommandPalette();
         menu.showModal();
       } else if (btn.id === 'phone-more') {
         filters.showModal();
@@ -6187,6 +6194,17 @@
         sheet.close();
       }
     }, true);
+    // A permission change that reaches every computer says so and waits for a yes, wherever its buttons are drawn
+    // (Settings, connection details), on every screen. The mode already on is not asked about.
+    document.addEventListener('click', e => {
+      const btn = e.target.closest?.('[data-set-claude-mode]');
+      if (!btn || btn.classList.contains('is-active') || S.isShellNavigationBlocked()) return;
+      const label = (S.CLAUDE_PERM_MODES || []).find(m => m.id === btn.dataset.setClaudeMode)?.label || btn.textContent.trim();
+      if (!window.confirm(`Set Claude Code permissions to ${label} on every connected computer?`)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
   }
 
   function phoneNavigate(from, to) {
@@ -6197,8 +6215,9 @@
       const scopeBottom = S.$('phone-scope').getBoundingClientRect().bottom;
       const card = Array.from(S.$('sessions-full-list').querySelectorAll('.session-card[data-session-id]'))
         .find(el => el.getBoundingClientRect().bottom > Math.max(top, scopeBottom));
+      // `row` is the session being opened: Back returns focus to its row in the same filtered list
       phoneAnchor = { id: card?.dataset.sessionId, y: card?.getBoundingClientRect().top, scroll: list.scrollTop,
-        focus: document.activeElement };
+        focus: document.activeElement, row: to === 'chat' ? String(S.prefs.selectedThreadId || '') : '' };
     }
     S.$('phone-review').close();
     S.$('phone-index').close();
@@ -6215,7 +6234,14 @@
         if (S.prefs.activeTab !== 'sessions') return;
         const card = anchor.id && S.$('sessions-full-list').querySelector('[data-session-id="' + CSS.escape(anchor.id) + '"]');
         list.scrollTop = card ? list.scrollTop + card.getBoundingClientRect().top - anchor.y : anchor.scroll;
+        // Focus goes back to the control that was pressed when it is still there, else to the row that was opened.
+        // Never with a scroll: the list is already where it was.
+        const opened = anchor.row && S.$('sessions-full-list').querySelector('.session-card[data-session-id="' + CSS.escape(anchor.row) + '"]');
         if (anchor.focus?.isConnected && anchor.focus.tagName === 'BUTTON') anchor.focus.focus({preventScroll:true});
+        else if (opened) {
+          opened.tabIndex = -1;
+          opened.focus({preventScroll:true});
+        }
       });
     }
   }
@@ -8194,9 +8220,105 @@
 
   }
 
+  // Settings opens on where things stand (docs/premium-experience.md Wave 3): the account each provider is using,
+  // the capacity it has left and anything restricting it, then the connection and the permission scope, each beside
+  // the step that changes it. Quotas open in Accounts & usage and the device detail below opens on demand. Sign-in,
+  // pairing and recovery stay reachable from here with nothing connected. A provider with no signed-in account has
+  // no line, and the permission line shows only where Claude Code is signed in.
+  let settingsSummaryBound = false;
+  function renderSettingsSummary() {
+    const box = S.$('settings-summary');
+    if (!box) return;
+    const paired = Boolean(S.hasAnyPairingCredentials());
+    const offline = navigator.onLine === false || Boolean(S.isSurfaceOffline?.());
+    const devices = (S.getUnifiedFleetDevices() || []).filter((d) => d && d.id);
+    const online = devices.filter((d) => d.online);
+    const provCtx = S.getContextualProviders?.({ surface: 'accounts' }) || {};
+    const rows = [];
+    for (const prov of Object.keys(provCtx.providers || {})) {
+      const accounts = S.getSignedInProviderAccounts?.(prov, { surface: 'accounts' }) || [];
+      const acct = accounts.find((a) => a.active) || accounts[0];
+      if (!acct) continue;
+      const m = getAccountHeadroomMetrics(acct.raw, Date.now(), { snapshotStale: provCtx.snapshotStale, snapshotAt: provCtx.snapshotAt });
+      const capacity = !m.known ? 'Usage not current' : m.headroomPct > 0 ? `${m.headroomPct}% left` : 'At its limit';
+      const restriction = acct.eligible === false ? String(acct.ineligibleReason || 'Cannot start sessions') : '';
+      rows.push(`
+        <div class="settings-summary-row${!m.known || m.headroomPct <= 0 || restriction ? ' is-warn' : ''}" data-summary-prov="${S.esc(prov)}">
+          <span class="settings-summary-copy">
+            <span class="settings-appearance-title">${S.esc(S.providerLabel(prov))} · ${S.esc(acct.nickname || acct.displayName || 'Account')}</span>
+            <span class="settings-appearance-sub">${S.esc([capacity, restriction, accounts.length > 1 ? `${accounts.length - 1} more account${accounts.length === 2 ? '' : 's'}` : ''].filter(Boolean).join(' · '))}</span>
+          </span>
+        </div>`);
+    }
+    const connText = !paired
+      ? 'This browser is not paired with a computer'
+      : offline
+        ? 'Offline. Showing what this device already has'
+        : devices.length
+          ? `${online.length} of ${devices.length} computer${devices.length === 1 ? '' : 's'} online`
+          : 'Looking for your computers';
+    const connAct = !paired
+      ? '<button type="button" class="btn-brass-sm" id="settings-pair" data-settings-act="pair">Pair</button>'
+      : offline
+        ? '<button type="button" class="btn-brass-sm" id="settings-reconnect" data-settings-act="reconnect">Reconnect</button>'
+        : '';
+    const claudeOn = hasSignedInProviderRemote('claude');
+    const mode = claudeOn ? (S.CLAUDE_PERM_MODES || []).find((x) => x.id === S.getEffectiveClaudePermissionMode()) : null;
+    S.domPatch.setHtml(box, `
+      <div class="settings-summary-row is-head">
+        <span class="settings-summary-copy">
+          <span class="settings-appearance-title">Accounts</span>
+          <span class="settings-appearance-sub">${rows.length ? 'In use now, with the capacity left' : paired ? 'No account is signed in on a connected computer' : 'Pair a computer to see its accounts'}</span>
+        </span>
+        <button type="button" class="btn-ghost-sm" id="settings-accounts" data-tab="pulse">${rows.length ? 'Accounts &amp; usage' : 'Sign in'}</button>
+      </div>
+      ${rows.join('')}
+      <div class="settings-summary-row${!paired || offline ? ' is-warn' : ''}" id="settings-connection">
+        <span class="settings-summary-copy">
+          <span class="settings-appearance-title">Connection</span>
+          <span class="settings-appearance-sub">${S.esc(connText)}</span>
+        </span>
+        ${connAct}
+      </div>
+      ${mode ? `<div class="settings-summary-row" id="settings-permission">
+        <span class="settings-summary-copy">
+          <span class="settings-appearance-title">Claude Code permissions · ${S.esc(mode.label)}</span>
+          <span class="settings-appearance-sub">Applies to every connected computer</span>
+        </span>
+        <button type="button" class="btn-ghost-sm" id="settings-permission-change" data-settings-act="permission">Change</button>
+      </div>` : ''}`);
+    const detail = S.$('settings-devices');
+    if (detail) {
+      // Open where there is room, and whenever pairing or the connection needs attention; otherwise on demand
+      if (!detail.dataset.init) {
+        detail.dataset.init = '1';
+        detail.open = !S.isPhoneHome() || !paired || offline;
+      } else if (!paired) detail.open = true;
+      const state = S.$('settings-devices-state');
+      const stateText = !paired ? 'Not paired' : devices.length ? `${devices.length} computer${devices.length === 1 ? '' : 's'} · ${online.length} online` : '';
+      if (state && state.textContent !== stateText) state.textContent = stateText;
+    }
+    if (settingsSummaryBound) return;
+    settingsSummaryBound = true;
+    box.addEventListener('click', (e) => {
+      const act = e.target.closest('[data-settings-act]')?.dataset.settingsAct;
+      if (!act || S.isShellNavigationBlocked()) return;
+      if (act === 'reconnect') {
+        S.syncData({ force: true, toast: true }).catch(() => {});
+        return;
+      }
+      const open = S.$('settings-devices');
+      if (open) open.open = true;
+      const target = act === 'pair' ? S.$('input-pair-six-code') : S.$('settings-claude-mode-card');
+      target?.scrollIntoView({ block: 'center' });
+      (act === 'pair' ? target : target?.querySelector('button'))?.focus({ preventScroll: true });
+    });
+  }
+
   function renderAnalyticsView() {
     return S.runViewBoundary('analytics', 'Analytics & Settings', { elId: 'view-analytics', mode: 'prepend' }, () => {
     syncSettingsInstallBlock();
+    renderSettingsSummary();
     if (!S.isPhoneHome()) renderTelemetry();
     // Web Push Notifications Settings Card
     const pushPanel = S.$('push-settings-panel');
@@ -8396,30 +8518,128 @@
     });
   }
 
-  let cmdPaletteMode = 'default';
+  // Search THEO (⌘K; docs/premium-experience.md Wave 3). One sheet finds sessions and tools.
+  //   - Nothing typed: the most recent conversations by time, then "All commands". No pinned routes.
+  //   - Typed: exact titles, then sessions, then commands; a query that names a command, a leading ">" or "/", or the
+  //     All commands list puts commands first. Old command wording still matches (aliases).
+  //   - What was said (three characters or more) merges into the session's own row: one count and a jump to the text.
+  //   - Focus stays in the input. The selected row is cmdActiveKey, kept by key when results arrive late, so a late
+  //     reply never moves the selection and a phone keeps its keyboard.
+  //   - Enter opens a session or a place at once. A command that changes something runs only when it was chosen (a
+  //     press, or arrows then Enter); one that reaches other computers states its scope in #cmd-confirm first.
+  let cmdPaletteMode = 'default'; // 'default' | 'commands' | 'repo-file'
+  let cmdModeEntered = false; // "All commands" was opened from the search: Escape and Back return to it
+  let cmdOpener = null; // what had focus when the sheet opened
+  let cmdActiveKey = '';
+  let cmdActiveExplicit = false; // the row was chosen with the arrow keys, or armed by a first Enter
+  let cmdChecksOpen = false;
+  let cmdConfirm = null; // { key, text } while a scope confirmation is showing
+  let cmdArmedNote = '';
+  let cmdSlow = { query: '', since: 0, timer: 0 };
+  let cmdBound = false;
 
-  // Command Palette (⌘K)
-  function openCommandPalette() {
+  function isCommandPaletteOpen() {
+    const modal = S.$('cmd-modal');
+    return Boolean(modal && !modal.hidden);
+  }
+
+  // The search is laid out inside the visible viewport, wherever the page has panned to, and never under an
+  // on-screen keyboard: a sheet resting on the keys on a phone, the centred dialog on a tablet or a short window
+  // (css/theo.css reads --cmd-vv-top and --cmd-vv-h while #cmd-modal.is-vv-fit).
+  function fitCommandPalette() {
+    const modal = S.$('cmd-modal');
+    if (!modal || modal.hidden) return;
+    const vv = window.visualViewport;
+    const height = vv ? Math.round(Number(vv.height) || 0) : 0;
+    modal.classList.toggle('is-vv-fit', height > 0);
+    if (!height) {
+      modal.style.removeProperty('--cmd-vv-top');
+      modal.style.removeProperty('--cmd-vv-h');
+      return;
+    }
+    modal.style.setProperty('--cmd-vv-top', Math.max(0, Math.round(Number(vv.offsetTop) || 0)) + 'px');
+    modal.style.setProperty('--cmd-vv-h', Math.max(160, height) + 'px');
+  }
+
+  function bindCommandPalette() {
+    if (cmdBound) return;
+    const modal = S.$('cmd-modal');
+    if (!modal) return;
+    cmdBound = true;
+    window.addEventListener('resize', fitCommandPalette);
+    window.addEventListener('orientationchange', fitCommandPalette);
+    if (window.visualViewport?.addEventListener) {
+      window.visualViewport.addEventListener('resize', fitCommandPalette);
+      window.visualViewport.addEventListener('scroll', fitCommandPalette);
+    }
+    // A press on a result never takes focus from the input: the keyboard stays where it is while the press lands,
+    // so the row under the finger is the row that opens.
+    const keepFocus = (ev) => {
+      if (document.activeElement === S.$('cmd-input') && ev.target?.closest?.('#cmd-results button, #cmd-status button')) ev.preventDefault();
+    };
+    modal.addEventListener('pointerdown', keepFocus);
+    modal.addEventListener('mousedown', keepFocus);
+    modal.addEventListener('click', onCommandPaletteClick, true);
+  }
+
+  function openCommandPalette(opener, mode) {
     if (S.isPinLocked()) return;
-    cmdPaletteMode = 'default';
     const modal = S.$('cmd-modal');
     const input = S.$('cmd-input');
     if (!modal || !input) return;
+    bindCommandPalette();
+    const from = opener && typeof opener === 'object' && 'currentTarget' in opener ? opener.currentTarget : opener;
     const wasHidden = modal.hidden;
+    if (wasHidden) {
+      // One layer at a time: a sheet or menu that led here closes before this opens
+      document.querySelectorAll('dialog.phone-sheet[open]').forEach((sheet) => sheet.close());
+      S.closeFloatingUiMenus?.();
+      const active = document.activeElement;
+      cmdOpener = (from && from.isConnected && from.offsetWidth ? from : null) ||
+        (active && active !== document.body && active.offsetWidth ? active : null);
+    }
+    cmdPaletteMode = mode === 'repo-file' || mode === 'commands' ? mode : 'default';
+    cmdModeEntered = false;
+    cmdActiveKey = '';
+    cmdActiveExplicit = false;
+    cmdChecksOpen = false;
+    cmdConfirm = null;
+    cmdArmedNote = '';
     modal.hidden = false;
     if (wasHidden) S.pushUiHistoryState('cmd-modal');
-    input.placeholder = 'Search sessions, what was said, repos, or commands…';
     input.value = '';
     renderCommandPaletteResults('');
-    setTimeout(() => input.focus(), 30);
+    fitCommandPalette();
+    // Inside the opening press, so a phone raises its keyboard; once more for a press that settles focus late
+    input.focus({ preventScroll: true });
+    setTimeout(() => {
+      if (isCommandPaletteOpen() && !cmdConfirm && !modal.contains(document.activeElement)) input.focus({ preventScroll: true });
+    }, 30);
   }
 
-  function closeCommandPalette() {
+  function closeCommandPalette(opts) {
     const modal = S.$('cmd-modal');
     const wasOpen = Boolean(modal && !modal.hidden);
     if (modal) modal.hidden = true;
+    // Opening took a history entry so Back closes the sheet. Any other close steps back off it, as the notifications
+    // panel does: no dead Back press is left behind, and whatever the chosen result pushes is made after the step.
+    if (wasOpen && opts?.fromBack !== true && history.state?.overlay === 'cmd-modal' && !notifHistoryStepPending) {
+      startNotifHistoryStep();
+    }
     cmdPaletteMode = 'default';
+    cmdModeEntered = false;
+    cmdConfirm = null;
+    cmdArmedNote = '';
+    clearTimeout(cmdSlow.timer);
+    cmdSlow = { query: '', since: 0, timer: 0 };
     if (wasOpen) {
+      // Focus goes back to what opened the sheet; whatever the chosen result opens may then take it
+      const heldFocus = document.activeElement === document.body || modal.contains(document.activeElement);
+      const back = cmdOpener && cmdOpener.isConnected && cmdOpener.offsetWidth
+        ? cmdOpener
+        : S.isPhoneHome() ? [...document.querySelectorAll('.phone-menu-trigger')].find((el) => el.offsetWidth) : null;
+      cmdOpener = null;
+      if (heldFocus && back) back.focus({ preventScroll: true });
       const visibleQ =
         S.prefs.activeTab === 'sessions'
           ? S.$('sess-search-input')?.value || ''
@@ -8445,12 +8665,279 @@
     }
   }
 
+  function setCommandPaletteMode(mode, entered = false) {
+    const input = S.$('cmd-input');
+    cmdPaletteMode = mode;
+    cmdModeEntered = Boolean(entered);
+    cmdActiveKey = '';
+    cmdActiveExplicit = false;
+    cmdConfirm = null;
+    cmdArmedNote = '';
+    if (input) input.value = '';
+    if (S.transcriptSearchState?.query) S.scheduleTranscriptSearch?.('', { immediate: true });
+    renderCommandPaletteResults('');
+    S.$('cmd-results').scrollTop = 0;
+    input?.focus({ preventScroll: true });
+  }
+
+  // One layer back: a scope confirmation, then the All commands list opened from the search, then the sheet itself.
+  // Returns true while the sheet stays open.
+  function dismissCommandPaletteLayer(fromBack = false) {
+    if (!isCommandPaletteOpen()) return false;
+    if (cmdConfirm) {
+      closeCommandConfirm(true);
+      return true;
+    }
+    if (cmdPaletteMode === 'commands' && cmdModeEntered) {
+      setCommandPaletteMode('default');
+      return true;
+    }
+    closeCommandPalette({ fromBack });
+    return false;
+  }
+
+  // Back (popstate, js/app.js) has already used the sheet's history entry: a layer that stays open takes a new one.
+  function backOutOfCommandPalette() {
+    if (dismissCommandPaletteLayer(true)) S.pushUiHistoryState('cmd-modal');
+  }
+
+  // Typing (js/app.js input listener). What was said is searched only by the plain search: the All commands list,
+  // a ">" or "/" query and the file picker never send a transcript query.
+  function handleCommandPaletteInput(value) {
+    const text = String(value || '');
+    const plain = cmdPaletteMode === 'default' && !/^\s*[>/]/.test(text);
+    if (plain) S.scheduleTranscriptSearch(text, { provider: 'all' });
+    else if (S.transcriptSearchState?.query) S.scheduleTranscriptSearch('', { immediate: true });
+    // New words are a new question: the selection starts over. Results that arrive late for the same words keep it.
+    cmdActiveKey = '';
+    cmdActiveExplicit = false;
+    cmdArmedNote = '';
+    renderCommandPaletteResults(text);
+  }
+
+  // A background link check that verifiably passed: its prompt names a token, its own last reply is exactly that
+  // token, and nothing about it is waiting, running or failed. The wording of a prompt alone never qualifies a row: a
+  // check whose token is missing (a title cut short with no saved prompt to read it from) or differs from the reply
+  // stays its own line, as does a row the owner named. Nothing in the saved history is changed.
+  function isVerifiedLinkCheck(row, requests) {
+    if (!row || row.archived || row.customTitle || row.titleSource === 'user') return false;
+    const reply = String(row.lastAssistantText || '').trim();
+    if (!/^THEO-OK-[a-f0-9]{16,64}$/i.test(reply)) return false;
+    const title = String(row.title || '');
+    if (!/^Read-only link check\b/i.test(title)) return false;
+    const token = /THEO-OK-[a-f0-9]{16,64}(?![a-f0-9])/i;
+    const saved = (S.threadsCache?.[row.id]?.messages || []).find((m) => m && m.role === 'user');
+    const asked = token.exec(title) || token.exec(String(saved?.text || ''));
+    if (!asked || asked[0].toLowerCase() !== reply.toLowerCase()) return false;
+    if (requests.has(row.id) || phoneRunning(row)) return false;
+    return !/^(working|waiting|needs_input|error|failed|interrupted)$/i.test(String(row.status || ''));
+  }
+
+  function commandPaletteOffline() {
+    return navigator.onLine === false || Boolean(S.isSurfaceOffline?.() && S.hasAnyPairingCredentials?.());
+  }
+
+  function commandPaletteSessions(includeArchived) {
+    const hideDesktop = S.isClaudeDesktopHidden?.();
+    return (S.appState?.rows || []).filter((r) => r?.id && !r.draft && (includeArchived || !r.archived) &&
+      !(hideDesktop && S.isClaudeDesktopRow(r) && !r.open));
+  }
+
+  // Every command, by short verb and noun. `aliases` keep the wording these rows had before, so a phrase the owner
+  // learned still finds them. guard: '' opens or shows something, 'state' changes something here, 'scope' changes
+  // something on other computers and is confirmed with its reach. `local` acts run in this file.
+  function commandPaletteItems() {
+    const phone = S.isPhoneHome();
+    const tid = S.cleanTargetThreadId?.(S.prefs.selectedThreadId) || '';
+    const inThread = Boolean(S.prefs.activeTab === 'chat' && tid && !S.isNewSessionMode());
+    const curMode = S.getEffectiveClaudePermissionMode();
+    const pf = S.getUnifiedFleetDevices?.() || [];
+    const quietTarget =
+      (S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
+        ? pf.find((d) => d && d.id === S.prefs.selectedDeviceFilter)
+        : null) ||
+      pf.find((d) => d && d.online) ||
+      pf[0] ||
+      null;
+    const quietOn = Boolean(
+      quietTarget &&
+        (S.getEffectiveQuietHostInfo
+          ? S.getEffectiveQuietHostInfo(quietTarget).quietHost
+          : quietTarget.hostPower?.quietHost)
+    );
+    const quietPower = quietTarget && S.formatHostPowerBadge ? S.formatHostPowerBadge(quietTarget) : '';
+    const quietLeft = quietOn && quietTarget && S.getEffectiveQuietHostInfo
+      ? (() => {
+          const end = Number(S.getEffectiveQuietHostInfo(quietTarget).quietExpiresAt || 0);
+          return end > 0 && S.quietHostLeftText
+            ? S.quietHostLeftText({ hostPower: { quietHost: true, quietExpiresAt: end } })
+            : '';
+        })()
+      : '';
+    const quietName = quietTarget ? quietTarget.name || quietTarget.id : '';
+    const items = [
+      { act: 'new-session', local: true, title: 'New session', sub: 'Start writing', aliases: ['new chat', 'new draft', 'start session'] },
+      ...(hasSignedInProviderRemote('antigravity')
+        ? [{ act: 'new-agy', title: 'New Antigravity session', sub: '', aliases: ['+ New Google Antigravity Session', 'gemini'] }]
+        : []),
+      ...(hasSignedInProviderRemote('claude')
+        ? [{ act: 'new-claude', title: 'New Claude Code session', sub: '', aliases: ['+ New Claude Code Session'] }]
+        : []),
+      ...(canStartProviderSession('codex') ? [{ act: 'new-codex', title: 'New Codex session', sub: '', aliases: ['+ New Codex Session', 'chatgpt'] }] : []),
+      ...(inThread ? [{ act: 'find-in-chat', local: true, title: 'Find in this chat', sub: phone ? '' : `${S.MOD_KEY}F`, aliases: ['Find in Thread', 'search this conversation'] }] : []),
+      { act: 'tab-sessions', title: 'Sessions', sub: 'Filter, search and history', aliases: ['Open All Sessions (Filter, Search & History)', 'all sessions', 'history'] },
+      { act: 'tab-workspaces', title: 'Repositories', sub: 'Git and unsaved work', aliases: ['Open Repos & Git Inspector', 'repos', 'git inspector'] },
+      { act: 'tab-pulse', title: 'Accounts & usage', sub: 'Approvals, accounts and quotas', aliases: ['Open Pulse Overview (Approvals, Accounts & Quotas)', 'pulse', 'quota'] },
+      { act: 'tab-analytics', title: 'Settings & devices', sub: 'Pairing, appearance and diagnostics', aliases: ['Open Settings & Fleet Pairing', 'fleet pairing', 'devices'] },
+      ...(S.inboxFitsWidth?.()
+        ? [{ act: 'open-inbox', title: 'Inbox', sub: 'Requests waiting on you', aliases: ['Open Inbox (Needs You)', 'needs you'] }]
+        : []),
+      ...(phone ? [] : [{ act: 'open-home', title: 'Home', sub: 'Workbench overview', aliases: ['Open Home Tab'] }]),
+      ...(S.getReopenableClosedTabId?.()
+        ? [{ act: 'reopen-closed-tab', title: 'Reopen closed tab', sub: phone ? '' : 'Alt+Shift+T', aliases: ['Reopen Closed Tab'] }]
+        : []),
+      { act: 'attach-file', title: 'Attach photo or file', sub: 'To the message', aliases: ['Attach File or Photo to Prompt', 'upload'] },
+      { act: 'pick-repo-file', title: 'Attach workspace or changed file', sub: 'To the message', aliases: ['Attach Workspace / Modified Git File (@Repo)', '@repo', 'mention repo'] },
+      { act: 'inspector', title: 'Files & Preview', sub: phone ? 'Files, Git and tasks' : `Inspector · ${S.MOD_KEY}I`, aliases: ['Toggle Split Inspector (Files & Preview, Git, Tasks & Outline)', 'inspector', 'outline'] },
+      { act: 'bgtasks', title: 'Background tasks', sub: 'Running tasks and subagents', aliases: ['Inspect Background Tasks & Subagents', 'subagents'] },
+      { act: 'recommend', title: 'Recommend account and model', sub: 'For the message being written', aliases: ['Recommend Account & Model for Prompt', 'pool advisor'] },
+      { act: 'opus-audit', guard: 'state', title: 'Opus route: cross-check a diff or spec', sub: 'Sets the draft to the Opus pool', aliases: ['Opus 5.5: Cross-Check Diff / Spec (Free Pool)'] },
+      { act: 'opus-propagate', guard: 'state', title: 'Opus route: propagate across 5 verticals', sub: 'Sets the draft to the Opus pool', aliases: ['Opus 5.5: Propagate Across 5 Verticals'] },
+      { act: 'opus-prose', guard: 'state', title: 'Opus route: trilingual copy and documents', sub: 'Sets the draft to the Opus pool', aliases: ['Opus 5.5: Trilingual Copy & Executive Docs'] },
+      ...(inThread
+        ? [
+            { act: 'compact', guard: 'state', title: 'Compact this session', sub: 'Frees context window', aliases: ['Run /compact on Active Session', '/compact'] },
+            { act: 'pin-chat', guard: 'state', title: 'Pin or unpin this chat', sub: 'In the session list', aliases: ['Pin / Unpin Active Chat in Session List'] }
+          ]
+        : []),
+      ...S.CLAUDE_PERM_MODES.map((m) => ({
+        act: `claude-mode-${m.id === 'bypassPermissions' ? 'bypass' : m.id}`,
+        guard: 'scope',
+        current: curMode === m.id,
+        title: `Claude permissions: ${m.label}`,
+        sub: `${curMode === m.id ? 'On now · ' : ''}Every connected computer · ${m.desc}`,
+        confirm: `Set Claude Code permissions to ${m.label} on every connected computer?`,
+        aliases: [`Fleet Claude Mode: ${m.label}`, `mode ${m.label}`]
+      })),
+      ...(quietTarget
+        ? [{
+            act: 'toggle-quiet-host',
+            guard: 'scope',
+            title: quietOn ? 'Turn off Quiet Host' : 'Turn on Quiet Host for 2 hours',
+            sub: `${quietName}${quietPower ? ` · ${quietPower}` : ''}${quietLeft ? ` · ends in ${quietLeft}` : ''} · one lane at a time`,
+            confirm: quietOn ? `Turn off Quiet Host on ${quietName}?` : `Turn on Quiet Host for 2 hours on ${quietName}? It runs one lane at a time.`,
+            aliases: ['Enable Quiet Host for 2h (1-Lane Desk Mode)', 'Disable Quiet Host (1-Lane Desk Mode)', 'desk mode', 'host power']
+          }]
+        : []),
+      { act: 'toggle-smart-fold', guard: 'state', title: `${S.isSmartFoldEnabled?.() ? 'Turn off' : 'Turn on'} Smart Fold`, sub: 'List only chats open in a tab', aliases: ['Enable Smart Fold Sidebar Mode (Open Tab Chats Only)', 'Disable Smart Fold Sidebar Mode (Open Tab Chats Only)'] },
+      { act: 'toggle-3p-quota', guard: 'state', title: `${S.isThirdPartyQuotaHidden() ? 'Show' : 'Hide'} Antigravity Claude & GPT quota`, sub: 'Quota display', aliases: ['Show Antigravity Claude & GPT Quota Pool', 'Hide Antigravity Claude & GPT Quota Pool'] },
+      { act: 'palette', title: 'Colour palette', sub: 'Graphite, Velvet, Espresso, Daylight', aliases: ['Switch Color Palette (Graphite · Velvet · Espresso · Daylight)', 'appearance', 'color'] },
+      { act: 'theme', guard: 'state', title: 'Switch dark or daylight theme', sub: 'Appearance', aliases: ['Switch Dark / Daylight Theme', 'light mode', 'dark mode'] },
+      { act: 'push-test', guard: 'state', title: 'Send a test notification', sub: 'Turns notifications on if they are off', aliases: ['Enable / Test Web Push Notifications', 'push'] },
+      { act: 'sync', guard: 'state', title: 'Sync now', sub: 'With the PC and Cloud Relay', aliases: ['Sync with the PC & Cloud Relay Now', 'reconnect', 'refresh'] },
+      { act: 'pwa-speed', title: 'PWA Speed', sub: 'Diagnostics', aliases: ['Settings · Automatic checks, app performance and reports', 'performance'] },
+      { act: 'open-memory-vault', title: 'Memory Vault ↗', sub: 'Opens outside THEO', aliases: ['Open THEO Memory Vault (Reports, Notes & Docs)', 'reports', 'notes'] },
+      ...(phone ? [] : [{ act: 'shortcuts', title: 'Keyboard shortcuts', sub: '?', aliases: ['Keyboard Shortcuts', 'help'] }])
+    ];
+    for (const it of items) {
+      it.key = 'c:' + it.act;
+      it.hay = [it.title, it.sub, ...(it.aliases || [])].join(' \n ').toLowerCase();
+    }
+    return items;
+  }
+
+  // How well a command answers the words typed: 3 its title or an alias exactly, 2 a title or alias that starts with
+  // them (a command query: it leads the results), 1 mentioned somewhere in its wording, 0 not at all.
+  function commandMatchScore(it, q) {
+    if (!q) return 1;
+    const names = [it.title, ...(it.aliases || [])].map((s) => String(s).toLowerCase());
+    if (names.includes(q)) return 3;
+    if (q.length >= 2 && names.some((n) => n.startsWith(q) || n.replace(/^[^a-z0-9]+/, '').startsWith(q))) return 2;
+    return it.hay.includes(q) ? 1 : 0;
+  }
+
+  function commandRowHtml(it) {
+    return `
+      <button type="button" class="cmd-item cmd-command${it.current ? ' is-current' : ''}" role="option" tabindex="-1" data-cmd-key="${S.esc(it.key)}" data-cmd-kind="command"${it.local ? ` data-cmd-local="${S.esc(it.act)}"` : ` data-cmd-act="${S.esc(it.act)}"`}${it.guard ? ` data-cmd-guard="${it.guard}"` : ''}${it.confirm ? ` data-cmd-confirm-text="${S.esc(it.confirm)}"` : ''}>
+        <strong>${it.current ? '<span class="cmd-check" aria-hidden="true">✓</span>' : ''}${S.esc(it.title)}</strong>
+        ${it.sub ? `<span class="meta-timestamp">${S.esc(it.sub)}</span>` : ''}
+      </button>`;
+  }
+
+  function sessionRowHtml(r, ctx, extra = '') {
+    const title = phoneSessionTitle(r);
+    const hint = ctx.hints.get(r.id) || '';
+    const host = ctx.multiHost ? r.deviceName || S.fleetDevicesMap.get(r.deviceId)?.name || '' : '';
+    const detail = [...new Set([
+      r.folder || '',
+      hint,
+      host,
+      S.providerLabel(S.providerOfFeature(r.provider, 'provider_ui_label')),
+      r.archived ? 'History' : phoneState(r, ctx.requests),
+      S.shortSidebarAge(S.getRowLastWorkedMs(r))
+    ].filter(Boolean))].join(' · ');
+    const hit = ctx.hitById ? ctx.hitById.get(r.id) : null;
+    const count = Number(hit?.matchCount || 0);
+    const jump = count > 0
+      ? `<button type="button" class="cmd-hit-jump tabular" tabindex="-1" data-open-search-hit="${S.esc(r.id)}" aria-label="Jump to ${count} match${count === 1 ? '' : 'es'} in ${S.esc(title)}">${count} in chat ›</button>`
+      : '';
+    return `
+      <div class="cmd-row${jump ? ' has-jump' : ''}" role="presentation">
+        <button type="button" class="cmd-item cmd-session${r.archived ? ' is-archived' : ''}" role="option" tabindex="-1" data-cmd-key="s:${S.esc(r.id)}" data-cmd-kind="session" data-cmd-act="" data-cmd-thread="${S.esc(r.id)}"${extra}>
+          <strong>${S.esc(title)}</strong>
+          <span class="meta-timestamp">${S.esc(detail)}</span>
+        </button>${jump}
+      </div>`;
+  }
+
   function renderCommandPaletteResults(query) {
     const resEl = S.$('cmd-results');
+    const modal = S.$('cmd-modal');
     if (!resEl) return;
-    const q = query.trim().toLowerCase();
+    const rawQ = String(query || '').trim().toLowerCase();
+    const input = S.$('cmd-input');
+    const titleEl = S.$('cmd-title');
+    const modeTitle = cmdPaletteMode === 'repo-file' ? 'Attach workspace or file' : cmdPaletteMode === 'commands' ? 'All commands' : 'Search THEO';
+    const modeHint = cmdPaletteMode === 'repo-file' ? 'Filter workspaces and changed files…' : cmdPaletteMode === 'commands' ? 'Filter commands…' : 'Search sessions and tools…';
+    if (modal && modal.dataset.cmdMode !== cmdPaletteMode) modal.dataset.cmdMode = cmdPaletteMode;
+    if (titleEl && titleEl.textContent !== modeTitle) titleEl.textContent = modeTitle;
+    if (input && input.placeholder !== modeHint) input.placeholder = modeHint;
+    const paint = (html, status = '', statusAct = '') => {
+      const keepTop = resEl.scrollTop;
+      resEl.innerHTML = html;
+      resEl.scrollTop = keepTop;
+      const options = [...resEl.querySelectorAll('.cmd-item')];
+      // aria-activedescendant needs an id on every row; a row that has its own (All commands, Back, the checks
+      // group) keeps it
+      options.forEach((el, i) => { if (!el.id) el.id = 'cmd-opt-' + i; });
+      if (cmdActiveKey && !options.some((el) => el.dataset.cmdKey === cmdActiveKey)) {
+        cmdActiveKey = '';
+        cmdActiveExplicit = false;
+        cmdArmedNote = '';
+      }
+      paintCommandPaletteActive();
+      const statusEl = S.$('cmd-status');
+      if (statusEl) {
+        const text = cmdArmedNote || status;
+        const sig = text + '|' + (cmdArmedNote ? '' : statusAct);
+        if (statusEl.dataset.sig !== sig) {
+          statusEl.dataset.sig = sig;
+          statusEl.replaceChildren(document.createTextNode(text));
+          if (statusAct && !cmdArmedNote) {
+            const retry = document.createElement('button');
+            retry.type = 'button';
+            retry.id = 'cmd-retry';
+            retry.textContent = statusAct;
+            statusEl.append(' ', retry);
+          }
+        }
+        statusEl.hidden = !text;
+      }
+      syncCommandConfirm();
+    };
 
     if (cmdPaletteMode === 'repo-file') {
+      const q = rawQ;
       const repoItems = [];
       for (const w of S.appState?.workspaces || []) {
         repoItems.push({
@@ -8482,212 +8969,454 @@
         'repos',
         (it) => String(it.repoLabel || '').replace(/^[\[]|[\]]$/g, '').split(' ')[0]
       );
-      resEl.innerHTML = matchedRepos
-        .slice(0, 16)
-        .map(
-          (it) => `
-          <button type="button" class="cmd-item" data-cmd-attach-repo="${S.esc(it.repoLabel)}" data-cmd-repo-path="${S.esc(it.repoPath)}">
+      paint(
+        matchedRepos
+          .slice(0, 16)
+          .map(
+            (it) => `
+          <button type="button" class="cmd-item" role="option" tabindex="-1" data-cmd-key="r:${S.esc(it.repoLabel)}" data-cmd-kind="repo" data-cmd-attach-repo="${S.esc(it.repoLabel)}" data-cmd-repo-path="${S.esc(it.repoPath)}">
             <strong>${S.esc(it.title)}</strong>
             <span class="meta-timestamp">${S.esc(it.sub)}</span>
           </button>
         `
-        )
-        .join('');
+          )
+          .join('') || `<div class="cmd-empty">${q ? 'No workspace or changed file matches.' : 'No workspaces are listed for this computer yet.'}</div>`
+      );
       return;
     }
 
-    const items = [
-      { title: 'Attach File or Photo to Prompt', sub: 'Workbench Composer', act: 'attach-file' },
-      { title: 'Attach Workspace / Modified Git File (@Repo)', sub: 'Workbench Composer', act: 'pick-repo-file' },
-      ...(hasSignedInProviderRemote('antigravity')
-        ? [{ title: '+ New Google Antigravity Session', sub: 'Action', act: 'new-agy' }]
-        : []),
-      ...(hasSignedInProviderRemote('claude')
-        ? [{ title: '+ New Claude Code Session', sub: 'Action', act: 'new-claude' }]
-        : []),
-      ...(canStartProviderSession('codex') ? [{ title: '+ New Codex Session', sub: 'Action', act: 'new-codex' }] : []),
-      { title: 'Recommend Account & Model for Prompt', sub: 'Cross-Account Pool Advisor', act: 'recommend' },
-      { title: 'Opus 5.5: Cross-Check Diff / Spec (Free Pool)', sub: 'Opus Pool Route', act: 'opus-audit' },
-      { title: 'Opus 5.5: Propagate Across 5 Verticals', sub: 'Opus Pool Route', act: 'opus-propagate' },
-      { title: 'Opus 5.5: Trilingual Copy & Executive Docs', sub: 'Opus Pool Route', act: 'opus-prose' },
-      { title: S.isPhoneHome() ? 'Accounts & usage' : 'Open Pulse Overview (Approvals, Accounts & Quotas)', sub: 'View', act: 'tab-pulse' },
-      { title: 'PWA Speed', sub: 'Settings · Automatic checks, app performance and reports', act: 'pwa-speed' },
-      { title: 'Open All Sessions (Filter, Search & History)', sub: 'View', act: 'tab-sessions' },
-      { title: 'Open Repos & Git Inspector', sub: 'View', act: 'tab-workspaces' },
-      { title: 'Open Settings & Fleet Pairing', sub: 'View', act: 'tab-analytics' },
-      ...(() => {
-        const curMode = S.getEffectiveClaudePermissionMode();
-        return S.CLAUDE_PERM_MODES.map((m) => ({
-          title: `${curMode === m.id ? '✓ ' : ''}Fleet Claude Mode: ${m.label}`,
-          sub: `${curMode === m.id ? 'Active across all PCs · ' : ''}${m.desc}`,
-          act: `claude-mode-${m.id === 'bypassPermissions' ? 'bypass' : m.id}`
-        }));
-      })(),
-      { title: 'Sync with the PC & Cloud Relay Now', sub: 'Connectivity', act: 'sync' },
-      { title: 'Open THEO Memory Vault (Reports, Notes & Docs)', sub: 'Cloudflare Vault · memory.husseinbdeir.workers.dev', act: 'open-memory-vault' },
-      { title: `${S.isSmartFoldEnabled?.() ? 'Disable' : 'Enable'} Smart Fold Sidebar Mode (Open Tab Chats Only)`, sub: 'Sessions · Hide Chats Not Currently Opened as a Tab', act: 'toggle-smart-fold' },
-      ...(() => {
-        const pf = S.getUnifiedFleetDevices?.() || [];
-        const target =
-          (S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
-            ? pf.find((d) => d && d.id === S.prefs.selectedDeviceFilter)
-            : null) ||
-          pf.find((d) => d && d.online) ||
-          pf[0] ||
-          null;
-        const qOn = Boolean(
-          target &&
-            (S.getEffectiveQuietHostInfo
-              ? S.getEffectiveQuietHostInfo(target).quietHost
-              : target.hostPower?.quietHost)
-        );
-        const pwr = target && S.formatHostPowerBadge ? S.formatHostPowerBadge(target) : '';
-        const qLeft = qOn && target && S.getEffectiveQuietHostInfo
-          ? (() => {
-              const end = Number(S.getEffectiveQuietHostInfo(target).quietExpiresAt || 0);
-              return end > 0 && S.quietHostLeftText
-                ? S.quietHostLeftText({ hostPower: { quietHost: true, quietExpiresAt: end } })
-                : '';
-            })()
-          : '';
-        return [
-          {
-            title: qOn
-              ? `Disable Quiet Host (1-Lane Desk Mode${qLeft ? ` · ends in ${qLeft}` : ''})`
-              : 'Enable Quiet Host for 2h (1-Lane Desk Mode)',
-            sub: `Host Power${target ? ` · ${target.name || target.id}` : ''}${pwr ? ` · ${pwr}` : ''}`,
-            act: 'toggle-quiet-host'
-          }
-        ];
-      })(),
-      { title: `${S.isThirdPartyQuotaHidden() ? 'Show' : 'Hide'} Antigravity Claude & GPT Quota Pool`, sub: 'Quota Display', act: 'toggle-3p-quota' },
-      { title: 'Toggle Split Inspector (Files & Preview, Git, Tasks & Outline)', sub: `Workbench · ${S.MOD_KEY}I`, act: 'inspector' },
-      { title: 'Switch Color Palette (Graphite · Velvet · Espresso · Daylight)', sub: 'Appearance', act: 'palette' },
-      { title: 'Enable / Test Web Push Notifications', sub: 'Notifications', act: 'push-test' },
-      { title: 'Inspect Background Tasks & Subagents', sub: 'Workbench Overview', act: 'bgtasks' },
-      { title: 'Run /compact on Active Session', sub: 'Context Window', act: 'compact' },
-      { title: 'Pin / Unpin Active Chat in Session List', sub: 'Sessions', act: 'pin-chat' },
-      { title: 'Switch Dark / Daylight Theme', sub: 'Appearance', act: 'theme' },
-      { title: 'Keyboard Shortcuts', sub: 'Help · ?', act: 'shortcuts' },
-      { title: 'Open Home Tab', sub: 'Workbench · Overview', act: 'open-home' },
-      ...(S.getReopenableClosedTabId?.()
-        ? [{ title: 'Reopen Closed Tab', sub: 'Workbench · Alt+Shift+T', act: 'reopen-closed-tab' }]
-        : []),
-      ...(S.inboxFitsWidth?.()
-        ? [{ title: 'Open Inbox (Needs You)', sub: 'Workbench · Pending requests', act: 'open-inbox' }]
-        : [])
-    ];
-
-    const rowPool = q ? S.appState?.rows || [] : (S.appState?.rows || []).slice(0, 20);
-    for (const r of rowPool) {
-      if (r.id) {
-        items.push({
-          title: r.title,
-          sub: `${/*parity:provider_ui_label*/ r.provider === 'claude' ? 'Claude Code' : r.provider === 'codex' ? 'Codex' : 'Antigravity'} · ${r.folder || 'Session'}`,
-          threadId: r.id
-        });
-      }
-    }
-
-    const CMD_VIEW_ROUTE_ACTS = new Set([
-      'tab-pulse',
-      'tab-sessions',
-      'tab-workspaces',
-      'tab-analytics'
-    ]);
-    const rawMatched = items.filter(
-      (it) => !q || `${it.title} ${it.sub}`.toLowerCase().includes(q)
-    );
-    const matched = q
-      ? (() => {
-          const exact = rawMatched.filter((it) => String(it.title || '').toLowerCase() === q);
-          const rest = rawMatched.filter((it) => String(it.title || '').toLowerCase() !== q);
-          const freqOrdered = S.rankByFreq(
-            rest,
-            'threads',
-            (it) => it.threadId || it.act || it.title
-          );
-          return exact.concat(freqOrdered).slice(0, 12);
-        })()
-      : (() => {
-          const viewRoutes = S.rankByFreq(
-            rawMatched.filter((it) => CMD_VIEW_ROUTE_ACTS.has(it.act)),
-            'commands',
-            (it) => it.act
-          );
-          const restItems = S.rankByFreq(
-            rawMatched.filter((it) => !CMD_VIEW_ROUTE_ACTS.has(it.act)),
-            'threads',
-            (it) => it.threadId || it.act || it.title,
-            (it) => Number(S.prefs.freqUsage?.commands?.[it.act] || 0) * 10
-          );
-          return viewRoutes.concat(restItems.slice(0, 10));
-        })();
-
-    const nameMatchThreadIds = new Set(matched.map((it) => it.threadId).filter(Boolean));
-    const showContentSearch = q.length >= 3;
-    const contentHits = showContentSearch
-      ? S.getFilteredTranscriptHits({
-          query: q,
-          providerFilter: 'all',
-          deviceFilter: 'all',
-          excludeIds: nameMatchThreadIds
-        }).slice(0, 10)
-      : [];
-    const tsState = S.transcriptSearchState || {};
-    const cmdHitById = showContentSearch && String(tsState.query || '').trim().toLowerCase() === q ? tsState.hitBySessionId : null;
-
-    const primaryHtml = matched
-      .map((it) => {
-        const hitInfo = it.threadId && cmdHitById ? cmdHitById.get(it.threadId) : null;
-        const hitPill =
-          hitInfo && hitInfo.matchCount > 0
-            ? `<span class="search-in-chat-pill tabular">${hitInfo.matchCount} in chat</span>`
-            : '';
-        return `
-        <button type="button" class="cmd-item" data-cmd-act="${S.esc(it.act || '')}" data-cmd-thread="${S.esc(it.threadId || '')}">
-          <strong>${S.esc(it.title)}${hitPill}</strong>
-          <span class="meta-timestamp">${S.esc(it.sub)}</span>
-        </button>
-      `;
-      })
-      .join('');
-
-    const contentBandHtml = showContentSearch
-      ? (() => {
-          const headerHtml =
-            contentHits.length > 0
-              ? `<div class="search-band-header"><span>Mentioned in conversation</span><span class="ide-group-pill tabular">${contentHits.length}</span></div>`
-              : '';
-          const hitBtnsHtml = contentHits
-            .map((hit) => {
-              const titleTxt = hit.title || hit.fallbackTitle || String(hit.sessionId || '').slice(0, 8);
-              const countBadge =
-                Number(hit.matchCount || 0) > 1
-                  ? `<span class="search-hit-count tabular">${hit.matchCount}</span>`
-                  : '';
-              const snippetHtml = S.formatSearchSnippetHtml(hit.bestHit?.snippet);
-              return `
-                <button type="button" class="cmd-item cmd-search-hit-item${hit.archived ? ' is-archived' : ''}" data-open-search-hit="${S.esc(hit.sessionId)}" data-session-prov="${S.providerOfFeature(hit.provider, 'provider_ui_label')}">
-                  <span class="search-hit-head">
-                    <span class="prov-glyph">${S.PROVIDER_ICONS[S.providerOfFeature(hit.provider, 'provider_ui_label')]}</span>
-                    <strong>${S.esc(titleTxt)}</strong>
-                    ${countBadge}
-                  </span>
-                  <span class="search-hit-snippet">${snippetHtml}</span>
-                </button>
-              `;
-            })
-            .join('');
-          const loading = Boolean(tsState.loading && String(tsState.query || '').trim().toLowerCase() === q);
-          const offlineNote = S.formatSearchOfflineNote(tsState.offlineHosts, loading, contentHits.length > 0);
-          const includeOutput = Boolean(tsState.includeOutput);
-          const pillLabel = includeOutput ? '✓ Including command output' : '+ Search command output too';
-          return `${headerHtml}${hitBtnsHtml}<div class="search-band-footer"><button type="button" class="search-output-pill" data-toggle-search-output="1" aria-pressed="${includeOutput ? 'true' : 'false'}">${pillLabel}</button>${offlineNote ? `<span class="search-offline-note">${S.esc(offlineNote)}</span>` : ''}</div>`;
-        })()
+    // A leading ">" or "/" asks for commands by name, as the All commands list does
+    const prefixed = cmdPaletteMode === 'default' && /^[>/]/.test(rawQ);
+    const q = prefixed ? rawQ.replace(/^[>/]\s*/, '') : rawQ;
+    const commandsFirst = prefixed || cmdPaletteMode === 'commands';
+    const items = commandPaletteItems();
+    const requests = collectPhoneRequests();
+    const multiHost = (S.getUnifiedFleetDevices?.() || []).length > 1;
+    const byRecent = (a, b) => S.getRowLastWorkedMs(b) - S.getRowLastWorkedMs(a);
+    const section = (id, label, count = '') =>
+      `<div class="cmd-section" role="presentation" data-cmd-section="${id}"><span>${label}</span>${count ? `<span class="ide-group-pill tabular">${count}</span>` : ''}</div>`;
+    const backRow = cmdPaletteMode === 'commands' && cmdModeEntered
+      ? `<button type="button" class="cmd-item cmd-nav" role="option" tabindex="-1" id="cmd-back" data-cmd-key="nav:back" data-cmd-kind="back"><strong>‹ Search sessions</strong></button>`
       : '';
 
-    resEl.innerHTML = primaryHtml + contentBandHtml;
+    if (cmdPaletteMode === 'commands') {
+      const scored = items.map((it) => ({ it, score: commandMatchScore(it, q) })).filter((x) => x.score > 0);
+      const ranked = q
+        ? scored.sort((a, b) => b.score - a.score).map((x) => x.it)
+        : S.rankByFreq(scored.map((x) => x.it), 'commands', (it) => it.act);
+      paint(
+        backRow + (ranked.length
+          ? section('commands', 'Commands', String(ranked.length)) + ranked.map(commandRowHtml).join('')
+          : `<div class="cmd-empty">No command matches “${S.esc(q)}”.</div>`)
+      );
+      return;
+    }
+
+    if (!q) {
+      const recent = commandPaletteSessions(false).sort(byRecent);
+      const more = `<button type="button" class="cmd-item cmd-nav" role="option" tabindex="-1" id="cmd-all-commands" data-cmd-key="nav:commands" data-cmd-kind="more"><strong>All commands</strong><span class="cmd-chev" aria-hidden="true">›</span></button>`;
+      if (!recent.length || prefixed) {
+        // No history to resume (or commands asked for by name): New session leads, then every command
+        const ranked = S.rankByFreq(items.filter((it) => it.act !== 'new-session'), 'commands', (it) => it.act);
+        const lead = items.find((it) => it.act === 'new-session');
+        paint(
+          (prefixed ? '' : `<div class="cmd-empty">No conversations yet.</div>`) +
+            section('commands', 'Commands') + [lead, ...ranked].filter(Boolean).map(commandRowHtml).join('')
+        );
+        return;
+      }
+      const pool = recent.slice(0, 40);
+      const checks = pool.filter((r) => isVerifiedLinkCheck(r, requests));
+      const grouped = checks.length >= 2 ? new Set(checks.map((r) => r.id)) : new Set();
+      const shown = pool.filter((r) => !grouped.has(r.id)).slice(0, 8);
+      const ctx = { requests, multiHost, hitById: null, hints: phoneTitleHints(cmdChecksOpen ? [...shown, ...checks] : shown) };
+      const firstCheck = checks[0];
+      const groupHtml = grouped.size
+        ? `<button type="button" class="cmd-item cmd-nav cmd-checks" role="option" tabindex="-1" id="cmd-checks-toggle" data-cmd-key="nav:checks" data-cmd-kind="checks" aria-expanded="${cmdChecksOpen ? 'true' : 'false'}">
+            <strong>${grouped.size} link checks passed</strong>
+            <span class="meta-timestamp">${S.esc(S.shortSidebarAge(S.getRowLastWorkedMs(firstCheck)))} · ${cmdChecksOpen ? 'Hide' : 'Show all'}</span>
+          </button>${cmdChecksOpen ? checks.map((r) => sessionRowHtml(r, ctx, ' data-cmd-check="1"')).join('') : ''}`
+        : '';
+      // A real conversation always leads, even when the newest rows are checks. After it the group sits where its
+      // newest check would have been, so the rest of the list stays in time order.
+      let placed = false;
+      let html = section('recent', 'Recent');
+      shown.forEach((r, i) => {
+        if (groupHtml && !placed && i > 0 && byRecent(firstCheck, r) <= 0) {
+          html += groupHtml;
+          placed = true;
+        }
+        html += sessionRowHtml(r, ctx);
+      });
+      if (groupHtml && !placed) html += groupHtml;
+      paint(html + more, commandPaletteOffline() ? 'Offline. Showing what this device already has.' : '');
+      return;
+    }
+
+    // Typed: sessions by title (exact first, then newest), commands by how well they answer, then what was said
+    const titleOf = (r) => phoneSessionTitle(r).toLowerCase();
+    const matchedRows = commandPaletteSessions(true).filter((r) =>
+      `${titleOf(r)} \n ${String(r.title || '').toLowerCase()} \n ${String(r.folder || '').toLowerCase()} \n ${S.providerLabel(S.providerOfFeature(r.provider, 'provider_ui_label')).toLowerCase()}`.includes(q));
+    const exactRows = matchedRows.filter((r) => titleOf(r) === q || String(r.title || '').toLowerCase() === q).sort(byRecent);
+    const exactIds = new Set(exactRows.map((r) => r.id));
+    const otherRows = matchedRows.filter((r) => !exactIds.has(r.id)).sort((a, b) =>
+      (titleOf(b).startsWith(q) ? 1 : 0) - (titleOf(a).startsWith(q) ? 1 : 0) || (a.archived ? 1 : 0) - (b.archived ? 1 : 0) || byRecent(a, b));
+    const sessionRows = [...exactRows, ...otherRows].slice(0, 8);
+    const scored = items.map((it) => ({ it, score: commandMatchScore(it, q) })).filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score);
+    const leadCmds = scored.filter((x) => commandsFirst || x.score >= 2).map((x) => x.it).slice(0, commandsFirst ? 12 : 4);
+    const leadKeys = new Set(leadCmds.map((it) => it.key));
+    const tailCmds = scored.filter((x) => !leadKeys.has(x.it.key)).map((x) => x.it).slice(0, 6);
+
+    const showContentSearch = !commandsFirst && q.length >= 3;
+    const tsState = S.transcriptSearchState || {};
+    const tsCurrent = String(tsState.query || '').trim().toLowerCase() === q;
+    const listedIds = new Set(sessionRows.map((r) => r.id));
+    const contentHits = showContentSearch
+      ? S.getFilteredTranscriptHits({ query: q, providerFilter: 'all', deviceFilter: 'all', excludeIds: listedIds }).slice(0, 10)
+      : [];
+    const ctx = { requests, multiHost, hitById: showContentSearch && tsCurrent ? tsState.hitBySessionId : null, hints: phoneTitleHints(sessionRows) };
+
+    const exactHtml = sessionRows.filter((r) => exactIds.has(r.id)).map((r) => sessionRowHtml(r, ctx)).join('');
+    const restRows = sessionRows.filter((r) => !exactIds.has(r.id));
+    const restHtml = restRows.map((r) => sessionRowHtml(r, ctx)).join('');
+    const leadHtml = leadCmds.length ? section('commands', 'Commands') + leadCmds.map(commandRowHtml).join('') : '';
+    const tailHtml = tailCmds.length ? section('commands', leadCmds.length ? 'More commands' : 'Commands') + tailCmds.map(commandRowHtml).join('') : '';
+    const sessionsHtml = exactHtml || restHtml ? section('sessions', 'Sessions') + exactHtml + restHtml : '';
+    // An exact title always leads; a command query puts its commands before the other sessions
+    const primaryHtml = leadCmds.length && !exactHtml
+      ? leadHtml + sessionsHtml + tailHtml
+      : leadCmds.length
+        ? section('sessions', 'Sessions') + exactHtml + leadHtml + (restHtml ? section('sessions', 'More sessions') + restHtml : '') + tailHtml
+        : sessionsHtml + tailHtml;
+
+    const hitsHtml = contentHits
+      .map((hit) => {
+        const row = (S.appState?.rows || []).find((r) => r && r.id === hit.sessionId) || null;
+        const titleTxt = row ? phoneSessionTitle(row) : hit.title || hit.fallbackTitle || String(hit.sessionId || '').slice(0, 8);
+        const countBadge =
+          Number(hit.matchCount || 0) > 1
+            ? `<span class="search-hit-count tabular">${hit.matchCount}</span>`
+            : '';
+        const where = [hit.folder || '', hit.archived ? 'History' : '', hit.deviceName && multiHost ? hit.deviceName : ''].filter(Boolean).join(' · ');
+        return `
+          <button type="button" class="cmd-item cmd-search-hit-item${hit.archived ? ' is-archived' : ''}" role="option" tabindex="-1" data-cmd-key="h:${S.esc(hit.sessionId)}" data-cmd-kind="hit" data-open-search-hit="${S.esc(hit.sessionId)}" data-session-prov="${S.providerOfFeature(hit.provider, 'provider_ui_label')}">
+            <span class="search-hit-head">
+              <span class="prov-glyph">${S.PROVIDER_ICONS[S.providerOfFeature(hit.provider, 'provider_ui_label')]}</span>
+              <strong>${S.esc(titleTxt)}</strong>
+              ${countBadge}
+            </span>
+            <span class="search-hit-snippet">${S.formatSearchSnippetHtml(hit.bestHit?.snippet)}</span>
+            ${where ? `<span class="meta-timestamp">${S.esc(where)}</span>` : ''}
+          </button>`;
+      })
+      .join('');
+    const loading = Boolean(showContentSearch && tsState.loading && tsCurrent);
+    const includeOutput = Boolean(tsState.includeOutput);
+    const bandHtml = showContentSearch
+      ? `${hitsHtml ? section('mentions', 'Mentioned in conversation', String(contentHits.length)) + hitsHtml : ''}<div class="search-band-footer"><button type="button" class="search-output-pill" data-toggle-search-output="1" aria-pressed="${includeOutput ? 'true' : 'false'}">${includeOutput ? '✓ Including command output' : '+ Search command output too'}</button></div>`
+      : '';
+
+    // What the list can and cannot say right now: still searching, slow enough to retry, offline, partial, or empty
+    let status = '';
+    let statusAct = '';
+    if (loading) {
+      if (cmdSlow.query !== q) {
+        clearTimeout(cmdSlow.timer);
+        cmdSlow = { query: q, since: Date.now(), timer: setTimeout(() => {
+          if (isCommandPaletteOpen()) renderCommandPaletteResults(S.$('cmd-input')?.value || '');
+        }, 8200) };
+      }
+      const slow = Date.now() - cmdSlow.since >= 8000;
+      status = slow ? 'Still searching what was said. Titles and commands are complete.' : 'Searching what was said…';
+      statusAct = slow ? 'Retry' : '';
+    } else {
+      clearTimeout(cmdSlow.timer);
+      cmdSlow = { query: '', since: 0, timer: 0 };
+      const missed = showContentSearch && tsCurrent ? tsState.offlineHosts || [] : [];
+      const missedIds = new Set(missed.map((h) => String(h?.deviceId || '')));
+      const fleet = (S.getUnifiedFleetDevices?.() || []).filter((d) => d && d.id);
+      if (commandPaletteOffline()) status = 'Offline. Showing what this device already has.';
+      else if (missed.length && fleet.length && fleet.every((d) => missedIds.has(String(d.id)))) {
+        // No computer answered: the search of what was said did not run anywhere but on this device
+        status = 'Conversation search is unavailable right now. Titles, commands and this device’s copies are shown.';
+        statusAct = 'Retry';
+      } else if (missed.length) {
+        status = 'Partial history: ' + S.formatSearchOfflineNote(missed, false, true) + '.';
+      }
+    }
+    const anyRow = Boolean(primaryHtml || hitsHtml);
+    const emptyHtml = anyRow ? '' : loading
+      ? ''
+      : `<div class="cmd-empty">No matches for “${S.esc(q)}”.${commandPaletteOffline() ? ' Reconnect to search what was said on your computers.' : ''}</div>`;
+    paint(primaryHtml + emptyHtml + bandHtml, status, statusAct);
+  }
+
+  function commandPaletteOptions() {
+    return [...(S.$('cmd-results')?.querySelectorAll('.cmd-item') || [])];
+  }
+
+  function paintCommandPaletteActive() {
+    const input = S.$('cmd-input');
+    let activeId = '';
+    for (const el of commandPaletteOptions()) {
+      const on = Boolean(cmdActiveKey && el.dataset.cmdKey === cmdActiveKey);
+      el.classList.toggle('is-active', on);
+      el.setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on) activeId = el.id;
+    }
+    if (!input) return;
+    if (activeId) input.setAttribute('aria-activedescendant', activeId);
+    else input.removeAttribute('aria-activedescendant');
+  }
+
+  function moveCommandPaletteActive(step) {
+    const options = commandPaletteOptions();
+    if (!options.length) return;
+    const cur = options.findIndex((el) => el.dataset.cmdKey === cmdActiveKey);
+    const next = cur < 0 ? (step > 0 ? 0 : options.length - 1) : (cur + step + options.length) % options.length;
+    cmdActiveKey = options[next].dataset.cmdKey || '';
+    cmdActiveExplicit = true;
+    if (cmdArmedNote) {
+      cmdArmedNote = '';
+      renderCommandPaletteResults(S.$('cmd-input')?.value || '');
+    } else paintCommandPaletteActive();
+    commandPaletteOptions().find((el) => el.dataset.cmdKey === cmdActiveKey)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  // Enter in the input. A session or a place opens at once. A command that changes something is only selected by
+  // the first Enter (it was not chosen yet, it merely ranked first); a second Enter, or a press, runs it.
+  function activateCommandPaletteRow() {
+    const options = commandPaletteOptions();
+    const row = options.find((el) => el.dataset.cmdKey === cmdActiveKey) || options[0];
+    if (!row) return;
+    const chosen = cmdActiveExplicit && row.dataset.cmdKey === cmdActiveKey;
+    if (row.dataset.cmdGuard && !chosen) {
+      cmdActiveKey = row.dataset.cmdKey || '';
+      cmdActiveExplicit = true;
+      cmdArmedNote = `Press Enter again to run “${row.querySelector('strong')?.textContent.replace(/^✓/, '').trim() || 'this command'}”.`;
+      renderCommandPaletteResults(S.$('cmd-input')?.value || '');
+      return;
+    }
+    row.click();
+  }
+
+  function handleCommandPaletteKeydown(e) {
+    // A composition (IME) owns its keys, Enter included: it never opens or runs a result
+    if (e.isComposing || e.keyCode === 229 || !isCommandPaletteOpen()) return;
+    const modal = S.$('cmd-modal');
+    const input = S.$('cmd-input');
+    if (e.key === 'Tab') {
+      const stops = [...modal.querySelectorAll('input, button, a[href]')].filter((el) => el.tabIndex >= 0 && !el.disabled && el.offsetWidth);
+      const first = stops[0];
+      const last = stops[stops.length - 1];
+      if (first && (e.target === (e.shiftKey ? first : last) || !modal.contains(e.target))) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+      return;
+    }
+    if (cmdConfirm) return; // Cancel and the change itself are buttons; Escape steps back (dismissCommandPaletteLayer)
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      moveCommandPaletteActive(e.key === 'ArrowDown' ? 1 : -1);
+      return;
+    }
+    if (e.target !== input) return;
+    if (e.key === 'ArrowRight' && cmdActiveExplicit && input.selectionStart === input.value.length) {
+      const jump = commandPaletteOptions().find((el) => el.dataset.cmdKey === cmdActiveKey)?.parentElement?.querySelector('.cmd-hit-jump');
+      if (jump) {
+        e.preventDefault();
+        jump.click();
+      }
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!e.repeat) activateCommandPaletteRow(); // a held key is one press
+    }
+  }
+
+  function syncCommandConfirm() {
+    const box = S.$('cmd-confirm');
+    if (!box) return;
+    if (cmdConfirm && !commandPaletteOptions().some((el) => el.dataset.cmdKey === cmdConfirm.key)) cmdConfirm = null;
+    if (box.hidden !== !cmdConfirm) box.hidden = !cmdConfirm;
+    S.$('cmd-modal')?.classList.toggle('is-confirming', Boolean(cmdConfirm));
+    if (cmdConfirm) S.$('cmd-confirm-text').textContent = cmdConfirm.text;
+  }
+
+  function openCommandConfirm(row) {
+    cmdConfirm = { key: row.dataset.cmdKey || '', text: row.dataset.cmdConfirmText || 'Change this on every connected computer?' };
+    cmdActiveKey = cmdConfirm.key;
+    cmdActiveExplicit = true;
+    cmdArmedNote = '';
+    renderCommandPaletteResults(S.$('cmd-input')?.value || '');
+    // Cancel holds focus: a second Enter backs out, it never confirms
+    S.$('cmd-confirm-cancel')?.focus({ preventScroll: true });
+  }
+
+  function closeCommandConfirm(refocus) {
+    cmdConfirm = null;
+    syncCommandConfirm();
+    if (refocus) S.$('cmd-input')?.focus({ preventScroll: true });
+  }
+
+  // Before the page's own handler (js/app.js) sees a press in the sheet: its own navigation, the scope confirmation,
+  // and the two commands that live in this file. Everything else goes on to the handler that always ran it.
+  function onCommandPaletteClick(e) {
+    const stop = () => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    if (e.target.closest('#cmd-confirm-cancel')) {
+      stop();
+      closeCommandConfirm(true);
+      return;
+    }
+    if (e.target.closest('#cmd-confirm-run')) {
+      stop();
+      const pending = cmdConfirm;
+      const row = pending && commandPaletteOptions().find((el) => el.dataset.cmdKey === pending.key);
+      closeCommandConfirm(false);
+      if (row) {
+        row.dataset.cmdConfirmed = '1';
+        row.click();
+      }
+      return;
+    }
+    if (e.target.closest('#cmd-retry')) {
+      stop();
+      const value = S.$('cmd-input')?.value || '';
+      cmdSlow = { query: '', since: 0, timer: 0 };
+      S.scheduleTranscriptSearch?.(value, { immediate: true, provider: 'all' });
+      return;
+    }
+    const row = e.target.closest('.cmd-item');
+    if (!row || !S.$('cmd-results')?.contains(row)) return;
+    const kind = row.dataset.cmdKind;
+    if (kind === 'more') {
+      stop();
+      setCommandPaletteMode('commands', true);
+    } else if (kind === 'back') {
+      stop();
+      setCommandPaletteMode('default');
+    } else if (kind === 'checks') {
+      stop();
+      cmdChecksOpen = !cmdChecksOpen;
+      cmdActiveKey = 'nav:checks';
+      renderCommandPaletteResults(S.$('cmd-input')?.value || '');
+    } else if (row.dataset.cmdGuard === 'scope' && row.dataset.cmdConfirmed !== '1') {
+      stop();
+      openCommandConfirm(row);
+    } else if (row.dataset.cmdLocal) {
+      stop();
+      const act = row.dataset.cmdLocal;
+      S.recordFreqUsage?.('commands', act);
+      closeCommandPalette();
+      if (act === 'new-session') {
+        S.openQuickNewSession?.('auto');
+        if (S.isPhoneHome() && S.isNewSessionMode()) S.$('composer-input')?.focus({ preventScroll: true });
+      } else if (act === 'find-in-chat') {
+        S.openChatFindBar?.('');
+      }
+    }
+  }
+
+  // Escape closes one layer, the top one, and focus goes back to what opened it (js/app.js window keydown). A native
+  // dialog closes itself. Nothing below the top layer is touched, so a menu is never left behind another sheet.
+  function handleEscapeKey() {
+    const $ = S.$;
+    const shown = (id) => {
+      const el = $(id);
+      return el && !el.hidden ? el : null;
+    };
+    const focusBack = (id) => {
+      const el = $(id);
+      if (el && el.offsetWidth) el.focus({ preventScroll: true });
+    };
+    // Hints that follow the pointer are not layers: every Escape clears them, whatever else it closes
+    S.hideIdeMicroTip?.();
+    S.hideBgHoverCard?.();
+    const hoverCard = $('ide-hover-card');
+    if (hoverCard && !hoverCard.hidden) {
+      hoverCard.hidden = true;
+      hoverCard.replaceChildren();
+    }
+    S.stopVoiceDictation?.({ abortImmediately: true });
+    if ([...document.querySelectorAll('dialog[open]')].some((d) => d.matches(':modal'))) return;
+    if (S.slashPopoverItems?.length) {
+      S.closeSlashPopover();
+      return;
+    }
+    if (isCommandPaletteOpen()) {
+      dismissCommandPaletteLayer();
+      return;
+    }
+    const ctxMenu = shown('ide-context-menu');
+    const floating = [
+      ['chat-more-menu', 'btn-chat-more'],
+      ['chat-plan-family-menu', 'btn-chat-plan-family'],
+      ['composer-plus-menu', 'btn-composer-attach'],
+      ['sess-filter-popover', 'btn-sess-filter'],
+      ['theme-palette-popover', 'btn-palette-picker'],
+      ['model-picker-popover', S.lastModelAnchorEl?.id || 'composer-model-btn']
+    ].find(([id]) => shown(id));
+    if (ctxMenu || floating || document.querySelector('.ide-status-popover:not([hidden])')) {
+      S.closeFloatingUiMenus();
+      S.closeStatusPopovers?.();
+      if (floating) focusBack(floating[1]);
+      return;
+    }
+    if (shown('shortcuts-modal')) return void S.closeShortcutsModal?.();
+    if (shown('link-parent-modal')) return void S.closeLinkParentModal?.();
+    if (shown('acct-details-modal')) return void S.closeAccountDetailsModal();
+    if (shown('acct-signin-modal')) return void S.closeAccountSignInModal();
+    if (shown('notif-modal')) return void S.closeNotifModal();
+    if (shown('conn-modal')) return void S.closeConnModal();
+    for (const id of ['ctx-popover', 'bg-tasks-popover']) {
+      const pop = shown(id);
+      if (pop) {
+        pop.hidden = true;
+        return;
+      }
+    }
+    if (S.addAccountTrayState) return void S.closeAddAccountTray();
+    if (S.activeInlineAcctEdit) {
+      const prevSurf = S.activeInlineAcctEdit.surface;
+      S.activeInlineAcctEdit = null;
+      if (prevSurf === 'sidebar') S.renderIdeSidebar();
+      else S.renderPulseView();
+      return;
+    }
+    if (S.activeIdeRename) return void S.finishIdeInlineRename(false);
+    const prefs = S.prefs;
+    if (prefs.inspectorOpen && prefs.inspectorFullStage) {
+      prefs.inspectorFullStage = false;
+      S.saveJson(S.STORAGE_KEYS.PREFS, prefs);
+      S.renderChatView(false);
+      return;
+    }
+    if (
+      prefs.inspectorOpen &&
+      (window.innerWidth <= 1024 ||
+        document.activeElement?.closest?.('#ide-inspector-pane') ||
+        $('ide-inspector-pane')?.classList.contains('is-deliverable-wide'))
+    ) {
+      S.setInspectorOpen(false);
+      return;
+    }
+    if (
+      prefs.splitWatchOpen &&
+      (window.innerWidth <= 900 || document.activeElement?.closest?.('#chat-split-watch-pane'))
+    ) {
+      prefs.splitWatchOpen = false;
+      S.saveJson(S.STORAGE_KEYS.PREFS, prefs);
+      S.renderSplitWatchPane();
+      return;
+    }
+    if (shown('chat-search-nav-bar')) return void S.clearChatSearchHighlight?.();
+    if (S.isSessionSelectMode?.()) S.setSessionSelectMode(false);
   }
 
   function positionSessFilterPopover() {
@@ -9103,6 +9832,8 @@
 
   Object.assign(S, {
     stalePhoneRequest, bindPhoneHome, phoneNavigate, phoneStartTab, routePhoneInbox, closePhoneSheet,
+    handleCommandPaletteKeydown, handleCommandPaletteInput, handleEscapeKey, backOutOfCommandPalette, dismissCommandPaletteLayer,
+    isVerifiedLinkCheck,
     sessionCardDotClass,
     holdSessionCardOrder,
     cancelAllSessionBgTasks,

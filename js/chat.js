@@ -3469,6 +3469,37 @@
   // Context use sits in setup until the window is nearly full; then it is said beside the setup line, and a press
   // opens the window's own panel, which holds the remedy (Run /compact). The wide-screen pill is not drawn on a phone.
   const PHONE_CONTEXT_WARN_PCT = 90; // where the session cards already call a window critical (js/views.js)
+  // The session menu lists what applies to this thread now (docs/premium-experience.md Wave 3): Find and Jump on a
+  // saved thread only, Tasks while some run (with their count), Git review where the thread has a repository, and
+  // Compact where THEO can send to the thread and at least half of its context window is in use. /compact, the
+  // context panel and Search THEO still compact at any level.
+  function syncSessionMenu(activeRow, threadDetail, isNewDraft, ctx) {
+    const saved = Boolean(!isNewDraft && activeRow?.id && activeRow.id !== '__new__');
+    const setHidden = (id, hide) => {
+      const el = S.$(id);
+      if (el && el.hidden !== Boolean(hide)) el.hidden = Boolean(hide);
+    };
+    setHidden('btn-chat-more-find', !saved);
+    setHidden('phone-index-open', !saved);
+    const tasksPill = S.$('btn-bg-tasks');
+    const tasksRow = S.$('phone-tasks');
+    if (tasksRow) {
+      const count = String(S.$('bg-tasks-pill-label')?.textContent || '').trim();
+      const want = 'Tasks' + (count && count !== '0' ? ' · ' + count : '');
+      if (tasksRow.textContent !== want) tasksRow.textContent = want;
+      setHidden('phone-tasks', !tasksPill || tasksPill.hidden);
+    }
+    const workspace = saved ? S.resolveSessionWorkspaceContext?.(activeRow, threadDetail) : null;
+    const gitStrip = S.$('composer-git-strip');
+    setHidden('phone-git', saved && !(workspace?.wsId || activeRow?.branch || (gitStrip && !gitStrip.hidden)));
+    const pct = Math.max(0, Math.round(Number(ctx?.pct) || 0));
+    const useful = saved && !isReadOnlySession(activeRow.id) && Number(ctx?.usedTokens) > 0 && (ctx.isSoftOverrun || pct >= 50);
+    setHidden('btn-chat-more-compact', !useful);
+    const meta = S.$('chat-more-compact-meta');
+    const metaText = ctx?.isSoftOverrun ? 'Over limit' : pct + '% used';
+    if (meta && meta.textContent !== metaText) meta.textContent = metaText;
+  }
+
   function syncPhoneContext(ctx, isDraft) {
     const row = S.$('phone-setup-context');
     const warn = S.$('phone-context-warn');
@@ -6953,10 +6984,6 @@
     renderChatPlanFamilySwitcher(activeRow, isNewDraft);
 
     const activeTidForCompact = S.cleanTargetThreadId(activeRow?.id || S.prefs.selectedThreadId);
-    const moreCompactBtn = S.$('btn-chat-more-compact');
-    if (moreCompactBtn) {
-      moreCompactBtn.hidden = Boolean(isNewDraft || !activeTidForCompact);
-    }
     const moreBtn = S.$('btn-chat-more');
     if (moreBtn) {
       moreBtn.classList.toggle('is-active', Boolean(S.prefs.splitWatchOpen));
@@ -7100,6 +7127,7 @@
     }
     syncComposerGitAndModeControls(activeRow, threadDetail, provKey, isEffectiveDraftModel);
     renderComposerStandbyStrip();
+    syncSessionMenu(activeRow, threadDetail, isNewDraft, ctx);
 
     try {
       renderChatQuestionDock(activeRow, messages, matchingQuestionApproval, provKey, isEffectiveDraftModel);
@@ -12258,17 +12286,8 @@
 
   function openRepoFilePicker() {
     if (S.isPinLocked()) return;
-    S.cmdPaletteMode = 'repo-file';
-    const modal = S.$('cmd-modal');
-    const input = S.$('cmd-input');
-    if (!modal || !input) return;
-    const wasHidden = modal.hidden;
-    modal.hidden = false;
-    if (wasHidden) S.pushUiHistoryState('cmd-modal');
-    input.placeholder = 'Filter BHFIRMS workspace or modified git file to attach…';
-    input.value = '';
-    S.renderCommandPaletteResults('');
-    setTimeout(() => input.focus(), 30);
+    // The same sheet as Search THEO, in its file mode: one opener, one focus rule, one way back (js/views.js)
+    S.openCommandPalette(null, 'repo-file');
   }
 
   async function submitInteractiveQuestionCard(cardKey, skipped = false) {

@@ -1,6 +1,6 @@
 'use strict';
 
-// Adversarial #146: the phone bell filters both live activity and old alerts after a preference change.
+// Adversarial #146: the phone Alerts panel filters both live activity and old alerts after a preference change.
 module.exports = {
   async run({ assert, cdp, sessionId, evalJs, srv, baseUrl, sleep }) {
     const previous = srv.mockStatePayload;
@@ -34,7 +34,12 @@ module.exports = {
           const test = window.__theoTestWs;
           test.setAppStateForTest(${JSON.stringify(snap)});
           test.renderAll();
-          document.getElementById('mobile-push-btn').click();
+          const menu = [...document.querySelectorAll('.phone-menu-trigger')].find(el => el.offsetWidth);
+          menu.click();
+          const alerts = document.querySelector('#phone-menu[open] #phone-menu-alerts');
+          if (!alerts?.offsetWidth) throw Error('#146 missing Alerts route');
+          alerts.click();
+          if (document.getElementById('phone-menu').open) throw Error('#146 Menu behind Alerts');
           document.getElementById('notif-panel-gear').click();
           const area = document.getElementById('notif-panel-settings');
           window.read146 = () => ({

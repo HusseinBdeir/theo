@@ -28381,3 +28381,451 @@ html.phone-home #phone-setup > #composer-routing-row .route-pill-lbl {
 .phone-home #phone-setup-more > button[hidden] { display:none; }
 .phone-home #phone-setup-more > button:active { background:var(--tint-1); }
 .phone-home :is(#phone-setup, #phone-setup-more) button:focus-visible { outline:2px solid var(--brass); outline-offset:-2px; }
+
+/* Search THEO (docs/premium-experience.md Wave 3; js/views.js). Rows stack a title over one quiet line: project,
+   what tells it apart, and how recent. The selected row follows the keyboard while focus stays in the input. */
+#cmd-modal .cmd-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#cmd-modal #cmd-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+#cmd-modal #cmd-close kbd {
+  font: inherit;
+  color: var(--text-muted);
+}
+@media (hover: none), (pointer: coarse) {
+  #cmd-modal #cmd-close kbd { display: none; }
+}
+#cmd-modal #cmd-close:focus-visible,
+#cmd-modal .cmd-hit-jump:focus-visible,
+#cmd-modal :is(.cmd-confirm, .cmd-status) button:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: -2px;
+}
+#cmd-results {
+  overscroll-behavior: contain;
+}
+#cmd-results .cmd-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+#cmd-results .cmd-row > .cmd-item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+#cmd-results .cmd-item {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+#cmd-results .cmd-item > strong {
+  max-width: 100%;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#cmd-results .cmd-item > .meta-timestamp {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+#cmd-results .cmd-item:hover,
+#cmd-results .cmd-item.is-active {
+  background: var(--bg-elevated);
+}
+#cmd-results .cmd-item.is-active {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+#cmd-results .cmd-item.is-archived > strong {
+  color: var(--text-secondary);
+}
+#cmd-results .cmd-item.cmd-nav {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+#cmd-results .cmd-item.cmd-checks > .meta-timestamp,
+#cmd-results .cmd-chev {
+  flex: none;
+  color: var(--brass);
+}
+#cmd-results .cmd-check {
+  margin-right: 6px;
+  color: var(--brass);
+}
+#cmd-results .cmd-item[data-cmd-check="1"] {
+  padding-left: 24px;
+}
+#cmd-results .cmd-hit-jump {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-lg);
+  background: transparent;
+  color: var(--brass);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#cmd-results .cmd-hit-jump:hover {
+  background: var(--bg-elevated);
+}
+#cmd-results .cmd-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 4px;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+#cmd-results .cmd-empty {
+  padding: 18px 12px;
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+#cmd-modal .cmd-status {
+  padding: 6px 16px 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+#cmd-modal .cmd-status[hidden],
+#cmd-modal .cmd-confirm[hidden] {
+  display: none;
+}
+#cmd-modal .cmd-status button {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--brass);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+/* A change that reaches other computers states its scope here and waits. Cancel holds focus. */
+#cmd-modal .cmd-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--amber) 36%, transparent);
+  background: var(--amber-soft);
+  color: var(--text-primary);
+  font-size: var(--fs-lg);
+}
+#cmd-modal .cmd-confirm > #cmd-confirm-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#cmd-modal .cmd-confirm-acts {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: auto;
+}
+#cmd-modal .cmd-confirm button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-plate);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+#cmd-modal .cmd-confirm #cmd-confirm-run {
+  border-color: var(--brass);
+  color: var(--brass);
+}
+#cmd-modal.is-confirming #cmd-results {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* On a phone the search is a sheet resting on the keyboard. It is laid out in the visible viewport wherever the page
+   has panned to (--cmd-vv-top, --cmd-vv-h from js/views.js fitCommandPalette). The title, the input and Close stay
+   put; only the results scroll. The backdrop is light and unblurred, so the screen it came from stays recognizable. */
+html.phone-home #cmd-modal {
+  top: var(--cmd-vv-top, 0px);
+  bottom: auto !important;
+  height: var(--cmd-vv-h, 100dvh) !important;
+  min-height: 0 !important;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0;
+  background: color-mix(in srgb, var(--scrim-soft) 55%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html.phone-home #cmd-modal .cmd-dialog {
+  position: relative;
+  width: 100%;
+  max-width: 540px;
+  max-height: calc(100% - 28px);
+  overflow: hidden;
+  border-bottom: 0;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  padding-bottom: max(6px, env(safe-area-inset-bottom));
+}
+html.phone-home #cmd-modal .cmd-title {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 4px 96px 0 16px;
+  color: var(--text-heading);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html.phone-home #cmd-modal #cmd-close {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--brass);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+html.phone-home #cmd-modal .cmd-input-row {
+  flex: none;
+  min-height: 48px;
+  padding: 2px 16px 6px;
+}
+html.phone-home #cmd-modal #cmd-input {
+  min-width: 0;
+  min-height: 44px;
+  font-size: var(--fs-xl);
+}
+html.phone-home #cmd-modal :is(.brass-rule-single, .cmd-confirm, .cmd-status) {
+  flex: none;
+}
+html.phone-home #cmd-modal #cmd-results {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+html.phone-home #cmd-results .cmd-item {
+  min-height: 52px;
+}
+html.phone-home #cmd-results .cmd-item > strong {
+  font-size: var(--fs-xl);
+}
+html.phone-home #cmd-results .cmd-item > .meta-timestamp,
+html.phone-home #cmd-results .cmd-hit-jump {
+  font-size: var(--fs-lg);
+}
+html.phone-home #cmd-modal :is(.cmd-confirm, .cmd-status) button {
+  min-height: 44px;
+  min-width: 44px;
+}
+html.ios-standalone.phone-home #cmd-modal .cmd-dialog {
+  max-height: calc(100% - 28px);
+}
+
+/* Menus: one label for a session's own tools, a named Resources group, and Reconnect only while it is needed */
+.chat-more-menu .ctx-menu-group-label {
+  padding: 6px 12px 2px;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.phone-home #chat-more-menu .ctx-menu-group-label {
+  font-size: var(--fs-sm);
+}
+#phone-menu > h3 {
+  margin: 10px 0 2px;
+  padding: 0 8px;
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+#phone-menu small {
+  margin-left: 6px;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+#phone-menu > button[hidden] {
+  display: none;
+}
+#phone-menu > #phone-menu-reconnect {
+  color: var(--brass);
+}
+
+/* Settings: where things stand first, then detail on demand */
+#settings-summary {
+  display: flex;
+  flex-direction: column;
+}
+.settings-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.settings-summary-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.settings-summary-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-summary-row.is-warn .settings-appearance-sub {
+  color: var(--amber);
+}
+.settings-summary-row > button {
+  flex: none;
+}
+#settings-diagnostics > summary,
+#settings-devices > summary {
+  cursor: pointer;
+}
+#settings-diagnostics > summary {
+  min-height: 32px;
+}
+#settings-diagnostics .speed-button.speed-settings {
+  margin: 10px 0 0;
+}
+.settings-diagnostics-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+#settings-devices > summary {
+  list-style: none;
+  align-items: center;
+  gap: 12px;
+}
+#settings-devices > summary::-webkit-details-marker {
+  display: none;
+}
+#settings-devices > summary::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 4px 4px auto;
+  border: solid var(--text-secondary);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+#settings-devices[open] > summary::after {
+  margin-bottom: -2px;
+  transform: rotate(-135deg);
+}
+#settings-devices > summary > .meta-timestamp {
+  margin-left: auto;
+}
+#settings-devices > summary:focus-visible,
+#settings-diagnostics > summary:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
+.phone-home :is(.settings-summary-row > button, .settings-diagnostics-acts > button, #settings-vault-link) {
+  min-height: 44px;
+  min-width: 44px;
+}
+.phone-home :is(#settings-diagnostics, #settings-devices) > summary {
+  min-height: 44px;
+}
+.phone-home #settings-devices > summary {
+  display: flex;
+}
+.phone-home #settings-vault-link {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* A tablet or a short window: the centred search stays inside the visible viewport, above an on-screen keyboard, and
+   its results give up height before the title, the input or Close do (js/views.js fitCommandPalette). */
+#cmd-modal.is-vv-fit {
+  top: var(--cmd-vv-top, 0px);
+  bottom: auto !important;
+  height: var(--cmd-vv-h, 100dvh) !important;
+  min-height: 0 !important;
+  grid-template-rows: minmax(0, 1fr);
+}
+#cmd-modal .cmd-dialog {
+  overflow: hidden;
+}
+#cmd-modal.is-vv-fit .cmd-dialog {
+  max-height: 100%;
+}
+#cmd-modal #cmd-results {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+#cmd-modal :is(.cmd-input-row, .brass-rule-single, .cmd-confirm, .cmd-status) {
+  flex: none;
+}
+
+/* A decision asked for inside a thread is a full touch target on a phone */
+.phone-home #view-chat :is(.btn-approve, .btn-reject) {
+  min-height: 44px;
+  min-width: 44px;
+}
+/* Back from a chat returns focus to the row it was opened from (js/views.js phoneNavigate) */
+.phone-home #sessions-full-list .session-card:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: -2px;
+}
+
+/* The phone shell is the view and, under it, whatever bar the view shows (the Sessions search and New row): the bar
+   takes its own height and the view takes the rest, so a short list never stretches the bar or leaves a gap. */
+html.phone-home .app-shell {
+  grid-template-rows: minmax(0, 1fr) auto;
+}

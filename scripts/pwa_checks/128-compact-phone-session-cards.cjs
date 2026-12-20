@@ -368,9 +368,21 @@ module.exports = {
       );
 
       // Opening editor-tabs overflow menu afterwards stays a normal popover (never inherits .is-phone-sheet).
-      await evalJs(`(() => { document.querySelector('.dock-btn[data-tab="chat"]')?.click(); return true; })()`);
-      await sleep(150);
-      await evalJs(`(() => { document.getElementById('btn-editor-tabs-overflow')?.click(); return true; })()`);
+      // Resume an existing conversation, then widen to reveal the tab strip.
+      await evalJs(`(() => {
+        const title = document.querySelector(${JSON.stringify(cardSel(1))} + ' .sess-title');
+        if (!title?.offsetWidth) throw Error('Missing conversation');
+        title.scrollIntoView({block:'center', behavior:'instant'});
+        title.click();
+      })()`);
+      await sleep(200);
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 700, height: 900, deviceScaleFactor: 2, mobile: true }, sessionId);
+      await sleep(300);
+      await evalJs(`(() => {
+        const button = document.getElementById('btn-editor-tabs-overflow');
+        if (!button?.offsetWidth) throw Error('Tab overflow unavailable');
+        button.click();
+      })()`);
       await sleep(100);
       const tabOverflow = await evalJs(`(() => {
         const menu = document.getElementById('ide-context-menu');
@@ -387,11 +399,14 @@ module.exports = {
         { menuHidden: false, isPhoneSheet: false, backdropHidden: true, hasTabRow: true },
         `#128 editor-tabs overflow stays a normal popover after phone sheet: ${JSON.stringify(tabOverflow)}`
       );
-      await evalJs(`(() => { document.body.click(); return true; })()`);
+      await evalJs('document.body.click()');
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+      await sleep(160);
+      await evalJs('document.querySelector("#view-chat.active [data-phone-back]").click()');
+      await sleep(240);
 
       // Landscape phone (844x390): ⋯ opens scrollable phone sheet so bottom Archive item stays reachable.
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true }, sessionId);
-      await evalJs(`(() => { document.querySelector('.dock-btn[data-tab="sessions"]')?.click(); return true; })()`);
       await sleep(120);
       await evalJs(`(() => { document.querySelector(${JSON.stringify(`${cardSel(1)} [data-sess-ctx-menu]`)})?.click(); return true; })()`);
       await sleep(100);

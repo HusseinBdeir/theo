@@ -66,7 +66,7 @@ module.exports = {
       approvals: [],
       rows
     };
-    const openTabs = [1, 2, 3, 4].map(id);
+    const openTabs = [1, 2, 3, 4, 5, 8].map(id);
     const cardSel = (n) => `#sessions-full-list .session-card[data-session-id="${id(n)}"]`;
 
     try {
@@ -180,8 +180,17 @@ module.exports = {
       assert.strictEqual(bootProbe.scrollW, 390, `#134 0px horizontal overflow at boot`);
       assert.strictEqual(bootProbe.titlesAttr, 0, `#134 zero [title] attributes`);
 
+      const select134 = `{
+        const sheet = document.getElementById('phone-filters');
+        if (!sheet.open) document.getElementById('phone-more').click();
+        const button = sheet.querySelector('#btn-sess-select-toggle');
+        if (!button?.offsetWidth) throw Error('#134 Select not reachable from Filters');
+        button.scrollIntoView({block:'center', behavior:'instant'});
+        button.click();
+        if (sheet.open) throw Error('#134 Filters left open during selection');
+      }`;
       // 2. Enter Select mode -> card .sess-right hidden, checkboxes shown, #sess-bulk-bar flush above dock.
-      await evalJs(`(() => { document.getElementById('btn-sess-select-toggle')?.click(); return true; })()`);
+      await evalJs(`(() => { ${select134} return true; })()`);
       await sleep(80);
       for (const theme of ['light', 'dark']) {
         await evalJs(`(() => { document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme)}); return true; })()`);
@@ -313,7 +322,7 @@ module.exports = {
 
       // 5. Bulk Close Tab on 3 and 4.
       await evalJs(`(() => {
-        document.getElementById('btn-sess-select-toggle')?.click();
+        ${select134}
         document.querySelector(${JSON.stringify(cardSel(3))})?.click();
         document.querySelector(${JSON.stringify(cardSel(4))})?.click();
         document.getElementById('btn-sess-bulk-close')?.click();
@@ -333,7 +342,7 @@ module.exports = {
       // 6. Bulk Group: move 1 and 2 into grp134b via phone sheet, then move 5 to Ungrouped, then + New Group.
       await evalJs(`(() => {
         window.__theoSentCmds134 = [];
-        document.getElementById('btn-sess-select-toggle')?.click();
+        ${select134}
         document.querySelector(${JSON.stringify(cardSel(1))})?.click();
         document.querySelector(${JSON.stringify(cardSel(2))})?.click();
         document.getElementById('btn-sess-bulk-group')?.click();
@@ -373,9 +382,21 @@ module.exports = {
       );
 
       // Verify editor-tabs overflow popover stays floating (resetIdeContextMenuSurface worked).
-      await evalJs(`(() => { document.querySelector('.dock-btn[data-tab="chat"]')?.click(); return true; })()`);
-      await sleep(120);
-      await evalJs(`(() => { document.getElementById('btn-editor-tabs-overflow')?.click(); return true; })()`);
+      // Resume an existing conversation, then widen to reveal the tab strip.
+      await evalJs(`(() => {
+        const title = document.querySelector(${JSON.stringify(cardSel(3))} + ' .sess-title');
+        if (!title?.offsetWidth) throw Error('Missing conversation');
+        title.scrollIntoView({block:'center', behavior:'instant'});
+        title.click();
+      })()`);
+      await sleep(200);
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 700, height: 900, deviceScaleFactor: 2, mobile: true }, sessionId);
+      await sleep(300);
+      await evalJs(`(() => {
+        const button = document.getElementById('btn-editor-tabs-overflow');
+        if (!button?.offsetWidth) throw Error('Tab overflow unavailable');
+        button.click();
+      })()`);
       await sleep(80);
       const overflowPopover = await evalJs(`(() => {
         const menu = document.getElementById('ide-context-menu');
@@ -390,13 +411,16 @@ module.exports = {
         { hidden: false, isPhoneSheet: false, backdropHidden: true },
         `#134 tab overflow remains a normal popover after bulk Group sheet: ${JSON.stringify(overflowPopover)}`
       );
-      await evalJs(`(() => { document.body.click(); document.querySelector('.dock-btn[data-tab="sessions"]')?.click(); return true; })()`);
-      await sleep(120);
+      await evalJs('document.body.click()');
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+      await sleep(160);
+      await evalJs('document.querySelector("#view-chat.active [data-phone-back]").click()');
+      await sleep(360);
 
       // Test Ungrouped and + New Group picks.
       await evalJs(`(() => {
         window.__theoSentCmds134 = [];
-        document.getElementById('btn-sess-select-toggle')?.click();
+        ${select134}
         document.querySelector(${JSON.stringify(cardSel(5))})?.click();
         document.getElementById('btn-sess-bulk-group')?.click();
         return true;
@@ -410,7 +434,7 @@ module.exports = {
       await evalJs(`(() => {
         window.__theoSentCmds134 = [];
         window.prompt = () => 'Sprint Cleanup';
-        document.getElementById('btn-sess-select-toggle')?.click();
+        ${select134}
         document.querySelector(${JSON.stringify(cardSel(2))})?.click();
         document.getElementById('btn-sess-bulk-group')?.click();
         return true;
@@ -424,7 +448,7 @@ module.exports = {
       // Multi-PC bulk Group (1 on pc134-theo + 8 on pc134-desk) sends one command per PC.
       await evalJs(`(() => {
         window.__theoSentCmds134 = [];
-        document.getElementById('btn-sess-select-toggle')?.click();
+        ${select134}
         document.querySelector(${JSON.stringify(cardSel(1))})?.click();
         document.querySelector(${JSON.stringify(cardSel(8))})?.click();
         document.getElementById('btn-sess-bulk-group')?.click();
@@ -448,7 +472,7 @@ module.exports = {
       // 7. Multi-PC Bulk Archive (1 on pc134-theo + 8 on pc134-desk), then switch to Archived and bulk Restore!
       await evalJs(`(() => {
         window.__theoSentCmds134 = [];
-        document.getElementById('btn-sess-select-toggle')?.click();
+        ${select134}
         document.querySelector(${JSON.stringify(cardSel(1))})?.click();
         document.querySelector(${JSON.stringify(cardSel(8))})?.click();
         document.getElementById('btn-sess-bulk-archive')?.click();
@@ -477,13 +501,13 @@ module.exports = {
 
       await evalJs(`(() => {
         window.__theoSentCmds134 = [];
-        document.getElementById('btn-sess-filter')?.click();
-        document.querySelector('#history-phone [data-history-toggle]')?.click();
+        document.getElementById('phone-more').click();
+        document.querySelector('#phone-filters[open] #history-phone [data-history-toggle]').click();
         return true;
       })()`);
       await sleep(100);
       await evalJs(`(() => {
-        document.getElementById('btn-sess-select-toggle')?.click();
+        ${select134}
         document.querySelector(${JSON.stringify(cardSel(1))})?.click();
         document.querySelector(${JSON.stringify(cardSel(8))})?.click();
         return true;
@@ -505,9 +529,8 @@ module.exports = {
 
       // 8. Escape exits Select mode, and switching tabs exits Select mode.
       await evalJs(`(() => {
-        document.getElementById('btn-sess-filter')?.click();
-        document.querySelector('#sess-status-chips [data-status-filter="all"]')?.click();
-        document.getElementById('btn-sess-select-toggle')?.click();
+        document.getElementById('phone-clear').click();
+        ${select134}
         return true;
       })()`);
       await sleep(80);
@@ -520,11 +543,13 @@ module.exports = {
       assert.deepStrictEqual(afterEsc, { isSelectMode: false, barHidden: true }, '#134 Escape exits Select mode');
 
       await evalJs(`(() => {
-        document.getElementById('btn-sess-select-toggle')?.click();
-        document.querySelector('.dock-btn[data-tab="pulse"]')?.click();
+        ${select134}
+        document.querySelector('.mobile-topbar .phone-menu-trigger').click();
+        document.querySelector('#phone-menu[open] [data-phone-go="pulse"]').click();
         return true;
       })()`);
       await sleep(100);
+      assert.ok(await evalJs('!!document.querySelector("#view-pulse.active")'), '#134 Accounts opened');
       const afterTab = await evalJs(`({
         isSelectMode: Boolean(document.getElementById('view-sessions')?.classList.contains('is-select-mode')),
         barHidden: Boolean(document.getElementById('sess-bulk-bar')?.hidden)
@@ -534,8 +559,11 @@ module.exports = {
       // 9. Landscape phone (844x390): bulk bar stays inside viewport with 0px overflow.
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true }, sessionId);
       await evalJs(`(() => {
-        document.querySelector('.dock-btn[data-tab="sessions"]')?.click();
-        document.getElementById('btn-sess-select-toggle')?.click();
+        document.querySelector('.mobile-topbar [data-phone-back]').click();
+      })()`);
+      await sleep(280);
+      await evalJs(`(() => {
+        ${select134}
         return true;
       })()`);
       await sleep(100);
