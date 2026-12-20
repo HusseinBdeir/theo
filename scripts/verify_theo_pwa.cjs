@@ -4004,6 +4004,10 @@ async function main() {
         return origFetch(url, init);
       };
 
+      const origConfirm = window.confirm;
+      const prompts = [];
+      let acceptChange = false;
+      window.confirm = message => { prompts.push(message); return acceptChange; };
       try {
         // 1) Verify selector renders in Settings (#settings-claude-mode-card) and #conn-modal, and that the Account & Usage cards
         //    (Pulse .quota-card, Desktop IDE Sidebar .ide-acct-card) carry no mode row: the composer's mode pill shows it in the chat
@@ -4026,6 +4030,15 @@ async function main() {
         const modalBtns = document.querySelectorAll('#conn-modal [data-set-claude-mode]').length;
         document.getElementById('conn-modal-close')?.click();
 
+        // Cancelling a fleet-wide change must leave both the selected mode and the mock store alone.
+        document.querySelector('[data-tab="analytics"]')?.click();
+        const selectedMode = () => document.querySelector('#settings-claude-mode-card [aria-pressed="true"]')?.dataset.setClaudeMode;
+        const originalMode = selectedMode();
+        const previousPatches = storePatches.length;
+        document.querySelector('#settings-claude-mode-card [data-set-claude-mode][aria-pressed="false"]')?.click();
+        await new Promise(r => setTimeout(r, 30));
+        const declined = prompts.length === 1 && selectedMode() === originalMode && storePatches.length === previousPatches;
+        acceptChange = true;
         // 2) Rapid double-tap race guard: tap Auto (held in-flight) then immediately tap Plan -> Plan must win across all surfaces and Auto's late ack must NOT revert UI
         document.querySelector('[data-tab="analytics"]')?.click();
         await new Promise((r) => setTimeout(r, 25));
@@ -4184,7 +4197,7 @@ async function main() {
         await new Promise((r) => setTimeout(r, 30));
 
         return {
-          settingsBtns,
+          settingsBtns, declined, prompts,
           pulseBtns,
           sidebarBtns,
           sidebarAcctCards,
@@ -4215,6 +4228,7 @@ async function main() {
           overflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
         };
       } finally {
+        window.confirm = origConfirm;
         window.__SIMULATE_CAS_CONFLICT = false;
         window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
         window.fetch = origFetch;
@@ -4222,6 +4236,8 @@ async function main() {
     })()`);
 
     assert.strictEqual(v66Run.settingsBtns, 3, 'Settings #settings-claude-mode-card must render 3 mode pills');
+    assert.ok(v66Run.declined, 'A cancelled fleet change must leave permissions and the store unchanged');
+    assert.ok(v66Run.prompts.length >= 2 && v66Run.prompts.every(m => /Claude Code permissions to .+ on every connected computer/.test(m)), 'Confirm the mode and scope of each fleet change');
     assert.strictEqual(v66Run.pulseBtns, 0, 'Pulse Account & Usage cards must not render a Claude mode row');
     assert.strictEqual(v66Run.sidebarBtns, 0, 'Desktop IDE sidebar Account & Usage cards must not render a Claude mode row');
     assert.ok(v66Run.sidebarAcctCards > 0, 'Desktop IDE sidebar must still render its account cards');
