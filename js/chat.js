@@ -20150,7 +20150,11 @@
     }
     if (e.target.closest('#btn-split-watch')) {
       S.prefs.splitWatchOpen = !S.prefs.splitWatchOpen;
-      if (S.prefs.splitWatchOpen) S.prefs.splitViewOpen = false;
+      if (S.prefs.splitWatchOpen) {
+        S.prefs.splitViewOpen = false;
+        // Watch fills the narrow workbench. An open inspector would cover it and take Escape first.
+        if (window.innerWidth <= 900 && S.prefs.inspectorOpen) S.setInspectorOpen(false);
+      }
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       const menu = S.$('chat-more-menu');
       if (menu) menu.hidden = true;
