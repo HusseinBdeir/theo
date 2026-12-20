@@ -29160,8 +29160,9 @@ html.phone-home #phone-send-note[data-kind="queued"] > #phone-send-note-act {
   letter-spacing: 0;
   text-transform: none;
 }
+/* Only drafts have the same account actions inline. A saved session opens account-switching controls here. */
 .phone-home #model-picker-popover #btn-model-picker-recommend,
-.phone-home #model-picker-popover .vs-model-scroll:has(#model-picker-accounts:not([hidden])) #phone-setup-account {
+.phone-home:has(#chat-more-wrap.is-draft) #model-picker-popover .vs-model-scroll:has(#model-picker-accounts:not([hidden])) #phone-setup-account {
   display: none;
 }
 .phone-home #phone-setup,
