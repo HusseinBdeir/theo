@@ -380,7 +380,53 @@ module.exports = {
     const approval = { id: 'ask148', approvalId: 'ask148', sessionId: 'review148', provider: 'claude',
       title: 'Review Atlas report', kind: 'command', toolName: 'Read', detail: 'Atlas/summary.txt', createdAt: now - 1000 };
     const review = row('review148', 'Prepare report', 2, { status: 'waiting', dot: 'waiting' });
-    async function approvals(unread = false) {
+    async function refusedDecision(card, checkDecision) {
+      const approve = '#phone-review [data-approve-act="approve"]';
+      const expected = ['approve', 'approve', review.id, approval.id];
+      await page(() => {
+        window.decisions148 = [];
+        window.retry148 = false;
+        const unexpected = window.__THEO_TEST_QUARANTINE_RES;
+        window.__THEO_TEST_QUARANTINE_RES = async cmd => {
+          if (cmd.type !== 'approve') return unexpected(cmd);
+          decisions148.push([cmd.type, cmd.decision, cmd.sessionId, cmd.approvalId]);
+          if (retry148 && decisions148.length === 2) return { ok: true, mode: 'local', out: { resolved: true } };
+          return { ok: false, error: 'Fixture refused this decision' };
+        };
+      });
+      const feedback = () => page(() => ({
+        visible: all148('#toast-stack .toast').map(el => el.innerText),
+        history: JSON.parse(sessionStorage.getItem('theo_toast_history_v1') || '[]').map(t => t.text),
+        pending: window.__theoTestWs.getState().approvals.map(a => a.approvalId)
+      }));
+      await tap(approve);
+      await wait('decisions148.length && !q148("#phone-review").open', 'first decision');
+      const refused = await feedback();
+      console.log('#148 refused decision', JSON.stringify(refused));
+      assert.deepStrictEqual(await evalJs('decisions148'), [expected]);
+      assert.doesNotMatch([...refused.visible, ...refused.history].join('\n'), /approved|denied remote step/i,
+        '#148 no success message for a refused decision');
+      assert.ok(refused.visible.some(t => t.includes('Fixture refused this decision')), '#148 show the refusal');
+      assert.deepStrictEqual(refused.pending, [approval.id]);
+      assert.strictEqual(await text('#phone-waiting'), '1');
+
+      await tap(card + ' [data-review-request]', true);
+      await wait('q148("#phone-review").open', 'reopen refused request');
+      await checkDecision('#phone-review');
+      assert.match(await text('#phone-review'), /Atlas\/summary\.txt/);
+      assert.deepStrictEqual(await evalJs('decisions148'), [expected], '#148 reopening never resubmits');
+      await evalJs('window.retry148 = true');
+      await tap(approve);
+      await wait('!q148("#phone-review").open && decisions148.length === 2', 'explicit retry');
+      const resolved = await feedback();
+      assert.deepStrictEqual(await evalJs('decisions148'), [expected, expected]);
+      assert.deepStrictEqual(resolved.pending, [], '#148 resolved request leaves the approval list');
+      assert.strictEqual(resolved.visible.filter(t => /approved/i.test(t)).length, 1);
+      assert.ok(!await visible(card + ' [data-review-request="a:ask148"]'));
+      await noActions('approval refusal and retry');
+    }
+
+    async function approvals({ unread = false, retry = false } = {}) {
       const pending = unread ? { ...review, unread: true, needsInput: true, at: approval.createdAt } : review;
       await boot({ ...snap, rows: [pending, ...rows], approvals: [approval] });
       const card = '#sessions-full-list [data-session-id="review148"]';
@@ -406,6 +452,7 @@ module.exports = {
       assert.match(await text('#phone-review'), /Atlas\/summary\.txt/);
       assert.ok(await evalJs('q148("#phone-review").contains(document.activeElement) && !document.activeElement.matches("[data-approve-act]")'),
         '#148 opening Review must not focus a decision');
+      if (retry) return refusedDecision(card, checkDecision);
       await tap('#phone-review [data-phone-close]');
       assert.ok(!await visible('#phone-review'));
       await tap('[data-phone-status="all"]');
@@ -900,7 +947,8 @@ module.exports = {
       await filters();
       await projectFilters();
       await approvals();
-      await approvals(true);
+      await approvals({ unread: true });
+      await approvals({ retry: true });
       await distinctReply();
       await sessionActions();
       await destinations();

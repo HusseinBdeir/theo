@@ -27,7 +27,7 @@ On desktop and phone, search results show the most recently active session first
 
 Open **Menu → Search THEO** or press **Ctrl+K** or **⌘K** on desktop. Choose a recent conversation, type a title, or enter at least three characters to also search message text. For tools, choose **All commands** or type the action name. Use **Find** in a conversation to search just that thread.
 
-Search asks you to confirm a fleet permission change before applying it to all connected computers. Reading an alert leaves the decision in **Needs you** until you act on it.
+Search asks you to confirm a fleet permission change before applying it to all connected computers. Reading an alert leaves the decision in **Needs you**. If the computer refuses an approval or denial, reopen the request there. A queued decision is still waiting for confirmation.
 
 Use **Menu → Settings & devices** for appearance and open **Diagnostics** there for manual sync and PWA Speed.
 

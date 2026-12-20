@@ -1065,6 +1065,7 @@
   let pushSyncTimer = null;
   let statePrimed = false;
   const seenApprovalIds = new Set();
+  const pendingDecisions = new Set();
   const prevRowStatuses = new Map();
   const prevRowSteps = new Map();
   const prevRowAts = new Map();
@@ -6548,8 +6549,27 @@
         const decision = approveBtn.dataset.approveAct;
         const appId = approveBtn.dataset.appId;
         const sessId = approveBtn.dataset.sessId;
+        // Keep a refused decision in Needs you. The same request can be visible in more than one view.
+        if (pendingDecisions.has(appId)) return;
+        pendingDecisions.add(appId);
         haptic(20);
-        playChime('approve');
+        let approveRes;
+        try {
+          approveRes = await S.dispatchRemoteCommand({
+            type: 'approve', decision, approvalId: appId, sessionId: sessId,
+            provider: approveBtn.dataset.prov, selector: approveBtn.dataset.sel, label: approveBtn.dataset.lbl
+          });
+        } catch {
+          showToast('Decision unconfirmed. Refresh before trying again.');
+          return;
+        } finally {
+          pendingDecisions.delete(appId);
+        }
+        const approveReply = S.readDirectPcReply(approveRes);
+        if (!approveRes?.ok || approveReply.reply.ok === false) {
+          showToast(String(approveRes?.error || approveReply.reply.error || 'Decision unconfirmed. Refresh before trying again.'));
+          return;
+        }
         if (appId) markNotificationChecked(`theo-app-${appId}`);
         if (sessId) markNotificationsCheckedForSession(sessId);
         if (Array.isArray(appState?.approvals)) {
@@ -6561,22 +6581,13 @@
           S.persistCache();
           renderAll();
         }
-        const approveRes = await S.dispatchRemoteCommand({
-          type: 'approve',
-          decision,
-          approvalId: appId,
-          sessionId: sessId,
-          provider: approveBtn.dataset.prov,
-          selector: approveBtn.dataset.sel,
-          label: approveBtn.dataset.lbl
-        });
-        // The PC says when an answer did not take effect (the request was already answered, or is gone):
-        // say that, and reload the list, instead of reporting an approval that did nothing.
-        const approveReply = S.readDirectPcReply(approveRes);
         if (approveReply.answered && approveReply.reply.resolved === false) {
           showToast(String(approveReply.reply.error || 'That request was no longer waiting for an answer.'));
           setTimeout(() => S.syncData(), 300);
+        } else if (!approveReply.answered) {
+          showToast('Decision queued. Waiting for the computer to confirm.');
         } else {
+          playChime('approve');
           showToast(decision === 'approve' ? '✓ Approved remote step' : '✕ Denied remote step');
         }
         return;
