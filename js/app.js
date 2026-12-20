@@ -5495,6 +5495,10 @@
         ideOpenRow.dataset.ideOpenSession &&
         !e.target.closest('[data-sub-toggle], [data-sess-act], [data-sess-inline-rename], [data-sess-ctx-menu], [data-approve-act], [data-close-editor-tab], [data-switch-neon-carbon], [data-pin-bg-session], [data-rl-retry], [data-rl-shipnext], [data-limit-resume-now], [data-mfg-topup-act], [data-open-search-hit], [data-plan-dismiss-row], [contenteditable="true"]')
       ) {
+        if (ideOpenRow.tagName === 'A') {
+          if (e.ctrlKey || e.metaKey || e.shiftKey || e.button > 0) return;
+          e.preventDefault();
+        }
         const sid = ideOpenRow.dataset.ideOpenSession;
         const prov = ideOpenRow.dataset.sessionProv || '';
         if (sid === '__new__') {
@@ -7972,8 +7976,12 @@
     if (!nav || typeof nav !== 'object') return false;
     if (isShellNavigationBlocked()) return false;
     // A link or notice that names a provider this app does not run opens nothing (never an Antigravity chat).
-    if (!S.isDoorProvider(nav.provider)) return false;
     const threadId = String(nav.threadId || nav.sessionId || '').trim();
+    if (!S.isDoorProvider(nav.provider, threadId ? 'open_session_and_draft' : '')) return false;
+    if (threadId && nav.provider) {
+      const row = appState?.rows?.find(r => r.id === threadId);
+      if (row?.provider && row.provider !== nav.provider) return false;
+    }
     const reminderId = String(nav.reminderId || '').trim();
     const tab = String(nav.tab || '').trim();
     const notifId = String(nav.id || nav.checkedNotifId || '').trim();
@@ -8196,7 +8204,7 @@
   // files, each one loaded). Anything short of that (no answer, an older worker, a mixed or half-loaded page, a
   // cache with a hole, the controller changing again meanwhile) reloads once, as before.
   // The stamp below moves with every other ?v= (pwa-version.py), so this file knows the build it shipped in.
-  const THEO_SHELL_STAMP = 'js/app.js?v=155.130.2';
+  const THEO_SHELL_STAMP = 'js/app.js?v=155.130.3';
   const SHELL_PROOF_TIMEOUT_MS = 2000;
   const SHELL_LOAD_WAIT_MS = 4000;
 
@@ -8354,7 +8362,7 @@
       );
 
       navigator.serviceWorker
-        .register('sw.js?v=155.130.2', { updateViaCache: 'none' })
+        .register('sw.js?v=155.130.3', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

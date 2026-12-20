@@ -39,3 +39,9 @@ All providers keep the suggested reply row collapsed. Use **+** then **Show sugg
 Run `node --test test/turn-rendering.test.cjs`, `node scripts/verify_gate_pass_cache.cjs`, `node scripts/verify_experience.cjs` and `node scripts/verify_theo_pwa.cjs` from the PWA checkout. Check 145 exercises all providers and the fictional one, including reload, narrow screens and interactions. Check 94 protects activity order. Check 56 protects draft-only suggestion acceptance. Use isolated headless profiles and mock clipboard writes.
 
 Deploy through `node scripts/deploy_cf.mjs` from a clean release branch. The static contract runs for every release. The required experience gate calls the browser comparison. Changes to the renderer, check, contract or cases invalidate a cached browser pass. Ship compatible Hub changes first and check both client generations. If a regression loses content or blocks actions, revert the affected changes in a fresh release and keep the stored text intact.
+
+## Links to sessions
+
+A regular click, tap or Enter on a THEO chat URL in a message uses the session list's navigation within the current window. Keep the link address available for copying and explicit new-tab actions. Accept the current origin or the official THEO origin, a single session UUID and an optional supported provider. Other sites and unrelated routes retain ordinary web-link behavior. Native conversation links still open through the session chip.
+
+Run `node --test test/session-navigation.test.cjs` to check rendering and navigation.

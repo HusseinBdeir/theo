@@ -8023,6 +8023,30 @@
     return `<span class="md-file-chip"><span class="md-chip-ico${icoCls}">${ico}</span><span>${S.esc(clean)}</span></span>`;
   }
 
+  // Keep a real href for Copy Link and explicit new-tab actions. Plain activation
+  // goes through the same session opener as a sidebar row, including on phones.
+  function renderChatLink(href, labelHtml) {
+    const escaped = S.esc(href);
+    if (/^https?:\/\//i.test(href)) {
+      try {
+        const url = new URL(href);
+        const q = url.searchParams;
+        const id = q.get('thread') || q.get('session');
+        const provider = q.get('provider') || '';
+        if ((url.origin === 'https://theo.husseinbdeir.workers.dev' || url.origin === window.location.origin) &&
+            !url.username && !url.password && !url.hash && ['/', '/index.html'].includes(url.pathname) &&
+            (!q.has('tab') || q.get('tab') === 'chat') &&
+            q.getAll('thread').length + q.getAll('session').length === 1 &&
+            q.getAll('provider').length <= 1 && q.getAll('tab').length <= 1 &&
+            [...q.keys()].every(k => ['thread', 'session', 'provider', 'tab'].includes(k)) &&
+            id && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) && S.isDoorProvider(provider, 'open_session_and_draft')) {
+          return `<a href="${escaped}" data-ide-open-session="${S.esc(id)}" data-session-prov="${S.esc(provider)}">${labelHtml}</a>`;
+        }
+      } catch { /* An unparseable web link never becomes a session command. */ }
+    }
+    return `<a href="${escaped}" target="_blank" rel="noopener noreferrer">${labelHtml}</a>`;
+  }
+
   // Decode Markdown destinations once. Tool paths and bare filenames are already literal.
   function localMarkdownPath(href) {
     if (!href.includes('%')) return href;
@@ -8871,7 +8895,7 @@
         const html =
           isInlineMode || !/^(https?:|mailto:)/i.test(cleanHref) || cleanHref.includes('\x00')
             ? label
-            : `<a href="${S.esc(cleanHref)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+            : renderChatLink(cleanHref, label);
         links.push(html);
         return `\x00LINK${links.length - 1}\x00`;
       });
@@ -9370,9 +9394,7 @@
         if (!/^(https?:|mailto:)/i.test(cleanHref)) {
           return labelHtml;
         }
-        return pushLink(
-          `<a href="${S.esc(cleanHref)}" target="_blank" rel="noopener noreferrer">${labelHtml}</a>`
-        );
+        return pushLink(renderChatLink(cleanHref, labelHtml));
       });
       s = s.replace(
         /(^|[\s(])(https?:\/\/(?:(?!&(?:quot|lt|gt);)[^\s<)])+)/gi,
@@ -9382,10 +9404,7 @@
           const core = trail ? rawUrl.slice(0, -trail.length) : rawUrl;
           if (!core) return full;
           const decoded = core.replace(/&amp;/g, '&');
-          const safeUrl = S.esc(decoded);
-          return `${prefix}${pushLink(
-            `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeUrl}</a>`
-          )}${trail}`;
+          return `${prefix}${pushLink(renderChatLink(decoded, S.esc(decoded)))}${trail}`;
         }
       );
       s = s.replace(/\x00LINK_(\d+)\x00/g, (_, i) => links[Number(i)] || '');
