@@ -49,9 +49,18 @@ module.exports = {
         if (!visible149(el)) return null;
         const { left, top, width, height } = el.getBoundingClientRect();
         const x = left + width / 2, y = top + height / 2;
-        // Some compact buttons extend their pointer area with ::before.
+        // Sample whole CSS pixels inside the required 44px square. Chrome
+        // rounds a half-pixel at the shared edge into the adjacent button.
         const hit = (dx, dy) => el.contains(document.elementFromPoint(x + dx, y + dy));
-        const touch = [-21.5, -11, 0, 11, 21.5].every(d => hit(0, d) && hit(d, 0));
+        const axis = (cx, cy) => {
+          for (let i = -22; i < 22; i++) {
+            if (!el.contains(document.elementFromPoint(cx + i, cy)) ||
+                !el.contains(document.elementFromPoint(cx, cy + i))) return false;
+          }
+          return true;
+        };
+        const touch = width >= 44 && height >= 44 && x >= 22 && y >= 22 &&
+          x + 22 <= innerWidth && y + 22 <= innerHeight && axis(Math.round(x), Math.round(y));
         return { x, y, width, height, hit: hit(0, 0), touch };
       };
       window.actions149 = [];
@@ -222,7 +231,7 @@ module.exports = {
         await resize(w, h);
         const phone = w <= 600 || h <= 440;
         await send('Emulation.setTouchEmulationEnabled', { enabled: phone || w === 768, maxTouchPoints: 5 });
-        await click('#btn-chat-more', phone);
+        await click('#btn-chat-more', phone || w === 768);
         const info = await page(() => {
           const menu = q149('#chat-more-menu'), r = menu.getBoundingClientRect();
           const b = q149('#btn-chat-more').getBoundingClientRect();
@@ -256,8 +265,13 @@ module.exports = {
 
     async function navigation() {
       for (const width of [390, 768, 1024, 1440]) {
-        await boot(width, 900, 'chat');
-        if (width === 390) await click('#phone-chat-menu', true);
+        await boot(width, width === 390 ? 844 : 900, 'chat');
+        if (width === 390) {
+          const height = await evalJs('q149("#ide-workbench-topbar").getBoundingClientRect().height');
+          console.log('#149 390px normal chat header', height);
+          assert.ok(height >= 44 && height <= 56 && await visible('#phone-thread'), '#149 same header bounds as #28');
+          await click('#phone-chat-menu', true);
+        }
         const entries = await page(s => all149(s).map(e => e.id), search);
         console.log('#149 search', width, entries);
         assert.strictEqual(entries.length, 1, '#149 one global search at ' + width);
