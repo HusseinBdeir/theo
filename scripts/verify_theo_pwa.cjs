@@ -12494,10 +12494,17 @@ async function main() {
 
           const modeBtn = document.getElementById('composer-claude-mode-btn');
           const claudeModeShown = Boolean(modeBtn && !modeBtn.hidden && getComputedStyle(modeBtn).display !== 'none');
-          const claudeModeBefore = (modeBtn?.textContent || '').trim();
-          modeBtn?.click();
+          const claudeModeBefore = modeBtn.innerText.trim();
+          modeBtn.click();
+          const menuChoice = document.querySelector('[data-fleet-access-set="auto"]');
+          const claudeMenu = !!menuChoice && modeBtn.innerText.trim() === claudeModeBefore;
+          const confirmSave = window.confirm;
+          try {
+            window.confirm = text => text.includes('every connected computer') && text.includes('Antigravity');
+            menuChoice?.click();
+          } finally { window.confirm = confirmSave; }
           await new Promise((r) => setTimeout(r, 60));
-          const claudeModeAfter = (document.getElementById('composer-claude-mode-btn')?.textContent || '').trim();
+          const claudeModeAfter = modeBtn.innerText.trim();
 
           document.querySelector('#ide-editor-tabs [data-editor-tab-id="s34-live"]')?.click();
           await new Promise((r) => setTimeout(r, 60));
@@ -12574,7 +12581,7 @@ async function main() {
             docTitle: document.title, badgeTxt, staleLiveNotifChecked, doneNotifKeptUnchecked, staleGhostNotifChecked, badgeInsideFooter, railDotDisplay,
             chipRects, stripScrollX, runningChipCnt, inputChipCnt, unreadChipCnt,
             routeLbl, gitStripShown, gitStripTxt, inspOpenGit,
-            claudeModeShown, claudeModeBefore, claudeModeAfter, agyModeHidden, agyRouteLbl,
+            claudeModeShown, claudeMenu, claudeModeBefore, claudeModeAfter, agyModeHidden, agyRouteLbl,
             overflowHiddenUnshrunk, overflowVisibleWhenClipped, overflowHiddenAfterRestore,
             ctxMenuOpen, ctxTabRows, wheelScrolled, fit99OneRow,
             activeUnreadBadgeHidden,
@@ -12617,8 +12624,9 @@ async function main() {
         assert.ok(r34.gitStripTxt.includes('13 files changed') && r34.gitStripTxt.includes('+1053') && r34.gitStripTxt.includes('-398'), `Git strip must show dirty count + diff stats (got "${r34.gitStripTxt}")`);
         assert.strictEqual(r34.inspOpenGit, true, 'Clicking git strip must open Split Inspector on git tab');
         assert.strictEqual(r34.claudeModeShown, true, 'Claude session must reveal inline #composer-claude-mode-btn');
-        assert.strictEqual(r34.claudeModeBefore, 'Bypass', 'Claude mode pill must show current mode');
-        assert.strictEqual(r34.claudeModeAfter, 'Auto', 'Clicking Claude mode pill must cycle mode');
+        assert.ok(r34.claudeMenu, 'Opening access shows choices without changing the fleet');
+        assert.strictEqual(r34.claudeModeBefore, 'Full access', 'Claude mode pill must show current mode');
+        assert.strictEqual(r34.claudeModeAfter, 'Auto', 'Confirmed access choice must update the Claude pill');
         assert.strictEqual(r34.agyModeHidden, true, 'Switching to Antigravity session must hide #composer-claude-mode-btn');
         assert.strictEqual(r34.agyRouteLbl, 'theo', 'Switching to Antigravity session must update route pill label to theo');
         assert.strictEqual(r34.overflowHiddenUnshrunk, true, '#btn-editor-tabs-overflow must stay hidden when 2 open tabs fit unshrunk');
@@ -25236,15 +25244,21 @@ async function main() {
         assert.strictEqual(p4Dom.hasMmdSvg, true, 'Deterministic Mermaid flowchart SVG must render locally');
         assert.strictEqual(p4Dom.hasMathDisp && p4Dom.hasMathInl, true, 'LaTeX display & inline math must render');
         assert.strictEqual(p4Dom.agyPillVisible, true, 'Antigravity mode pill must be visible on AGY thread');
-        const checkAgyMode = async (mode, label, next) => {
-          const pill = await evalJs(`(() => {
-            const btn = document.getElementById('composer-agy-mode-btn');
-            return [btn.dataset.curAgyMode, btn.innerText.trim(), btn.getAttribute('aria-label'), btn.dataset.microTip];
-          })()`);
-          assert.deepStrictEqual(pill, [mode, label, `Antigravity mode ${label}, click to switch to ${next}`,
-            `Antigravity ${label} mode (click to switch to ${next})`]);
-        };
-        await checkAgyMode('orchestrator', 'Default', 'Plan');
+        const access57 = await evalJs(`(() => {
+          const btn = document.getElementById('composer-agy-mode-btn');
+          btn.click();
+          const selected = document.querySelector('[data-fleet-access-set][aria-checked="true"]');
+          const before = btn.innerText.trim();
+          const original = window.confirm;
+          let message = '';
+          try {
+            window.confirm = text => { message = text; return false; };
+            document.querySelector('[data-fleet-access-set="auto"]')?.click();
+          } finally { window.confirm = original; }
+          return [before, selected?.dataset.fleetAccessSet, message.includes('every connected computer'), btn.innerText.trim()];
+        })()`);
+        assert.deepStrictEqual(access57, ['Full access', 'bypassPermissions', true, 'Full access'],
+          'Antigravity shows the shared permissions menu and cancel leaves access unchanged');
         assert.strictEqual(p4Dom.hasProceed && p4Dom.hasChanges, true, 'Plan Artifact Proceed & Request Changes must render');
         assert.strictEqual(p4Dom.hasCollapsedInputBadge, true, 'Collapsed group must show Needs Input badge');
 
@@ -25265,21 +25279,14 @@ async function main() {
         assert.ok(xyCheck57.rects.every((r) => r.y >= 10 && r.y + r.h <= 185), 'All xychart-beta bars must fit within SVG plot bounds');
         assert.ok(xyCheck57.circles.every((cy) => cy >= 10 && cy <= 185), 'All xychart-beta line points including negatives must fit inside plot bounds');
 
-        // Toggle steps card closed, switch Mermaid to Source, cycle AGY mode pill to Plan
+        // Toggle steps card closed, switch Mermaid to Source
         await evalJs(`(() => {
           document.querySelector('[data-toggle-steps-card]')?.click();
           document.querySelector('[data-mermaid-view="source"]')?.click();
-          document.getElementById('composer-agy-mode-btn')?.click();
           return true;
         })()`);
 
-        await checkAgyMode('plan', 'Plan', 'Default');
-        await evalJs("document.getElementById('composer-agy-mode-btn').click()");
-        await checkAgyMode('orchestrator', 'Default', 'Plan');
-        await evalJs("document.getElementById('composer-agy-mode-btn').click()");
-        await checkAgyMode('plan', 'Plan', 'Default');
-
-        // 2c. Plan Artifact Proceed failure rolls back optimistic state cleanly even while pill is 'plan'
+        // Proceed still requests execution even when a plan was previously requested.
         await evalJs(`(() => {
           window.__theoLastQuarantinedCmd = null;
           window.__THEO_TEST_QUARANTINE_RES = { ok: false, error: 'Simulated proceed failure' };
@@ -25298,7 +25305,7 @@ async function main() {
             phantomLeft: msgTexts.some((t) => t.includes('Proceed with the plan.'))
           };
         })()`);
-        assert.strictEqual(proceedFailCheck.cmdMode, 'orchestrator', 'Plan Proceed must always send mode: orchestrator even when pill is Plan');
+        assert.strictEqual(proceedFailCheck.cmdMode, 'orchestrator', 'Plan Proceed must always send mode: orchestrator on an Antigravity plan artifact');
         assert.strictEqual(proceedFailCheck.hasProceedAgain, true, 'Failed Proceed must restore [data-artifact-proceed]');
         assert.strictEqual(proceedFailCheck.phantomLeft, false, 'Failed Proceed must remove optimistic user message');
         assert.notStrictEqual(proceedFailCheck.rolledBackStatus, 'working', 'Failed Proceed must restore row status');
@@ -25323,18 +25330,18 @@ async function main() {
         await evalJs(`(() => {
           window.__THEO_ALLOW_PROBE_MOCK_FETCH = false;
           const inp = document.getElementById('composer-input');
-          inp.value = 'Check plan mode dispatch';
+          inp.value = '/plan Check plan mode dispatch';
           inp.dispatchEvent(new Event('input', { bubbles: true }));
           document.getElementById('composer-send-btn')?.click();
           return true;
         })()`);
-        await waitCond57(`window.__theoLastQuarantinedCmd?.prompt === 'Check plan mode dispatch'`, 'AGY Plan mode dispatch');
+        await waitCond57(`window.__theoLastQuarantinedCmd?.prompt === '/plan Check plan mode dispatch'`, 'AGY Plan mode dispatch');
         const p4CheckAfter = await evalJs(`(() => ({
           mode: window.__theoLastQuarantinedCmd?.mode,
           stepsStillOpen: document.querySelector('.vs-steps-card')?.classList.contains('is-open'),
           mermaidIsSource: document.querySelector('.md-mermaid-block')?.classList.contains('is-source')
         }))()`);
-        assert.strictEqual(p4CheckAfter.mode, 'plan', 'AGY mode pill click must send mode: plan');
+        assert.strictEqual(p4CheckAfter.mode, 'plan', 'Antigravity /plan must send a single planning turn');
         assert.strictEqual(p4CheckAfter.stepsStillOpen, false, 'Clicking steps card header must collapse checklist');
         assert.strictEqual(p4CheckAfter.mermaidIsSource, true, 'Mermaid Source toggle must switch view');
 

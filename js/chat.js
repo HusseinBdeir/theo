@@ -5074,66 +5074,91 @@
     }
   }
 
-  // Keep the stored and wire value distinct from THEO's shared Orchestrate action.
-  function antigravityComposerMode() {
-    return String(S.prefs.agyComposerMode || '').trim().toLowerCase() === 'plan'
-      ? { mode: 'plan', label: 'Plan', next: 'orchestrator', nextLabel: 'Default' }
-      : { mode: 'orchestrator', label: 'Default', next: 'plan', nextLabel: 'Plan' };
+  // Fleet bypass is shared. Without bypass the Antigravity runner requests
+  // review, even when Claude uses its own Auto or Plan policy.
+  function fleetAccessMenuModel(btn) {
+    const agy = btn.id === 'composer-agy-mode-btn';
+    const current = S.getEffectiveClaudePermissionMode();
+    const levels = [
+      { id: 'bypassPermissions', label: 'Full access', short: 'Full', cls: 'is-full',
+        desc: 'Claude Code and Antigravity can run commands without asking.' },
+      { id: 'auto', label: agy ? 'Review' : 'Auto', cls: 'is-ask',
+        desc: 'Antigravity requests review. Claude Code checks sensitive actions automatically.' }
+    ];
+    if (!levels.some(l => l.id === current)) {
+      const label = { plan: 'Plan only', acceptEdits: 'Accept edits', default: 'Ask first' }[current] || 'Custom';
+      levels.push({ id: current, label: agy ? 'Review' : label, cls: 'is-ask',
+        desc: `Current policy for Claude Code is ${label}. Antigravity requests review.` });
+      if (agy) levels[1].label = 'Claude Auto';
+    }
+    if (agy && S.prefs.agyComposerMode === 'plan') {
+      const shared = levels.find(l => l.id === current);
+      return { heading: 'Antigravity on this device', current: 'legacy', levels: [
+        { id: 'legacy', label: 'Plan only', cls: 'is-read', desc: 'Keep your saved planning restriction.' },
+        { id: 'restore', label: `Use fleet access (${shared.label})`, desc: 'Remove the saved planning restriction on this device.' }
+      ], note: 'Use /plan for a single planning request.' };
+    }
+    return { heading: 'Access on all computers', current, levels,
+      note: 'Applies to Claude Code and Antigravity on every connected computer. Use /plan for one message.' };
+  }
+
+  function handleFleetAccessClick(e) {
+    const fleetBtn = e.target.closest('[data-fleet-access-open]');
+    if (fleetBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (fleetBtn.hidden || S.isShellNavigationBlocked()) return true;
+      S.closeComposerPlusMenu?.();
+      S.haptic(8);
+      S.openComposerAccessMenu(fleetBtn, fleetAccessMenuModel(fleetBtn), true);
+      return true;
+    }
+    const fleetPick = e.target.closest('[data-fleet-access-set]');
+    if (fleetPick) {
+      e.preventDefault();
+      e.stopPropagation();
+      const owner = S.$(fleetPick.dataset.accessOwner);
+      S.closeIdeContextMenu();
+      if (S.isShellNavigationBlocked() || !owner || owner.hidden || !owner.hasAttribute('data-fleet-access-open')) return true;
+      const model = fleetAccessMenuModel(owner);
+      const choice = model.levels.find(l => l.id === fleetPick.dataset.fleetAccessSet);
+      if (!choice || choice.id === model.current) return true;
+      if (choice.id === 'restore') {
+        if (window.confirm(`${choice.label} for Antigravity on this device? This removes your saved Plan restriction.`)) {
+          cycleAntigravityComposerMode();
+        }
+        return true;
+      }
+      if (!window.confirm(`Change access for Claude Code and Antigravity on every connected computer? ${choice.desc}`)) return true;
+      void S.setFleetClaudeModeRemote(choice.id);
+      return true;
+    }
+    return false;
+  }
+
+  function renderComposerAccessButton(btn, lvl, tip, aria) {
+    btn.hidden = false;
+    btn.className = `composer-agy-mode-pill composer-codex-access-pill ${lvl.cls}`;
+    btn.dataset.microTip = tip;
+    btn.setAttribute('aria-label', aria);
+    if (btn.dataset.modeHtmlSig === lvl.label) return;
+    btn.dataset.modeHtmlSig = lvl.label;
+    btn.innerHTML = `<span class="claude-mode-pill-dot" aria-hidden="true"></span><span class="agy-mode-long">${S.esc(lvl.label)}</span><span class="agy-mode-short">${S.esc(lvl.short || lvl.label)}</span>`;
   }
 
   function syncComposerModeControls(provKey) {
     const modeBtn = S.$('composer-claude-mode-btn');
-    if (modeBtn) {
-      if (/*parity:composer_mode_pill*/ /*codex:own*/ provKey === 'claude') {
-        const activeMode =
-          typeof S.getEffectiveClaudePermissionMode === 'function'
-            ? S.getEffectiveClaudePermissionMode()
-            : S.claudeModeState?.defaultMode || 'bypassPermissions';
-        const shortLabel =
-          activeMode === 'bypassPermissions'
-            ? 'Bypass'
-            : activeMode === 'auto'
-              ? 'Auto'
-              : activeMode === 'plan'
-                ? 'Plan'
-                : 'Default';
-        const modeCls =
-          activeMode === 'bypassPermissions'
-            ? 'is-bypass'
-            : activeMode === 'auto'
-              ? 'is-auto'
-              : activeMode === 'plan'
-                ? 'is-plan'
-                : '';
-        modeBtn.hidden = false;
-        modeBtn.className = `composer-claude-mode-pill${modeCls ? ` ${modeCls}` : ''}`;
-        modeBtn.dataset.curClaudeMode = activeMode;
-        const wantHtml = `<span class="claude-mode-pill-dot" aria-hidden="true"></span><span>${S.esc(shortLabel)}</span>`;
-        if (modeBtn.dataset.modeHtmlSig !== `${activeMode}:${shortLabel}`) {
-          modeBtn.dataset.modeHtmlSig = `${activeMode}:${shortLabel}`;
-          modeBtn.innerHTML = wantHtml;
-        }
-      } else {
-        modeBtn.hidden = true;
-      }
-    }
-
     const agyModeBtn = S.$('composer-agy-mode-btn');
-    if (agyModeBtn) {
-      if (/*parity:composer_mode_pill*/ /*codex:own*/ provKey === 'antigravity') {
-        const { mode, label, nextLabel } = antigravityComposerMode();
-        agyModeBtn.hidden = false;
-        agyModeBtn.className = `composer-agy-mode-pill is-${mode}`;
-        agyModeBtn.dataset.curAgyMode = mode;
-        agyModeBtn.dataset.microTip = `Antigravity ${label} mode (click to switch to ${nextLabel})`;
-        agyModeBtn.setAttribute('aria-label', `Antigravity mode ${label}, click to switch to ${nextLabel}`);
-        if (agyModeBtn.dataset.modeHtmlSig !== mode) {
-          agyModeBtn.dataset.modeHtmlSig = mode;
-          agyModeBtn.innerHTML = `<span class="claude-mode-pill-dot" aria-hidden="true"></span><span>${S.esc(label)}</span>`;
-        }
-      } else {
-        agyModeBtn.hidden = true;
-      }
+    for (const btn of [modeBtn, agyModeBtn]) {
+      if (!btn) continue;
+      btn.hidden = btn === modeBtn
+        ? /*parity:composer_mode_pill*/ /*codex:own*/ provKey !== 'claude'
+        : /*parity:composer_mode_pill*/ /*codex:own*/ provKey !== 'antigravity';
+      if (btn.hidden) continue;
+      const model = fleetAccessMenuModel(btn);
+      const lvl = model.levels.find(l => l.id === model.current);
+      renderComposerAccessButton(btn, lvl, `${model.heading} \u00b7 ${lvl.label}. ${lvl.desc}`,
+        `${model.heading} \u00b7 ${lvl.label}. Choose access.`);
     }
 
     // Codex: how much this session asks (composerCodexAccessContext). Shown only where a choice can be made.
@@ -5142,17 +5167,9 @@
       const accessCtx = /*parity:composer_mode_pill*/ provKey === 'codex' ? composerCodexAccessContext() : null;
       const lvl = accessCtx && accessCtx.kind ? codexAccessLevelOf(accessCtx.level) : null;
       if (lvl) {
-        codexAccessBtn.hidden = false;
-        codexAccessBtn.className = `composer-agy-mode-pill composer-codex-access-pill ${lvl.cls}`;
         codexAccessBtn.dataset.curCodexAccess = lvl.id;
-        const tip = accessCtx.note || `${lvl.label}: ${lvl.desc} Click to change.`;
-        codexAccessBtn.dataset.microTip = tip;
-        codexAccessBtn.setAttribute('aria-label', `How much Codex asks: ${lvl.label}. Click to change.`);
-        const sig = `${lvl.id}:${accessCtx.note ? 'held' : ''}`;
-        if (codexAccessBtn.dataset.modeHtmlSig !== sig) {
-          codexAccessBtn.dataset.modeHtmlSig = sig;
-          codexAccessBtn.innerHTML = `<span class="claude-mode-pill-dot" aria-hidden="true"></span><span class="agy-mode-long">${S.esc(lvl.label)}</span><span class="agy-mode-short">${S.esc(lvl.short)}</span>`;
-        }
+        renderComposerAccessButton(codexAccessBtn, lvl, accessCtx.note || `${lvl.label}: ${lvl.desc} Click to change.`,
+          `How much Codex asks: ${lvl.label}. Click to change.`);
       } else {
         codexAccessBtn.hidden = true;
       }
@@ -5166,20 +5183,13 @@
       let raised = '';
       if (control) {
         const current = (control.querySelector('.agy-mode-long') || control).textContent.trim();
-        const next = control === modeBtn ? ({Bypass:'Auto', Auto:'Plan', Plan:'Bypass'})[current] || 'Bypass'
-          : control === agyModeBtn ? antigravityComposerMode().nextLabel : '';
-        const fleetWide = control === modeBtn;
-        const scope = fleetWide ? 'Fleet permissions' : control === agyModeBtn ? 'Mode' : 'Session access';
-        access.textContent = scope + ' · ' + current + (next ? '  ·  Switch to ' + next : '  ›');
-        if (fleetWide && modeBtn.dataset.curClaudeMode === 'bypassPermissions') raised = 'Bypass';
-        else if (control === codexAccessBtn && codexAccessBtn.dataset.curCodexAccess === 'full') raised = current;
+        const scope = control === codexAccessBtn ? 'Session access' : fleetAccessMenuModel(control).heading;
+        access.textContent = scope + ' \u00b7 ' + current + '  \u203a';
+        if (control.classList.contains('is-full')) raised = current;
         access.onclick = event => {
           // Only the forwarded click should reach the document's menu handlers.
           event.stopPropagation();
           if (control.hidden || control.disabled || S.isShellNavigationBlocked()) return;
-          // This one changes every connected computer, not only this draft: both ends and the reach are said first
-          if (fleetWide && !window.confirm('Change Claude Code permissions from ' + current + ' to ' + next +
-              ' on every connected computer?')) return;
           S.closeFloatingUiMenus();
           control.click();
         };
@@ -5469,14 +5479,22 @@
     return applied.id === lvl.id || applied.id === 'ask';
   }
 
+  // Older clients stored Plan across messages. Only an explicit, confirmed
+  // return to fleet access clears that restriction.
   function cycleAntigravityComposerMode() {
-    if (S.isPinLocked?.()) return;
-    const { next, nextLabel } = antigravityComposerMode();
-    S.prefs.agyComposerMode = next;
+    if (S.isPinLocked?.() || S.prefs.agyComposerMode !== 'plan') return;
+    S.prefs.agyComposerMode = 'orchestrator';
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     syncComposerModeControls('antigravity');
-    updateComposerModePills();
-    S.showToast?.(`Antigravity mode: ${nextLabel}`);
+  }
+
+  function composerRequestMode(provider, prompt) {
+    const planning = /^\/plan(?:\s|$)/i.test(prompt.trim());
+    if (/*parity:composer_mode_pill*/ /*codex:none*/ provider === 'antigravity') {
+      return planning || S.prefs.agyComposerMode === 'plan' ? 'plan' : 'orchestrator';
+    }
+    if (/*parity:composer_mode_pill*/ /*codex:none*/ provider === 'claude' && planning) return 'plan';
+    return undefined;
   }
 
   async function submitQuickPromptToSession(sessionId, provKey, promptText, opts = {}) {
@@ -5484,6 +5502,8 @@
     const text = String(promptText || '').trim();
     if (!cleanTid || !text) return false;
     const provider = S.sessionProviderOf(provKey);
+    const requestMode = /*parity:composer_mode_pill*/ /*codex:none*/ provider === 'antigravity' && opts.forceMode
+      ? opts.forceMode : composerRequestMode(provider, text);
     const activeRow = (S.appState?.rows || []).find((r) => r && r.id === cleanTid) || null;
     const modelCfg = S.getEffectiveSessionModelConfig(activeRow, provider, false);
     const prevRowSnap = activeRow
@@ -5531,7 +5551,7 @@
       effort: modelCfg.effort,
       displayModel: modelCfg.displayLabel,
       prompt: text,
-      ...(/*parity:composer_mode_pill*/ /*codex:none*/ provider === 'antigravity' ? { mode: opts.forceMode || S.prefs.agyComposerMode || 'orchestrator' } : {})
+      ...(requestMode ? { mode: requestMode } : {})
     });
     const sendFailed2 = Boolean(res && (res.ok === false || res.out?.ok === false || res.out?.started === false));
     if (sendFailed2) {
@@ -11648,7 +11668,7 @@
 
   const SLASH_COMMAND_CATALOG = [
     { id: '/compact', label: '/compact', desc: 'Summarize context window & free tokens', kind: 'action', act: 'compact', baseWeight: 95 },
-    { id: '/plan', label: '/plan', desc: 'Draft a step-by-step architecture & implementation plan', kind: 'prompt', insert: '/plan ', baseWeight: 88 },
+    { id: '/plan', label: '/plan', desc: 'Request a plan for this message without changing access', kind: 'prompt', insert: '/plan ', baseWeight: 88 },
     { id: '/boost', label: '/boost', desc: 'Deep multi-perspective reasoning & rigorous verification', kind: 'prompt', insert: '/boost ', baseWeight: 84 },
     { id: '/goal', label: '/goal', desc: 'Autonomous thorough execution until goal is achieved', kind: 'prompt', insert: '/goal ', baseWeight: 80 },
     { id: '/recommend', label: '/recommend', desc: 'Recommend best account, model & effort across signed-in pools', kind: 'action', act: 'recommend', baseWeight: 79 },
@@ -17844,7 +17864,7 @@
         textContent: a.textContent || '',
         ...(a.stagedFile ? { stagedFile: a.stagedFile } : {})
       }));
-    const agyMode = q.mode || (/*parity:composer_mode_pill*/ /*codex:none*/ provider === 'antigravity' ? S.prefs.agyComposerMode || 'orchestrator' : undefined);
+    const requestMode = q.mode || composerRequestMode(provider, promptText);
 
     const res = await S.dispatchRemoteCommand({
       type: 'send',
@@ -17852,7 +17872,7 @@
       threadId: sid,
       provider,
       forceInterrupt: true,
-      ...(agyMode ? { mode: agyMode } : {}),
+      ...(requestMode ? { mode: requestMode } : {}),
       model: q.cliModel || q.model || modelCfg.cliModel,
       effort: q.effort || modelCfg.effort,
       displayModel: q.displayModel || q.model || modelCfg.displayLabel,
@@ -18849,6 +18869,7 @@
     const provider = isNew
       ? choice?.provider || newModeProv || 'antigravity'
       : activeRow?.provider || S.threadsCache[S.prefs.selectedThreadId]?.provider || 'antigravity';
+    const requestMode = composerRequestMode(provider, rawText);
     const targetId = isNew ? '' : S.prefs.selectedThreadId;
     const modelCfg = choice?.modelCfg || S.getEffectiveSessionModelConfig(activeRow, provider, isNew);
     // An existing Claude chat whose account the owner picked in its own model picker since its last message sends
@@ -18906,7 +18927,7 @@
     // session's next turn changes (its account pick, model, queued message), and the PC queues it instead when the run
     // cannot take it any more (theo-hub remote.js steerRunningSession).
     const wantsSteer = Boolean(
-      submitOpts?.steer && isRunningReply && !targetId.startsWith('draft-') && canSteerSession(targetId)
+      submitOpts?.steer && requestMode !== 'plan' && isRunningReply && !targetId.startsWith('draft-') && canSteerSession(targetId)
     );
     if (wantsSteer) {
       const steerShownText = `${rawText || text}${attachDisplayLine}`;
@@ -18919,7 +18940,7 @@
         threadId: targetId,
         provider,
         steer: true,
-        ...(/*parity:composer_mode_pill*/ /*codex:none*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+        ...(requestMode ? { mode: requestMode } : {}),
         model: modelCfg.cliModel,
         effort: modelCfg.effort,
         displayModel: modelCfg.displayLabel,
@@ -18959,7 +18980,7 @@
         attachments: preparedFileAttachments,
         clientAttachments: sentAttachments,
         provider,
-        ...(/*parity:composer_mode_pill*/ /*codex:none*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+        ...(requestMode ? { mode: requestMode } : {}),
         cliModel: modelCfg.cliModel,
         model: modelCfg.cliModel,
         effort: modelCfg.effort,
@@ -18981,7 +19002,7 @@
         id: targetId,
         threadId: targetId,
         provider,
-        ...(/*parity:composer_mode_pill*/ /*codex:none*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+        ...(requestMode ? { mode: requestMode } : {}),
         model: modelCfg.cliModel,
         effort: modelCfg.effort,
         displayModel: modelCfg.displayLabel,
@@ -19426,7 +19447,7 @@
       ...(phoneTarget ? {targetDeviceId: phoneTarget.deviceId, workspace: phoneTarget.workspace}
         : isNew && newSessionStartDev && !S.LIVE_PROVIDERS.includes(provider) ? { targetDeviceId: newSessionStartDev } : {}),
       ...(submitOpts?.forceSend ? { forceInterrupt: true } : {}),
-      ...(/*parity:composer_mode_pill*/ /*codex:own*/ provider === 'antigravity' ? { mode: S.prefs.agyComposerMode || 'orchestrator' } : {}),
+      ...(requestMode ? { mode: requestMode } : {}),
       model: modelCfg.cliModel,
       effort: modelCfg.effort,
       displayModel: modelCfg.displayLabel,
@@ -21735,8 +21756,8 @@
     publicTurnSig,
     onStreamDetailsToggle,
     codexAccessMenuModel,
+    handleFleetAccessClick,
     countDraftSelections,
-    cycleAntigravityComposerMode,
     extractQuestionsStepIndex,
     flushComposerDraftSave,
     formatMarkdownExcerpt,

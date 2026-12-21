@@ -4292,25 +4292,28 @@
     }
   }
 
-  // The menu of the composer's Codex pill (how much the session asks: js/chat.js codexAccessMenuModel): the three
-  // levels, each with what it means, the one in use marked. A bottom sheet on a phone, a menu above the pill elsewhere.
-  // A second tap on the pill closes it.
+  // Both scopes share the same desktop menu and phone sheet. The action attributes
+  // stay separate so a session choice can never change the fleet.
   function openCodexAccessMenu(anchorEl = null) {
+    return openComposerAccessMenu(anchorEl, S.codexAccessMenuModel?.());
+  }
+
+  function openComposerAccessMenu(anchorEl, model, fleet = false) {
     if (S.isPinLocked()) return false;
     const menuEl = S.$('ide-context-menu');
     if (!menuEl) return false;
-    if (!menuEl.hidden && menuEl.querySelector('[data-codex-access-set]')) {
+    if (!menuEl.hidden && menuEl.querySelector('[data-codex-access-set], [data-fleet-access-set]')) {
       closeIdeContextMenu();
       return false;
     }
-    const model = S.codexAccessMenuModel?.();
+    const heading = model?.heading || 'How much Codex asks';
     if (!model) return false;
     S.hideIdeMicroTip();
     const isPhoneSheet = (window.innerWidth || 1280) <= 640 || (window.innerHeight || 800) <= 520;
     const nodes = [];
     const head = document.createElement('div');
     head.className = 'ctx-access-head';
-    head.textContent = 'How much Codex asks';
+    head.textContent = heading;
     nodes.push(head);
     for (const lvl of model.levels) {
       const on = lvl.id === model.current;
@@ -4319,7 +4322,8 @@
       btn.className = `ctx-menu-item ctx-access-item${on ? ' active' : ''}`;
       btn.setAttribute('role', 'menuitemradio');
       btn.setAttribute('aria-checked', on ? 'true' : 'false');
-      btn.setAttribute('data-codex-access-set', lvl.id);
+      btn.setAttribute(fleet ? 'data-fleet-access-set' : 'data-codex-access-set', lvl.id);
+      if (fleet) btn.dataset.accessOwner = anchorEl.id;
       const ico = document.createElement('span');
       ico.className = 'ctx-menu-ico';
       ico.setAttribute('aria-hidden', 'true');
@@ -4355,13 +4359,13 @@
       menuEl.classList.add('is-phone-sheet');
       menuEl.setAttribute('role', 'dialog');
       menuEl.setAttribute('aria-modal', 'true');
-      menuEl.setAttribute('aria-label', 'How much Codex asks');
+      menuEl.setAttribute('aria-label', heading);
       const backdrop = S.$('ide-context-sheet-backdrop');
       if (backdrop) backdrop.hidden = false;
       menuEl.hidden = false;
       menuEl.scrollTop = 0;
     } else {
-      menuEl.setAttribute('aria-label', 'How much Codex asks');
+      menuEl.setAttribute('aria-label', heading);
       menuEl.hidden = false;
       const aRect = anchorEl?.getBoundingClientRect?.() || { left: 16, top: (window.innerHeight || 800) - 80 };
       const mRect = menuEl.getBoundingClientRect();
@@ -10663,6 +10667,7 @@
     forgetShownSessionForRead,
     closeIdeContextMenu,
     openCodexAccessMenu,
+    openComposerAccessMenu,
     closeOtherEditorTabs,
     closeReadEditorTabs,
     ensureEditorTabOpen,

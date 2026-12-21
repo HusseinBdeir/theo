@@ -13,7 +13,9 @@ THEO manages Codex, Claude Code and Google Antigravity sessions across paired co
 
 Tap the line above **Message** to check where a new message will go, choose a model or account, or review access. A pinned account or raised access appears on the line. A reply keeps its destination in the conversation header. Changing fleet permissions affects every connected computer and requires confirmation in setup.
 
-In Antigravity, choose **Default** for normal work or **Plan** to plan first. **Orchestrate** opens the separate THEO job panel for all providers.
+The access button beside the model shows the current permission level. On a phone, open Setup to see the choices. **Full access** lets the provider run commands without asking. Codex access belongs to the session. Claude Code and Antigravity share a setting across connected computers. Changing it requires confirmation. With bypass off, Antigravity requests review while Claude Code follows its selected policy. If you previously saved **Plan only** for Antigravity, select **Use fleet access** to remove that restriction on this device.
+
+Start a message with `/plan` to request a plan. Claude Code and Antigravity use planning mode for that turn. Codex receives the prompt with its session access unchanged. **Orchestrate** opens the separate THEO job panel for all providers.
 
 Tap **+** for a photo or file, a file mention, or commands. Typing `@` or `/` works at the cursor. When dictation is available, **Send** takes the microphone’s place as soon as the draft has text or an attachment. Use **+ → Dictate** to keep dictating. While work is running, **Stop** stays in the phone header.
 
