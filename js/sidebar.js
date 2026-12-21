@@ -546,6 +546,14 @@
     return true;
   }
 
+  function editorTabTitle(thread) {
+    const title = String(thread?.title || '').trim();
+    if (title && !['Session', 'New Session', 'Untitled Session'].includes(title)) return title;
+    const saved = thread?.cloudSend;
+    return (saved && (sessionTitleFromPrompt(saved.rawText || saved.message?.text) || 'Saved prompt')) ||
+      (title && title !== 'Session' ? title : 'Untitled Session');
+  }
+
   function isRealCachedThread(td) {
     if (!td || typeof td !== 'object') return false;
     if (Array.isArray(td.messages) && td.messages.length > 0) return true;
@@ -677,8 +685,7 @@
           : r.unread
             ? 'unread'
             : '';
-      const rawCandidateTitle = String(r.title || S.threadsCache[id]?.title || '').trim();
-      const rawTitle = !rawCandidateTitle || rawCandidateTitle === 'Session' ? 'Untitled Session' : rawCandidateTitle;
+      const rawTitle = editorTabTitle(r.title ? r : S.threadsCache[id] || r);
       const folder = String(r.folder || S.threadsCache[id]?.folder || '').trim();
       const bgInfo = getSessionRunningBgInfo(r);
       return {
@@ -6539,8 +6546,8 @@
   // (tree:search-band). A state frame never rebuilds the container; only the nodes that changed are touched.
   function reconcileIdeTreeDOM(treeEl, groupSpecs, flatRows, curSelected, flatMetaById = null, extras = {}) {
     const DP = S.domPatch;
-    const nodes = [];
-    if (extras.emptyHtml || extras.emptyText) {
+    const nodes = (extras.localTabs || []).map(tab => ({ key: 'local:' + tab.id, kind: 'local', tab }));
+    if (!nodes.length && (extras.emptyHtml || extras.emptyText)) {
       nodes.push({
         key: 'tree:empty',
         kind: 'empty',
@@ -6570,7 +6577,21 @@
         return el;
       },
       update: (el, n) => {
-        if (n.kind === 'empty') {
+        if (n.kind === 'local') {
+          const { id, title, provider, label } = n.tab;
+          const selected = id === curSelected;
+          el.className = 'ide-tree-row' + (selected ? ' active' : '');
+          const html = `<button type="button" class="ide-local-tab" data-local-tab="${S.esc(id)}"
+              data-session-prov="${S.esc(provider)}" aria-current="${selected}" data-micro-tip="${S.esc(title + ' ? ' + label)}">
+            <span class="ide-dot open"></span><span class="prov-glyph">${S.PROVIDER_ICONS[provider] || ''}</span>
+            <span class="ide-tree-title">${S.esc(title)}</span><span class="ide-tree-age">${S.esc(label)}</span>
+          </button><span class="ide-tree-acts"><button type="button" class="ide-row-act"
+            data-close-editor-tab="${S.esc(id)}" aria-label="Close ${S.esc(title)}">${S.UI_ICONS.close}</button></span>`;
+          if (el.dataset.renderSig !== html) {
+            DP.setHtml(el, html);
+            el.dataset.renderSig = html;
+          }
+        } else if (n.kind === 'empty') {
           if (n.html) DP.setHtml(el, n.html);
           else if (el.textContent !== n.text) el.textContent = n.text;
         } else if (n.kind === 'band') {
@@ -8312,8 +8333,33 @@
     const archivedRows = visibleHostRows.filter(r => dates.get(r.id) === 'archived').map(r => r.archived ? r : { ...r, archived: true });
     const filterSourceRows = S.prefs.sidebarFilter === 'archived' ? archivedRows : query && S.prefs.sidebarFilter === 'all' ? visibleHostRows : allRows;
     // Rows per provider (Codex rows since Codex Phase 4); a saved filter for a provider with no rows reads All.
-    const provCounts = S.countRowsByProvider(filterSourceRows);
+    // A saved send can have a tab for days without receiving a session id.
+    // Give local tabs navigation only, never host commands or a second session row.
+    const localCandidates = [];
+    if (['all', 'open'].includes(S.prefs.sidebarFilter)) {
+      const host = new Map((S.appState?.rows || []).filter(Boolean).map(r => [r.id, r]));
+      const listed = new Set(filterSourceRows.map(r => r.id));
+      for (const id of S.prefs.openEditorTabs || []) {
+        if (listed.has(id)) continue;
+        const row = host.get(id);
+        const thread = row || S.threadsCache[id];
+        if (!thread || (hideDesktop && S.isClaudeDesktopRow(thread))) continue;
+        const delivery = thread.cloudSend;
+        const device = thread.deviceId || delivery?.deviceId || delivery?.targetDeviceId;
+        if (devFilter && device && device !== devFilter) continue;
+        if (row ? dates.get(id) !== 'archived' || (row.archived && !S.prefs.historyTabs?.includes(id))
+          : !id.startsWith('draft-new-') && !isRealCachedThread(thread)) continue;
+        const title = editorTabTitle(thread);
+        const provider = S.providerOfFeature(thread.provider, 'provider_ui_label');
+        const label = row ? 'History' : delivery?.state === 'failed' ? 'Saved prompt' :
+          S.deliverySummary?.(id)?.label || (id.startsWith('draft-new-') ? 'Draft' : 'Cached');
+        localCandidates.push({ id, title, provider, label });
+      }
+    }
+    const provCounts = S.countRowsByProvider([...filterSourceRows, ...localCandidates]);
     const provScope = S.providerScopeFor(S.prefs.sidebarProvider, provCounts);
+    const localTabs = localCandidates.filter(tab => S.rowInProviderScope(tab, provScope) &&
+      (!query || [tab.title, tab.provider, tab.label].join(' ').toLowerCase().includes(query)));
     const provCountAll = provCounts.all;
     const provBarEl = S.$('ide-provider-bar');
     // The bar shows when two providers or more have sessions; each provider's button only when it has some.
@@ -8704,7 +8750,7 @@
                   : { actionLabel: 'New session', actionAttrs: 'data-ui-state-act="new-session"' })
             });
       reconcileIdeTreeDOM(treeEl, null, null, curSelected, null, {
-        emptyText: emptyTxt,
+        localTabs, emptyText: emptyTxt,
         emptyHtml: emptyStateHtml,
         searchBandHtml: showContentSearch
           ? buildSearchFooterHtml(q, [])
@@ -8807,7 +8853,7 @@
         if (key === 'recent:pinned') groupSpecs.unshift(spec);
         else groupSpecs.push(spec);
       }
-      reconcileIdeTreeDOM(treeEl, groupSpecs, null, curSelected);
+      reconcileIdeTreeDOM(treeEl, groupSpecs, null, curSelected, null, { localTabs });
       S.reconcileIdeMicroTip();
       restoreHeldTreeScroll();
       return;
@@ -8824,6 +8870,7 @@
         });
     if (!q && !isIdeTreeFrozen()) ideFrozenOrderByGroup.set('__flat__', orgFlat.fullOrderIds);
     reconcileIdeTreeDOM(treeEl, null, orgFlat.rows, curSelected, orgFlat.metaById, {
+      localTabs,
       searchBandHtml: showContentSearch
         ? buildSearchFooterHtml(q, contentHits)
         : ''

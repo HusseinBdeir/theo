@@ -145,6 +145,11 @@ module.exports = {
       })`);
       assert.deepStrictEqual(tabStages, [['transit', true], ['transit', true], ['transit', true]], `each tab says where its prompt is: ${JSON.stringify(tabStages)}`);
 
+      for (const c of sent) {
+        await waitCond(`document.querySelector('[data-local-tab="${c.draft}"]')?.textContent.includes('In transit')`,
+          'each pending tab appears in the sidebar');
+      }
+
       // 2. The owner works elsewhere meanwhile: the box is free and an open session stays selected through what follows.
       await evalJs(`(() => { document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="dlv-open"]').click(); return true; })()`);
       await waitCond(`${PREFS_JS}.selectedThreadId === 'dlv-open'`, 'switched to another session while three sends wait');
@@ -277,11 +282,18 @@ module.exports = {
       await waitCond(`!window.__dlvBefore && Boolean(window.__theoTestWs && window.__theoDelivery && document.getElementById('composer-input'))`, 'reloaded');
       await captureSends();
       await waitCond(`window.__theoDelivery.of(${JSON.stringify(fileSend.draft)})?.state === 'failed'`, 'the failed prompt is back after the reload');
-      await evalJs(`(() => { window.__theoTestWs.openThread ? window.__theoTestWs.openThread(${JSON.stringify(fileSend.draft)}) : (${PREFS_JS}.selectedThreadId = ${JSON.stringify(fileSend.draft)}); window.__theoTestWs.renderAll?.(); return true; })()`);
+      const local = `#ide-sidebar-tree [data-local-tab="${fileSend.draft}"]`;
+      await waitCond(`document.querySelector('${local}')?.textContent.includes('Saved prompt')`, 'failed prompt in sidebar after reload');
+      assert.ok(await evalJs(`document.querySelector('${local}').textContent.includes('file prompt dlv')`), 'prompt title survives reload');
+      await evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-open-session="dlv-open"]').click()`);
+      await waitCond(`${PREFS_JS}.selectedThreadId === 'dlv-open'`, 'another session selected');
+      await evalJs(`document.querySelector('${local}').click()`);
       await waitCond(`Boolean(document.querySelector('[data-delivery-action="restore"][data-delivery-id=${JSON.stringify(fileSend.id)}]'))`, 'Restore draft is offered');
       await evalJs(`(() => { document.querySelector('[data-delivery-action="restore"][data-delivery-id=${JSON.stringify(fileSend.id)}]').click(); return true; })()`);
       await waitCond(`(document.getElementById('composer-input')?.value || '') === 'file prompt dlv'`, 'the prompt is back in the box');
       await waitCond(`document.querySelectorAll('#composer-attachments [data-remove-attach]').length === 1`, 'its file is back too');
+      await waitCond(`!document.querySelector('${local}, #ide-editor-tabs [data-editor-tab-id="${fileSend.draft}"]')`,
+        'restore removes the placeholder from both lists');
       const restoredName = await evalJs(`(document.getElementById('composer-attachments')?.textContent || '')`);
       assert.ok(restoredName.includes('notes-dlv.txt'), `the restored file is the one that was attached: ${restoredName}`);
       await sleep(200);

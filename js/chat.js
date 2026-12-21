@@ -6747,10 +6747,12 @@
     if (note.hidden === on) note.hidden = !on;
     if (on) {
       const tid = String(meta.tid || '').trim();
-      const continueHtml = tid
+      const localSend = tid.startsWith('draft-new-') && S.threadsCache[tid]?.cloudSend;
+      const noteText = localSend ? 'This prompt is saved on this device.' : readOnlySessionNote(tid || meta.viewProv);
+      const continueHtml = tid && !localSend
         ? `<button type="button" class="composer-readonly-continue" data-readonly-continue="${S.esc(tid)}"><span class="prov-glyph">${S.PROVIDER_ICONS.claude || ''}</span><span>Continue in Claude Code</span></button>`
         : '';
-      const html = `<span class="prov-glyph">${S.PROVIDER_ICONS[meta.viewProv] || ''}</span><span class="composer-readonly-text">${S.esc(readOnlySessionNote(tid || meta.viewProv))}</span>${continueHtml}`;
+      const html = `<span class="prov-glyph">${S.PROVIDER_ICONS[meta.viewProv] || ''}</span><span class="composer-readonly-text">${S.esc(noteText)}</span>${continueHtml}`;
       if (note.dataset.renderSig !== html) {
         note.dataset.renderSig = html;
         S.domPatch.setHtml(note, html);
@@ -18519,6 +18521,13 @@
     }
     clearDelivery(tid, cmdId);
     thread.messages = (thread.messages || []).filter(m => !m.optimistic || m.id !== saved.message?.id);
+    // Restore and Dismiss consume the saved prompt. Retire only its placeholder,
+    // never an existing session or a tab that now holds another conversation.
+    if (tid.startsWith('draft-new-') && !thread.messages.some(m => m.id !== saved.message?.id)) {
+      dropPendingBind(tid);
+      S.removeEditorTabIds([tid], true);
+      delete S.threadsCache[tid];
+    }
     S.persistCache();
     renderChatView(true);
     updateComposerActionButton();

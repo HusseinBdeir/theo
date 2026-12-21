@@ -15,14 +15,14 @@ module.exports = {
       await cdp.send('Page.navigate', { url: baseUrl + path }, sessionId);
       await sleep(200);
     };
-    const boot = async (tabs, repair, closed = []) => {
+    const boot = async (tabs, repair, closed = [], threads = {}) => {
       await navigate('/manifest.json');
       const prefs = { desktopWorkbenchBootV92: true, selectedThreadId: ids[3], activeTab: 'chat',
         openEditorTabs: tabs, closedEditorTabIds: closed, composerMode: 'reply' };
       const state = { generatedAt: Date.now(), rows: rows.filter((r) => partial.includes(r.id)),
         device: { id: 'pc142', name: 'PC142' }, groups: [], workspaces: [], approvals: [] };
       const windows = { old: { ids: ids.slice(0, 10), at: repair ? 1797340751501 : 1797340751500 } };
-      const seed = [prefs, { state, threads: {}, updatedAt: Date.now() }, windows];
+      const seed = [prefs, { state, threads, updatedAt: Date.now() }, windows];
       await evalJs('(' + JSON.stringify(keys) + ').forEach((k,i)=>localStorage.setItem(k,JSON.stringify((' + JSON.stringify(seed) + ')[i])))');
       await navigate('/?nosse=1');
       for (let i = 0; i < 60; i++) {
@@ -41,6 +41,31 @@ module.exports = {
     })()`);
     try {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+      const draft = 'draft-new-142-saved';
+      const message = { id: 'msg142', role: 'user', text: 'timeouts are happening often', optimistic: true };
+      await boot([...strip, draft], false, [], {
+        [draft]: { id: draft, provider: 'codex', messages: [message], cloudSend: {
+          cmdId: 'cmd-142-saved', message, rawText: message.text, state: 'failed', started: Date.now(),
+          text: 'Session could not start.'
+        } },
+        [ids[4]]: { id: ids[4], provider: 'claude', title: 'Cached title', messages: [] }
+      });
+      const local = id => `#ide-sidebar-tree [data-local-tab="${id}"]`;
+      const click = selector => evalJs(`document.querySelector(${JSON.stringify(selector)}).click()`);
+      const count = selector => evalJs(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
+      assert.strictEqual(await count(local(ids[4])), 1, 'partial snapshot shows cached tab');
+      assert.strictEqual(await count(local(draft)), 1, 'All shows a failed start');
+      await click('[data-side-filter="open"]');
+      assert.strictEqual(await count(local(draft)), 1, 'Open shows the failed start');
+      await click(local(draft));
+      assert.ok(await evalJs(`document.querySelector('#ide-editor-tabs [data-editor-tab-id="${draft}"]').textContent.includes('timeouts')`));
+      assert.strictEqual(await count('#composer-readonly-note:not([hidden]) [data-readonly-continue]'), 0);
+      await click('[data-delivery-action="dismiss"][data-delivery-id="cmd-142-saved"]');
+      await sleep(120);
+      assert.strictEqual(await count(local(draft)), 0, 'dismiss removes local row');
+      assert.ok(!(await saved()).includes(draft), 'dismiss removes the corresponding tab');
+      await redraw(rows);
+      assert.strictEqual(await count(local(ids[4])), 0, 'a host row replaces the local entry');
       await boot(strip, false);
       assert.deepStrictEqual(await saved(), strip, '#142 cold start keeps all tabs');
       assert.deepStrictEqual(await redraw(rows), strip, '#142 original order when the full list arrives');

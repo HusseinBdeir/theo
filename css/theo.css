@@ -8732,6 +8732,21 @@ details.ide-side-section:not([open]) .ide-chevron,
   font-weight: 500;
 }
 
+.ide-local-tab {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
 .ide-tree-row.is-unread .ide-tree-title {
   color: var(--text-primary);
   font-weight: 600;

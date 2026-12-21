@@ -31,6 +31,8 @@ Start a message with `/plan` to request a plan. Claude Code and Antigravity use 
 
 Tap **+** for a photo or file, a file mention, or commands. Typing `@` or `/` works at the cursor. When dictation is available, **Send** takes the microphone’s place as soon as the draft has text or an attachment. Use **+ → Dictate** to keep dictating. While work is running, **Stop** stays in the phone header.
 
+The desktop sidebar shows open tabs in **All** and **Open** even before a session starts. If a start fails, look for **Saved prompt** beside the prompt title. **Restore draft** puts it back in the composer without sending it. **Dismiss** discards the saved prompt. Both remove the temporary tab.
+
 If the computer refuses a message, the draft stays available. **Retry connection** checks availability. Tap **Send** when you’re ready to try again. A queued message is still awaiting delivery. Use the app menu for **Alerts** and the saved conversation’s menu for **Find** and **Jump within conversation**.
 
 Check #147 exercises the phone controls, recovery and rapid taps with simulated delivery.
