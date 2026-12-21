@@ -14758,28 +14758,60 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   overflow-wrap: anywhere;
   text-align: start;
 }
+#chat-browser-work { position: relative; }
 .bw-thread {
-  border: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--steel);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
   background: var(--bg-ink);
 }
-.bw-thread.is-live { border-left-color: var(--emerald); }
-.bw-thread.is-attention { border-left-color: var(--amber); }
-.bw-thread.is-done { border-left-color: var(--brass); }
-/* The fold control stays reachable while a long row scrolls under it. */
 .bw-thread > summary {
   position: sticky;
   top: 0;
   z-index: 1;
-  padding: 7px 11px;
-  border-radius: var(--r-lg);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 11px;
+  box-sizing: border-box;
+  border-radius: inherit;
   background: var(--bg-ink);
   cursor: pointer;
 }
-.bw-sum-title { margin-right: 8px; color: var(--text-heading); font-weight: 650; }
-/* One open task already says this in its row. */
-.bw-thread[open] .bw-sum-text.is-single { display: none; }
+.bw-thread > summary::-webkit-details-marker { display: none; }
+.bw-thread > summary:hover { background: var(--chip-hover-bg); }
+.bw-thread > summary::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 3px 3px auto;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.bw-thread[open] > summary::after { transform: rotate(225deg); margin-bottom: -3px; }
+.bw-icon { width: 16px; height: 16px; flex: none; color: var(--steel); }
+.bw-thread.is-done .bw-icon, .bw-thread.is-live .bw-icon { color: var(--emerald); }
+.bw-thread.is-attention .bw-icon, .bw-thread.is-attention .bw-sum-text { color: var(--amber); }
+.bw-sum-title { color: var(--text-heading); font-weight: 600; }
+.bw-sum-text { font-size: var(--fs-sm); }
+.bw-preview { flex: 1 1 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bw-thread[open] .bw-preview { display: none; }
+.bw-clearable > summary { padding-right: 54px; }
+.bw-clearable + .bw-btn {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: 0;
+  width: 44px;
+  min-height: 34px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-lg);
+}
+.bw-thread .bw-job { background: transparent; border: none; padding: 0 3px; }
+.bw-thread .bw-job + .bw-job { border-top: 1px solid var(--border-subtle); padding-top: 6px; }
 .bw-thread > summary:focus-visible { outline: 2px solid var(--brass); outline-offset: -2px; }
 .bw-btn:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
 .bw-list { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 8px; }
@@ -14848,7 +14880,7 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 #ide-browser-work .bw-list { max-height: 240px; overflow-y: auto; }
 #pulse-browser-work { padding: 10px 12px; border-left-color: var(--steel); }
 @media (max-width: 768px), (pointer: coarse) {
-  .bw-btn { min-height: 44px; }
+  .bw-btn, .bw-clearable + .bw-btn { min-height: 44px; }
   .bw-thread > summary { min-height: 44px; padding-block: 11px; box-sizing: border-box; }
 }
 

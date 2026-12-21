@@ -1,6 +1,10 @@
 # Independent browser checks
 
-Ask for the result you need in your thread. Browser work appears in the thread and activity view when the host reports it. Keep working hides progress locally. Cancelling stops only the selected job. Reconnect to check its last state if the reply is lost. A stale status cannot confirm that a task has stopped.
+Browser work shows what THEO is doing in a separate browser for your session. It can check a public page, use a signed-in site or run browser tests. Your own tabs stay untouched. Ask for the result in your thread. Open Pulse or the release panel to see tasks across sessions on the paired PC.
+
+In the thread, select the status row for details and any reason the PC supplied. Completed tasks fold into one line. Use the × to dismiss a single completed task. If several tasks are listed, expand the row to dismiss them individually. Dismissal hides a result locally.
+
+**Hide progress** leaves the task running. **Cancel task** asks the PC to stop only that task. New problems reopen the details. If the reply is lost, reconnect to check the last state. A stale status cannot confirm that a task has stopped.
 
 PWA Speed keeps its own selection, schedule and cancel command. Ready counts describe verified builds. Only completed measurements count toward results. During a release a changing app waits until the deployment settles. Quiet Host, low capacity or protected timing may delay a check. The scheduler automatically rechecks the same run.
 

@@ -1094,17 +1094,17 @@
       return { deviceId: bw.deviceId, offline, jobs };
     }
 
-    // A finished task opens its conversation's row again: the owner hid the progress, not the result.
+    // Surface new problems even if the owner hid earlier progress.
     function snapshot(now = Date.now()) {
       const data = read(now);
       const ids = new Set();
       for (const job of data?.jobs || []) {
         ids.add(job.id);
-        const before = lastState.get(job.id);
-        if (before !== undefined && before !== job.state && job.terminal && job.state !== 'cancelled' && job.threadId) {
+        const status = job.stale ? 'stale' : job.state;
+        if (attention(job) && lastState.get(job.id) !== status && job.threadId) {
           collapsed.delete(job.threadId);
         }
-        lastState.set(job.id, job.state);
+        lastState.set(job.id, status);
         if (messages.has(job.id) && messages.get(job.id).state !== job.state) messages.delete(job.id);
       }
       for (const id of lastState.keys()) if (!ids.has(id)) lastState.delete(id);
@@ -1175,7 +1175,7 @@
         off ? ' aria-disabled="true"' : ''}>${esc(text)}</button>`;
     }
 
-    function jobHtml(job, now, where) {
+    function jobHtml(job, now, where, single = false) {
       const kind = KINDS[job.kind] || 'Browser task';
       const session = where === 'thread' ? null : sessionOf(job.threadId);
       const owner = where === 'thread' ? '' : session ? String(session.title || 'Untitled session').slice(0, 60) :
@@ -1195,12 +1195,13 @@
       const actions = [
         job.active && wired && job.cancellable ? button('cancel', busy ? 'Cancelling…' : 'Cancel task', job.id,
           { off: !canCancel(job), danger: true, label: (busy ? 'Cancelling… ' : 'Cancel task: ') + kind }) : '',
+        single && job.active ? button('keep', 'Hide progress', job.threadId) : '',
         session ? `<button type="button" class="bw-btn" data-dp-key="bw-open-${esc(job.id)}" data-open-chat="${esc(session.id)}">Open conversation</button>` : '',
-        job.terminal ? button('dismiss', 'Dismiss', job.id, { label: 'Dismiss: ' + kind + ' ' + STATES[job.state].toLowerCase() }) : ''
+        job.terminal && !(single && job.state === 'completed') ? button('dismiss', 'Dismiss', job.id, { label: 'Dismiss: ' + kind + ' ' + STATES[job.state].toLowerCase() }) : ''
       ].join('');
       return `<div class="bw-job ${tone(job)}" data-dp-key="bw-job-${esc(job.id)}" data-bw-job="${esc(job.id)}"
           data-bw-state="${esc(job.stale ? 'stale' : job.state || 'unknown')}">
-        <div class="bw-job-head"><strong>${esc(kind)}</strong><span class="bw-chip" role="status">${esc(chip(job))}</span></div>
+        ${single ? '' : `<div class="bw-job-head"><strong>${esc(kind)}</strong><span class="bw-chip" role="status">${esc(chip(job))}</span></div>`}
         ${owner ? `<div class="bw-job-owner">${esc(owner)}</div>` : ''}
         ${job.reason ? `<div class="bw-job-reason">${esc(job.reason)}</div>` : ''}
         ${meta ? `<div class="bw-job-meta tabular">${esc(meta)}</div>` : ''}
@@ -1214,17 +1215,34 @@
       const data = snapshot(now);
       const jobs = data ? data.jobs.filter(j => j.threadId === id && !dismissed.has(j.id)).sort(order) : [];
       if (!jobs.length) return '';
-      const lead = jobs.length === 1 ? [chip(jobs[0]), jobs[0].reason].filter(Boolean).join(' · ') : countsText(jobs);
-      // dom-patch.js keeps a reader's own toggle and follows this flag when the app folds or opens the row.
-      const open = !collapsed.has(id);
-      return `<details class="bw-thread ${tone(jobs[0])}" data-dp-key="bw-thread" data-bw-thread="${esc(id)}"
+      const first = jobs[0];
+      const single = jobs.length === 1;
+      const done = jobs.every(j => j.state === 'completed');
+      const titles = { signed: 'Signed-in browser', public: 'Public page check', suite: 'Browser tests' };
+      const title = single ? titles[first.kind] || 'Browser task' : 'Browser work';
+      const lead = single ? chip(first) : countsText(jobs);
+      const hint = single && first.kind === 'signed'
+        ? 'THEO uses a separate signed-in browser. Your tabs stay untouched.'
+        : 'THEO works in a separate browser. Your tabs stay untouched.';
+      // A reader can expand a completed result. DOM patch preserves that choice on refresh.
+      if (done) collapsed.delete(id);
+      const open = !done && !collapsed.has(id);
+      const clear = single && done;
+      return `<details class="bw-thread ${tone(first)}${clear ? ' bw-clearable' : ''}" data-dp-key="bw-thread-${esc(id)}" data-bw-thread="${esc(id)}"
           data-rendered-open="${open ? 1 : 0}"${open ? ' open' : ''}>
-        <summary><span class="bw-sum-title">Browser work</span><span class="bw-sum-text${
-          jobs.length === 1 ? ' is-single' : ''}">${esc(lead)}</span></summary>
-        <div class="bw-list">${jobs.map(j => jobHtml(j, now, 'thread')).join('')}</div>
-        ${jobs.some(j => j.active) ? `<div class="bw-actions bw-keep">${button('keep', 'Keep working', id)}
-          <span class="bw-hint">Hides this progress. The task keeps running.</span></div>` : ''}
-      </details>`;
+        <summary>
+          <svg class="bw-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            ${done ? '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>' :
+              '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M6 6.5h.1M9 6.5h.1"/>'}
+          </svg>
+          <span class="bw-sum-title">${esc(title)}</span>
+          <span class="bw-sum-text" role="status">${esc(lead)}</span>
+          ${single && first.reason ? `<span class="bw-preview">${esc(first.reason)}</span>` : ''}
+        </summary>
+        <div class="bw-list">${jobs.map(j => jobHtml(j, now, 'thread', single)).join('')}</div>
+        <div class="bw-actions bw-keep">${!single && jobs.some(j => j.active) ? button('keep', 'Hide progress', id) : ''}
+          <span class="bw-hint">${hint}</span></div>
+      </details>${clear ? button('dismiss', '\u00d7', first.id, { label: 'Dismiss completed task' }) : ''}`;
     }
 
     // Every browser task of the paired PC, beside the release line and PWA Speed.
@@ -1340,7 +1358,7 @@
 
     document.addEventListener('click', e => {
       const fold = e.target.closest?.('details.bw-thread > summary');
-      if (fold) {
+      if (fold && !fold.parentElement.classList.contains('is-done')) {
         // The browser toggles the row after this handler: record where it is going.
         const row = fold.parentElement;
         if (row.open) collapsed.add(row.dataset.bwThread);

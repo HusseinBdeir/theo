@@ -241,8 +241,8 @@ async function exercise(cdp, phone) {
     assert.equal(await js('__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId'), 'thread-1');
     assert.deepEqual(await js(`[$all('${strip} .bw-thread').length, $q('${strip} .bw-thread').open, $all('${strip} .bw-job').map(j => j.dataset.bwJob).join()]`),
       [1, true, 'job-a']);
-    // Open, the one task speaks for itself. Folded, the summary line carries its status.
-    assert.equal((await text(strip + ' summary')).trim(), 'Browser work');
+    // Keep the task and status visible in both states.
+    assert.match(await text(strip + ' summary'), /Public page check\s*Waiting/);
     assert.equal(await js(`$all('${strip} [data-open-chat]').length`), 0);
     assert.deepEqual(await js(`$all('${strip} [data-bw-act]').map(b => b.dataset.bwAct)`), ['cancel', 'keep']);
     await layout(js, strip, phone);
@@ -250,7 +250,7 @@ async function exercise(cdp, phone) {
     await activate(`${strip} [data-bw-act="keep"]`);
     assert.deepEqual(await js(`[$q('${strip} .bw-thread').open, $q('${strip}').hidden, document.activeElement.tagName]`), [false, false, 'SUMMARY']);
     assert.equal(await js(`$q('${strip} [data-bw-act="keep"]').checkVisibility()`), false);
-    assert.match(await text(strip + ' summary'), /Browser work\s*Waiting · ISABI is measuring release speed/);
+    assert.match(await text(strip + ' summary'), /Public page check\s*Waiting\s*ISABI is measuring release speed/);
     await js('setWork(work.jobs)');
     assert.equal(await js(`$q('${strip} .bw-thread').open`), false, 'a new snapshot leaves hidden progress hidden');
     await activate(`${strip} summary`);
@@ -274,7 +274,7 @@ async function exercise(cdp, phone) {
     // An older snapshot still in flight must not bring the cancelled job back to life.
     await js(`__theoTestWs.getState().browserWork = { deviceId: 'theo-laptop', jobs: [job('job-a', 'queued', { updatedAt: Date.now() - 5000 })] };
       __theoTestWs.renderAll()`);
-    assert.match(await text(strip + ' .bw-chip'), /^Cancelled$/);
+    assert.match(await text(strip + ' .bw-sum-text'), /^Cancelled$/);
     await js('setWork(work.jobs)');
     await activate(`${strip} [data-bw-act="dismiss"]`);
     assert.ok(await js(`$q('${strip}').hidden && !$q('${strip} .bw-job')`));
@@ -325,14 +325,33 @@ async function exercise(cdp, phone) {
     assert.equal(await js(`$q('${strip} [data-bw-act="cancel"]').getAttribute('aria-disabled')`), null);
     assert.equal(await calls(), 4, 'no command was kept for later');
 
-    // Finished work shows its result in the conversation, even after the owner hid the progress.
+    // Finished work stays compact and can be cleared without opening the details.
     await js(`setWork([job('job-i', 'working', {})])`);
     await activate(`${strip} [data-bw-act="keep"]`);
     assert.equal(await js(`$q('${strip} .bw-thread').open`), false);
     await js(`setWork([job('job-i', 'completed', { reason: 'Both pages returned 200', cancellable: false })])`);
+    assert.equal(await js(`$q('${strip} .bw-thread').open`), false);
+    assert.match(await text(strip), /Completed[\s\S]*Both pages returned 200/);
+    await activate(`${strip} summary`);
+    assert.match(await text(strip), /Updated just now/);
+    await js('setWork(work.jobs)');
     assert.equal(await js(`$q('${strip} .bw-thread').open`), true);
-    assert.match(await text(strip), /Completed[\s\S]*Both pages returned 200[\s\S]*Updated just now/);
-    assert.deepEqual(await js(`$all('${strip} [data-bw-act]').map(b => b.dataset.bwAct)`), ['dismiss']);
+    await js(`setWork([job('job-t', 'working', {kind:'signed'})])`);
+    await js(`setWork([job('job-t', 'completed', {kind:'signed'})])`);
+    assert.equal(await js(`$q('${strip} .bw-thread').open`), false);
+    assert.match(await text(strip), /Signed-in browser\s*Completed/);
+    assert.ok(await js(`$q('${strip}').offsetHeight <= 48`));
+    await layout(js, strip, phone);
+    await shot((phone ? 'phone' : 'desktop') + '-completed');
+    await activate(`${strip} [data-bw-act="dismiss"]`);
+    assert.equal(await js(`$q('${strip}').hidden`), true);
+    assert.equal(await calls(), 4);
+    await js(`setWork([job('job-u', 'working'), job('job-v', 'working')])`);
+    await activate(`${strip} [data-bw-act="keep"]`);
+    await js(`setWork([job('job-u', 'working'), job('job-v', 'completed')])`);
+    assert.equal(await js(`$q('${strip} .bw-thread').open`), false, 'one success keeps other progress hidden');
+    await js(`setWork([job('job-u', 'failed')])`);
+    assert.equal(await js(`$q('${strip} .bw-thread').open`), true);
     // Uncertain, interrupted, failed and a state this build does not know: words only, never a retry or resume.
     await js(`setWork([
       job('job-j', 'uncertain', { kind: 'signed', reason: 'The save reply was lost' }),
