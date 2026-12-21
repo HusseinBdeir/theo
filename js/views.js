@@ -1421,6 +1421,499 @@
   }
   S.browserWork = createBrowserWorkView();
 
+  // Wave 2 Release Continuity (v1 frozen contract):
+  // row.releaseContinuity = { token, state, observedAt, nextAt, reason, noticeId?, version? }
+  // States: waiting | checking | retry | queued | releasing | verifying | verified | blocked | cancelled.
+  // Non-terminal evidence > 120s is stale and displaces "running". Terminal notices (verified, blocked, cancelled)
+  // persist in the sidebar and original thread while idle and across reconnects without starting a model turn.
+  function createReleaseContinuityView() {
+    const esc = S.esc;
+    const STALE_MS = 120000;
+    const REFRESH_MS = 15000;
+    const STATE_LABELS = {
+      waiting: 'Waiting',
+      checking: 'Checking',
+      retry: 'Retry scheduled',
+      queued: 'Queued',
+      releasing: 'Releasing',
+      verifying: 'Verifying',
+      verified: 'Verified',
+      blocked: 'Blocked',
+      cancelled: 'Cancelled'
+    };
+    const TERMINAL = new Set(['verified', 'blocked', 'cancelled']);
+    const ACTIVE_WORK = new Set(['checking', 'releasing', 'verifying']);
+    const seenByRowKey = new Map();
+    const lastEffectiveByRowId = new Map();
+    let activeThreadId = '';
+    let timer = null;
+
+    function fallbackClean(text, max = 160) {
+      if (typeof S.sanitizeReleaseContinuityText === 'function') {
+        return S.sanitizeReleaseContinuityText(text, max);
+      }
+      return String(text ?? '')
+        .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[link removed]')
+        .replace(/(?:\b[a-z]:[\\/]|\\\\|~[\\/]|\/(?:Users|home|tmp|var|private|etc|opt|mnt|root|srv)\/)\S*/gi, '[path removed]')
+        .replace(/(?:\.\.?[\\/]\S+|\b[\w.-]+(?:[\\/][\w.-]+)+\.(?:py|js|cjs|mjs|json|txt|md|log|ps1|cmd|sh|exe|html|css)\b)/gi, '[path removed]')
+        .replace(/(?:^|\s)(?:--[a-zA-Z0-9][\w-]*(?:=\S+)?|-[uU]\b)/g, ' [arg removed]')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, max);
+    }
+
+    function fallbackNormalize(raw) {
+      if (typeof S.normalizeReleaseContinuity === 'function') {
+        return S.normalizeReleaseContinuity(raw);
+      }
+      if (raw === undefined) return undefined;
+      if (raw === null) return null;
+      if (typeof raw !== 'object' || Array.isArray(raw)) {
+        return { token: '', state: 'unknown', rawState: '', known: false, terminal: false, observedAt: 0, nextAt: 0, reason: '' };
+      }
+      const rawToken = typeof raw.token === 'string' ? fallbackClean(raw.token, 120) : '';
+      const token = /\[(?:link|path|arg) removed\]/.test(rawToken) ? '' : rawToken;
+      const rawState = typeof raw.state === 'string' ? raw.state.trim().toLowerCase() : '';
+      const known = Object.hasOwn(STATE_LABELS, rawState);
+      const state = known ? rawState : 'unknown';
+      const terminal = TERMINAL.has(state);
+      const toMs = (v) => {
+        const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) || Date.parse(v) : 0;
+        return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+      };
+      const observedAt = toMs(raw.observedAt);
+      const nextAt = toMs(raw.nextAt);
+      const reason = fallbackClean(raw.reason, 160);
+      const verRaw = typeof raw.version === 'string' ? fallbackClean(raw.version, 40) : '';
+      const version = verRaw && !/\[(?:link|path|arg) removed\]/.test(verRaw) && /^[vV]?[0-9A-Za-z][0-9A-Za-z._+-]{0,39}$/.test(verRaw) ? verRaw : '';
+      const rawNotice = typeof raw.noticeId === 'string' ? fallbackClean(raw.noticeId, 160) : '';
+      const noticeId = rawNotice && !/\[(?:link|path|arg) removed\]/.test(rawNotice) ? rawNotice : terminal && token ? `${token}:${state}` : '';
+      return { token, state, rawState: rawState.slice(0, 40), known, terminal, observedAt, nextAt, reason, ...(noticeId ? { noticeId } : {}), ...(version ? { version } : {}) };
+    }
+
+    function reconcileRowRc(row) {
+      if (!row || !row.id || row.isLinkedDraft || row.id === '__new__') return null;
+      const key = `${row.deviceId || ''}\0${row.id}`;
+      if (row.releaseContinuity === undefined || row.releaseContinuity === null) {
+        seenByRowKey.delete(key);
+        return null;
+      }
+      const next = fallbackNormalize(row.releaseContinuity);
+      if (!next) return null;
+      const prev = seenByRowKey.get(key);
+      let chosen = next;
+      if (prev) {
+        if (typeof S.pickWinningReleaseContinuity === 'function') {
+          chosen = S.pickWinningReleaseContinuity(prev, next) || next;
+        } else if (prev.token && prev.token === next.token) {
+          if (prev.terminal && !next.terminal) chosen = prev;
+          else if (prev.observedAt > 0 && next.observedAt > 0 && next.observedAt < prev.observedAt && next.known) chosen = prev;
+        }
+      }
+      seenByRowKey.set(key, chosen);
+      if (seenByRowKey.size > 600) {
+        const firstKey = seenByRowKey.keys().next().value;
+        if (firstKey !== undefined) seenByRowKey.delete(firstKey);
+      }
+      return chosen;
+    }
+
+    function fmtAge(ms) {
+      const clamped = Math.max(0, ms);
+      if (clamped < 5000) return 'just now';
+      if (clamped < 60000) return `${Math.floor(clamped / 1000)}s ago`;
+      const mins = Math.floor(clamped / 60000);
+      if (mins < 60) return `${mins}m ago`;
+      const hrs = Math.floor(mins / 60);
+      const rem = mins % 60;
+      return rem ? `${hrs}h ${rem}m ago` : `${hrs}h ago`;
+    }
+
+    function fmtSpan(ms) {
+      const clamped = Math.max(0, ms);
+      if (clamped < 60000) return `${Math.max(1, Math.floor(clamped / 1000))}s`;
+      const mins = Math.floor(clamped / 60000);
+      if (mins < 60) return `${mins}m`;
+      const hrs = Math.floor(mins / 60);
+      const rem = mins % 60;
+      return rem ? `${hrs}h ${rem}m` : `${hrs}h`;
+    }
+
+    function fmtUntil(ms) {
+      if (ms <= 0) return 'due now';
+      if (ms < 60000) return `in ${Math.max(1, Math.ceil(ms / 1000))}s`;
+      const mins = Math.ceil(ms / 60000);
+      if (mins < 60) return `in ${mins}m`;
+      const hrs = Math.floor(mins / 60);
+      const rem = mins % 60;
+      return rem ? `in ${hrs}h ${rem}m` : `in ${hrs}h`;
+    }
+
+    function isOfflineForRow(row) {
+      const navOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      return Boolean(navOffline || S.isSurfaceOffline?.() || isRowHostOffline?.(row));
+    }
+
+    function evaluate(row, now = Date.now()) {
+      const rc = reconcileRowRc(row);
+      if (!rc) return null;
+      const offline = isOfflineForRow(row);
+      const unknown = !rc.known;
+      const terminal = rc.terminal;
+      const skew = !terminal && !unknown && rc.observedAt > 0 && rc.observedAt - now > STALE_MS;
+      const missingTime = !terminal && !unknown && !(rc.observedAt > 0);
+      const expired = !terminal && !unknown && rc.observedAt > 0 && now - rc.observedAt > STALE_MS;
+      const stale = !terminal && !unknown && (missingTime || expired || skew);
+      const stageLabel = unknown ? 'Status unknown' : STATE_LABELS[rc.state];
+      const effectiveState = unknown ? 'unknown' : stale ? 'stale' : offline && !terminal ? `offline:${rc.state}` : rc.state;
+
+      const badgeText = unknown
+        ? 'Status unknown'
+        : stale
+          ? `Stale · ${stageLabel}`
+          : offline && !terminal
+            ? `Offline · ${stageLabel}`
+            : stageLabel;
+
+      const pillText =
+        rc.state === 'verified' && rc.version
+          ? `Verified · ${rc.version}`
+          : badgeText;
+
+      const verifiedText = skew
+        ? 'Clock mismatch'
+        : !(rc.observedAt > 0)
+          ? 'Last check unknown'
+          : `Last verified ${fmtAge(now - rc.observedAt)}`;
+
+      let nextText = '';
+      if (offline && !terminal) {
+        nextText = 'Reconnect host to refresh release status';
+      } else if (unknown) {
+        nextText = 'Check host release status before retrying';
+      } else if (stale) {
+        nextText =
+          rc.nextAt > now
+            ? `Supervisor check ${fmtUntil(rc.nextAt - now)}`
+            : 'Host check overdue — awaiting reconciliation';
+      } else {
+        const checkSuffix = rc.nextAt > 0 ? ` (check ${fmtUntil(rc.nextAt - now)})` : '';
+        switch (rc.state) {
+          case 'waiting':
+            nextText = `Host will recheck availability${checkSuffix}`;
+            break;
+          case 'checking':
+            nextText = `Preflight checks in progress${checkSuffix}`;
+            break;
+          case 'retry':
+            nextText =
+              rc.nextAt > 0
+                ? rc.nextAt > now
+                  ? `Automatic retry ${fmtUntil(rc.nextAt - now)}`
+                  : 'Automatic retry due now'
+                : 'Automatic retry scheduled';
+            break;
+          case 'queued':
+            nextText = `Queued in release line${checkSuffix}`;
+            break;
+          case 'releasing':
+            nextText = `Deploying and syncing release${checkSuffix}`;
+            break;
+          case 'verifying':
+            nextText = `Verifying live deployment${checkSuffix}`;
+            break;
+          case 'verified':
+            nextText = 'Release complete — no action needed';
+            break;
+          case 'blocked':
+            nextText = 'Review the existing request before retrying';
+            break;
+          case 'cancelled':
+            nextText = 'Cancelled — start a new release if needed';
+            break;
+          default:
+            nextText = 'Check host release status';
+        }
+      }
+
+      const correctionText = unknown
+        ? 'Unrecognized release status from host. Live status paused until valid evidence arrives.'
+        : skew
+          ? 'Host and device clocks disagree by over 2m. Live status paused until clocks agree.'
+          : stale && missingTime
+            ? `Missing verification timestamp after ${stageLabel}. Live status paused until host reconciles.`
+            : stale
+              ? `No supervisor update for ${fmtSpan(now - rc.observedAt)} after ${stageLabel}. Live status paused until host reconciles.`
+              : offline && !terminal
+                ? 'Host is offline. Showing last received release status.'
+                : '';
+
+      const tone =
+        rc.state === 'blocked'
+          ? 'is-blocked'
+          : stale || unknown
+            ? 'is-attention'
+            : rc.state === 'verified'
+              ? 'is-verified'
+              : rc.state === 'cancelled'
+                ? 'is-cancelled'
+                : offline && !terminal
+                  ? 'is-offline'
+                  : ACTIVE_WORK.has(rc.state)
+                    ? 'is-active'
+                    : 'is-waiting';
+
+      const pillCls =
+        rc.state === 'blocked'
+          ? 'rel-left'
+          : stale || unknown
+            ? 'rel-stale'
+            : rc.state === 'verified'
+              ? 'rel-live'
+              : offline && !terminal
+                ? ''
+                : ACTIVE_WORK.has(rc.state)
+                  ? 'rel-now'
+                  : rc.state === 'cancelled'
+                    ? ''
+                    : 'rel-next';
+
+      const iconKind =
+        rc.state === 'blocked'
+          ? 'blocked'
+          : stale || unknown
+            ? 'alert'
+            : rc.state === 'verified'
+              ? 'verified'
+              : rc.state === 'cancelled'
+                ? 'cancelled'
+                : ACTIVE_WORK.has(rc.state) && !offline
+                  ? 'active'
+                  : 'clock';
+
+      const tip = [badgeText, rc.version || '', rc.reason || '', correctionText || '', verifiedText, nextText]
+        .filter(Boolean)
+        .join(' · ');
+      const noticeId = rc.noticeId || (terminal && rc.token ? `${rc.token}:${rc.state}` : '');
+      const sig = `${effectiveState}|${pillText}|${rc.reason}|${rc.version || ''}|${noticeId}|${verifiedText}|${nextText}`;
+
+      return {
+        token: rc.token,
+        state: rc.state,
+        effectiveState,
+        known: rc.known,
+        unknown,
+        terminal,
+        stale,
+        skew,
+        offline,
+        observedAt: rc.observedAt,
+        nextAt: rc.nextAt,
+        reason: rc.reason,
+        version: rc.version || '',
+        noticeId,
+        stageLabel,
+        badgeText,
+        pillText,
+        verifiedText,
+        nextText,
+        correctionText,
+        tone,
+        pillCls,
+        iconKind,
+        tip,
+        sig
+      };
+    }
+
+    function iconSvg(kind) {
+      if (kind === 'verified') {
+        return '<svg class="rc-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="m5.3 8.2 1.9 1.9 3.6-3.8"/></svg>';
+      }
+      if (kind === 'blocked') {
+        return '<svg class="rc-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="m5.7 5.7 4.6 4.6M10.3 5.7l-4.6 4.6"/></svg>';
+      }
+      if (kind === 'alert') {
+        return '<svg class="rc-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 1.6 13.4h12.8L8 2.2Z"/><path d="M8 6.2v3.4M8 11.7h.01"/></svg>';
+      }
+      if (kind === 'cancelled') {
+        return '<svg class="rc-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="m3.7 12.3 8.6-8.6"/></svg>';
+      }
+      if (kind === 'active') {
+        return '<svg class="rc-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2v3M8 10.8v3M2.2 8h3M10.8 8h3"/><circle cx="8" cy="8" r="2.2"/></svg>';
+      }
+      return '<svg class="rc-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.5v3.7l2.5 1.6"/></svg>';
+    }
+
+    function pillHtml(viewOrRow, now = Date.now()) {
+      const v = viewOrRow && viewOrRow.sig ? viewOrRow : evaluate(viewOrRow, now);
+      if (!v) return '';
+      scheduleTimer(now);
+      const cls = ['ide-row-pill', 'rel-pill', 'rc-pill', 'rel-word', 'tabular', v.pillCls].filter(Boolean).join(' ');
+      return `<span class="${cls}" data-rc-pill="1" data-rc-state="${esc(v.effectiveState)}"${v.token ? ` data-rc-token="${esc(v.token)}"` : ''}${v.noticeId ? ` data-rc-notice-id="${esc(v.noticeId)}"` : ''} data-micro-tip="${esc(v.tip)}" aria-label="${esc(`Release: ${v.tip}`)}">${iconSvg(v.iconKind)}<span>${esc(v.pillText)}</span></span>`;
+    }
+
+    function noticeHtml(row, now = Date.now()) {
+      const v = evaluate(row, now);
+      if (!v) return '';
+      const bodyParts = [v.correctionText, v.reason].filter(Boolean);
+      return `<div class="rc-notice ${v.tone}" data-dp-key="rc-notice-${esc(row.id)}" data-rc-state="${esc(v.effectiveState)}"${v.token ? ` data-rc-token="${esc(v.token)}"` : ''}${v.noticeId ? ` data-rc-notice-id="${esc(v.noticeId)}"` : ''}>
+        <div class="rc-head">
+          ${iconSvg(v.iconKind)}
+          <strong class="rc-title">Release</strong>
+          <span class="rc-badge">${esc(v.badgeText)}</span>
+          ${v.version ? `<span class="rc-ver tabular">${esc(v.version)}</span>` : ''}
+        </div>
+        ${bodyParts.length ? `<div class="rc-body">${bodyParts.map((p) => `<div>${esc(p)}</div>`).join('')}</div>` : ''}
+        <div class="rc-meta tabular">
+          <span class="rc-verified-at">${esc(v.verifiedText)}</span>
+          <span class="rc-next">${esc(v.nextText)}</span>
+        </div>
+      </div>`;
+    }
+
+    function isDisplacingRunning(row, detail = null, liveStream = null, now = Date.now()) {
+      if (!row || row.releaseContinuity == null) return false;
+      const v = evaluate(row, now);
+      if (!v) return false;
+      // A later conversation turn has its own lifetime. Its Stop button must
+      // not depend on the health of a previous release.
+      if (row.status === 'working' && row.runStartedAt && !v.offline) return false;
+      const live = liveStream || S.liveStreamsByThreadId?.get?.(row.id);
+      const hasNewerLive = Boolean(
+        live &&
+          live.status === 'working' &&
+          !(Number(live.pendingPermissionCount || 0) > 0) &&
+          now - Number(live.receivedAt || 0) < 45000 &&
+          (!v.terminal || Number(live.receivedAt || 0) > (v.observedAt || 0) + 1000)
+      );
+      if (hasNewerLive) return false;
+      const msgs = (detail || S.threadsCache?.[row.id])?.messages;
+      const lastMsg = Array.isArray(msgs) && msgs.length ? msgs[msgs.length - 1] : null;
+      const hasNewerOptimistic = Boolean(
+        lastMsg?.optimistic &&
+          now - Number(lastMsg.optimisticAt || 0) < 90000 &&
+          Number(lastMsg.optimisticAt || 0) > (v.observedAt || 0) + 500
+      );
+      if (hasNewerOptimistic) return false;
+      return true;
+    }
+
+    function findRow(id) {
+      if (!id) return null;
+      return (S.appState?.rows || []).find((r) => r && r.id === id && !r.draft) || null;
+    }
+
+    function scheduleTimer(now = Date.now()) {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+      let wait = Infinity;
+      for (const r of rows) {
+        if (!r || r.archived || r.releaseContinuity == null) continue;
+        const v = evaluate(r, now);
+        if (!v) continue;
+        lastEffectiveByRowId.set(r.id, v.effectiveState);
+        if (v.terminal || v.unknown) continue;
+        wait = Math.min(wait, REFRESH_MS);
+        if (!v.stale && v.observedAt > 0) {
+          wait = Math.min(wait, Math.max(40, v.observedAt + STALE_MS - now + 25));
+        }
+        if (v.nextAt > now) {
+          wait = Math.min(wait, Math.max(40, v.nextAt - now + 25));
+        }
+      }
+      if (wait < Infinity) {
+        timer = setTimeout(onTick, Math.max(40, Math.min(wait, STALE_MS + 100)));
+      }
+    }
+
+    function paintThread(now = Date.now()) {
+      const row = activeThreadId ? findRow(activeThreadId) : null;
+      const html = row ? noticeHtml(row, now) : '';
+      let el = typeof document !== 'undefined' && document.getElementById ? document.getElementById('chat-release-continuity') : null;
+      if (!el) {
+        if (!html) {
+          scheduleTimer(now);
+          return;
+        }
+        const anchor = document.getElementById('chat-wait-watch');
+        if (!anchor) return;
+        el = document.createElement('div');
+        el.id = 'chat-release-continuity';
+        el.setAttribute('role', 'status');
+        el.hidden = true;
+        anchor.after(el);
+      }
+      S.domPatch.runWhenPointerFree(el, 'release-continuity-thread', () => {
+        const freshRow = activeThreadId ? findRow(activeThreadId) : null;
+        const freshHtml = freshRow ? noticeHtml(freshRow, Date.now()) : '';
+        if (el._rcHtml !== freshHtml) {
+          S.domPatch.setHtml(el, freshHtml);
+          el._rcHtml = freshHtml;
+        }
+        el.hidden = !freshHtml;
+      });
+      scheduleTimer(now);
+    }
+
+    function renderThread(row, isNewDraft) {
+      activeThreadId = isNewDraft || !row?.id || row.id === '__new__' ? '' : String(row.id);
+      paintThread(Date.now());
+    }
+
+    function onTick() {
+      timer = null;
+      const now = Date.now();
+      let anyFlipped = false;
+      const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+      for (const r of rows) {
+        if (!r || r.archived || r.releaseContinuity == null) continue;
+        const prevEff = lastEffectiveByRowId.get(r.id);
+        const v = evaluate(r, now);
+        if (v && prevEff && prevEff !== v.effectiveState) {
+          anyFlipped = true;
+        }
+      }
+      paintThread(now);
+      S.renderSessionsView?.();
+      S.renderIdeSidebar?.();
+      if (anyFlipped) {
+        S.syncAndRenderEditorTabs?.();
+        if (S.prefs?.activeTab === 'chat') S.renderChatView?.();
+      }
+      scheduleTimer(now);
+    }
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) onTick();
+      });
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', () => onTick());
+      window.addEventListener('offline', () => onTick());
+    }
+
+    return { evaluate, pillHtml, noticeHtml, isDisplacingRunning, renderThread, paint: onTick };
+  }
+  S.releaseContinuity = createReleaseContinuityView();
+
+  function getReleaseContinuityView(row, now = Date.now()) {
+    return S.releaseContinuity.evaluate(row, now);
+  }
+
+  function renderReleaseContinuityPillHtml(viewOrRow, now = Date.now()) {
+    return S.releaseContinuity.pillHtml(viewOrRow, now);
+  }
+
+  function isReleaseContinuityDisplacingRunning(row, detail = null, liveStream = null, now = Date.now()) {
+    return S.releaseContinuity.isDisplacingRunning(row, detail, liveStream, now);
+  }
+
   // PWA Speed belongs to one Hub across the fleet. Keep form values and an
   // unconfirmed command in this tab, separate from the confirmed snapshots.
   function createPwaAuditPanel() {
@@ -4457,7 +4950,7 @@
 
   function activityWarning(row) {
     if (!row || row.archived || row.draft || S.isSurfaceOffline?.() || S.isRowHostOffline?.(row)) return '';
-    if (row.preflight?.state === 'stalled') return 'Release checks stopped';
+    if (!row.releaseContinuity && row.preflight?.state === 'stalled') return 'Release checks stopped';
     if ((S.hasUnresolvedCutOff?.(row) ?? row.cutOff) && row.status !== 'working') return 'Turn interrupted';
     // Ignore failed jobs from an older turn once a more recent task has run.
     const latest = row.bgTasks?.reduce((best, t) => !best || t?.startedAt > best.startedAt ? t : best, null);
@@ -4480,7 +4973,7 @@
 
   function activityBadge(row, showText = false) {
     const reason = activityWarning(row);
-    const background = row?.preflight?.state === 'running' && !S.isRowHostOffline?.(row) && !S.isSurfaceOffline?.();
+    const background = !row?.releaseContinuity && row?.preflight?.state === 'running' && !S.isRowHostOffline?.(row) && !S.isSurfaceOffline?.();
     if (!reason && !background) return '';
     const kind = reason ? 'stalled' : 'background';
     const label = reason ? 'Stalled' : 'Background';
@@ -4514,7 +5007,7 @@
     }
     const warning = activityWarning(row);
     if (warning) return state('stalled', 'Stalled', warning);
-    const pf = row.preflight;
+    const pf = row.releaseContinuity ? null : row.preflight;
     if (pf?.state === 'running') return state('background', 'Background', 'Release checks', pf.startedAt);
     if (pf) return state('idle', 'Unverified', 'Release process unconfirmed');
     if (bg) {
@@ -4573,6 +5066,7 @@
   function renderChatBgTasks(activeRow, threadDetail, provKey, isNewDraft) {
     refreshSessionActivity(isNewDraft ? null : activeRow, threadDetail);
     S.browserWork.renderThread(activeRow, isNewDraft);
+    S.releaseContinuity.renderThread(activeRow, isNewDraft);
     const strip = S.$('chat-wait-watch');
     if (strip) {
       const content = isNewDraft ? '' : waitWatchHtml(activeRow, true);
@@ -6022,9 +6516,10 @@
 
   // A Sessions card's status, read by its left border and its dot: '' while idle.
   function sessionCardStatusClass(r) {
+    const rcDisplaces = isReleaseContinuityDisplacingRunning(r);
     return r.status === 'waiting'
       ? 'waiting'
-      : r.status === 'working'
+      : !rcDisplaces && r.status === 'working'
         ? 'working'
         : r.limitWait && !r.archived
           ? 'limit'
@@ -6953,6 +7448,7 @@
     return requests;
   }
   function phoneRunning(r) {
+    if (isReleaseContinuityDisplacingRunning(r)) return false;
     return !r.archived && !isRowHostOffline(r) && (r.status === 'working' || S.isSessionActivelyRunning?.(r.id) ||
       getSessionBackgroundTasks(r, S.threadsCache?.[r.id]).runningCount > 0);
   }
@@ -6961,8 +7457,10 @@
     const request = requests.get(r.id);
     if (request) return request.count > 1 ? request.count + ' requests' :
       ({pc:'Answer on PC', question:'Question', approval:'Approval', permission:'Permission', waiting:'Reply needed'})[request.kind] || 'Needs you';
+    const rcView = !r.archived ? getReleaseContinuityView(r) : null;
+    if (rcView) return rcView.badgeText;
     if (isRowHostOffline(r)) return 'Offline';
-    if (running || r.status === 'working') return 'Running';
+    if (running || (!isReleaseContinuityDisplacingRunning(r) && r.status === 'working')) return 'Running';
     if (r.unread) return 'Unread';
     if (r.status === 'completed') return 'Done';
     return r.statusLabel || r.status || '';
@@ -7087,7 +7585,9 @@
       ? `<span class="sess-device-badge ${devEntry?.online ? 'is-online' : ''}" aria-label="Host machine: ${S.esc(devLabel)}">${devEntry?.online ? '●' : '◐'} ${S.esc(devLabel)}</span>`
       : '';
     const isPinnedCard = S.isRowPinned(r);
-    const relMark = !r.archived && typeof S.getSessionReleaseMark === 'function' ? S.getSessionReleaseMark(r) : null;
+    const rcView = !r.archived ? getReleaseContinuityView(r) : null;
+    const rcDisplaces = Boolean(rcView && isReleaseContinuityDisplacingRunning(r, td));
+    const relMark = !r.archived && !rcView && typeof S.getSessionReleaseMark === 'function' ? S.getSessionReleaseMark(r) : null;
     const isSubCard = Boolean(subMeta?.isSubRow);
     const subCount = Number(subMeta?.subCount || 0);
     const subCollapsed = Boolean(subMeta?.subCollapsed);
@@ -7097,6 +7597,7 @@
         : '';
     // (Never for a session THEO cannot send to: a Codex turn running in a terminal is stopped there.)
     const isRunningOrLimit =
+      !rcDisplaces &&
       !S.isReadOnlySessionRecord(r) &&
       (r.status === 'working' ||
         r.dot === 'running' ||
@@ -7120,7 +7621,7 @@
         ? S.shortSidebarAge(S.getRowLastWorkedMs(r))
         : S.timeAgo(S.getRowLastWorkedMs(r));
     const request = phone && phoneRequests.get(r.id);
-    const activity = phone && !request && r.status === 'working' && !isRowHostOffline(r) &&
+    const activity = phone && !request && !rcDisplaces && r.status === 'working' && !isRowHostOffline(r) &&
       !S.isSurfaceOffline() && /^(?:running |browser |retry|reading |editing |writing |searching |testing |building |deploying )/i.test(String(r.statusLabel || '').trim()) &&
       String(r.statusLabel || '').trim().slice(0, 60);
     const wait = activityBadge(r, true) + waitWatchHtml(r);
@@ -7129,14 +7630,18 @@
     const delivery = phone && !request ? S.deliverySummary?.(r.id) : null;
     const pendingState = delivery ? (delivery.stage === 'attention' ? 'Not sent' : delivery.stage === 'saved' ? 'Queued on this phone' : '') : '';
     const draftState = phone && !request && r.id && S.sessionHasComposerDraft?.(r.id) ? 'Draft' : '';
-    const routineState = phone && phoneState(r, phoneRequests, sessBgRunning > 0 || S.isSessionActivelyRunning?.(r.id));
+    const routineState = phone && phoneState(r, phoneRequests, !rcDisplaces && (sessBgRunning > 0 || S.isSessionActivelyRunning?.(r.id)));
     const state = phone && (pendingState || activity ||
-      (draftState && !/^(running|offline)$/i.test(String(routineState || '')) && !request ? draftState : routineState) || 'Idle');
+      (draftState && !/^(running|offline)$/i.test(String(routineState || '')) && !request && !rcView ? draftState : routineState) || 'Idle');
     const subject = phone ? (isVerifiedLinkCheck(r, phoneRequests) ? 'Workspace link check' : phoneSessionTitle(r)) : r.title || 'Untitled Session';
     const context = isSubCard ? ['Linked', titleHint || subMeta?.orphanParentTitle].filter(Boolean).join(' ') :
       titleHint?.startsWith('#') ? [titleHint, r.folder].filter(Boolean).join(' · ') : titleHint || r.folder;
-    const statusText = context && /^(idle|done|completed)$/i.test(state) ? '' : S.esc(state || '');
-    const phoneMeta = phone && [wait && !request ? wait : statusText, context && S.esc(context)].filter(Boolean).join(' · ');
+    const rcPhoneMeta = phone && !request && !pendingState && rcView ? S.esc(`${rcView.verifiedText} · ${rcView.nextText}`) : '';
+    const statusText = rcPhoneMeta || (context && /^(idle|done|completed)$/i.test(state) ? '' : S.esc(state || ''));
+    const phoneMeta = phone && (rcPhoneMeta
+      ? [rcPhoneMeta, wait && !request ? wait : '', context && S.esc(context)]
+      : [wait && !request ? wait : statusText, context && S.esc(context)]
+    ).filter(Boolean).join(' · ');
     const ageHtml = ageStr ? `<span class="sess-meta-item sess-age">${S.esc(ageStr)}</span>` : '';
     const metaItems = phone ? [
       `<span class="sess-meta-item phone-state${request ? ' is-request' : ''}${pendingState === 'Not sent' ? ' is-attention' : ''}">${phoneMeta}</span>`
@@ -7165,7 +7670,11 @@
       !phone && grpObj ? `<span class="tag-pill sess-group-pill">${S.esc(grpObj.name)}</span>` : '',
       !r.archived && typeof S.renderLimitPillHtml === 'function' ? S.renderLimitPillHtml(r) : '',
       !r.archived && typeof S.renderCutOffPillHtml === 'function' ? S.renderCutOffPillHtml(r) : '',
-      relMark ? S.renderReleasePillHtml(relMark.cardText ? { ...relMark, text: relMark.cardText } : relMark) : '',
+      rcView
+        ? renderReleaseContinuityPillHtml(rcView)
+        : relMark
+          ? S.renderReleasePillHtml(relMark.cardText ? { ...relMark, text: relMark.cardText } : relMark)
+          : '',
       !phone && S.isClaudeDesktopRow(r) ? `<span class="session-origin-pill">Desktop</span>` : '',
       !phone && !r.archived && typeof S.renderAccountPillHtml === 'function' ? S.renderAccountPillHtml(S.getSessionAccountMark?.(r)) : '',
       !phone && ranOnModelLabel
@@ -7458,8 +7967,9 @@
 
     const activeTotalAll = rows.filter((r) => !r.archived).length;
     const runningIds = phone ? new Set(available.filter(phoneRunning).map(r => r.id)) : null;
-    const isWorkingRow = phone ? r => runningIds.has(r.id) : r => !r.archived && !isRowHostOffline(r) && r.status === 'working';
+    const isWorkingRow = phone ? r => runningIds.has(r.id) : r => !r.archived && !isRowHostOffline(r) && !isReleaseContinuityDisplacingRunning(r) && r.status === 'working';
     const isLiveReleaseHold = (r) => {
+      if (r?.releaseContinuity != null) return true;
       const mark = S.getRawSessionReleaseMark?.(r);
       if (!mark) return false;
       if (mark.cls === 'rel-live') return false;
@@ -9350,7 +9860,7 @@
   // check whose token is missing (a title cut short with no saved prompt to read it from) or differs from the reply
   // stays its own line, as does a row the owner named. Nothing in the saved history is changed.
   function isVerifiedLinkCheck(row, requests) {
-    if (!row || row.archived || row.customTitle || row.titleSource === 'user') return false;
+    if (!row || row.archived || row.customTitle || row.titleSource === 'user' || row.releaseContinuity != null) return false;
     const reply = String(row.lastAssistantText || '').trim();
     if (!/^THEO-OK-[a-f0-9]{16,64}$/i.test(reply)) return false;
     const title = String(row.title || '');
@@ -10480,6 +10990,9 @@
     waitWatchHtml,
     activityBadge,
     refreshSessionActivity,
+    getReleaseContinuityView,
+    renderReleaseContinuityPillHtml,
+    isReleaseContinuityDisplacingRunning,
     silentAgeHtml,
     handleMfgTopupAction,
     handleSessionsBulkClick,

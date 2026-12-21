@@ -29696,3 +29696,116 @@ html[data-theme="light"].phone-home :is(#phone-scope #phone-waiting:not(:empty),
     height: 18px;
   }
 }
+
+/* Wave 2 Release Continuity (views.js createReleaseContinuityView): durable supervision notice in the original
+   thread and compact status pill in the sidebar and phone session card. */
+#chat-release-continuity:not([hidden]) {
+  flex: none;
+  width: min(760px, calc(100% - 24px));
+  max-height: 28vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0 auto 6px;
+}
+.rc-notice {
+  --rc-accent: var(--steel);
+  --rc-soft: color-mix(in srgb, var(--rc-accent) 13%, transparent);
+  --rc-line: color-mix(in srgb, var(--rc-accent) 34%, transparent);
+  padding: 7px 10px;
+  border: 1px solid var(--border-subtle);
+  border-left: 2.5px solid var(--rc-accent);
+  border-radius: var(--r-md);
+  background: var(--bg-ink);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.rc-notice.is-active {
+  --rc-accent: var(--sky);
+  --rc-soft: var(--sky-soft);
+  --rc-line: var(--sky-line);
+}
+.rc-notice.is-verified {
+  --rc-accent: var(--emerald);
+  --rc-soft: var(--emerald-soft);
+  --rc-line: var(--emerald-line);
+}
+.rc-notice.is-attention {
+  --rc-accent: var(--amber);
+  --rc-soft: var(--amber-soft);
+  --rc-line: var(--amber-line);
+}
+.rc-notice.is-blocked {
+  --rc-accent: var(--crimson);
+  --rc-soft: var(--crimson-soft);
+  --rc-line: var(--crimson-line);
+}
+.rc-notice.is-cancelled,
+.rc-notice.is-offline {
+  --rc-accent: var(--text-muted);
+}
+.rc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 7px;
+}
+.rc-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--rc-accent);
+}
+.ide-row-pill.rc-pill .rc-icon {
+  width: 12px;
+  height: 12px;
+  color: currentColor;
+}
+.rc-title {
+  color: var(--text-heading);
+  font-weight: 650;
+  font-size: var(--fs-sm);
+}
+.rc-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--rc-line);
+  background: var(--rc-soft);
+  color: var(--rc-accent);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  line-height: 1.35;
+}
+.rc-notice.is-waiting .rc-badge,
+.rc-notice.is-cancelled .rc-badge,
+.rc-notice.is-offline .rc-badge {
+  color: var(--text-primary);
+}
+.rc-ver {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.rc-body {
+  margin-top: 3px;
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+}
+.rc-body > div + div {
+  margin-top: 2px;
+}
+.rc-meta {
+  margin-top: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+.ide-row-pill.rel-pill.rc-pill {
+  gap: 4px;
+}

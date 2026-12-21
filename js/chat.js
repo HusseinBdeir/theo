@@ -12838,6 +12838,9 @@
     }
 
     const liveStream = S.liveStreamsByThreadId.get(cleanId);
+    if (row && S.isReleaseContinuityDisplacingRunning?.(row, detail, liveStream)) {
+      return false;
+    }
     if (liveStream && liveStream.status === 'working' && Date.now() - Number(liveStream.receivedAt || 0) < 45000) {
       // A frame held for the owner's answer (pendingPermissionCount, transport.js handleStreamDelta) is not running,
       // and it is newer than a snapshot built before the question that still says working: the question shows the

@@ -102,3 +102,9 @@ Run these commands from this checkout with Python 3.11+ and Node. They need no e
 ## Conversation rendering
 
 All session providers use the [shared turn renderer](docs/turn-rendering.md). Run `node --test test/turn-rendering.test.cjs` when changing messages, adapters or presentation. Deployments run this test and exercise the same examples in the browser.
+
+## Release status after a conversation ends
+
+For a supervised ISABI release, check the sidebar and the original conversation for the host's current state. A registered request can wait for resources or show a scheduled retry. Checking means a host process has been observed. Queued means the release driver owns it. Verification follows deployment. The terminal notice stays with the thread without asking a model to wake up.
+
+If the status is stale, wait for fresh host evidence before acting. A blocker calls for review of the existing receipt and queue. Avoid submitting a second release. To stop before join, use the runner cancellation command in the Hub release instructions. Closing the conversation alone leaves the host request in place.

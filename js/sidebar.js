@@ -1500,9 +1500,9 @@
   const historyWeek = 7 * 86400000;
   const isRecentSection = id => id === 'ungrouped' || String(id).startsWith('recent:');
   function needsAttention(r) {
-    return r.unread || r.status === 'working' || r.status === 'waiting' || r.pendingQuestion ||
-      hasUnresolvedCutOff(r) || r.limitWait || r.bgRunningCount || r.scheduledWorkUntil > Date.now() / 1000 ||
-      r.draft || hasSessionDraft(r.id) || S.getSessionReleaseMark?.(r);
+    return r.unread || (!S.isReleaseContinuityDisplacingRunning?.(r) && r.status === 'working') || r.status === 'waiting' || r.pendingQuestion ||
+      hasUnresolvedCutOff(r) || r.limitWait || (!S.isReleaseContinuityDisplacingRunning?.(r) && r.bgRunningCount) || r.scheduledWorkUntil > Date.now() / 1000 ||
+      r.draft || hasSessionDraft(r.id) || r.releaseContinuity != null || S.getSessionReleaseMark?.(r);
   }
 
   // Assign whole families before filtering. Never change the real group or activity label.
@@ -5318,14 +5318,15 @@
     const snippetHtml = S.formatMarkdownExcerpt(String(lastAsst?.text || r.preview || r.summary || ''), { max: 180 });
     const { runningCount, totalCount } = S.getSessionBackgroundTasks(r, td);
     const qCnt = getSessionPendingQuestionCount(r);
-    const relMark = getSessionReleaseMark(r);
+    const rcView = S.getReleaseContinuityView?.(r) || null;
+    const relMark = rcView ? null : getSessionReleaseMark(r);
     const limMark = getSessionLimitMark(r);
     const cutMark = getSessionCutOffMark(r);
     card.innerHTML = `
       <div class="hc-title">${S.esc(r.title || 'Untitled Session')}</div>
       ${limMark ? `<div class="hc-meta tabular"><span>${S.esc(limMark.line)}</span></div>` : ''}
       ${cutMark ? `<div class="hc-meta tabular"><span>${S.esc(cutMark.line)}</span></div>` : ''}
-      ${isReleaseMarkWord(relMark) ? `<div class="hc-meta tabular"><span>Release line: ${S.esc(relMark.cardText || relMark.text)}</span></div>` : ''}
+      ${rcView ? `<div class="hc-meta tabular"><span>Release: ${S.esc(rcView.badgeText)} · ${S.esc(rcView.verifiedText)} · ${S.esc(rcView.nextText)}</span></div>` : isReleaseMarkWord(relMark) ? `<div class="hc-meta tabular"><span>Release line: ${S.esc(relMark.cardText || relMark.text)}</span></div>` : ''}
       <div class="hc-meta tabular">
         <span>${/*parity:provider_ui_label*/ r.provider === 'claude' ? 'Claude Code' : r.provider === 'codex' ? 'Codex' : 'Antigravity'}</span>
         ${r.folder ? `<span>· ${S.esc(r.folder)}</span>` : ''}
@@ -5719,6 +5720,7 @@
   // A completed chat can still own a live side task. Keep its task badge and
   // protection from bulk actions, but count only live turns as running sessions.
   function isRunningSession(r) {
+    if (S.isReleaseContinuityDisplacingRunning?.(r)) return false;
     return Boolean(r?.id && !r.archived && !r.draft && !S.isRowHostOffline?.(r) &&
       S.isSessionActivelyRunning(r.id, { foregroundOnly: true }));
   }
@@ -5726,6 +5728,7 @@
   function isRowActivelyWorkedOn(r) {
     if (!r || !r.id || r.archived || r.draft) return false;
     if (S.isRowHostOffline?.(r)) return false;
+    if (S.isReleaseContinuityDisplacingRunning?.(r)) return false;
     if (isRowNeedsInputInGroup(r)) return false;
     const inState =
       Array.isArray(S.appState?.rows) && S.appState.rows.some((row) => row && row.id === r.id);
@@ -6172,7 +6175,8 @@
     inChatCount = 0,
     hasDraft = false,
     subMeta = null,
-    hasEndPill = false
+    hasEndPill = false,
+    rcView = null
   ) {
     const isLinkedDraft = Boolean(r.isLinkedDraft || r.id === '__new__');
     if (isLinkedDraft) {
@@ -6246,9 +6250,11 @@
       ${isArc ? '' : renderLimitPillHtml(r)}
       ${isArc ? '' : renderCutOffPillHtml(r)}
       ${
-        relMark
-          ? renderReleasePillHtml(relMark)
-          : ''
+        rcView
+          ? S.renderReleaseContinuityPillHtml?.(rcView) || ''
+          : relMark
+            ? renderReleasePillHtml(relMark)
+            : ''
       }
       ${S.activityBadge?.(r) || ''}
       ${S.waitWatchHtml?.(r) || ''}
@@ -6328,7 +6334,8 @@
     const isSubRow = Boolean(subMeta?.isSubRow);
     const neon = Boolean(!isLinkedDraft && !isArc && S.shouldShowSessionNeonPill(r, provKey));
     const desk = isLinkedDraft ? false : S.isClaudeDesktopRow(r);
-    const relMark = isLinkedDraft ? null : getSessionReleaseMark(r);
+    const rcView = isLinkedDraft || isArc ? null : S.getReleaseContinuityView?.(r) || null;
+    const relMark = isLinkedDraft || rcView ? null : getSessionReleaseMark(r);
     const limMark = isLinkedDraft || isArc ? null : getSessionLimitMark(r);
     const cutMark = isLinkedDraft || isArc ? null : getSessionCutOffMark(r);
     const acctMark = isLinkedDraft || isArc ? null : getSessionAccountMark(r);
@@ -6347,7 +6354,7 @@
     const hasEndPill = isLinkedDraft
       ? Boolean(subMeta?.orphanParentTitle)
       : Boolean(
-          bgInfo || relMark || limMark || cutMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
+          bgInfo || rcView || relMark || limMark || cutMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
         );
     const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}${isLinkedDraft ? ' is-linked-draft' : ''}${hasEndPill ? ' has-end-pill' : ''}`;
     if (rowEl.className !== desiredClass) rowEl.className = desiredClass;
@@ -6368,7 +6375,7 @@
       return;
     }
 
-    const relSig = relMark ? `${relMark.cls}:${relMark.text}:${relMark.tip}` : '';
+    const relSig = rcView ? `rc:${rcView.sig}` : relMark ? `${relMark.cls}:${relMark.text}:${relMark.tip}` : '';
     const limSig = limMark ? `${limMark.text}:${limMark.tip}` : '';
     const cutSig = cutMark ? `${cutMark.text}:${cutMark.tip}` : '';
     const acctSig = acctMark ? `${acctMark.label}:${acctMark.tip}` : '';
@@ -6410,7 +6417,8 @@
         inChatCount,
         hasDraft,
         subMeta,
-        hasEndPill
+        hasEndPill,
+        rcView
       );
       const apply = () => {
         rowEl.dataset.rowRenderSig = sig;

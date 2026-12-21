@@ -324,6 +324,146 @@
     return at > 0 && Math.abs(nowMs - at) < LIVE_COPY_HOLD_MS;
   }
 
+  const RELEASE_CONTINUITY_STATES = new Set([
+    'waiting',
+    'checking',
+    'retry',
+    'queued',
+    'releasing',
+    'verifying',
+    'verified',
+    'blocked',
+    'cancelled'
+  ]);
+  const RELEASE_CONTINUITY_TERMINAL = new Set(['verified', 'blocked', 'cancelled']);
+
+  function sanitizeReleaseContinuityText(text, maxLen = 160) {
+    return String(text ?? '')
+      .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[link removed]')
+      .replace(/(?:\b[a-z]:[\\/]|\\\\|~[\\/]|\/(?:Users|home|tmp|var|private|etc|opt|mnt|root|srv)\/)\S*/gi, '[path removed]')
+      .replace(/(?:\.\.?[\\/]\S+|\b[\w.-]+(?:[\\/][\w.-]+)+\.(?:py|js|cjs|mjs|json|txt|md|log|ps1|cmd|sh|exe|html|css)\b)/gi, '[path removed]')
+      .replace(/(?:^|\s)(?:--[a-zA-Z0-9][\w-]*(?:=\S+)?|-[uU]\b)/g, ' [arg removed]')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, maxLen);
+  }
+
+  function sanitizeReleaseContinuityVersion(ver) {
+    if (typeof ver !== 'string' || !ver.trim()) return '';
+    const cleaned = sanitizeReleaseContinuityText(ver, 40);
+    if (!cleaned || /\[(?:link|path|arg) removed\]/.test(cleaned)) return '';
+    const m = /^[vV]?[0-9A-Za-z][0-9A-Za-z._+-]{0,39}$/.exec(cleaned);
+    return m ? m[0] : '';
+  }
+
+  function parseReleaseContinuityTokenMs(token) {
+    const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-[a-f0-9]{6,32}$/i.exec(String(token || '').trim());
+    if (!m) return 0;
+    const ts = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
+    return Number.isFinite(ts) && ts > 0 ? ts : 0;
+  }
+
+  function normalizeReleaseContinuity(raw) {
+    if (raw === undefined) return undefined;
+    if (raw === null) return null;
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      return {
+        token: '',
+        state: 'unknown',
+        rawState: '',
+        known: false,
+        terminal: false,
+        observedAt: 0,
+        nextAt: 0,
+        reason: '',
+        noticeId: '',
+        version: ''
+      };
+    }
+    if (raw._rcNorm === 1) return raw;
+    const rawToken = typeof raw.token === 'string' ? sanitizeReleaseContinuityText(raw.token, 120) : '';
+    const token = /\[(?:link|path|arg) removed\]/.test(rawToken) ? '' : rawToken;
+    const rawState = typeof raw.state === 'string' ? raw.state.trim().toLowerCase() : '';
+    const known = RELEASE_CONTINUITY_STATES.has(rawState);
+    const state = known ? rawState : 'unknown';
+    const terminal = RELEASE_CONTINUITY_TERMINAL.has(state);
+    const observedAt = Math.floor(hostCopyTimeMs(raw.observedAt));
+    const nextAt = Math.floor(hostCopyTimeMs(raw.nextAt));
+    const reason = sanitizeReleaseContinuityText(raw.reason, 160);
+    const version = sanitizeReleaseContinuityVersion(raw.version);
+    const rawNotice = typeof raw.noticeId === 'string' ? sanitizeReleaseContinuityText(raw.noticeId, 160) : '';
+    const noticeId =
+      rawNotice && !/\[(?:link|path|arg) removed\]/.test(rawNotice)
+        ? rawNotice
+        : terminal && token
+          ? `${token}:${state}`
+          : '';
+    return Object.freeze({
+      _rcNorm: 1,
+      token,
+      state,
+      rawState: rawState.slice(0, 40),
+      known,
+      terminal,
+      observedAt,
+      nextAt,
+      reason,
+      ...(noticeId ? { noticeId } : {}),
+      ...(version ? { version } : {})
+    });
+  }
+
+  function pickWinningReleaseContinuity(prevRaw, nextRaw, opts = {}) {
+    const prev = normalizeReleaseContinuity(prevRaw);
+    const next = normalizeReleaseContinuity(nextRaw);
+    if (!prev) return next;
+    if (!next) {
+      if (nextRaw === null && opts.allowExplicitClear) return null;
+      if (nextRaw === undefined && opts.allowOmittedClear) return undefined;
+      return prev;
+    }
+    if (prev.token && prev.token === next.token) {
+      if (prev.terminal && !next.terminal &&
+          !(prev.state === 'blocked' && next.observedAt > prev.observedAt &&
+            ['queued', 'releasing', 'verifying'].includes(next.state))) return prev;
+      if (!prev.terminal && next.terminal) return next;
+      if (next.state === 'unknown') return opts.isOutOfOrderSnap ? prev : next;
+      if (prev.state === 'unknown' && next.known) return next;
+      if (prev.observedAt > 0 && next.observedAt > 0) {
+        return next.observedAt >= prev.observedAt ? next : prev;
+      }
+      return next.observedAt > 0 ? next : prev.observedAt > 0 && opts.isOutOfOrderSnap ? prev : next;
+    }
+    if (!prev.token && !next.token) {
+      if (prev.terminal && !next.terminal && opts.isOutOfOrderSnap) return prev;
+      if (prev.observedAt > 0 && next.observedAt > 0 && next.observedAt < prev.observedAt && opts.isOutOfOrderSnap) {
+        return prev;
+      }
+      return next;
+    }
+    const pTokMs = parseReleaseContinuityTokenMs(prev.token);
+    const nTokMs = parseReleaseContinuityTokenMs(next.token);
+    if (pTokMs > 0 && nTokMs > 0 && pTokMs !== nTokMs) {
+      return nTokMs > pTokMs ? next : prev;
+    }
+    if (opts.isOutOfOrderSnap) {
+      const pTime = prev.observedAt || pTokMs;
+      const nTime = next.observedAt || nTokMs;
+      if (pTime > 0 && nTime > 0 && nTime < pTime) return prev;
+    }
+    return next;
+  }
+
+  function applyRowReleaseContinuity(row, rc) {
+    if (!row || typeof row !== 'object') return row;
+    if (rc && typeof rc === 'object') {
+      return row.releaseContinuity === rc ? row : { ...row, releaseContinuity: rc };
+    }
+    if (!Object.prototype.hasOwnProperty.call(row, 'releaseContinuity')) return row;
+    const { releaseContinuity: _droppedRc, ...rest } = row;
+    return rest;
+  }
+
   // (Check #86 runs the helpers above, with mergeRemoteThreads, outside the page.)
 
   // A PC's top-of-list copy with the sessions below it that an older store copy holds. A PC lists its pinned
@@ -356,7 +496,14 @@
   // these before it cuts the rest at 280).
   function isStoreKeptRow(r) {
     return Boolean(
-      (r.pinned && !r.archived) || r.group || r.open || r.active || r.unread || r.status === 'waiting' || r.status === 'working'
+      (r.pinned && !r.archived) ||
+        r.group ||
+        r.open ||
+        r.active ||
+        r.unread ||
+        r.status === 'waiting' ||
+        r.status === 'working' ||
+        r.releaseContinuity
     );
   }
 
@@ -389,7 +536,9 @@
       if (live) {
         const liveRow = topById.get(r.id);
         if (liveRow) {
-          rows.push(Number(r.at || 0) > Number(liveRow.at || 0) ? r : liveRow);
+          const baseRow = Number(r.at || 0) > Number(liveRow.at || 0) ? r : liveRow;
+          const winRc = pickWinningReleaseContinuity(liveRow.releaseContinuity, r.releaseContinuity);
+          rows.push(applyRowReleaseContinuity(baseRow, winRc));
           continue;
         }
         if (r.draft || String(r.id).startsWith('draft-')) continue;
@@ -1529,6 +1678,18 @@
     };
     const marks = { ...prev };
 
+    const prevRcById = new Map();
+    for (const srcRows of [heldEntry?.rows, prev.storedRows, prev.liveRows]) {
+      for (const pr of Array.isArray(srcRows) ? srcRows : []) {
+        if (!pr?.id || pr.releaseContinuity == null) continue;
+        prevRcById.set(pr.id, pickWinningReleaseContinuity(prevRcById.get(pr.id), pr.releaseContinuity));
+      }
+    }
+    const liveClockSetBack = copyAt > 0 && Number(prev.liveAt || 0) > copyAt + LIVE_COPY_HOLD_MS;
+    const isOutOfOrderLive =
+      kind === 'live' && !liveClockSetBack && copyAt > 0 && Number(prev.liveAt || 0) > 0 && copyAt < Number(prev.liveAt || 0);
+    const isAuthoritativeLive = kind === 'live' && !isOutOfOrderLive;
+
     // The row door: a session of a provider this app does not run (a PC on a newer build may list one) is left out
     // here, so nothing after it can draw or send to it as an Antigravity session. Codex rows pass since Codex Phase 4
     // (listed and opened read-only).
@@ -1536,11 +1697,20 @@
       .filter((r) => r && r.id && S.keepsProviderRecord(r, 'programmatic_direct_listed'))
       .map((r) => {
         const owner = inferFrontendRowDeviceId(r, devId, devName);
-        return {
-          ...r,
-          deviceId: owner.id || devId,
-          deviceName: owner.name || devName
-        };
+        const ownerId = owner.id || devId;
+        const winRc = pickWinningReleaseContinuity(prevRcById.get(r.id), r.releaseContinuity, {
+          allowExplicitClear: isAuthoritativeLive && ownerId === devId,
+          allowOmittedClear: isAuthoritativeLive && ownerId === devId,
+          isOutOfOrderSnap: !isAuthoritativeLive
+        });
+        return applyRowReleaseContinuity(
+          {
+            ...r,
+            deviceId: ownerId,
+            deviceName: owner.name || devName
+          },
+          winRc
+        );
       });
 
     // How much of this copy's fields is used:
@@ -1552,7 +1722,7 @@
       // Shown as saved; nothing is marked, so the first copy of this PC's list is used whole.
     } else if (kind === 'live') {
       marks.liveRows = normalizedRows;
-      marks.liveAt = copyAt;
+      marks.liveAt = isOutOfOrderLive ? Number(prev.liveAt || 0) : copyAt;
       marks.liveKeys = new Set(Object.keys(snap));
       marks.liveSeenAt = nowMs;
     } else if (kind === 'relay') {
@@ -2237,6 +2407,7 @@
               winParUpd = rParUpd;
             }
           }
+          const winRc = pickWinningReleaseContinuity(prev.releaseContinuity, r.releaseContinuity);
           if (rWinsRow) {
             // What the session ran on is the winning copy's word alone (a PC too old to send ranModel leaves none).
             const {
@@ -2244,32 +2415,46 @@
               ranModel: _dropPrevRan,
               ranModelAt: _dropPrevRanAt,
               orchestratorModel: _dropPrevOrch,
+              releaseContinuity: _dropPrevRc,
               ...prevBase
             } = prev;
-            rowMap.set(r.id, {
-              ...prevBase,
-              ...r,
-              _snapAt: snapAt,
-              pinned: winChatPinned,
-              pinnedAt: winChatPinnedAt,
-              pinUpdatedAt: winChatPinUpd,
-              parentId: winParId,
-              ...(winParUpd > 0 ? { parentUpdatedAt: winParUpd } : {})
-            });
+            rowMap.set(
+              r.id,
+              applyRowReleaseContinuity(
+                {
+                  ...prevBase,
+                  ...r,
+                  _snapAt: snapAt,
+                  pinned: winChatPinned,
+                  pinnedAt: winChatPinnedAt,
+                  pinUpdatedAt: winChatPinUpd,
+                  parentId: winParId,
+                  ...(winParUpd > 0 ? { parentUpdatedAt: winParUpd } : {})
+                },
+                winRc
+              )
+            );
           } else if (
             winChatPinUpd > pChatUpd ||
             winChatPinned !== Boolean(prev.pinned) ||
             winParUpd > pParUpd ||
-            winParId !== pParId
+            winParId !== pParId ||
+            winRc !== prev.releaseContinuity
           ) {
-            rowMap.set(r.id, {
-              ...prev,
-              pinned: winChatPinned,
-              pinnedAt: winChatPinnedAt,
-              pinUpdatedAt: winChatPinUpd,
-              parentId: winParId,
-              ...(winParUpd > 0 ? { parentUpdatedAt: winParUpd } : {})
-            });
+            rowMap.set(
+              r.id,
+              applyRowReleaseContinuity(
+                {
+                  ...prev,
+                  pinned: winChatPinned,
+                  pinnedAt: winChatPinnedAt,
+                  pinUpdatedAt: winChatPinUpd,
+                  parentId: winParId,
+                  ...(winParUpd > 0 ? { parentUpdatedAt: winParUpd } : {})
+                },
+                winRc
+              )
+            );
           }
         }
       }
@@ -9809,6 +9994,11 @@
     applyProbedProvidersSnapshot,
     sanitizeFleetPcSetup,
     sanitizeFleetUnsavedWork,
+    sanitizeReleaseContinuityText,
+    sanitizeReleaseContinuityVersion,
+    parseReleaseContinuityTokenMs,
+    normalizeReleaseContinuity,
+    pickWinningReleaseContinuity,
     saveEdgeRelayConfig,
     handleStreamDelta,
     scheduleTranscriptSearch,
