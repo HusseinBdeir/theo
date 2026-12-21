@@ -295,7 +295,7 @@ module.exports = {
         return true;
       })()`);
 
-      // (e) A Codex account's menu: no New session, no Claude mode; Claude's keeps both (positive control).
+      // (e) A Codex account's menu: no New session, no Claude mode; Claude keeps New session, with access chosen per session.
       const menuOf118 = async (id) => {
         await evalJs(`(() => { document.querySelector(${JSON.stringify(`${rowSel(id)} [data-acct-ctx-menu]`)})?.click(); return true; })()`);
         await waitCond118(`(() => { const m = document.getElementById('ide-context-menu'); return Boolean(m && !m.hidden && m.querySelector('[data-acct-menu-act]')); })()`, `menu of ${id}`);
@@ -351,8 +351,8 @@ module.exports = {
 
       const menuClaude118 = await menuOf118(CLAUDE);
       assert.ok(
-        menuClaude118.acts.includes('new-session') && menuClaude118.acts.includes('claude-mode'),
-        `#118 positive control: a Claude account's menu still offers New session and its modes: ${JSON.stringify(menuClaude118.acts)}`
+        menuClaude118.acts.includes('new-session') && !menuClaude118.acts.includes('claude-mode'),
+        `#118 positive control: a Claude account's menu offers New session without a shared access mode: ${JSON.stringify(menuClaude118.acts)}`
       );
       // Details from the menu: the Codex accounts are listed as Codex with their plans.
       await evalJs(`(() => { document.querySelector('#ide-context-menu [data-acct-menu-act="details"]')?.click(); return true; })()`);

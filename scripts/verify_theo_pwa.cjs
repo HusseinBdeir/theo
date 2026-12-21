@@ -3961,8 +3961,8 @@ async function main() {
       document.querySelector('[data-tab="analytics"]')?.click();
       await new Promise((r) => setTimeout(r, 35));
       const readyPills = Array.from(document.querySelectorAll('#pairing-grid .fleet-setup-pill.is-ready'));
-      const readyPillText = readyPills[0]?.textContent?.trim() || '';
-      const autoReadyPillText = readyPills[1]?.textContent?.trim() || '';
+      const readyPillText = readyPills.find(pill => pill.getAttribute('aria-label')?.startsWith('Alpha PC setup ready'))?.textContent?.trim() || '';
+      const autoReadyPillText = readyPills.find(pill => pill.getAttribute('aria-label')?.startsWith('GammaAuto PC setup ready'))?.textContent?.trim() || '';
       document.querySelector('[data-tab="chat"]')?.click();
       await new Promise((r) => setTimeout(r, 35));
       const sidebarCardWhenAuto = document.querySelector('#ide-host-health-stack [data-health-kind="pc-setup"]');
