@@ -219,6 +219,29 @@ module.exports = {
         ['cx135-limit', 'codex', true, 'pc-cx135'],
         JSON.stringify(limCmd)
       );
+      // A cold start can replay the same pre-resolution snapshot before the PC refreshes it.
+      const replay = async () => {
+        await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+        await new Promise(r => setTimeout(r, 250));
+        await evalJs(`(snap => localStorage.setItem('theo_remote_cache_v3', JSON.stringify({
+          state: snap, snapshot: snap, threads: ${JSON.stringify(threads)}, updatedAt: Date.now()
+        })))(${JSON.stringify(srv.mockStatePayload)})`);
+        await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+        await waitCond(`document.querySelector('${pill('cl135-cut', 'cutoff-pill')}') != null &&
+          window.__theoTestWs?.getState()?.rows?.some(r => r.id === 'cx135-cut' && r.cutOff?.key === '${rows[0].cutOff.key}')`, 'replayed interruption');
+      };
+      await replay();
+      assert.equal(await evalJs(`Boolean(document.querySelector('${pill('cx135-cut', 'cutoff-pill')}'))`), false, 'resolved cutoff returned on reload');
+      rows[0].cutOff.key = 'c'.repeat(32);
+      await replay();
+      await waitCond(`Boolean(document.querySelector('${pill('cx135-cut', 'cutoff-pill')}'))`, 'different interruption visible');
+      await evalJs(`(() => {
+        const key = 'theo_resolved_cuts_v1';
+        const newValue = JSON.stringify(['a'.repeat(32), 'c'.repeat(32)]);
+        localStorage.setItem(key, newValue);
+        window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+      })()`);
+      await waitCond(`!document.querySelector('${pill('cx135-cut', 'cutoff-pill')}')`, 'resolution from another tab');
       console.log('[PASS] Adversarial #135: a Codex row\'s Cut off and limit pills say Codex and their presses name Codex; a Claude row\'s press still names Claude');
     } finally {
       srv.mockStatePayload = prevState;
@@ -229,6 +252,7 @@ module.exports = {
         try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
         localStorage.removeItem('theo_remote_prefs_v1');
         localStorage.removeItem('theo_remote_cache_v3');
+        localStorage.removeItem('theo_resolved_cuts_v1');
       })()`).catch(() => {});
     }
   }

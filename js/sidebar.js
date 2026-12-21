@@ -2313,10 +2313,26 @@
   const CUT_OFF_RESUMING_MS = 120000;
   const cutOffResumeAsked = new Map();
   const resolvingCuts = new Set();
-  // A cached frame can arrive after the host has confirmed the resolution.
-  const resolvedCuts = new Map();
+  // Each PC key binds the session, turn and time. Only a confirmed key can
+  // suppress an older snapshot on reload or in another tab.
+  const resolvedCutsKey = 'theo_resolved_cuts_v1';
+  const resolvedCuts = new Set();
+  function mergeResolvedCuts(confirmedKey) {
+    const saved = S.loadJson(resolvedCutsKey, []);
+    for (const key of Array.isArray(saved) ? saved.slice(-256) : []) {
+      if (typeof key === 'string' && /^[a-f0-9]{32}$/.test(key)) resolvedCuts.add(key);
+    }
+    if (confirmedKey) resolvedCuts.add(confirmedKey);
+    while (resolvedCuts.size > 256) resolvedCuts.delete(resolvedCuts.values().next().value);
+  }
+  mergeResolvedCuts();
+  window.addEventListener('storage', event => {
+    if (event.key !== resolvedCutsKey || !event.newValue) return;
+    mergeResolvedCuts();
+    redrawCutOffSurfaces();
+  });
   function hasUnresolvedCutOff(row) {
-    return Boolean(row?.cutOff && (!row.cutOff.key || resolvedCuts.get(row.id) !== row.cutOff.key));
+    return Boolean(row?.cutOff && !resolvedCuts.has(row.cutOff.key));
   }
 
   function formatCutOffClock(ms) {
@@ -2409,7 +2425,8 @@
       }).catch(() => null);
       const { answered, reply } = S.readDirectPcReply(res);
       if (answered && res?.ok && reply.ok && reply.resolved === true && reply.id === sid && reply.cutOffKey === key) {
-        resolvedCuts.set(sid, key);
+        mergeResolvedCuts(key);
+        S.saveJson(resolvedCutsKey, [...resolvedCuts]);
         S.showToast('Marked as resolved. No message sent.');
       } else {
         S.showToast(String(reply?.error || res?.error || 'Could not confirm the resolution. Check the connection to that PC.'));

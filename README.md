@@ -43,7 +43,7 @@ Check #147 exercises the phone controls, recovery and rapid taps with simulated 
 
 ## Interrupted sessions
 
-Open a **Cut off** session. Choose **Resume** to continue the work or **Mark as resolved** if you already handled it. Resolution clears this warning and stops retries for this interruption without sending a message, archiving the session or changing its history. Other reasons for **Needs attention** still apply. The owning PC must be online and running a Hub that supports resolution.
+Open a **Cut off** session. Choose **Resume** to continue the work or **Mark as resolved** if you already handled it. Resolution clears this warning and stops retries for this interruption without sending a message, archiving the session or changing its history. The browser remembers up to 256 confirmed interruption keys across tabs and reloads, so an older snapshot cannot bring those warnings back. A later interruption in the same session still appears. Other reasons for **Needs attention** still apply. The owning PC must be online and running a Hub that supports resolution.
 
 ## Desktop sidebar
 
