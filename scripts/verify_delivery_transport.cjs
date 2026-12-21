@@ -483,7 +483,7 @@ function pc(steps, first = receipt('received', 1)) {
 
   // 12. The timing marks the base carries are still in place.
   for (const mark of ["['dispatch', 'response', 'receipt', 'started'].includes(field)",
-    'S.sendTimings = createSendTimings(', 'S.sendTimings?.output(realId, draftId)', "S.sendTimings?.mark(cmdId, 'receipt')"]) {
+    'S.sendTimings = createSendTimings(', 'S.sendTimings?.output(realId, draftId, streamCmdId)', "S.sendTimings?.mark(cmdId, 'receipt')"]) {
     assert.ok(source.includes(mark), `timing mark kept: ${mark}`);
   }
   assert.ok(/Object\.assign\(S, \{[\s\S]*?\n {4}readDeliveryStatus,\n {4}cancelDelivery,/.test(source), 'lookups are offered to the chat');
