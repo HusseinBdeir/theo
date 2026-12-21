@@ -2,7 +2,7 @@
 
 Browser work shows what THEO is doing in a separate browser for your session. It can check a public page, use a signed-in site or run browser tests. Your own tabs stay untouched. Ask for the result in your thread. Open Pulse or the release panel to see tasks across sessions on the paired PC.
 
-In the thread, select the status row for details and any reason the PC supplied. Completed tasks fold into one line. Use the × to dismiss a single completed task. If several tasks are listed, expand the row to dismiss them individually. Dismissal hides a result locally.
+In the thread, select the status row for details and any reason the PC supplied. Completed tasks fold into one line. Use the Ã— to dismiss a single completed task. If several tasks are listed, expand the row to dismiss them individually. Dismissal hides a result locally.
 
 **Hide progress** leaves the task running. **Cancel task** asks the PC to stop only that task. New problems reopen the details. If the reply is lost, reconnect to check the last state. A stale status cannot confirm that a task has stopped.
 
@@ -29,6 +29,8 @@ For an isolated automated test use `withBrowserWork(urls, inspect, { threadId, t
 When a test deliberately fails a browser job to verify cleanup, use `isolateBrowserReceipts(t)` in `test/browser-work.test.mjs`. It keeps simulated outcomes in a temporary directory while the real browser queue and quiet periods still apply. Assert the expected error and cleanup in the test runner. Keep ordinary checks and any possible external actions on the normal reporting path.
 
 The wait limit covers admission. Use bounded navigation and action waits inside callbacks. The callback receives fresh pages in a disposable context. Cleanup closes that context, including its popups. The last local user closes the headless process. A failed callback is never replayed. Honor the signal at each safe step and keep credentials and private evidence out of logs.
+
+Signed-in jobs keep their place while ordinary suites finish. A public job arriving during an incompatible suite also waits for exclusive access. Eligible public jobs can still pair on a compatible host. Release, quiet and resource restrictions can set a job aside until those conditions clear.
 
 Managed signed-in checks can queue for up to ten minutes by default. Public checks keep their two-minute default. A supplied `waitMs` replaces the default. Task deadlines, cancellation, protected timing and exclusive signed-in access still apply. Allow the calling process time for the queue and navigation. Use `{ readOnly: true }` for a verified read-only callback and leave writes on the receipt-aware path. A `BROWSER_NOT_ADMITTED` error means that attempt never opened a page. It says nothing about login state or an earlier uncertain action. Pause that check and report the reason. Never extend an approval to match the queue.
 
