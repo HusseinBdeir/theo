@@ -243,6 +243,24 @@ module.exports = {
     };
     const stripClose117 = (id) => `#ide-editor-tabs .ide-editor-tab[data-editor-tab-id="${id}"] [data-close-editor-tab]`;
     try {
+      // Even a busy child marked open on the host must wait for an explicit click.
+      const linked = [
+        row117(2, { parentId: id117(1), active: true, open: true, status: 'working' }),
+        row117(3, { parentId: id117(1), status: 'waiting' }),
+        row117(1), row117(5)
+      ];
+      await boot117({ phone: false, activeTab: 'chat', tabs: [], selected: '', rows: linked,
+        prefsExtra: { collapsedParentSessions: { [id117(1)]: false } } });
+      const fresh = await look117();
+      assert.strictEqual(fresh.selected, 1, '#117 select the parent on startup');
+      assert.ok(!fresh.tabs.includes(2) && !fresh.tabs.includes(3), '#117 no automatic child tabs');
+      assert.strictEqual(await press117(`#ide-sidebar-tree [data-ide-open-session="${id117(3)}"]`), 'ok');
+      assert.strictEqual((await look117()).selected, 3, '#117 explicit child click opens its tab');
+      await boot117({ phone: false, activeTab: 'chat', tabs: [id117(5)], selected: id117(5), rows: linked,
+        prefsExtra: { collapsedParentSessions: { [id117(1)]: false } } });
+      assert.strictEqual(await press117(stripClose117(id117(5))), 'ok');
+      assert.deepStrictEqual((await look117()).strip, ['__home__'], '#117 no host child as replacement');
+
       // A child closes independently. The parent closes the remaining open family,
       // including a host-only tab, before advancing from the selected child.
       const family = [

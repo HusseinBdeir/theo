@@ -6572,15 +6572,16 @@
       const c = String(id || '').trim();
       if (!c || c === cleanEx || c === '__new__' || c === '__home__') return false;
       const r = rows.find((x) => x && x.id === c);
-      return Boolean(r || S.threadsCache[c]);
+      const row = r || S.threadsCache[c];
+      return Boolean(row && (tabs.includes(c) || S.canAutoOpenTab(row)));
     };
     const mru = Array.isArray(S.prefs.mruEditorTabIds) ? S.prefs.mruEditorTabIds : [];
     const tabs = Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs : [];
     const pick =
       mru.find(isUsable) ||
       tabs.find(isUsable) ||
-      rows.find((r) => r && r.id !== cleanEx && r.open)?.id ||
-      rows.find((r) => r && r.id !== cleanEx)?.id ||
+      rows.find((r) => r.id !== cleanEx && r.open && S.canAutoOpenTab(r))?.id ||
+      rows.find((r) => r.id !== cleanEx && S.canAutoOpenTab(r))?.id ||
       '__new__';
     return pick;
   }

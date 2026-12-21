@@ -177,7 +177,7 @@
       // session never closed here used to be opened, so the last tab could never be closed and that session's card
       // turned Open Tab with the gray dot.
       const openFallbackRow = (S.appState?.rows || []).find(
-        (r) => r && r.id && r.open && !r.draft && !r.archived && !rmSet.has(r.id) && !closedEditorTabIds.has(r.id)
+        (r) => r && r.id && r.open && canAutoOpenTab(r) && !r.draft && !r.archived && !rmSet.has(r.id) && !closedEditorTabIds.has(r.id)
       );
       const mruFallback = (Array.isArray(S.prefs.mruEditorTabIds) ? S.prefs.mruEditorTabIds : []).find((id) =>
         nextList.includes(id)
@@ -553,6 +553,13 @@
     return Boolean(t && t !== 'Session');
   }
 
+  // A linked session needs an explicit open. Check the raw link even when
+  // its parent is absent from this snapshot. Saved tabs remain eligible.
+  function canAutoOpenTab(row) {
+    const parent = String(row?.parentId || '').trim();
+    return !parent || parent === row.id;
+  }
+
   function syncAndRenderEditorTabs() {
     syncLeftSessionRead();
     const tabsEl = S.$('ide-editor-tabs');
@@ -595,7 +602,8 @@
       // Once a tab was closed here, an empty strip takes only sessions already lit as open (open in VS Code and not
       // closed here): a running or waiting one would light up without the owner opening it.
       const litOnly = smartFoldOn || closedEditorTabIds.size > 0;
-      const candidates = rows
+      const roots = rows.filter(canAutoOpenTab);
+      const candidates = roots
         .filter(
           (r) =>
             !r.archived &&
@@ -606,7 +614,7 @@
       const seedRows = candidates.length > 0
         ? candidates
         : !smartFoldOn && closedEditorTabIds.size === 0
-          ? rows.filter((r) => !r.archived && !closedEditorTabIds.has(r.id)).slice(0, 4)
+          ? roots.filter((r) => !r.archived && !closedEditorTabIds.has(r.id)).slice(0, 4)
           : [];
       list = seedRows.map((r) => r.id);
     }
@@ -9124,17 +9132,20 @@
     // tab: closing the last tabs one by one must end with none open (owner 2026-12-12).
     const fromTabClose = opts.fromTabClose === true;
     const rows = (S.appState?.rows || []).filter((r) => r && r.id && !r.draft && !r.archived);
+    const openTabsNow = Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs : [];
+    const roots = rows.filter(canAutoOpenTab);
     const isUsableReplyTarget = (id, respectClosed = true) => {
       const clean = String(id || '').trim();
       if (!clean || clean === '__new__') return false;
       if (respectClosed && closedEditorTabIds.has(clean)) return false;
-      if (rows.some((x) => x.id === clean)) return true;
+      const row = rows.find((x) => x.id === clean);
+      if (respectClosed && !openTabsNow.includes(clean) && !canAutoOpenTab(row || S.threadsCache[clean])) return false;
+      if (row) return true;
       return Boolean(
         S.threadsCache[clean] &&
           !(S.appState?.rows || []).some((x) => x && x.id === clean && x.archived)
       );
     };
-    const openTabsNow = Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs : [];
     const openTabsRev = [...openTabsNow].reverse();
     const isOpenTabTarget = (id) =>
       isUsableReplyTarget(id, true) && (openTabsNow.includes(id) || rows.some((x) => x.id === id && x.open));
@@ -9142,16 +9153,16 @@
       (explicitThreadId && isUsableReplyTarget(explicitThreadId, false) ? explicitThreadId : '') ||
       (fromTabClose
         ? [S.prefs.lastReplyThreadId, ...openTabsRev].find((id) => isOpenTabTarget(id)) ||
-          rows.find((r) => r.open && !closedEditorTabIds.has(r.id))?.id ||
+          roots.find((r) => r.open && !closedEditorTabIds.has(r.id))?.id ||
           ''
         : (isUsableReplyTarget(S.prefs.lastReplyThreadId, true) ? S.prefs.lastReplyThreadId : '') ||
           openTabsRev.find((id) => isUsableReplyTarget(id, true)) ||
           (
-            rows.find((r) => !closedEditorTabIds.has(r.id) && r.active) ||
-            rows.find((r) => !closedEditorTabIds.has(r.id) && r.open) ||
-            rows.find((r) => !closedEditorTabIds.has(r.id))
+            roots.find((r) => !closedEditorTabIds.has(r.id) && r.active) ||
+            roots.find((r) => !closedEditorTabIds.has(r.id) && r.open) ||
+            roots.find((r) => !closedEditorTabIds.has(r.id))
           )?.id ||
-          rows[0]?.id ||
+          roots[0]?.id ||
           '');
 
     S.activeOpusRouteWorkload = '';
@@ -9551,7 +9562,8 @@
       const existingTabRow = (Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs : [])
         .map((id) => rowById.get(id))
         .find(Boolean);
-      const openCandidates = rows.filter((r) => !closedEditorTabIds.has(r.id) && (r.active || r.open));
+      const roots = rows.filter(canAutoOpenTab);
+      const openCandidates = roots.filter((r) => !closedEditorTabIds.has(r.id) && (r.active || r.open));
       // A session whose tab is not open is never picked to fill the view once the session shown is gone (archived by the
       // owner elsewhere or by the PC, or off the PC's list) or a tab was closed here: showNoSessionTabInPlace, as with
       // Smart Fold (red-team rounds 1 and 2: it opened another session, even one closed here; the closed list can be
@@ -9562,11 +9574,11 @@
         existingTabRow ||
         openCandidates.find((r) => r.active) ||
         openCandidates.find((r) => r.open) ||
-        (openTabsOnly ? null : rows.find((r) => r.active) || rows.find((r) => r.open) || rows[0]);
+        (openTabsOnly ? null : roots[0]);
       if (openOrRecent) {
         S.prefs.selectedThreadId = openOrRecent.id;
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
-      } else if (openTabsOnly && (rows.length > 0 || hadSelection)) {
+      } else if (rows.length > 0 || hadSelection) {
         // The last session archived leaves no rows: Home too, so a row arriving later is not taken as a first start.
         showNoSessionTabInPlace(parkedProv ?? getParkedNewDraftProv());
       }
@@ -10729,6 +10741,7 @@
     openComposerAccessMenu,
     closeOtherEditorTabs,
     closeReadEditorTabs,
+    canAutoOpenTab,
     ensureEditorTabOpen,
     ensureSelectedThread,
     enterNewSessionMode,
