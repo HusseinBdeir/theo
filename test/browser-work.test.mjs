@@ -110,14 +110,18 @@ test('signed-in recovery checks identity, destination and a receipt before any r
   t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
   fs.writeFileSync(path.join(dir,'theo-browser-mcp.mjs'), [
     'export const MANAGED_THEO_CHECK=true;',
-    'export function withTheoCheck(urls,inspect,{signal,requireSeat}) {',
+    'export function withTheoCheck(urls,inspect,{signal,requireSeat,waitMs}) {',
     "  if (!requireSeat) throw Error('Seat not required');",
-    '  return inspect(urls.map(url=>({url:()=>url.endsWith("/login") ? "https://other.invalid/" : url})),signal,(write,category)=>{if(write!==true || category!=="form") throw Error("Missing write category")});',
+    '  return inspect(urls.map(url=>({waitMs,url:()=>url.endsWith("/login") ? "https://other.invalid/" : url})),signal,(write,category)=>{if(write!==true || category!=="form") throw Error("Missing write category")});',
     '}'
   ].join('\n'));
   const mock=t.mock.method(os,'homedir',()=>home);
   const helper=await import('../scripts/browser-work.mjs?signed-fixture');
   mock.mock.restore();
+  const budget=opts=>helper.withBrowserWork(['https://fixture.invalid/'],([page])=>page.waitMs,
+    {signedIn:true,readOnly:true,...opts});
+  assert.equal(await budget({}),600000);
+  assert.equal(await budget({waitMs:750}),750);
   const req={intent:'submit',actionType:'form',accountKey:'owner',recordKey:'order',urls:['https://fixture.invalid/'],deadlineAt:Date.now()+10000};
   let submitted=0;
   const handlers={account:async()=> 'owner',

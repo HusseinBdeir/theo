@@ -30,6 +30,8 @@ When a test deliberately fails a browser job to verify cleanup, use `isolateBrow
 
 The wait limit covers admission. Use bounded navigation and action waits inside callbacks. The callback receives fresh pages in a disposable context. Cleanup closes that context, including its popups. The last local user closes the headless process. A failed callback is never replayed. Honor the signal at each safe step and keep credentials and private evidence out of logs.
 
+Managed signed-in checks can queue for up to ten minutes by default. Public checks keep their two-minute default. A supplied `waitMs` replaces the default. Task deadlines, cancellation, protected timing and exclusive signed-in access still apply. Allow the calling process time for the queue and navigation. Use `{ readOnly: true }` for a verified read-only callback and leave writes on the receipt-aware path. A `BROWSER_NOT_ADMITTED` error means that attempt never opened a page. It says nothing about login state or an earlier uncertain action. Pause that check and report the reason. Never extend an approval to match the queue.
+
 Use the installed `withTheoCheck` helper for signed-in work. PowerShell's `Invoke-TheoBackgroundCheck` delegates to it. Only inspect the fresh pages provided. Pause on missing sign-in. After access returns verify the destination and account again. For an uncertain write, verify the receipt or record before submitting anything. A cancellation cannot undo a submitted action.
 
 ## Recovering a signed-in task

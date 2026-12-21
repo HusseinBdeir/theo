@@ -54,7 +54,7 @@ export async function checkPublicStatus(urls,{signal,timeoutMs=10000}={}) {
 
 // Trusted local callers only. A callback is never replayed, including after a browser crash.
 export async function withBrowserWork(urls, inspect, options={}) {
-  const {signedIn=false, waitMs=120000, signal, onStatus, threadId, testKey, readOnly=testKey!==undefined}=options;
+  const {signedIn=false, waitMs=signedIn ? 600000 : 120000, signal, onStatus, threadId, testKey, readOnly=testKey!==undefined}=options;
   if (typeof readOnly!=='boolean' || (testKey!==undefined &&
       (signedIn || !readOnly || typeof testKey!=='string' || !testKey.trim() || testKey.length>180)))
     throw Error('Use a stable testKey only for isolated public tests');
