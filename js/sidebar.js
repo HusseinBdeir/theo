@@ -2119,8 +2119,12 @@
 
   function getSessionReleaseMark(r) {
     const mark = getRawSessionReleaseMark(r);
-    // Shipped ("Live") shows only while the session is open; unfinished stages stay visible on closed rows too.
-    if (mark && mark.cls === 'rel-live' && !isSessionOpenTab(r)) return null;
+    // A release can finish before its session. Keep the host mark intact so an open
+    // row can show Live again when work settles, including after a follow-up question.
+    if (mark?.cls === 'rel-live' && (
+      !isSessionOpenTab(r) || r.status === 'working' || isRowNeedsInputInGroup(r) ||
+      r.limitWait || r.cutOff || S.isSessionActivelyRunning(r.id)
+    )) return null;
     return mark;
   }
 

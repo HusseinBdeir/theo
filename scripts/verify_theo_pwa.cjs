@@ -12813,6 +12813,7 @@ async function main() {
         // the same as for a host that sends none.
         const v137States = [
           { label: 'working_host_online', speed: 'waiting', unread: false, status: 'working', expectLiveInWorking: true },
+          { label: 'waiting_for_owner', speed: '', unread: false, status: 'waiting', expectLiveInWorking: false },
           { label: 'waiting_stopwatch_idle', speed: 'waiting', unread: false, status: 'completed', expectLiveInWorking: false },
           { label: 'running_stopwatch_idle', speed: 'running', unread: false, status: 'completed', expectLiveInWorking: false },
           { label: 'passed_unread', speed: '', unread: true, status: 'completed', expectLiveInWorking: false },
@@ -12867,6 +12868,8 @@ async function main() {
           }
           assert.strictEqual(reloaded137, true, `v137 (${stCase.label}): page must reload cleanly`);
           const res137 = await evalJs(`(async () => {
+            const shippedRow = document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"]');
+            const desktopLive = shippedRow && Boolean(shippedRow.querySelector('.rel-live'));
             const watchCls = document.querySelector('.ide-tree-row[data-ide-open-session="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"] .rel-watch')?.className || '';
             document.querySelector('#ide-sidebar-filters [data-side-filter="working"]')?.click();
             await new Promise((r) => setTimeout(r, 60));
@@ -12883,6 +12886,8 @@ async function main() {
             document.querySelector('#sess-provider-seg [data-prov="all"]')?.click();
             document.querySelector('#sess-device-chips [data-fleet-filter="all"]')?.click();
             await new Promise((r) => setTimeout(r, 40));
+            const shippedCard = document.querySelector('#sessions-full-list .session-card[data-session-id="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"]');
+            const cardLive = shippedCard && Boolean(shippedCard.querySelector('.rel-live'));
             const sessWorkingCnt = Number(document.querySelector('#sess-status-chips [data-status-filter="working"] .chip-count')?.textContent || 0);
             const hdrRunMatch = (document.getElementById('sess-header-summary-pill')?.textContent || '').match(/^(\\d+)\\s+Running/);
             const hdrWorkingCnt = hdrRunMatch ? Number(hdrRunMatch[1]) : 0;
@@ -12891,8 +12896,11 @@ async function main() {
             const inSessWorking = Boolean(document.querySelector('#sessions-full-list .session-card[data-session-id="0000aaaa-aaaa-bbbb-cccc-dddddddddddd"]'));
             document.querySelector('#sess-status-chips [data-status-filter="all"]')?.click();
             document.querySelector('[data-tab="chat"]')?.click();
-            return { watchCls, inDesktopWorking, desktopWorkingCnt, pulseWorkingCnt, sessWorkingCnt, hdrWorkingCnt, inSessWorking };
+            return { desktopLive, cardLive, watchCls, inDesktopWorking, desktopWorkingCnt, pulseWorkingCnt, sessWorkingCnt, hdrWorkingCnt, inSessWorking };
           })()`);
+          const showLive = stCase.status === 'completed';
+          assert.strictEqual(res137.desktopLive, showLive, `v137 (${stCase.label}): only settled sidebar rows show Live`);
+          assert.strictEqual(res137.cardLive, showLive, `v137 (${stCase.label}): only settled session cards show Live`);
           assert.strictEqual(res137.watchCls, '', `v137 (${stCase.label}): no .rel-watch for an older host's speed state (got "${res137.watchCls}")`);
           assert.strictEqual(res137.inDesktopWorking, stCase.expectLiveInWorking, `v137 (${stCase.label}): Desktop Running visibility mismatch`);
           assert.strictEqual(res137.inSessWorking, stCase.expectLiveInWorking, `v137 (${stCase.label}): Mobile Sessions Running Now visibility mismatch`);

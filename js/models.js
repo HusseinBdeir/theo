@@ -567,6 +567,7 @@
       'account_add_flow',
       'account_signin_from_phone',
       'answer_names_its_request',
+      'app_ship_live',
       'evaluation_checks',
       'auto_quota_account_failover',
       'auto_resume_after_limit',

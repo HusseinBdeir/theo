@@ -9,6 +9,10 @@ THEO manages Codex, Claude Code and Google Antigravity sessions across paired co
   - The browser gate is the experience gate (`scripts/verify_experience.cjs`). The VS Code sidebar parity gate (`verify_vscode_parity.cjs`) was retired on 2026-12-12, when the owner stopped using VS Code: the PWA is no longer compared with the sidebar.
   - When the experience gate passes, the deploy records what it was shown in `~/.theo/deploy-gate-passes/`. A later `--redeploy` on the same inputs skips the gate and says so. The inputs are the staged PWA files apart from `theo-hub-bundle.zip`, the gate scripts, the browser, the OS build and revision, fonts and text engine, the locale and time zone, and the Node runtime. A gate failure forgets any pass for its inputs. A pass is recorded only if those inputs are unchanged after the gate has run, and it counts for 7 days. Theo-hub bundle releases use `--redeploy`. Pass `--force-browser-gates` (or set `THEO_FORCE_BROWSER_GATES=1`) to run the gate anyway. The token, provider-parity and shell checks always run. Tests: `node scripts/verify_gate_pass_cache.cjs` and `node scripts/verify_deploy_gate_sharing.cjs`.
 
+## Session release badges
+
+An open session shows **Live** when it has a recorded release and work has settled. The check disappears during follow-up work, background tasks, requests for input, usage limits and interruptions. It returns if the release still applies. Queue positions, **Releasing** and release problems stay visible while work continues.
+
 ## Writing on a phone
 
 Tap the line above **Message** to check where a new message will go, choose a model or account, or review access. A pinned account or raised access appears on the line. A reply keeps its destination in the conversation header.
