@@ -7965,6 +7965,12 @@
     return true;
   }
 
+  // A passive push can arrive while hidden or be replayed on resume. Keep the
+  // alert available, but only a deliberate open may undo a tab close.
+  function isClosedNotificationThread(threadId) {
+    return prefs.closedEditorTabIds.includes(String(threadId || '').trim());
+  }
+
   function applyNotificationNav(nav) {
     if (!nav || typeof nav !== 'object') return false;
     if (isShellNavigationBlocked()) return false;
@@ -7994,7 +8000,7 @@
         explicitAppId
     );
     if (!threadId && !reminderId && !tab && !isInboxNav) return false;
-    if (!nav.clicked && threadId && !S.sessionAlerts().visible(nav)) return false;
+    if (!nav.clicked && threadId && (isClosedNotificationThread(threadId) || !S.sessionAlerts().visible(nav))) return false;
     // Opened without a tap (resume, the server's last push): the session it replaces was not left by the owner.
     if (!nav.clicked) S.forgetShownSessionForRead?.();
 
@@ -8197,7 +8203,7 @@
   // files, each one loaded). Anything short of that (no answer, an older worker, a mixed or half-loaded page, a
   // cache with a hole, the controller changing again meanwhile) reloads once, as before.
   // The stamp below moves with every other ?v= (pwa-version.py), so this file knows the build it shipped in.
-  const THEO_SHELL_STAMP = 'js/app.js?v=155.134.0';
+  const THEO_SHELL_STAMP = 'js/app.js?v=155.134.1';
   const SHELL_PROOF_TIMEOUT_MS = 2000;
   const SHELL_LOAD_WAIT_MS = 4000;
 
@@ -8355,7 +8361,7 @@
       );
 
       navigator.serviceWorker
-        .register('sw.js?v=155.134.0', { updateViaCache: 'none' })
+        .register('sw.js?v=155.134.1', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8437,7 +8443,8 @@
                 S.pendingNewSessionBind
             );
             // If the app is backgrounded when the push arrives (and not in a new-session draft), pre-stage the session
-            if (navTarget && navTarget.threadId && document.hidden && !inNewSessionFlow && !isInboxTarget && !isShellNavigationBlocked()) {
+            if (navTarget?.threadId && document.hidden && !inNewSessionFlow && !isInboxTarget &&
+                !isClosedNotificationThread(navTarget.threadId) && !isShellNavigationBlocked()) {
               S.flushComposerDraftSave?.();
               setPinnedNav({
                 threadId: navTarget.threadId,

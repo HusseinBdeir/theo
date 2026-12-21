@@ -39,6 +39,8 @@ In **Tasks**, stopping an individual task or all running tasks asks for confirma
 
 ## Session alerts
 
+Closing a session tab keeps it closed when an alert arrives or you return to THEO. You can still tap the alert or select the session to reopen it.
+
 On a phone, choose **Menu → Alerts**. On larger screens, open the bell. Tap **Push settings** (the sliders) or open **All push settings**. Standalone and parent sessions are on by default. Turn on **Sub-sessions** to include linked workers. The three choices apply to this browser's bell, badge, pop-ups, chimes and Web Push. Existing push categories still apply. Other alerts, including account usage and daily briefings, have separate controls.
 
 Changes save locally and sync with the push subscription when connected. Muting a session type leaves sessions and pending requests in the session list and Inbox. Check #146 exercises the controls on a phone screen.

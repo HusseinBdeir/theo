@@ -266,6 +266,19 @@ module.exports = {
       assert.deepStrictEqual(lastFamily.strip, ['__home__'], '#117 closing the last family leaves Home alone');
       assert.deepStrictEqual(lastFamily.litRows, [], '#117 no linked row stays open');
 
+      // A push may arrive more than once after the owner closes the parent.
+      const notify117 = (clicked) => evalJs(`window.__theoTestWs.applyNotificationNav({
+        threadId: '${id117(1)}', provider: 'claude', tab: 'chat', clicked: ${clicked}
+      })`);
+      for (let i = 0; i < 2; i++) {
+        assert.strictEqual(await notify117(false), false, '#117 a passive notice cannot reopen a closed tab');
+        assert.deepStrictEqual((await look117()).strip, ['__home__'], '#117 Home stays selected');
+      }
+      assert.strictEqual(await notify117(true), true, '#117 a deliberate notification tap still opens the tab');
+      const reopened = await look117();
+      assert.strictEqual(reopened.selected, 1);
+      assert.ok(reopened.tabs.includes(1) && !reopened.closed.includes(1));
+
       // 1. Phone Sessions list: tabs 1 and 2, 1 shown. Close Tab on 2, then on 1 (the last).
       await boot117({ phone: true, activeTab: 'sessions', tabs: [id117(1), id117(2)], selected: id117(1), rows: baseRows117 });
       const b1 = await look117();
