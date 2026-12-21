@@ -6547,7 +6547,7 @@
   function reconcileIdeTreeDOM(treeEl, groupSpecs, flatRows, curSelected, flatMetaById = null, extras = {}) {
     const DP = S.domPatch;
     const nodes = (extras.localTabs || []).map(tab => ({ key: 'local:' + tab.id, kind: 'local', tab }));
-    if (!nodes.length && (extras.emptyHtml || extras.emptyText)) {
+    if ((!nodes.length || extras.showStatus) && (extras.emptyHtml || extras.emptyText)) {
       nodes.push({
         key: 'tree:empty',
         kind: 'empty',
@@ -8750,7 +8750,9 @@
                   : { actionLabel: 'New session', actionAttrs: 'data-ui-state-act="new-session"' })
             });
       reconcileIdeTreeDOM(treeEl, null, null, curSelected, null, {
-        localTabs, emptyText: emptyTxt,
+        localTabs,
+        showStatus: isLoadingEmpty || isOfflineEmpty,
+        emptyText: emptyTxt,
         emptyHtml: emptyStateHtml,
         searchBandHtml: showContentSearch
           ? buildSearchFooterHtml(q, [])
