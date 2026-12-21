@@ -99,7 +99,7 @@ function fixture(storage = {}, existing = false) {
   failure.S.pendingNewSessionBind = { draftThreadId: 'draft-new-2' };
   await failure.tick(80000, { ok: false, blocked: 'missing_provider', noRetry: true });
   assert.equal(failure.draft.cloudSend.state, 'failed');
-  assert.match(failure.draft.cloudSend.text, /Account & Usage/);
+  assert.match(failure.draft.cloudSend.text, /Accounts & Usage/);
   assert.equal(failure.draft.messages[0].text, 'Question');
   assert.equal(failure.S.pendingNewSessionBind.draftThreadId, 'draft-new-2');
   const race = fixture();
