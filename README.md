@@ -41,6 +41,14 @@ If the computer refuses a message, the draft stays available. **Retry connection
 
 Check #147 exercises the phone controls, recovery and rapid taps with simulated delivery.
 
+### Following a prompt
+
+Send once. **Sending** appears under the message. If the PC has yet to confirm after three seconds, **Check status** looks up the same prompt. An offline copy remains on this device until it can be sent. **Received by PC** means the PC saved the prompt. **Queued** can include the reason for waiting. **Starting** means the PC is launching the turn.
+
+After a confirmed start, **Working** shows elapsed time until activity appears. Tap the status to see available timing details. Cancel a waiting prompt or use Stop for a running turn. If delivery is uncertain, check the original session before sending again.
+
+For an isolated check, run `node scripts/verify_prompt_hints.cjs`, `node scripts/verify_prompt_trace.cjs` and `node scripts/verify_prompt_path.cjs`. Set `THEO_HUB_ROOT` to the matching Hub checkout if it is outside the usual sibling folder. The last check runs three groups of 30 sends for each simulated route using a temporary inbox and stub provider. It measures dispatch through confirmed start. Browser paint and live provider response require separate measurements. The residual round trip includes both directions and processing outside the measured Hub interval.
+
 ## Interrupted sessions
 
 Open a **Cut off** session. Choose **Resume** to continue the work or **Mark as resolved** if you already handled it. Resolution clears this warning and stops retries for this interruption without sending a message, archiving the session or changing its history. The browser remembers up to 256 confirmed interruption keys across tabs and reloads, so an older snapshot cannot bring those warnings back. A later interruption in the same session still appears. Other reasons for **Needs attention** still apply. The owning PC must be online and running a Hub that supports resolution.

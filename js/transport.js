@@ -7052,6 +7052,14 @@
   async function waitForDelivery(cmdId, deviceId, firstReply, waitMs = DELIVERY_WAIT_MS) {
     let receipt = deliveryReceiptOf(firstReply, deviceId, cmdId);
     if (!receipt) return null;
+    // Stop may have reached this PC before the inbox transaction committed.
+    // Once it acknowledges this exact prompt, carry the same cancellation
+    // forward once. The durable revision still decides who won the race.
+    if (S.cancelledSendIds?.has(cmdId) && !receipt.cancelRequested &&
+        !DELIVERY_FINAL_STATES.includes(receipt.state)) {
+      const stopped = await cancelDelivery(deviceId, cmdId).catch(() => null);
+      if (stopped && stopped.revision > receipt.revision) receipt = stopped;
+    }
     // A fault while the chat draws a status must not cost the outcome of the send.
     const note = () => { try { S.noteDeliveryProgress?.(cmdId, receipt); } catch {} };
     try { S.sendTimings?.mark(cmdId, 'receipt'); } catch {}

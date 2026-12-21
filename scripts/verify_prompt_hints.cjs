@@ -35,6 +35,19 @@ async function trial(route, when, device='pc-a',revision=4) {
       assert.equal((await p.api.dispatchRemoteCommand(prompt({targetDeviceId:'pc-a'}))).ok,true);
       assert.equal(p.clock()-1000,300,'duplicate hints cannot force a polling loop');
       assert.equal(p.api.offerCount(),0);
+      const race=page({links:[route],rpc:cmd=>{
+        if (cmd.type==='send') {
+          race.S.cancelledSendIds=new Set([cmd.cmdId]);
+          return {ok:true,result:receipt('received',1)};
+        }
+        assert.equal(cmd.deliveryId,'cmd-a1');
+        assert.equal(cmd.type,'deliveryCancel');
+        return {ok:true,result:receipt('cancelled',2)};
+      }});
+      const stopped=await race.api.dispatchRemoteCommand(prompt({targetDeviceId:'pc-a'}));
+      assert.equal(stopped.ok,false);
+      assert.deepEqual(Array.from(race.log.frames,f=>f.cmd.type),['send','deliveryCancel']);
+      assert.equal(race.api.offerCount(),0);
     }
   }
 })().catch(e=>{console.error(e);process.exitCode=1;});
