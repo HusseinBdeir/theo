@@ -5,30 +5,348 @@
   // Local, bounded metadata only. Keys stay private and are never exported.
   function createSendTimings(now, frame) {
     const records = new Map();
+    let seqCounter = 0;
+    const EXTRA_MARK_FIELDS = [
+      'rendered', 'saved', 'transit', 'socketWrite', 'reconnectWait',
+      'queued', 'starting', 'settled', 'firstActivity', 'activityPaint', 'firstText', 'textPaint'
+    ];
+    const CLIENT_ROUTES = ['local', 'relay', 'http', 'cloud', 'queued'];
+    const HUB_ROUTES = ['local', 'relay', 'http'];
+    const HUB_TOKEN_RE = /^[0-9a-f]{32}$/;
+    const HUB_MS_FIELDS = [
+      'entry', 'socketEntry', 'validated', 'validation', 'attachments', 'attachmentPrep',
+      'committed', 'commit', 'inboxCommitted', 'receiptReady', 'receiptEmitted',
+      'queued', 'queueWait', 'intentionalWait', 'timerLag', 'schedulerWake', 'claimed', 'starting',
+      'accountRefresh', 'accountReady', 'engineReady', 'threadReady', 'processStart',
+      'providerAccepted', 'started', 'firstActivity', 'firstText', 'settled', 'total'
+    ];
     const elapsed = r => Math.max(0, Math.round(now() - r.start));
+    const diff = (a, b) => (typeof a === 'number' && typeof b === 'number' && b >= a ? b - a : null);
+    const schedulePaint = typeof frame === 'function' ? frame : (cb => cb());
+
     function begin(key, thread, start) {
-      const item = { start, thread, times: {} };
+      const tid = String(thread ?? '');
+      const base = typeof start === 'number' && Number.isFinite(start) ? start : now();
+      const item = {
+        seq: ++seqCounter,
+        start: base,
+        thread: tid,
+        draft: tid.startsWith('draft-new-') ? tid : '',
+        route: null,
+        hubRoute: null,
+        token: null,
+        reconnects: 0,
+        reconnectPending: false,
+        lateReceipt: false,
+        stage: '',
+        outcome: null,
+        closed: false,
+        _actPaintPending: false,
+        _txtPaintPending: false,
+        times: {},
+        hubMs: {}
+      };
       records.set(key, item);
       if (records.size > 128) records.delete(records.keys().next().value);
       // A second frame is an upper bound on the first paint opportunity.
-      frame(() => frame(() => { item.times.paintBy = elapsed(item); }));
+      schedulePaint(() => schedulePaint(() => { item.times.paintBy = elapsed(item); }));
     }
+
     function mark(key, field) {
       const r = records.get(key);
-      if (r && ['dispatch', 'response', 'receipt', 'started'].includes(field)) r.times[field] ??= elapsed(r);
-    }
-    function output(thread, draft) {
-      for (const r of Array.from(records.values()).reverse()) {
-        if (r.thread && (r.thread === thread || r.thread === draft)) {
-          r.times.firstOutput ??= elapsed(r);
-          break;
+      if (r && (['dispatch', 'response', 'receipt', 'started'].includes(field) || EXTRA_MARK_FIELDS.includes(field))) {
+        r.times[field] ??= elapsed(r);
+        if (field === 'started') {
+          r.stage = 'started';
+          r.outcome ??= 'started';
         }
       }
     }
-    function bind(draft, thread) {
-      for (const r of records.values()) if (r.thread === draft) r.thread = thread;
+
+    function matchStreamRecord(thread, draft, cmdId) {
+      if (cmdId && records.has(cmdId)) {
+        const exact = records.get(cmdId);
+        return exact && !exact.closed ? exact : null;
+      }
+      const t = String(thread || '');
+      const d = String(draft || '');
+      if (!t && !d) return null;
+      const matches = [];
+      for (const r of records.values()) {
+        if (r.closed || (!r.thread && !r.draft)) continue;
+        const hitsThread = Boolean(t && (r.thread === t || r.draft === t));
+        const hitsDraft = Boolean(d && (r.thread === d || r.draft === d));
+        if (hitsThread || hitsDraft) matches.push(r);
+      }
+      if (!matches.length) return null;
+      if (matches.length === 1) {
+        return matches[0].stage === 'saving' || matches[0].stage === 'queued' ? null : matches[0];
+      }
+      const running = matches.filter(r => r.times.started !== undefined || r.stage === 'starting');
+      if (running.length) return running[running.length - 1];
+      const eligible = matches.filter(r => r.stage !== 'saving' && r.stage !== 'queued');
+      return eligible.length ? eligible[eligible.length - 1] : null;
     }
-    return { begin, mark, output, bind, snapshot: () => Array.from(records.values(), r => ({ ...r.times })) };
+
+    function output(thread, draft) {
+      const r = matchStreamRecord(thread, draft, '');
+      if (r) r.times.firstOutput ??= elapsed(r);
+    }
+
+    function bind(draft, thread, cmdId) {
+      const cleanDraft = String(draft || '');
+      const cleanThread = String(thread || '');
+      if (!cleanDraft || !cleanThread) return;
+      if (cmdId && records.has(cmdId)) {
+        const r = records.get(cmdId);
+        if (r && (r.thread === cleanDraft || r.draft === cleanDraft)) {
+          r.draft ||= cleanDraft;
+          r.thread = cleanThread;
+        }
+        return;
+      }
+      for (const r of records.values()) {
+        if (r.thread === cleanDraft) {
+          r.draft ||= cleanDraft;
+          r.thread = cleanThread;
+        }
+      }
+    }
+
+    function noteStage(key, stage) {
+      const r = records.get(key);
+      if (!r) return;
+      const s = String(stage || '');
+      if (['saving', 'transit', 'received', 'queued', 'starting', 'started'].includes(s)) {
+        if (r.stage !== 'started') r.stage = s;
+      }
+      if (s === 'queued' || s === 'starting') r.times[s] ??= elapsed(r);
+      if (s === 'failed' || s === 'cancelled') {
+        r.outcome = s;
+        r.closed = true;
+      } else if (s === 'uncertain' && !r.outcome) {
+        r.outcome = 'uncertain';
+      }
+    }
+
+    function noteWrite(key, route, reconnectAttempts = 0) {
+      const r = records.get(key);
+      if (!r) return;
+      r.times.socketWrite ??= elapsed(r);
+      if (CLIENT_ROUTES.includes(route)) r.route = route;
+      if (typeof reconnectAttempts === 'number' && Number.isFinite(reconnectAttempts) && reconnectAttempts > 0) {
+        r.reconnects = Math.max(r.reconnects, Math.min(99, Math.floor(reconnectAttempts)));
+      }
+    }
+
+    function noteReconnect(connected = false) {
+      for (const r of records.values()) {
+        if (r.closed || r.times.receipt !== undefined || r.times.started !== undefined) continue;
+        if (!connected) {
+          r.reconnectPending = true;
+          r.reconnects = Math.min(99, r.reconnects + 1);
+        } else if (r.reconnectPending || r.reconnects > 0) {
+          r.reconnectPending = false;
+          r.times.reconnectWait ??= elapsed(r);
+        }
+      }
+    }
+
+    function noteHubTiming(key, timing, opts = {}) {
+      const r = records.get(key);
+      if (!r) return;
+      if (opts && opts.late && r.times.receipt === undefined) r.lateReceipt = true;
+      if (!timing || typeof timing !== 'object' || Array.isArray(timing)) return;
+      if (typeof timing.token === 'string' && HUB_TOKEN_RE.test(timing.token)) {
+        r.token = timing.token;
+      }
+      if (typeof timing.route === 'string' && HUB_ROUTES.includes(timing.route)) {
+        r.hubRoute = timing.route;
+      }
+      const ms = timing.ms;
+      if (ms && typeof ms === 'object' && !Array.isArray(ms)) {
+        for (const f of HUB_MS_FIELDS) {
+          if (!Object.prototype.hasOwnProperty.call(ms, f)) continue;
+          const v = ms[f];
+          if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 86400000) {
+            r.hubMs[f] = Math.round(v);
+          }
+        }
+      }
+    }
+
+    function noteStarted(key, route) {
+      const r = records.get(key);
+      if (!r || r.closed) return;
+      if (CLIENT_ROUTES.includes(route) && !r.route) r.route = route;
+      r.times.started ??= elapsed(r);
+      r.stage = 'started';
+      r.outcome = 'started';
+    }
+
+    function noteOutcome(key, outcome) {
+      const r = records.get(key);
+      if (!r) return;
+      if (['started', 'failed', 'cancelled', 'uncertain'].includes(outcome)) {
+        r.outcome = outcome;
+        if (outcome === 'failed' || outcome === 'cancelled') r.closed = true;
+      }
+    }
+
+    function noteStream(info = {}) {
+      const r = matchStreamRecord(info.thread, info.draft, info.cmdId);
+      if (!r) return false;
+      if (info.hasActivity || info.hasText) r.times.firstActivity ??= elapsed(r);
+      if (info.hasText) r.times.firstText ??= elapsed(r);
+      if (info.isDone) r.closed = true;
+      return true;
+    }
+
+    function matchPaintRecord(thread, draft, cmdId) {
+      const openHit = matchStreamRecord(thread, draft, cmdId);
+      if (openHit) return openHit;
+      if (cmdId && records.has(cmdId)) return records.get(cmdId);
+      const t = String(thread || '');
+      const d = String(draft || '');
+      if (!t && !d) return null;
+      let candidate = null;
+      for (const r of records.values()) {
+        const needsActPaint = r.times.firstActivity !== undefined && r.times.activityPaint === undefined;
+        const needsTxtPaint = r.times.firstText !== undefined && r.times.textPaint === undefined;
+        if (!needsActPaint && !needsTxtPaint) continue;
+        const hitsThread = Boolean(t && (r.thread === t || r.draft === t));
+        const hitsDraft = Boolean(d && (r.thread === d || r.draft === d));
+        if (hitsThread || hitsDraft) candidate = r;
+      }
+      return candidate;
+    }
+
+    function noteStreamPaint(info = {}) {
+      const r = matchPaintRecord(info.thread, info.draft, info.cmdId);
+      if (!r) return false;
+      if ((info.hasActivity || info.hasText) && r.times.activityPaint === undefined && !r._actPaintPending) {
+        r._actPaintPending = true;
+        r.times.firstActivity ??= elapsed(r);
+        schedulePaint(() => {
+          r._actPaintPending = false;
+          r.times.activityPaint ??= elapsed(r);
+        });
+      }
+      if (info.hasText && r.times.textPaint === undefined && !r._txtPaintPending) {
+        r._txtPaintPending = true;
+        r.times.firstText ??= elapsed(r);
+        schedulePaint(() => {
+          r._txtPaintPending = false;
+          r.times.textPaint ??= elapsed(r);
+        });
+      }
+      return true;
+    }
+
+    function buildTrace(r) {
+      const t = r.times;
+      const h = r.hubMs;
+      const hubReceiptElapsed = typeof h.receiptReady === 'number'
+        ? h.receiptReady
+        : (typeof h.committed === 'number' ? h.committed : null);
+      const writeToReceipt = diff(t.socketWrite, t.receipt);
+      const residualReceiptRtt = (!r.lateReceipt && writeToReceipt !== null && hubReceiptElapsed !== null)
+        ? Math.max(0, writeToReceipt - hubReceiptElapsed)
+        : null;
+      return {
+        seq: r.seq,
+        token: r.token,
+        route: r.route,
+        hubRoute: r.hubRoute,
+        reconnects: r.reconnects,
+        lateReceipt: r.lateReceipt,
+        outcome: r.outcome,
+        client: { ...t },
+        hub: { ...h },
+        intervals: {
+          tapToPaint: typeof t.paintBy === 'number' ? t.paintBy : null,
+          tapToSaved: typeof t.saved === 'number' ? t.saved : null,
+          saveToWrite: diff(t.saved, t.socketWrite),
+          writeToReceipt,
+          residualReceiptRtt,
+          receiptToStarted: diff(t.receipt, t.started),
+          tapToStarted: typeof t.started === 'number' ? t.started : null,
+          startedToActivity: (typeof t.started === 'number' && typeof t.firstActivity === 'number')
+            ? Math.max(0, t.firstActivity - t.started)
+            : null,
+          activityToPaint: diff(t.firstActivity, t.activityPaint),
+          activityToText: diff(t.firstActivity, t.firstText),
+          startedToText: (typeof t.started === 'number' && typeof t.firstText === 'number')
+            ? Math.max(0, t.firstText - t.started)
+            : null,
+          textToPaint: diff(t.firstText, t.textPaint),
+          hubCommit: typeof h.committed === 'number' ? h.committed : null,
+          hubReceiptReady: (typeof h.committed === 'number' && typeof h.receiptReady === 'number')
+            ? Math.max(0, h.receiptReady - h.committed)
+            : (typeof h.receiptReady === 'number' ? h.receiptReady : null),
+          hubQueueWait: typeof h.queueWait === 'number' ? h.queueWait : diff(h.queued, h.claimed),
+          hubToProviderAccepted: (typeof h.committed === 'number' && typeof h.providerAccepted === 'number')
+            ? Math.max(0, h.providerAccepted - h.committed)
+            : (typeof h.providerAccepted === 'number' ? h.providerAccepted : null)
+        }
+      };
+    }
+
+    function summaryFor(key) {
+      const r = records.get(key);
+      return r ? { route: r.route, client: { ...r.times }, hub: { ...r.hubMs } } : null;
+    }
+
+    function formatTraces() {
+      const list = Array.from(records.values(), buildTrace);
+      const quantile = (vals, q) => {
+        if (!vals.length) return null;
+        const sorted = vals.slice().sort((a, b) => a - b);
+        const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * q) - 1));
+        return sorted[idx];
+      };
+      const metricKeys = [
+        'tapToPaint', 'tapToSaved', 'writeToReceipt', 'residualReceiptRtt',
+        'tapToStarted', 'startedToActivity', 'activityToText', 'startedToText'
+      ];
+      const summary = {};
+      for (const k of metricKeys) {
+        const vals = list.map(tr => tr.intervals[k]).filter(v => typeof v === 'number');
+        summary[k] = vals.length
+          ? { n: vals.length, p50: quantile(vals, 0.5), p90: quantile(vals, 0.9), max: Math.max(...vals) }
+          : null;
+      }
+      const fmtVal = v => (typeof v === 'number' ? `${v}ms` : '?');
+      const rows = list.map(tr => {
+        const c = tr.client;
+        const iv = tr.intervals;
+        const parts = [
+          `#${tr.seq}`,
+          `[${tr.route || tr.hubRoute || 'unrouted'}]`,
+          `paint=${fmtVal(c.paintBy)}`,
+          `saved=${fmtVal(c.saved)}`,
+          `write=${fmtVal(c.socketWrite)}`,
+          `receipt=${fmtVal(c.receipt)}`,
+          `rtt=${fmtVal(iv.residualReceiptRtt)}`,
+          `start=${fmtVal(c.started)}`,
+          `activity=${fmtVal(c.firstActivity)}(paint=${fmtVal(c.activityPaint)})`,
+          `text=${fmtVal(c.firstText)}(paint=${fmtVal(c.textPaint)})`
+        ];
+        if (tr.reconnects > 0) parts.push(`reconnects=${tr.reconnects}`);
+        if (tr.token) parts.push(`tok=${tr.token.slice(0, 8)}`);
+        return parts.join(' ');
+      });
+      return { count: list.length, summary, rows, traces: list, text: rows.join('\n') };
+    }
+
+    return {
+      begin, mark, output, bind,
+      noteStage, noteWrite, noteReconnect, noteHubTiming, noteStarted, noteOutcome,
+      noteStream, noteStreamPaint, summaryFor,
+      traces: () => Array.from(records.values(), buildTrace),
+      formatTraces,
+      snapshot: () => Array.from(records.values(), r => ({ ...r.times }))
+    };
   }
   S.sendTimings = createSendTimings(() => performance.now(), cb => requestAnimationFrame(cb));
   let pairClaimInFlight = false;
@@ -3198,6 +3516,18 @@
       // A live reply can open a new section heading: the outline rail rescans at most every 600 ms while it streams.
       S.outlineRail?.noteDirty?.(pane, { delayMs: 600 });
     }
+    const paintedText = Boolean(String(nextText || '').trim());
+    const paintedActivity = Boolean(
+      paintedText ||
+      String(live.fullThinking || '').trim() ||
+      live.activeTool ||
+      liveTools.length > 0 ||
+      String(live.focusText || '').trim() ||
+      (Array.isArray(live.stepsChecklist) && live.stepsChecklist.length > 0)
+    );
+    if (paintedActivity || paintedText) {
+      S.sendTimings?.noteStreamPaint?.({ thread: tid, hasActivity: paintedActivity, hasText: paintedText });
+    }
     if (S.prefs.selectedThreadId === tid) {
       S.updateComposerActionButton();
       S.syncComposerPromptSuggestions?.();
@@ -3224,6 +3554,33 @@
     const realId = cleanTargetThreadId(delta.realThreadId || delta.threadId || '');
     const draftId = String(delta.draftThreadId || delta.draftId || '').trim();
     if (delta.textDelta || delta.thinkingDelta) S.sendTimings?.output(realId, draftId);
+    const hasDeltaText = Boolean(
+      (typeof delta.textDelta === 'string' && delta.textDelta.length > 0) ||
+      (typeof delta.fullText === 'string' && delta.fullText.trim().length > 0)
+    );
+    const hasDeltaActivity = Boolean(
+      hasDeltaText ||
+      (typeof delta.thinkingDelta === 'string' && delta.thinkingDelta.length > 0) ||
+      (typeof delta.fullThinking === 'string' && delta.fullThinking.trim().length > 0) ||
+      delta.activeTool ||
+      (Array.isArray(delta.toolSteps) && delta.toolSteps.length > 0) ||
+      (typeof delta.focusText === 'string' && delta.focusText.trim().length > 0) ||
+      (Array.isArray(delta.stepsChecklist) && delta.stepsChecklist.length > 0)
+    );
+    const isDeltaTerminal = ['done', 'completed', 'failed', 'error', 'cancelled'].includes(String(delta.status || ''));
+    if (hasDeltaActivity || hasDeltaText || isDeltaTerminal) {
+      S.sendTimings?.noteStream?.({
+        thread: realId,
+        draft: draftId,
+        cmdId: String(delta.cmdId || '').trim(),
+        hasActivity: hasDeltaActivity,
+        hasText: hasDeltaText,
+        isDone: isDeltaTerminal
+      });
+    }
+    if (hasDeltaActivity || hasDeltaText) {
+      S.noteTurnRealActivity?.(realId || draftId, draftId, { hasActivity: hasDeltaActivity, hasText: hasDeltaText });
+    }
 
     if (realId && S.pendingNewSessionBind) {
       const wantDev = S.pendingNewSessionBind.targetDeviceId || '';
@@ -4057,6 +4414,7 @@
             if (!localWsAuthed) pwaTabsLinkEpoch += 1;
             localWsAuthed = true;
             localWsReconnectAttempts = 0;
+            S.sendTimings?.noteReconnect?.(true);
             connMode = 'local';
             const wDev = msg.device || msg.status?.device;
             if (wDev) {
@@ -4163,6 +4521,7 @@
         updateConnectionBanner();
         const code = Number(ev?.code || 0);
         localWsReconnectAttempts += 1;
+        S.sendTimings?.noteReconnect?.(false);
         const delay = code === 4001 ? 30000 : Math.min(20000, 2500 * localWsReconnectAttempts);
         if (!initialNoSse && localBridgeBase) {
           localWsReconnectTimer = setTimeout(
@@ -4243,6 +4602,7 @@
           if (msg.type === 'auth_ok') {
             edgeWsAuthed = true;
             edgeReconnectAttempts = 0;
+            S.sendTimings?.noteReconnect?.(true);
             if (!localWsAuthed) connMode = 'edge';
             if (Array.isArray(msg.devices)) updateFleetDevices(msg.devices);
             if (msg.cachedSnapshots && typeof msg.cachedSnapshots === 'object') {
@@ -4377,6 +4737,7 @@
           return;
         }
         edgeReconnectAttempts += 1;
+        S.sendTimings?.noteReconnect?.(false);
         const delay =
           code === 4001 || code === 4003
             ? 45000
@@ -7063,6 +7424,10 @@
     // A fault while the chat draws a status must not cost the outcome of the send.
     const note = () => { try { S.noteDeliveryProgress?.(cmdId, receipt); } catch {} };
     try { S.sendTimings?.mark(cmdId, 'receipt'); } catch {}
+    try {
+      S.sendTimings?.noteHubTiming?.(cmdId, receipt.timing, { late: false });
+      S.sendTimings?.noteStage?.(cmdId, receipt.state);
+    } catch {}
     note();
     const startedAt = Date.now();
     let delay = DELIVERY_POLL_FIRST_MS;
@@ -7083,6 +7448,10 @@
       // A revision only grows: an older or repeated receipt changes nothing.
       if (next.revision > receipt.revision) {
         receipt = next;
+        try {
+          S.sendTimings?.noteHubTiming?.(cmdId, receipt.timing, { late: false });
+          S.sendTimings?.noteStage?.(cmdId, receipt.state);
+        } catch {}
         note();
       }
     }
@@ -7220,6 +7589,9 @@
     // Only the direct wire copy can opt in. Cloud and outbox always retain the v0 command.
     const directCmd = wantsReceipt ? { ...cmd, deliveryVersion: 1, targetDeviceId: deliveryDevice } : cmd;
     if (S.isHeadlessBrowser) {
+      if (cmd.type === 'send') {
+        try { S.sendTimings?.noteWrite?.(cmd.id, 'local', 0); } catch {}
+      }
       try {
         window.__theoLastQuarantinedCmd = directCmd;
       } catch {}
@@ -7284,23 +7656,45 @@
     // One reading of a direct reply for all three direct paths. `offered` says this request carried the v1 offer.
     // A null answer means "this path did not deliver": only then may the next path be tried.
     const directResponse = async (raw, mode, offered) => {
+      const routeTag = mode === 'edge_ws' ? 'relay' : mode === 'local_ws' ? 'local' : 'http';
       const payload = raw?.result && typeof raw.result === 'object' ? raw.result : raw;
       if (cmd.type === 'send' && payload && typeof payload === 'object' && payload.deliveryVersion !== undefined) {
         // A receipt: the PC has the prompt. From here the same PC is asked for the outcome; nothing is sent again.
         if (!offered) return unconfirmedSend();
         const last = await waitForDelivery(cmd.id, deliveryDevice, raw);
-        if (!last || last.state === 'uncertain') return unconfirmedSend();
-        if (last.state === 'cancelled') return { ...stopped, deviceId: deliveryDevice };
-        const out = last.outcome;
-        if (!out || typeof out !== 'object') return unconfirmedSend();
-        if (last.state === 'done') {
-          return out.ok === true && out.started !== false ? { ok: true, mode, id: cmd.id, out } : unconfirmedSend();
+        if (!last || last.state === 'uncertain') {
+          try { S.sendTimings?.noteOutcome?.(cmd.id, 'uncertain'); } catch {}
+          return unconfirmedSend();
         }
-        return unwrapTerminalHostFailure(out, mode) || unconfirmedSend();
+        if (last.state === 'cancelled') {
+          try { S.sendTimings?.noteOutcome?.(cmd.id, 'cancelled'); } catch {}
+          return { ...stopped, deviceId: deliveryDevice };
+        }
+        const out = last.outcome;
+        if (!out || typeof out !== 'object') {
+          try { S.sendTimings?.noteOutcome?.(cmd.id, 'uncertain'); } catch {}
+          return unconfirmedSend();
+        }
+        if (last.state === 'done') {
+          if (out.ok === true && out.started !== false) {
+            try { S.sendTimings?.noteStarted?.(cmd.id, routeTag); } catch {}
+            return { ok: true, mode, id: cmd.id, out };
+          }
+          try { S.sendTimings?.noteOutcome?.(cmd.id, 'uncertain'); } catch {}
+          return unconfirmedSend();
+        }
+        const termFail = unwrapTerminalHostFailure(out, mode);
+        try { S.sendTimings?.noteOutcome?.(cmd.id, termFail ? 'failed' : 'uncertain'); } catch {}
+        return termFail || unconfirmedSend();
       }
       // An older Hub ignores the offer and answers the original request with the final outcome.
       const failure = unwrapTerminalHostFailure(raw, mode);
-      if (failure) return failure;
+      if (failure) {
+        if (cmd.type === 'send') {
+          try { S.sendTimings?.noteOutcome?.(cmd.id, failure.blocked === 'delivery_unknown' ? 'uncertain' : 'failed'); } catch {}
+        }
+        return failure;
+      }
       const delivered = Boolean(raw && raw.ok !== false && payload?.ok !== false);
       if (offered && delivered && (
         (raw.ok !== true && payload.ok !== true) ||
@@ -7308,6 +7702,9 @@
         (payload.cmdId && payload.cmdId !== cmd.id))) return unconfirmedSend();
       // An empty reply to a v1 offer says nothing either way, so it is never sent again on another path.
       if (offered && !raw) return unconfirmedSend();
+      if (delivered && cmd.type === 'send') {
+        try { S.sendTimings?.noteStarted?.(cmd.id, routeTag); } catch {}
+      }
       return delivered ? { ok: true, mode, id: cmd.id, out: raw.result || raw } : null;
     };
 
@@ -7352,6 +7749,11 @@
           };
         }
         if (cancelled()) return stopped;
+        if (cmd.type === 'send') {
+          try {
+            S.sendTimings?.noteWrite?.(cmd.id, isEdge ? 'relay' : 'local', isEdge ? edgeReconnectAttempts : localWsReconnectAttempts);
+          } catch {}
+        }
         const response = await sendWsRpc(ws, {
           type: isEdge ? 'rpc_cmd' : 'rpc',
           targetDeviceId: wireTarget || '',
@@ -7386,6 +7788,9 @@
                 : cmd.type === 'cancelQueuedFollowUp'
                   ? '/api/cancel-queued-followup'
                   : '/api/session-action';
+        if (cmd.type === 'send') {
+          try { S.sendTimings?.noteWrite?.(cmd.id, 'http', localWsReconnectAttempts); } catch {}
+        }
         const res = await authFetchLocal(`${localBridgeBase}${endpoint}`, {
           method: 'POST',
           ...(cmd.type === 'send' && typeof globalThis.AbortSignal?.timeout === 'function' ? { signal: AbortSignal.timeout(wsTimeoutMs) } : {}),
@@ -7485,6 +7890,9 @@
         const ctrlPost = new AbortController();
         const tPost = setTimeout(() => ctrlPost.abort(), 15000);
         posting = true;
+        if (cmd.type === 'send') {
+          try { S.sendTimings?.noteWrite?.(cmd.id, 'cloud', Math.max(localWsReconnectAttempts, edgeReconnectAttempts)); } catch {}
+        }
         const postRes = await fetch(cloudCfg.url, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
@@ -7520,6 +7928,9 @@
 
     // 5. Offline Outbox Queue
     if (cancelled()) return stopped;
+    if (cmd.type === 'send') {
+      try { S.sendTimings?.noteWrite?.(cmd.id, 'queued', Math.max(localWsReconnectAttempts, edgeReconnectAttempts)); } catch {}
+    }
     S.outbox = S.outbox.filter((c) => c && c.id !== cmd.id);
     S.outbox.push(cmd);
     S.saveJson(S.STORAGE_KEYS.OUTBOX, S.outbox);
