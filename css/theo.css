@@ -8818,6 +8818,26 @@ details.ide-side-section:not([open]) .ide-chevron,
   display: none;
 }
 
+/* A pending prompt shares the title line with the release and account badges. */
+.ide-tree-row:has(.ide-delivery-pill) {
+  gap: 4px;
+}
+
+.ide-delivery-pill ~ .ide-account-end {
+  flex-shrink: 0;
+  max-width: 110px;
+}
+
+/* Live only appears on settled sessions. Keep its check and reclaim the empty Stop slot. */
+.ide-delivery-pill ~ .rel-live > span,
+.ide-delivery-pill ~ .rel-live ~ .ide-account-end .stop-slot {
+  display: none;
+}
+
+.ide-delivery-pill ~ .rel-live ~ .ide-account-end {
+  max-width: 88px;
+}
+
 .ide-tree-row .ide-row-pill.rel-pill {
   flex-shrink: 1;
   min-width: 22px;
@@ -26622,6 +26642,18 @@ summary,
   html.sidebar-narrow .ide-tree-row:has(.ide-account-end) {
     gap: 4px;
     padding-inline: 5px;
+  }
+
+  html.sidebar-narrow .ide-tree-row:has(.ide-delivery-pill) {
+    gap: 3px;
+  }
+
+  html.sidebar-narrow .ide-tree-row:has(.ide-delivery-pill) .ide-tree-title {
+    min-width: 4ch;
+  }
+
+  html.sidebar-narrow .ide-delivery-pill ~ .rel-live ~ .ide-account-end {
+    max-width: 84px;
   }
 
   html.sidebar-narrow .ide-account-end .ide-tree-acts {

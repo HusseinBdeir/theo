@@ -82,7 +82,9 @@ function startLoopbackServer(rootDir, handlers) {
     topSessions: [],
     rows: [
       {
-        id: 'lat-open', title: 'Latency Check Session', provider: 'claude', model: 'Claude Opus 5.5 (XHigh)',
+        id: 'lat-open', accountMark: { label: 'Example98', exact: true },
+        releaseMark: { text: 'Live', glyph: 'live', cls: 'rel-live' },
+        title: 'Latency Check Session', provider: 'claude', model: 'Claude Opus 5.5 (XHigh)',
         folder: 'theo', status: 'idle', dot: 'idle', open: true, at: NOW - 5000, updatedAt: NOW - 5000,
         deviceId: PC.id, deviceName: PC.name
       },
@@ -294,7 +296,31 @@ function startLoopbackServer(rootDir, handlers) {
       'the prompt toolbar stays accessible alongside the bubble');
     assert.equal(await evalJs("document.querySelector('#session-activity:is([data-kind=completed],[data-kind=idle])')?.offsetHeight || 0"), 0);
     assert.equal(await evalJs("document.querySelector('#chat-stream [data-delivery-action=check]').matches(':enabled')"), true);
-    assert.equal(await evalJs("getComputedStyle(document.querySelector('.ide-delivery-pill')).whiteSpace"), 'nowrap');
+    // A pending prompt on a released session shares its line with the account and hover controls.
+    for (const width of [300, 240]) {
+      const point = await evalJs(`(() => {
+        document.documentElement.style.setProperty('--ide-sidebar-w', '${width}px');
+        document.documentElement.classList.toggle('sidebar-narrow', ${width} < 300);
+        const row = document.querySelector('.ide-delivery-pill').closest('.ide-tree-row');
+        const box = row.getBoundingClientRect();
+        return { x: box.left + 12, y: box.top + box.height / 2 };
+      })()`);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point }, sessionId);
+      const layout = await evalJs(`(() => {
+        const pill = document.querySelector('.ide-delivery-pill');
+        const row = pill.closest('.ide-tree-row');
+        const box = selector => row.querySelector(selector).getBoundingClientRect();
+        return {
+          label: pill.innerText, singleLine: getComputedStyle(pill).whiteSpace === 'nowrap',
+          clipped: pill.scrollWidth > pill.clientWidth, hovered: row.matches(':hover'),
+          gap: box('.acct-pill').left - box('.rel-live').right,
+          overflow: row.scrollWidth - row.clientWidth
+        };
+      })()`);
+      assert.ok(layout.hovered && layout.singleLine && layout.label === 'In transit' && !layout.clipped &&
+        layout.gap >= 2 && layout.overflow === 0, `sidebar at ${width}px: ${JSON.stringify(layout)}`);
+    }
+    await evalJs("document.documentElement.style.removeProperty('--ide-sidebar-w'); document.documentElement.classList.remove('sidebar-narrow')");
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
     await sleep(260);
     // Tapping Check status performs a status lookup only and NEVER sends a second copy.

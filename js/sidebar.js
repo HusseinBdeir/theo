@@ -6139,7 +6139,7 @@
   function renderDeliveryPillHtml(id) {
     const d = S.deliverySummary?.(id);
     if (!d) return '';
-    return `<span class="ide-delivery-pill" data-delivery-stage="${S.esc(d.stage)}" aria-label="${S.esc(`Prompt: ${d.label}`)}">${S.esc(d.label)}</span>`;
+    return `<span class="ide-delivery-pill" data-delivery-stage="${S.esc(d.stage)}" data-micro-tip="${S.esc(d.label)}" aria-label="${S.esc(`Prompt: ${d.label}`)}">${S.esc(d.label)}</span>`;
   }
 
   function renderDraftMarkHtml() {
