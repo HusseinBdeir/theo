@@ -29120,21 +29120,22 @@ html.phone-home #phone-send-note[data-kind="queued"] > #phone-send-note-act {
 }
 
 /* Single quiet prompt status line under the sent message (Wave 2 UI: docs/prompt-start-latency.md) */
-#chat-stream .turn-bubble.prompt-status-line.is-quiet-line {
+:is(#chat-stream, #chat-split-stream) .turn-bubble.prompt-status-line.is-quiet-line {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 2px;
-  padding: 4px 10px;
+  align-items: flex-end;
+  margin-top: -12px;
+  padding: 0;
   border: 0;
   border-radius: var(--r-md);
   background: transparent;
   box-shadow: none;
   min-width: 0;
-  max-width: 100%;
+  max-width: 760px;
 }
-#chat-stream .prompt-status-sr {
+:is(#chat-stream, #chat-split-stream) .prompt-status-sr {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -29146,31 +29147,31 @@ html.phone-home #phone-send-note[data-kind="queued"] > #phone-send-note-act {
   border: 0;
   font-size: var(--fs-md);
 }
-#chat-stream .prompt-status-elapsed {
+:is(#chat-stream, #chat-split-stream) .prompt-status-elapsed {
   color: var(--text-muted);
 }
-#chat-stream .turn-bubble.prompt-status-line.is-recover {
+:is(#chat-stream, #chat-split-stream) .turn-bubble.prompt-status-line.is-recover {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 8px 12px;
   border-radius: var(--r-md);
 }
-#chat-stream .prompt-status-line .prompt-status-act[disabled] {
+:is(#chat-stream, #chat-split-stream) .prompt-status-line .prompt-status-act[disabled] {
   opacity: 0.65;
   cursor: default;
 }
-#chat-stream .prompt-status-bar {
+:is(#chat-stream, #chat-split-stream) .prompt-status-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 2px 6px;
   min-width: 0;
   max-width: 100%;
 }
-#chat-stream .prompt-status-toggle,
-#chat-stream .prompt-status-static {
+:is(#chat-stream, #chat-split-stream) .prompt-status-toggle,
+:is(#chat-stream, #chat-split-stream) .prompt-status-static {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -29186,76 +29187,106 @@ html.phone-home #phone-send-note[data-kind="queued"] > #phone-send-note-act {
   text-align: left;
   transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease;
 }
-#chat-stream .prompt-status-toggle {
+:is(#chat-stream, #chat-split-stream) .prompt-status-toggle {
   cursor: pointer;
 }
-#chat-stream .prompt-status-toggle:hover,
-#chat-stream .prompt-status-toggle:focus-visible {
+:is(#chat-stream, #chat-split-stream) .prompt-status-toggle:hover,
+:is(#chat-stream, #chat-split-stream) .prompt-status-toggle:focus-visible {
   color: var(--text-primary);
   background: var(--chip-bg);
 }
-#chat-stream .prompt-status-label {
+:is(#chat-stream, #chat-split-stream) .prompt-status-label {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
-#chat-stream .prompt-status-dot {
+:is(#chat-stream, #chat-split-stream) .prompt-status-dot {
   flex: none;
   width: 6px;
   height: 6px;
   border-radius: var(--r-pill);
   background: var(--steel);
 }
-#chat-stream .prompt-status-line[data-delivery-stage="queued"] .prompt-status-dot,
-#chat-stream .prompt-status-line[data-delivery-delayed="1"] .prompt-status-dot {
+:is(#chat-stream, #chat-split-stream) .prompt-status-line[data-delivery-stage="queued"] .prompt-status-dot,
+:is(#chat-stream, #chat-split-stream) .prompt-status-line[data-delivery-delayed="1"] .prompt-status-dot {
   background: var(--amber);
 }
-#chat-stream .prompt-status-dot.is-working {
+:is(#chat-stream, #chat-split-stream) .prompt-status-dot.is-working {
   background: var(--emerald);
 }
-#chat-stream .prompt-status-actions {
+:is(#chat-stream, #chat-split-stream) .prompt-status-actions {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
 }
-#chat-stream .prompt-status-line.is-quiet-line .prompt-status-act {
-  padding: 2px 8px;
-  border: 1px solid var(--chip-border);
-  border-radius: var(--r-sm);
-  background: var(--chip-bg);
+:is(#chat-stream, #chat-split-stream) .prompt-status-line.is-quiet-line .prompt-status-act {
+  padding: 3px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-pill);
+  background: var(--bg-elevated);
   color: var(--text-secondary);
   font-size: var(--fs-sm);
   line-height: 1.3;
   cursor: pointer;
   transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
 }
-#chat-stream .prompt-status-line.is-quiet-line .prompt-status-act:hover,
-#chat-stream .prompt-status-line.is-quiet-line .prompt-status-act:focus-visible {
+:is(#chat-stream, #chat-split-stream) .prompt-status-line.is-quiet-line .prompt-status-act:hover,
+:is(#chat-stream, #chat-split-stream) .prompt-status-line.is-quiet-line .prompt-status-act:focus-visible {
   color: var(--text-primary);
   background: var(--chip-hover-bg);
 }
-#chat-stream .prompt-status-timings {
+:is(#chat-stream, #chat-split-stream) .prompt-status-timings {
   display: block;
-  padding-left: 17px;
+  padding-inline: 4px;
+  text-align: right;
   color: var(--text-muted);
   font-size: var(--fs-sm);
   line-height: 1.35;
 }
-#chat-stream .prompt-status-saved {
+:is(#chat-stream, #chat-split-stream) .prompt-status-saved {
   margin-top: 6px;
 }
-#chat-stream .prompt-status-saved > summary {
+:is(#chat-stream, #chat-split-stream) .prompt-status-saved > summary {
   cursor: pointer;
   font-size: var(--fs-sm);
   color: var(--text-secondary);
   transition: color 120ms ease;
 }
-.phone-home #view-chat #chat-stream .prompt-status-toggle,
-.phone-home #view-chat #chat-stream .prompt-status-line .prompt-status-act {
+.phone-home #view-chat :is(#chat-stream, #chat-split-stream) .prompt-status-toggle,
+.phone-home #view-chat :is(#chat-stream, #chat-split-stream) .prompt-status-line .prompt-status-act {
   min-height: 44px;
   min-width: 44px;
+}
+
+.ide-delivery-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 36%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+/* Keep hover actions beside a pending message so their invisible row
+   doesn't separate the receipt from the bubble. Wrap on narrow panes. */
+@media (hover: hover) and (pointer: fine) {
+  #view-chat .user-turn-row:has(+ .is-quiet-line):not(:has(.turn-steer-mark)) {
+    flex-flow: row-reverse wrap;
+    align-items: center;
+    gap: 4px 8px;
+  }
+  #view-chat .user-turn-row:has(+ .is-quiet-line):not(:has(.turn-steer-mark)) > .turn-bubble.user {
+    margin-left: 0;
+  }
+}
+
+/* The previous turn's completion is stale while its successor is pending. */
+#view-chat:has(#chat-stream .is-quiet-line) #session-activity:is([data-kind="completed"], [data-kind="idle"]) {
+  display: none;
 }
 
 /* ── Wave 4 (docs/premium-experience.md): finish carried through the workbench ─────────────────────────────────── */

@@ -43,7 +43,7 @@ Check #147 exercises the phone controls, recovery and rapid taps with simulated 
 
 ### Following a prompt
 
-Send once. **Sending** appears under the message. If the PC has yet to confirm after three seconds, **Check status** looks up the same prompt. An offline copy remains on this device until it can be sent. **Received by PC** means the PC saved the prompt. **Queued** can include the reason for waiting. **Starting** means the PC is launching the turn.
+Send once. **Sending** appears directly under the message. On a live socket, THEO automatically checks the same prompt with the selected PC if the first receipt is late. This check never resends the prompt. If the PC has yet to confirm after three seconds, **Check status** looks up the same prompt. An offline copy remains on this device until it can be sent. **Received by PC** means the PC saved the prompt. **Queued** can include the reason for waiting. **Starting** means the PC is launching the turn.
 
 After a confirmed start, **Working** shows elapsed time until activity appears. Tap the status to see available timing details. Cancel a waiting prompt or use Stop for a running turn. If delivery is uncertain, check the original session before sending again.
 

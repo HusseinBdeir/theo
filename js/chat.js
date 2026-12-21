@@ -17929,8 +17929,16 @@
     if (now?.cmdId === cmdId && now.state === 'sending' && now.stage === 'saving') {
       S.sendTimings?.noteStage?.(cmdId, 'transit');
       saveDelivery(tid, { ...now, stage: 'transit', durable: committed, text: 'Sending to the computer.' });
-      renderChatView();
-      renderDeliverySurfaces();
+      // Both stages already say Sending. Let the socket write go first.
+      setTimeout(() => {
+        const pending = S.threadsCache[tid]?.cloudSend;
+        if (pending?.cmdId !== cmdId || pending.stage !== 'transit') return;
+        for (const el of findAnyPromptStatusDomEls(cmdId)) {
+          if (el.dataset.deliveryStage === 'saving') el.dataset.deliveryStage = 'transit';
+        }
+        S.persistCache();
+        renderDeliverySurfaces();
+      }, 0);
     }
     return true;
   }
@@ -18281,6 +18289,9 @@
     if (record.message) {
       try {
         localStorage.setItem(deliveryKey + record.cmdId, JSON.stringify({ ...record, tid, provider: thread.provider }));
+        // Reload restores this independent record first. Avoid serializing
+        // every open transcript on the way to the socket.
+        if (record.state === 'sending' && (record.stage === 'saving' || record.stage === 'transit')) return;
       } catch {
         // Said only when the durable outbox does not hold the prompt either (while it is being written, the send
         // itself answers for a failure: storeDeliveryBeforeSend).
@@ -19760,11 +19771,9 @@
       S.newDraftModelOverride = null;
       splitNewPaneMeta = { parentId: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
-      S.persistCache();
       updateComposerModePills();
       renderChatView(true);
-      S.renderIdeSidebar();
-      S.renderSessionsView?.();
+      refreshAfterSend();
     } else if (targetId) {
       S.stoppedSessionsById.delete(targetId);
       const hadPendingQ = Boolean(

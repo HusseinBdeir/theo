@@ -1,6 +1,6 @@
 'use strict';
 
-// Narrow-viewport (390x844) delayed-receipt, single-line status prototype, and client timing
+// Phone and desktop delayed receipt, single-line status, and client timing
 // isolated browser verification using the existing _gate_browser.cjs harness (loopback only,
 // zero external network requests, zero real sends).
 const assert = require('node:assert/strict');
@@ -246,6 +246,9 @@ function startLoopbackServer(rootDir, handlers) {
         streamRect: rectOf(stream),
         composerRect: rectOf(composer),
         statusRect: rectOf(statusEl),
+        bubbleRect: rectOf(Array.from(stream.querySelectorAll('.turn-bubble.user')).at(-1)),
+        labelRect: rectOf(labelEl),
+        footRect: rectOf(statusEl?.previousElementSibling?.querySelector('.turn-foot-user')),
         toggleRect: rectOf(toggleBtn),
         checkRect: rectOf(checkBtn),
         label: labelEl ? labelEl.textContent.trim() : '',
@@ -278,6 +281,22 @@ function startLoopbackServer(rootDir, handlers) {
     assert.ok(after3s.checkRect.height >= 44 && after3s.checkRect.width >= 44, `44px touch target: ${JSON.stringify(after3s.checkRect)}`);
     assert.ok(after3s.statusRect.right <= 390 && after3s.statusRect.bottom <= after3s.composerRect.top + 2);
 
+
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 860, deviceScaleFactor: 1, mobile: false }, sessionId);
+    await sleep(280);
+    const desktop = await measureNarrowStatus();
+    assert.equal(desktop.vw, 1440);
+    assert.ok(desktop.checkRect.top >= desktop.bubbleRect.bottom && desktop.checkRect.top - desktop.bubbleRect.bottom <= 12,
+      'the desktop receipt sits directly below the message');
+    assert.ok(Math.abs(desktop.checkRect.right - desktop.bubbleRect.right) <= 2);
+    assert.ok(desktop.checkRect.left - desktop.labelRect.right <= 16 && desktop.checkRect.left >= desktop.labelRect.right);
+    assert.ok(desktop.footRect.width > 0 && desktop.footRect.right <= desktop.bubbleRect.left,
+      'the prompt toolbar stays accessible alongside the bubble');
+    assert.equal(await evalJs("document.querySelector('#session-activity:is([data-kind=completed],[data-kind=idle])')?.offsetHeight || 0"), 0);
+    assert.equal(await evalJs("document.querySelector('#chat-stream [data-delivery-action=check]').matches(':enabled')"), true);
+    assert.equal(await evalJs("getComputedStyle(document.querySelector('.ide-delivery-pill')).whiteSpace"), 'nowrap');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+    await sleep(260);
     // Tapping Check status performs a status lookup only and NEVER sends a second copy.
     await evalJs(`(() => { document.querySelector('#chat-stream [data-delivery-action="check"][data-delivery-id=${JSON.stringify(sent.id)}]').click(); return true; })()`);
     await sleep(120);
@@ -574,7 +593,7 @@ function startLoopbackServer(rootDir, handlers) {
     assert.deepEqual(pageExceptions, [], `no page exceptions: ${JSON.stringify(pageExceptions)}`);
     assert.deepEqual(consoleErrors, [], `no console errors: ${JSON.stringify(consoleErrors)}`);
 
-    console.log('[PASS] Narrow viewport (390x844) single-line status, 3s delayed notice, Check status, Working counter, tap timings, activity vs text paint & anonymous trace viewer');
+    console.log('[PASS] Desktop (1440x860) and phone (390x844) single-line status, 3s delayed notice, Check status, Working counter, tap timings, activity vs text paint & anonymous trace viewer');
   } finally {
     await target.close().catch(() => {});
     await gateBrowser.close().catch(() => {});

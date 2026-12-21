@@ -3903,15 +3903,31 @@
         return;
       }
       const reqId = `rpc-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+      let stopLookup;
       const timer = setTimeout(() => {
+        stopLookup?.();
         wsPendingRpcs.delete(reqId);
         reject(new Error('ws_rpc_timeout'));
       }, timeoutMs);
-      wsPendingRpcs.set(reqId, { resolve, reject, timer, ws: wsConn });
+      wsPendingRpcs.set(reqId, {
+        resolve(value) { stopLookup?.(); resolve(value); },
+        reject(error) { stopLookup?.(); reject(error); },
+        timer, ws: wsConn
+      });
       try {
         wsConn.send(JSON.stringify({ ...framePayload, reqId }));
         if (framePayload.cmd?.type === 'send') {
           const edge = wsConn === edgeWs;
+          const cmd = framePayload.cmd;
+          if (cmd.deliveryVersion === 1) {
+            stopLookup = watchFirstReceipt(cmd.cmdId, framePayload.targetDeviceId, receipt => {
+              const pending = wsPendingRpcs.get(reqId);
+              if (!pending || pending.ws !== wsConn) return;
+              clearTimeout(pending.timer);
+              wsPendingRpcs.delete(reqId);
+              pending.resolve(receipt);
+            });
+          }
           try {
             S.sendTimings?.noteWrite?.(framePayload.cmd.cmdId, edge ? 'relay' : 'local',
               edge ? edgeReconnectAttempts : localWsReconnectAttempts);
@@ -7249,25 +7265,22 @@
       const uploadId = `up-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const totalChunks = Math.ceil(rawData.length / CHUNK_CHAR_SIZE);
       let okAll = true;
-      for (let idx = 0; idx < totalChunks; idx++) {
-        const chunkData = rawData.slice(idx * CHUNK_CHAR_SIZE, (idx + 1) * CHUNK_CHAR_SIZE);
-        const frame = isEdge
-          ? {
-              type: 'rpc_cmd',
-              targetDeviceId: targetDeviceId || '',
-              cmd: { type: 'uploadAttachmentChunk', uploadId, chunkIndex: idx, totalChunks, data: chunkData }
-            }
-          : {
-              type: 'rpc',
-              targetDeviceId: targetDeviceId || '',
-              cmd: { type: 'uploadAttachmentChunk', uploadId, chunkIndex: idx, totalChunks, data: chunkData }
-            };
-        const res = await sendWsRpc(wsConn, frame, 9000).catch(() => null);
-        if (!res || res.ok === false) {
-          okAll = false;
-          break;
+      // The PC stores chunks by index. Bound outstanding data to three
+      // chunks and wait for every acknowledgement before sending the prompt.
+      let next = 0;
+      const upload = async () => {
+        while (okAll && next < totalChunks) {
+          const idx = next++;
+          const data = rawData.slice(idx * CHUNK_CHAR_SIZE, (idx + 1) * CHUNK_CHAR_SIZE);
+          const res = await sendWsRpc(wsConn, {
+            type: isEdge ? 'rpc_cmd' : 'rpc',
+            targetDeviceId: targetDeviceId || '',
+            cmd: { type: 'uploadAttachmentChunk', uploadId, chunkIndex: idx, totalChunks, data }
+          }, 9000).catch(() => null);
+          if (!res || res.ok === false || res.result?.ok === false) okAll = false;
         }
-      }
+      };
+      await Promise.all([upload(), upload(), upload()]);
       if (okAll) {
         out.push({
           name: att.name,
@@ -7369,7 +7382,13 @@
   // The current receipt for a command on a PC, or null (no record, another PC answered, or no live path).
   async function readDeliveryStatus(deviceId, cmdId) {
     const target = concreteDeliveryDevice(deviceId);
-    return deliveryReceiptOf(await deliveryRpc('deliveryStatus', target, cmdId), target, cmdId);
+    const offer = deliveryOffers.get(cmdId);
+    const receipt = deliveryReceiptOf(await deliveryRpc('deliveryStatus', target, cmdId), target, cmdId);
+    // A manual check can finish the original wait too, including a terminal receipt.
+    if (receipt && offer?.deviceId === target && deliveryOffers.get(cmdId) === offer) {
+      offer.acceptFirst?.(receipt);
+    }
+    return receipt;
   }
 
   // Ask the PC to cancel. The receipt that comes back says what happened: cancelled, or how far it had got.
@@ -7391,12 +7410,47 @@
       if (deliveryOffers.get(cmdId) === offer) deliveryOffers.delete(cmdId);
     };
   }
+  // A written socket command may be running even if its reply is stuck. Ask
+  // for the same durable record, never send again. A miss (e.g. slow upload
+  // or an older Hub) leaves the original RPC and its timeout in charge.
+  function watchFirstReceipt(cmdId, deviceId, accept) {
+    const offer = deliveryOffers.get(cmdId);
+    if (!offer || offer.deviceId !== deviceId) return;
+    let timer;
+    let reading = false;
+    const active = () => deliveryOffers.get(cmdId) === offer && offer.acceptFirst === take;
+    const take = receipt => {
+      if (!active()) return;
+      try { S.sendTimings?.noteHubTiming?.(cmdId, receipt.timing, { late: true }); } catch {}
+      accept(receipt);
+    };
+    const check = async () => {
+      if (!active() || reading) return;
+      clearTimeout(timer);
+      reading = true;
+      await readDeliveryStatus(deviceId, cmdId).catch(() => null);
+      reading = false;
+      if (active()) timer = setTimeout(check, DELIVERY_POLL_MAX_MS);
+    };
+    offer.acceptFirst = take;
+    offer.checkFirst = check;
+    timer = setTimeout(check, 1250);
+    return () => {
+      clearTimeout(timer);
+      delete offer.acceptFirst;
+      delete offer.checkFirst;
+    };
+  }
+
   function wakeDeliveryLookup(delta) {
     const offer = deliveryOffers.get(delta.deliveryId);
     if (offer) {
       if (offer.deviceId !== delta.deviceId || !Number.isSafeInteger(delta.revision) ||
           delta.revision <= offer.revision) return;
       offer.revision = delta.revision;
+      // Revision one normally travels beside the original reply. A later
+      // transition already warrants a read if that reply is still missing.
+      if (offer.revision > 1) offer.checkFirst?.();
     }
     const waiter = deliveryWaiters.get(delta.deliveryId);
     if (waiter && waiter.deviceId === delta.deviceId && Number.isSafeInteger(delta.revision) &&
