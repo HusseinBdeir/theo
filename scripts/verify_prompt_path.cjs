@@ -44,7 +44,7 @@ async function run(route, i) {
   const down = route === 'local' ? 1 : 25;
   const page = fixture.page({links:[link],rpc:async (msg, via) => {
     assert.equal(via,link);
-    if (msg.type === 'send') client.noteWrite(msg.cmdId, route);
+    if (msg.type === 'send') client.noteWrite?.(msg.cmdId, route); // absent in the baseline
     await sleep(down);
     const result = await bridge.handleWsOrEdgeRpc(msg, {route,ingress:performance.now()});
     await sleep(down);
