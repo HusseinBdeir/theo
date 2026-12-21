@@ -16,13 +16,13 @@ process.env.THEO_CLAIMED_CMDS_PATH = path.join(home, 'claims.json');
 global.fetch = () => { throw Error('offline'); };
 const { TheoRemoteBridge } = require(path.join(hub, 'remote'));
 const delivery = require(path.join(hub, 'session-delivery'));
-const starts = new Map(), listeners = new Map();
+const starts = new Map(), listeners = new Map(), serviceMs = new Map();
 const bridge = Object.assign(Object.create(TheoRemoteBridge.prototype), {
   deviceInfo: {id:'pc-a'}, processedCmdIds: new Set(),
   forwardStreamDeltaToLocalClients(frame) { listeners.get(frame.deliveryId)?.(frame); },
   async executeRemoteCommand(cmd) {
     starts.set(cmd.cmdId, (starts.get(cmd.cmdId) || 0) + 1);
-    await sleep(5);
+    await sleep(serviceMs.get(cmd.cmdId));
     return {ok:true,started:true,id:cmd.threadId || 'real-' + cmd.cmdId};
   }
 });
@@ -30,10 +30,13 @@ let seq = 0;
 async function run(route, i) {
   const cmdId = 'cmd-path-' + (++seq);
   const isNew = !(i % 2);
+  // Explicit simulated setup cost, independent of new vs resumed.
+  const cold = (i % 4) < 2;
+  serviceMs.set(cmdId, cold ? 50 : 5);
   const cmd = fixture.prompt({cmdId, targetDeviceId:'pc-a', createdAt: Date.now(), newSession:isNew,
     ...(isNew ? {draftThreadId:'draft-'+cmdId} : {id:'existing-'+cmdId, threadId:'existing-'+cmdId}),
     ...(i === 5 ? {attachments:[{name:'file.txt',dataUrl:'data:text/plain;base64,eA=='}]} : {})});
-  let received, timing;
+  let received, timing, notification;
   const link = route === 'local' ? 'local' : 'edge';
   const down = route === 'local' ? 1 : 25;
   const page = fixture.page({links:[link],rpc:async (msg, via) => {
@@ -48,11 +51,16 @@ async function run(route, i) {
     if (result.timing) timing = result.timing;
     return {ok:true,result};
   }});
-  Object.assign(page.box,{Date,performance,setTimeout,clearTimeout});
+  Object.assign(page.box,{Date,performance,setTimeout,clearTimeout,edgeReconnectAttempts:0,localWsReconnectAttempts:0});
+  const client = page.S.sendTimings = fixture.createTimings(()=>performance.now(),setImmediate);
   // A receipt can be slower than a small invalidation frame, especially
   // when an intermediary delays an RPC reply. Do not drop that hint.
-  listeners.set(cmdId, frame => setTimeout(()=>page.api.wakeDeliveryLookup(frame),1));
+  listeners.set(cmdId, frame => setTimeout(()=>{
+    notification=performance.now();
+    page.api.wakeDeliveryLookup(frame);
+  },1));
   const begin = performance.now();
+  client.begin(cmdId,cmd.draftThreadId || cmd.threadId,begin);
   const res = await page.api.dispatchRemoteCommand(cmd);
   const elapsed = performance.now()-begin;
   listeners.delete(cmdId);
@@ -66,8 +74,18 @@ async function run(route, i) {
     assert.equal(timing.route,route);
     assert.ok(timing.ms.committed >= 0);
     assert.ok(!JSON.stringify(timing).includes(cmdId));
+    const [trace] = client.traces();
+    assert.equal(trace.token,timing.token);
+    assert.equal(trace.hubRoute,route);
+    assert.equal(trace.route,route);
+    assert.ok(trace.client.started>=trace.client.receipt);
+    assert.ok(trace.client.receipt>=trace.client.socketWrite);
+    assert.ok(!JSON.stringify(trace).includes(cmdId));
+    for (const [stage,value] of Object.entries(timing.ms))
+      assert.ok(Math.abs(trace.hub[stage]-value)<=1,'missing or inaccurate Hub stage '+stage);
   }
-  return {elapsed,receipt:received-begin,queries:page.lookups().length,trace:!!timing,isNew};
+  return {elapsed,receipt:received-begin,queries:page.lookups().length,trace:!!timing,isNew,cold,
+    early:notification < received, ms:timing?.ms};
 }
 function stats(values) {
   const a = values.sort((a,b)=>a-b);
@@ -83,6 +101,10 @@ function stats(values) {
         for (const n of [1,1,8,20]) rows.push(...await Promise.all(Array.from({length:n},()=>run(route,seq%30))));
         console.log(JSON.stringify({route,batch,receipt:stats(rows.map(r=>r.receipt)),start:stats(rows.map(r=>r.elapsed)),
           new:stats(rows.filter(r=>r.isNew).map(r=>r.elapsed)),resume:stats(rows.filter(r=>!r.isNew).map(r=>r.elapsed)),
+          cold:stats(rows.filter(r=>r.cold).map(r=>r.elapsed)),warm:stats(rows.filter(r=>!r.cold).map(r=>r.elapsed)),
+          early:rows.filter(r=>r.early).length,
+          slowest:rows.slice().sort((a,b)=>b.elapsed-a.elapsed).slice(0,3).map(r=>r.ms && ({
+            commit:r.ms.committed,admit:r.ms.admitted,claim:r.ms.claimed,record:r.ms.recorded})),
           missing:rows.filter(r=>!r.trace).length,queries:rows.reduce((n,r)=>n+r.queries,0)}));
       }
     }

@@ -16,3 +16,7 @@ vm.runInNewContext(text.slice(0,end).replace(marker,
   'this.api = { wakeDeliveryLookup, offerCount:()=>typeof deliveryOffers==="undefined"?0:deliveryOffers.size, dispatchRemoteCommand')+
   '\nthis.fixture={page,receipt,prompt,started}',ctx);
 module.exports = ctx.fixture;
+// Load the real client timing sink as well as the receipt control flow.
+const transport = fs.readFileSync(path.join(root,'js/transport.js'),'utf8');
+const factory = transport.slice(transport.indexOf('function createSendTimings('),transport.indexOf('  S.sendTimings ='));
+module.exports.createTimings = vm.runInNewContext('(' + factory.trim() + ')');
