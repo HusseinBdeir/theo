@@ -2485,6 +2485,7 @@
     </div>`;
     bodyEl.innerHTML = `
       ${runningCount || activeInspectorAgentId ? taskSection : ''}
+      ${S.browserWork?.inspectorHtml?.(sid) || ''}
       ${
         planStepsHtml
           ? `<div class="studio-lens-section"><div class="studio-lens-head"><span class="studio-lens-title">Live Plan Steps (${latestChecklist.filter((s) => s.status === 'done').length}/${latestChecklist.length || 1})</span></div>${planStepsHtml}</div>`

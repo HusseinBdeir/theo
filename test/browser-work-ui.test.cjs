@@ -351,7 +351,24 @@ async function exercise(cdp, phone) {
     await js(`setWork([job('job-u', 'working'), job('job-v', 'completed')])`);
     assert.equal(await js(`$q('${strip} .bw-thread').open`), false, 'one success keeps other progress hidden');
     await js(`setWork([job('job-u', 'failed')])`);
-    assert.equal(await js(`$q('${strip} .bw-thread').open`), true);
+    assert.equal(await js(`$q('${strip}').hidden`), true);
+    await js(`setWork([
+      job('test-a','failed',{purpose:'test'}), job('check-b','failed',{purpose:'check'}),
+      job('test-c','failed',{purpose:'test',resolved:true}), job('test-d','completed',{purpose:'test'}),
+      job('other','failed',{purpose:'test',threadId:'thread-2'})])`);
+    assert.equal(await js(`$q('${strip}').hidden`), true);
+    const history = await js("fixtureS.browserWork.inspectorHtml('thread-1')");
+    for (const label of ['Test failed','Check failed','Resolved by a later pass','Passed']) assert.ok(history.includes(label));
+    assert.doesNotMatch(history,/other|uncertain|receipt|needs attention/i);
+    await js(`fixtureS.prefs.inspectorOpen=true; fixtureS.prefs.inspectorTab='tasks'; __theoTestWs.renderAll()`);
+    assert.match(await text('#ide-inspector-body'), /Resolved by a later pass/);
+    await js(`fixtureS.prefs.inspectorOpen=false; __theoTestWs.renderAll()`);
+    assert.equal(await js("fixtureS.browserWork.activityHtml('ide')"), '');
+    await js(`setWork([job('test-a','failed',{purpose:'test'}),
+      job('payment','uncertain',{kind:'signed',purpose:'payment',reason:'Check the receipt before retrying'})])`);
+    assert.match(await text(strip),/Payment confirmation unavailable[\s\S]*Check your payment history/);
+    assert.doesNotMatch(await text(strip),/receipt|Test failed/);
+    await layout(js, strip, phone);
     // Uncertain, interrupted, failed and a state this build does not know: words only, never a retry or resume.
     await js(`setWork([
       job('job-j', 'uncertain', { kind: 'signed', reason: 'The save reply was lost' }),
@@ -359,13 +376,15 @@ async function exercise(cdp, phone) {
       job('job-l', 'failed', { reason: 'Page did not load' }),
       job('job-m', 'paused_signin', {})])`);
     const ended = await text(strip);
-    assert.match(ended, /Browser work\s*4 need attention/);
+    assert.match(ended, /Browser work\s*2 need attention/);
     assert.match(ended, /Outcome uncertain[\s\S]*The save reply was lost[\s\S]*Check the receipt before trying again\./);
-    assert.match(ended, /Interrupted[\s\S]*The PC restarted[\s\S]*Continue in the conversation\. THEO picks up only from a safe point\./);
-    assert.match(ended, /Failed[\s\S]*Page did not load/);
+    assert.doesNotMatch(ended, /Interrupted|Page did not load/);
+    const stopped = await js("fixtureS.browserWork.inspectorHtml('thread-1')");
+    assert.match(stopped, /Interrupted[\s\S]*The PC restarted/);
+    assert.match(stopped, /Failed[\s\S]*Page did not load/);
     assert.match(ended, /Status unknown/);
     assert.deepEqual(await js(`$all('${strip} [data-bw-act]').map(b => b.dataset.bwAct + ':' + b.dataset.bwId)`),
-      ['dismiss:job-j', 'dismiss:job-k', 'dismiss:job-l']);
+      ['dismiss:job-j']);
     assert.equal(await js(`$all('.bw-job button').filter(b => /retry|resume|again|start/i.test(b.textContent)).length`), 0);
     await layout(js, strip, phone);
     await shot((phone ? 'phone' : 'desktop') + '-ended');

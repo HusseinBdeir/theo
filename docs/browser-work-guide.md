@@ -8,6 +8,8 @@ In the thread, select the status row for details and any reason the PC supplied.
 
 PWA Speed keeps its own selection, schedule and cancel command. Ready counts describe verified builds. Only completed measurements count toward results. During a release a changing app waits until the deployment settles. Quiet Host, low capacity or protected timing may delay a check. The scheduler automatically rechecks the same run.
 
+Open **Tasks & Outline** in the Inspector for this thread and review its test and page check results. A later pass resolves earlier failures of the same named test on this PC in that thread. Those attempts remain in the one-hour history. Live checks can be cancelled from browser activity. A possible write with no confirmation stays in the conversation. Check the actual record before repeating it.
+
 ## Local callers
 
 For an authorized HTTP status request use `checkPublicStatus(urls)` from `scripts/browser-work.mjs`. This sends HEAD with no cookies, redirect following or retry. A status code cannot verify rendering or signed-in access.
@@ -19,8 +21,10 @@ import { withBrowserWork } from './scripts/browser-work.mjs';
 const titles = await withBrowserWork(urls, async (pages, signal) => {
   signal.throwIfAborted();
   return Promise.all(pages.map(page => page.title()));
-}, { threadId, waitMs: 120000, onStatus: event => console.log(event.state) });
+}, { threadId, readOnly: true, waitMs: 120000, onStatus: event => console.log(event.state) });
 ```
+
+For an isolated automated test use `withBrowserWork(urls, inspect, { threadId, testKey: 'theo/composer/mode-switch' })`. Reuse the same case name across retries and include the project and variant. Give unrelated cases different names. Never put private data in the key. A test key implies read-only access to external systems. Use it only for disposable fixtures with no real side effects. Use `readOnly: true` for page inspections. Unmarked callbacks are treated as potential writes. These options describe trusted code and do not enforce network isolation.
 
 The wait limit covers admission. Use bounded navigation and action waits inside callbacks. The callback receives fresh pages in a disposable context. Cleanup closes that context, including its popups. The last local user closes the headless process. A failed callback is never replayed. Honor the signal at each safe step and keep credentials and private evidence out of logs.
 
@@ -28,7 +32,7 @@ Use the installed `withTheoCheck` helper for signed-in work. PowerShell's `Invok
 
 ## Recovering a signed-in task
 
-Use `runBrowserTask(request, handlers, options)` in a trusted local adapter. Supply `intent` (status, render, signed-read or submit), `urls`, `threadId` and an absolute millisecond `deadlineAt`. For a signed read provide `accountKey` and an `account(pages, signal)` check. A submit also needs a stable `recordKey` and a read-only `receipt(pages, recordKey, signal)` check. Treat unavailable or inconclusive results as unknown. Only an authoritative absent result permits the single call to `perform(pages, signal, recordKey)`. Use a server idempotency key when available. An already confirmed receipt returns without submitting again.
+Use `runBrowserTask(request, handlers, options)` in a trusted local adapter. Supply `intent` (status, render, signed-read or submit), `urls`, `threadId` and an absolute millisecond `deadlineAt`. For a signed read provide `accountKey` and an `account(pages, signal)` check. For a submission, set the optional request field `actionType` to `payment`, `form` or `save` for specific verification instructions. Other values use the generic submission message. A submit also needs a stable `recordKey` and a read-only `receipt(pages, recordKey, signal)` check. Treat unavailable or inconclusive results as unknown. Only an authoritative absent result permits the single call to `perform(pages, signal, recordKey)`. Use a server idempotency key when available. An already confirmed receipt returns without submitting again.
 
 Resume explicitly with the same scope after sign-in. An origin change stops the task. The local adapter must verify the intended record and action. No page content can authorize them. A host without managed signed-in admission cannot start these requests.
 

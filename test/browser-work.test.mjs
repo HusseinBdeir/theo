@@ -4,6 +4,8 @@ import http from 'node:http';
 import {checkPublicStatus,withBrowserWork,runBrowserTask} from '../scripts/browser-work.mjs';
 
 test('invalid URLs and cancelled jobs never start',async()=>{
+  for (const opts of [{testKey:''},{testKey:'x',readOnly:false},{testKey:'x',signedIn:true}])
+    await assert.rejects(withBrowserWork(['http://localhost'],()=>{},opts),/testKey/);
   for(const url of ['file:///x','https://user:password@example.org']) await assert.rejects(withBrowserWork([url],()=>{}),/HTTP/);
   await assert.rejects(withBrowserWork(['https://example.org'],()=>{},{signal:AbortSignal.abort()}),/abort/i);
 });
@@ -21,11 +23,13 @@ test('headless public work isolates storage and cleans up failed actions',async 
     await a.evaluate(x=>localStorage.setItem('id',x),String(i));
     await b.waitForFunction(()=>!!localStorage.getItem('id'));
     assert.equal(await b.evaluate(()=>localStorage.getItem('id')),String(i));
-    if(i===0) throw Error('uncertain');
+    if(i===0) throw Error('assertion');
     return i;
-  },{onStatus:e=>events.push(e.state),waitMs:240000});
+  },{testKey:'isolation-'+i,onStatus:e=>events.push(e.state),waitMs:240000});
   const results=await Promise.allSettled([run(0),run(1)]);
-  assert.match(String(results[0].reason),/uncertain/);
+  assert.match(String(results[0].reason),/assertion/);
+  assert.ok(events.includes('Failed'));
+  assert.ok(!events.includes('Uncertain'));
   assert.equal(results[1].value,1,String(results[1].reason));
   assert.equal(calls,2);
   assert.equal(events.filter(x=>x==='Closed').length,2);
@@ -70,14 +74,14 @@ test('signed-in recovery checks identity, destination and a receipt before any r
     'export const MANAGED_THEO_CHECK=true;',
     'export function withTheoCheck(urls,inspect,{signal,requireSeat}) {',
     "  if (!requireSeat) throw Error('Seat not required');",
-    '  return inspect(urls.map(url=>({url:()=>url.endsWith("/login") ? "https://other.invalid/" : url})),signal,()=>{});',
+    '  return inspect(urls.map(url=>({url:()=>url.endsWith("/login") ? "https://other.invalid/" : url})),signal,(write,category)=>{if(write!==true || category!=="form") throw Error("Missing write category")});',
     '}'
   ].join('\n'));
   const {default:system}=await import('node:os');
   const mock=t.mock.method(system,'homedir',()=>home);
   const helper=await import('../scripts/browser-work.mjs?signed-fixture');
   mock.mock.restore();
-  const req={intent:'submit',accountKey:'owner',recordKey:'order',urls:['https://fixture.invalid/'],deadlineAt:Date.now()+10000};
+  const req={intent:'submit',actionType:'form',accountKey:'owner',recordKey:'order',urls:['https://fixture.invalid/'],deadlineAt:Date.now()+10000};
   let submitted=0;
   const handlers={account:async()=> 'owner',
     receipt:async()=>({status:submitted?'confirmed':'absent'}),

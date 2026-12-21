@@ -54,7 +54,10 @@ export async function checkPublicStatus(urls,{signal,timeoutMs=10000}={}) {
 
 // Trusted local callers only. A callback is never replayed, including after a browser crash.
 export async function withBrowserWork(urls, inspect, options={}) {
-  const {signedIn=false, waitMs=120000, signal, onStatus, threadId, readOnly=false}=options;
+  const {signedIn=false, waitMs=120000, signal, onStatus, threadId, testKey, readOnly=testKey!==undefined}=options;
+  if (typeof readOnly!=='boolean' || (testKey!==undefined &&
+      (signedIn || !readOnly || typeof testKey!=='string' || !testKey.trim() || testKey.length>180)))
+    throw Error('Use a stable testKey only for isolated public tests');
   if (!Array.isArray(urls) || !urls.length || typeof inspect!=='function' ||
       !Number.isFinite(waitMs) || waitMs<=0 || waitMs>600000) throw Error('Invalid browser request');
   const addresses=destinations(urls);
@@ -102,7 +105,7 @@ export async function withBrowserWork(urls, inspect, options={}) {
         }
       }
     }
-  },{waitMs,signal,onStatus,threadId,readOnly,slotFile:process.env.ISABI_APP_SRC ?
+  },{waitMs,signal,onStatus,threadId,readOnly,testKey,slotFile:process.env.ISABI_APP_SRC ?
     path.join(process.env.ISABI_APP_SRC,'build','_browser_slot.mjs') : undefined});
 }
 
@@ -143,7 +146,8 @@ export async function runBrowserTask(request, handlers={}, options={}) {
     await check();
     // The entire signed-in profile is reserved through receipt verification.
     // Never run perform twice, including after a transport failure.
-    beginWrite();
+    // Only fixed categories can appear on a paired device.
+    beginWrite(true,['payment','form','save'].includes(request.actionType) ? request.actionType : 'submit');
     try { await handlers.perform(pages,abort,recordKey); } catch { abort.throwIfAborted(); }
     await check();
     const result=await handlers.receipt(pages,recordKey,abort);

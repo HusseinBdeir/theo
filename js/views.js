@@ -1019,7 +1019,15 @@
       cancelled: 'Cancelled', failed: 'Failed', uncertain: 'Outcome uncertain', interrupted: 'Interrupted'
     };
     const ACTIVE = new Set(['queued', 'opening', 'working', 'cleaning']);
-    const ATTENTION = new Set(['failed', 'uncertain', 'interrupted']);
+    const ACTIONS = {
+      payment: ['Payment confirmation unavailable', 'Check your payment history before paying again.'],
+      form: ['Form submission unconfirmed', 'Check for a confirmation before submitting the form again.'],
+      save: ['Save unconfirmed', 'Check the saved record before repeating the change.'],
+      submit: ['Submission unconfirmed', 'Check the record or receipt before submitting again.']
+    };
+    const diagnostic = j => j.state !== 'uncertain' &&
+      (j.purpose === 'test' || j.purpose === 'check' || j.kind === 'suite');
+    const action = j => j.state === 'uncertain' && Object.hasOwn(ACTIONS, j.purpose) ? ACTIONS[j.purpose] : null;
     const NOTES = {
       uncertain: 'The action may have gone through. Check the receipt before trying again.',
       interrupted: 'This task stopped before it finished. Continue in the conversation. THEO picks up only from a safe point.'
@@ -1073,7 +1081,10 @@
         const skew = active && updatedAt - now > STALE_MS;
         const job = {
           id: raw.id, deviceId: bw.deviceId, threadId: typeof raw.threadId === 'string' ? raw.threadId : '',
-          kind: Object.hasOwn(KINDS, raw.kind) ? raw.kind : '', state, reason: clean(raw.reason, 160),
+          purpose: typeof raw.purpose === 'string' ? raw.purpose : '',
+          resolved: raw.resolved === true && raw.purpose === 'test' && ['failed', 'interrupted'].includes(state),
+          kind: Object.hasOwn(KINDS, raw.kind) ? raw.kind : '', state,
+          reason: state === 'uncertain' && raw.reason === 'Check the receipt before retrying' ? '' : clean(raw.reason, 160),
           updatedAt, startedAt: time(raw.startedAt), cancellable: raw.cancellable === true, ambiguous: false,
           active, terminal: Boolean(state) && !active, skew, age: now - updatedAt,
           stale: active && (!updatedAt || now - updatedAt > STALE_MS || skew), offline: active && offline
@@ -1130,10 +1141,13 @@
     const liveJobs = data => !data || data.offline ? [] : data.jobs.filter(j => j.active && !j.stale);
     const speedKey = data => liveJobs(data).length ? data.deviceId + ' ' + countsText(liveJobs(data)) : '';
 
-    const attention = job => job.stale || ATTENTION.has(job.state) || !job.state;
+    const attention = job => job.state === 'uncertain' || (!diagnostic(job) && (job.stale || !job.state));
     const tone = job => attention(job) ? 'is-attention' : job.offline ? 'is-quiet' :
       job.active ? job.state === 'queued' ? 'is-waiting' : 'is-live' : job.state === 'completed' ? 'is-done' : '';
-    const chip = job => job.stale ? 'Stale' : !job.state ? 'Status unknown' :
+    const chip = job => job.resolved ? 'Resolved by a later pass' :
+      diagnostic(job) && job.state === 'failed' ? (job.purpose === 'check' ? 'Check failed' : 'Test failed') :
+      diagnostic(job) && job.state === 'completed' ? 'Passed' :
+      job.stale ? 'Stale' : !job.state ? 'Status unknown' :
       (job.offline ? 'Last known · ' : '') + STATES[job.state];
     const rank = job => attention(job) ? 0 : job.active ? job.state === 'queued' ? 2 : 1 : 3;
     const order = (a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt;
@@ -1176,7 +1190,8 @@
     }
 
     function jobHtml(job, now, where, single = false) {
-      const kind = KINDS[job.kind] || 'Browser task';
+      const kind = action(job)?.[0] || (job.purpose === 'test' ? 'Automated test' :
+        job.purpose === 'check' ? 'Page check' : KINDS[job.kind] || 'Browser task');
       const session = where === 'thread' ? null : sessionOf(job.threadId);
       const owner = where === 'thread' ? '' : session ? String(session.title || 'Untitled session').slice(0, 60) :
         job.threadId ? 'Conversation not listed here' : 'Independent task';
@@ -1186,13 +1201,13 @@
         job.skew ? 'Controls are paused until the times agree.' :
           job.stale ? 'The PC has not reported on this task for over 30 seconds. Controls are paused until it does.' :
           job.offline ? 'The PC is offline. This is the last status it sent.' : '',
-        NOTES[job.state],
+        action(job)?.[1] || (!job.resolved && NOTES[job.state]),
         job.active && wired && !job.cancellable && job.state !== 'cleaning' ? 'This step cannot be cancelled.' : '',
         job.ambiguous ? 'The PC listed this task twice. Controls are paused.' : '',
         messages.get(job.id)?.text
       ].filter(Boolean);
       const meta = timeText(job, now);
-      const actions = [
+      const actions = where === 'inspector' ? '' : [
         job.active && wired && job.cancellable ? button('cancel', busy ? 'Cancelling…' : 'Cancel task', job.id,
           { off: !canCancel(job), danger: true, label: (busy ? 'Cancelling… ' : 'Cancel task: ') + kind }) : '',
         single && job.active ? button('keep', 'Hide progress', job.threadId) : '',
@@ -1213,13 +1228,14 @@
     // The conversation that asked sees one row it can open or fold. Folding hides progress and stops nothing.
     function threadHtml(id, now) {
       const data = snapshot(now);
-      const jobs = data ? data.jobs.filter(j => j.threadId === id && !dismissed.has(j.id)).sort(order) : [];
+      const jobs = data ? data.jobs.filter(j => j.threadId === id && !dismissed.has(j.id) &&
+        !diagnostic(j) && !['failed', 'interrupted'].includes(j.state)).sort(order) : [];
       if (!jobs.length) return '';
       const first = jobs[0];
       const single = jobs.length === 1;
       const done = jobs.every(j => j.state === 'completed');
       const titles = { signed: 'Signed-in browser', public: 'Public page check', suite: 'Browser tests' };
-      const title = single ? titles[first.kind] || 'Browser task' : 'Browser work';
+      const title = single ? action(first)?.[0] || titles[first.kind] || 'Browser task' : 'Browser work';
       const lead = single ? chip(first) : countsText(jobs);
       const hint = single && first.kind === 'signed'
         ? 'THEO uses a separate signed-in browser. Your tabs stay untouched.'
@@ -1245,11 +1261,23 @@
       </details>${clear ? button('dismiss', '\u00d7', first.id, { label: 'Dismiss completed task' }) : ''}`;
     }
 
+    function inspectorHtml(id) {
+      if (!id) return '';
+      const now = Date.now();
+      const jobs = (snapshot(now)?.jobs || []).filter(j => j.threadId === id && j.terminal &&
+        (diagnostic(j) || ['failed', 'interrupted'].includes(j.state))).sort(order);
+      if (!jobs.length) return '';
+      return `<section class="bw-activity" aria-label="Browser checks">
+        <div class="bw-activity-head"><strong>Browser checks</strong></div>
+        <div class="bw-list">${jobs.map(j => jobHtml(j, now, 'inspector')).join('')}</div></section>`;
+    }
+
     // Every browser task of the paired PC, beside the release line and PWA Speed.
     function activityHtml(where) {
       const now = Date.now();
       const data = snapshot(now);
-      const jobs = data ? data.jobs.filter(j => !dismissed.has(j.id)).sort(order) : [];
+      const jobs = data ? data.jobs.filter(j => !dismissed.has(j.id) && !j.resolved &&
+        !(diagnostic(j) && j.terminal && j.threadId)).sort(order) : [];
       if (!jobs.length) return '';
       const shown = jobs.slice(0, 8);
       const devices = typeof S.getUnifiedFleetDevices === 'function' ? S.getUnifiedFleetDevices() : [];
@@ -1386,7 +1414,7 @@
       if (!document.hidden && S.appState?.browserWork) paint();
     });
 
-    return { renderThread, activityHtml, speedLine };
+    return { renderThread, activityHtml, inspectorHtml, speedLine };
   }
   S.browserWork = createBrowserWorkView();
 
