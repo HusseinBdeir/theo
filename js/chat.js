@@ -18203,7 +18203,7 @@
     const keys = [String(tid || '').trim(), String(draftId || '').trim()].filter(Boolean);
     for (const key of keys) {
       const entry = activePromptStarts.get(key);
-      if (!entry) continue;
+      if (!entry || (info.cmdId && info.cmdId !== entry.cmdId)) continue;
       if (info.hasActivity || info.hasText) {
         deliveryTimings.mark(entry.cmdId, 'firstActivity');
         entry.activityArrived = true;
@@ -18681,6 +18681,7 @@
     const isFreshLive = Boolean(
       live &&
       typeof live === 'object' &&
+      (!live.cmdId || live.cmdId === work.cmdId) &&
       live !== work.liveRefBefore &&
       Number(live.receivedAt || 0) >= Number(work.liveReceivedAtBefore || 0)
     );

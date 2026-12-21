@@ -90,8 +90,8 @@
       return eligible.length === 1 ? eligible[0] : null;
     }
 
-    function output(thread, draft) {
-      const r = matchStreamRecord(thread, draft, '');
+    function output(thread, draft, cmdId = '') {
+      const r = matchStreamRecord(thread, draft, cmdId);
       if (r) r.times.firstOutput ??= elapsed(r);
     }
 
@@ -3520,7 +3520,7 @@
       (Array.isArray(live.stepsChecklist) && live.stepsChecklist.length > 0)
     );
     if (paintedActivity || paintedText) {
-      S.sendTimings?.noteStreamPaint?.({ thread: tid, hasActivity: paintedActivity, hasText: paintedText });
+      S.sendTimings?.noteStreamPaint?.({ thread: tid, cmdId: live.cmdId, hasActivity: paintedActivity, hasText: paintedText });
     }
     if (S.prefs.selectedThreadId === tid) {
       S.updateComposerActionButton();
@@ -3547,7 +3547,8 @@
     const runIsCodex = /*parity:live_steps_and_focus*/ prov === 'codex';
     const realId = cleanTargetThreadId(delta.realThreadId || delta.threadId || '');
     const draftId = String(delta.draftThreadId || delta.draftId || '').trim();
-    if (delta.textDelta || delta.thinkingDelta) S.sendTimings?.output(realId, draftId);
+    const streamCmdId = String(delta.cmdId || '').trim();
+    if (delta.textDelta || delta.thinkingDelta) S.sendTimings?.output(realId, draftId, streamCmdId);
     const hasDeltaText = Boolean(
       (typeof delta.textDelta === 'string' && delta.textDelta.length > 0) ||
       (typeof delta.fullText === 'string' && delta.fullText.trim().length > 0)
@@ -3566,14 +3567,14 @@
       S.sendTimings?.noteStream?.({
         thread: realId,
         draft: draftId,
-        cmdId: String(delta.cmdId || '').trim(),
+        cmdId: streamCmdId,
         hasActivity: hasDeltaActivity,
         hasText: hasDeltaText,
         isDone: isDeltaTerminal
       });
-    }
-    if (hasDeltaActivity || hasDeltaText) {
-      S.noteTurnRealActivity?.(realId || draftId, draftId, { hasActivity: hasDeltaActivity, hasText: hasDeltaText });
+      S.noteTurnRealActivity?.(realId || draftId, draftId, {
+        cmdId: streamCmdId, hasActivity: hasDeltaActivity, hasText: hasDeltaText, isDone: isDeltaTerminal
+      });
     }
 
     if (realId && S.pendingNewSessionBind) {
@@ -3626,6 +3627,7 @@
     const mergedDelta = {
       ...(liveStreamsByThreadId.get(tid) || {}),
       ...delta,
+      cmdId: streamCmdId || (delta.runKey && delta.runKey === prevLiveEntry?.runKey ? prevLiveEntry.cmdId : ''),
       pendingPermissionCount: heldForAnswer ? Number(delta.pendingPermissionCount) : 0,
       provider: prov,
       receivedAt: Date.now()
