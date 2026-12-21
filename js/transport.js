@@ -425,7 +425,7 @@
     if (prev.token && prev.token === next.token) {
       if (prev.terminal && !next.terminal &&
           !(prev.state === 'blocked' && next.observedAt > prev.observedAt &&
-            ['queued', 'releasing', 'verifying'].includes(next.state))) return prev;
+            ['waiting', 'queued', 'releasing', 'verifying'].includes(next.state))) return prev;
       if (!prev.terminal && next.terminal) return next;
       if (next.state === 'unknown') return opts.isOutOfOrderSnap ? prev : next;
       if (prev.state === 'unknown' && next.known) return next;

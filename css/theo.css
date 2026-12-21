@@ -29709,8 +29709,8 @@ html[data-theme="light"].phone-home :is(#phone-scope #phone-waiting:not(:empty),
 }
 .rc-notice {
   --rc-accent: var(--steel);
-  --rc-soft: color-mix(in srgb, var(--rc-accent) 13%, transparent);
-  --rc-line: color-mix(in srgb, var(--rc-accent) 34%, transparent);
+  --rc-soft: color-mix(in srgb, var(--rc-accent) 14%, transparent);
+  --rc-line: color-mix(in srgb, var(--rc-accent) 36%, transparent);
   padding: 7px 10px;
   border: 1px solid var(--border-subtle);
   border-left: 2.5px solid var(--rc-accent);
