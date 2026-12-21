@@ -1587,6 +1587,36 @@
     }
   }
 
+  // Close only the confirmed subsessions in the owner's Dec 21 snapshot.
+  // Profile-bound fingerprints keep device and session ids out of the bundle.
+  // Leave unread status alone and allow deliberate reopens immediately.
+  function closeDec21SubsessionTabs() {
+    if (Date.now() >= Date.parse('2026-12-22T13:00:00Z') || prefs.closedDec21Subsessions) return;
+    const device = loadJson(STORAGE_KEYS.DEVID, '');
+    const tag = id => S.sha256HexSync(`tabs-dec21:${device}:${id}`).slice(0, 32);
+    if (!device || tag('') !== '4ff20e8d7fad39632456db29c446da7d') return;
+    const targets = new Set([
+      '935fa8bcb2c9f4ce459c94c3e93a80a6', '4e0e9616e6bbc2659253e80555307424', '90869ac142de603c5fb6bf01ed9ea123',
+      'bcaed6556b2e921c510535b9c172d0a9', '92e81b63d7966820615148ff015d4fe2', '7d82c3f9357c50612fdf2cabffb537c4',
+      '07b4171b2576209f6e8f0bedb62c2fb7', 'c9b9e22c676311311da909d3c1322ae6', 'd6e63461ef3007ae39e14b4b5f9a7893',
+      'a30852ffee5e4637923979598ea50020', '0cedeb02c391fb6ee4e58f0eb0437f60', '5f46ba85ed7e2c06ed0a16813eee8a18',
+      '18dd8f823c1a51bc7515765f57141485', '885c7c69ca960009a343154cb18681e8', '900bd4ebc217b723de87e244ec3c375c',
+      'ccce6080a0d398e47b6171b444545c6a', '090332cc283df548c9187e67b67332b1', '160ebc3d9566b2765042da555d3d3e50'
+    ]);
+    const open = new Set([...prefs.openEditorTabs, prefs.selectedThreadId]);
+    if (prefs.splitViewOpen) open.add(prefs.splitLeftThreadId).add(prefs.splitRightThreadId);
+    const rows = new Map((appState?.rows || []).filter(Boolean).map(row => [row.id, row]));
+    const closing = [...open].filter(id => id && targets.has(tag(id)) &&
+      (!rows.has(id) || !S.canAutoOpenTab(rows.get(id))));
+    prefs.closedDec21Subsessions = true;
+    if (closing.includes(prefs.splitWatchThreadId)) {
+      prefs.splitWatchOpen = false;
+      prefs.splitWatchThreadId = '';
+    }
+    if (closing.length) S.removeEditorTabIds(closing, true);
+    else saveJson(STORAGE_KEYS.PREFS, prefs);
+  }
+
   function restorePinnedNavFromSession() {
     try {
       const raw = sessionStorage.getItem(PINNED_NAV_SESSION_KEY);
@@ -7820,7 +7850,7 @@
   // files, each one loaded). Anything short of that (no answer, an older worker, a mixed or half-loaded page, a
   // cache with a hole, the controller changing again meanwhile) reloads once, as before.
   // The stamp below moves with every other ?v= (pwa-version.py), so this file knows the build it shipped in.
-  const THEO_SHELL_STAMP = 'js/app.js?v=155.138.2';
+  const THEO_SHELL_STAMP = 'js/app.js?v=155.138.3';
   const SHELL_PROOF_TIMEOUT_MS = 2000;
   const SHELL_LOAD_WAIT_MS = 4000;
 
@@ -7978,7 +8008,7 @@
       );
 
       navigator.serviceWorker
-        .register('sw.js?v=155.138.2', { updateViaCache: 'none' })
+        .register('sw.js?v=155.138.3', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8270,6 +8300,7 @@
         S.updateFleetDevices([{ ...localBootInfo.device, online: true, local: true, lastSeen: Date.now() }]);
       }
 
+      closeDec21SubsessionTabs();
       if (!hasExplicitBootUrlNav) {
         restorePinnedNavFromSession();
       } else {
