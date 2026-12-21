@@ -8010,6 +8010,11 @@
     const treeEl = S.$('ide-sidebar-tree');
     if (!treeEl) return;
     const treeHeld = Boolean(S.domPatch?.isPointerHeldWithin?.(treeEl));
+    // A start can bind before the press but first appear in a frame during it.
+    // Recompute placement on release, retaining the hover order of older rows.
+    if (treeHeld && [...rowPlacedAtOnceUntil.keys()].some(isRowPlacedAtOnce)) {
+      S.domPatch.runWhenPointerFree(treeEl, 'place-started-session', renderIdeSidebar);
+    }
     const prevTreeScrollTop = treeEl.scrollTop;
     treeEl.classList.toggle('is-press-held', treeHeld);
     const restoreHeldTreeScroll = () => {
