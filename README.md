@@ -47,7 +47,11 @@ Send once. **Sending** appears directly under the message. On a live socket, THE
 
 After a confirmed start, **Working** shows elapsed time until activity appears. Tap the status to see available timing details. Cancel a waiting prompt or use Stop for a running turn. If delivery is uncertain, check the original session before sending again.
 
+A receipt can update the status line without rebuilding the chat history. If an answer arrives before start confirmation, Working stays off that answer. An older idle snapshot cannot end a newer wait. The browser records activity and the first response body separately, including on a full redraw after reconnect. Labelled progress counts as activity. An unlabelled live message can appear as the first text before the saved transcript identifies it as progress. Paint times describe a browser frame opportunity. A matching Hub receipt can also supply elapsed time from engine acceptance to text and from text to forwarding. Missing intervals stay unknown. Compare intervals within each clock.
+
 For an isolated check, run `node scripts/verify_prompt_hints.cjs`, `node scripts/verify_prompt_trace.cjs` and `node scripts/verify_prompt_path.cjs`. Set `THEO_HUB_ROOT` to the matching Hub checkout if it is outside the usual sibling folder. The last check runs three groups of 30 sends for each simulated route using a temporary inbox and stub provider. It measures dispatch through confirmed start. Browser paint and live provider response require separate measurements. The residual round trip includes both directions and processing outside the measured Hub interval.
+
+Run `node --test test/first-response-delay-ui.test.cjs` for simulated sends in an isolated browser at 390 and 1440 px. Set `THEO_RECEIPT_BENCH=1` to measure 90 status updates per width in a 36-turn chat. Each result gives the median, p90 and worst milliseconds for synchronous work and through two animation frames. Set `THEO_PWA_ROOT` to the other checkout to compare the same fixture across builds.
 
 ## Interrupted sessions
 

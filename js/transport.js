@@ -18,8 +18,9 @@
       'waitCapacity', 'waitEarlier', 'waitSession', 'waitAccount', 'waitProvider', 'waitDevice',
       'waitPressure', 'waitRateLimit', 'waitInteractive', 'waitOther', 'dequeued', 'admitted',
       'claimed', 'execute', 'accountStart', 'inventoryReady', 'refreshStart', 'refreshEnd',
-      'reserved', 'runnerStart', 'engineStart', 'engineReady', 'threadStart', 'threadReady',
-      'submit', 'providerAccepted', 'firstActivity', 'firstOutput', 'outcome', 'recorded',
+      'reserved', 'runnerStart', 'engineStart', 'engineReady', 'threadStart', 'toolsStart', 'threadReady',
+      'submit', 'providerAccepted', 'turnStarted', 'toolsReady', 'promptRecorded', 'firstModelItem',
+      'firstRetry', 'firstActivity', 'firstOutput', 'firstTextFlush', 'outcome', 'recorded',
       'cancelRequested', 'cancelled'
     ];
     const elapsed = r => Math.max(0, Math.round(now() - r.start));
@@ -177,6 +178,18 @@
       }
     }
 
+    // The delivery receipt usually settles before the first text. Merge a later
+    // sample only with the receipt that already established its opaque token.
+    function noteHubStreamTiming(timing) {
+      if (!timing || typeof timing.token !== 'string' || !HUB_TOKEN_RE.test(timing.token)) return;
+      for (const [key, r] of records) {
+        if (r.token === timing.token && r.hubRoute === timing.route) {
+          noteHubTiming(key, timing);
+          return;
+        }
+      }
+    }
+
     function noteStarted(key, route) {
       const r = records.get(key);
       if (!r || r.closed) return;
@@ -281,7 +294,9 @@
           hubCommit: typeof h.committed === 'number' ? h.committed : null,
           hubReceiptReady: diff(h.committed, h.receiptReady),
           hubQueueWait: diff(h.queued, h.admitted),
-          hubToProviderAccepted: diff(h.committed, h.providerAccepted)
+          hubToProviderAccepted: diff(h.committed, h.providerAccepted),
+          hubAcceptedToText: diff(h.providerAccepted, h.firstOutput),
+          hubTextToFlush: diff(h.firstOutput, h.firstTextFlush)
         }
       };
     }
@@ -335,7 +350,7 @@
 
     return {
       begin, mark, output, bind,
-      noteStage, noteWrite, noteReconnect, noteHubTiming, noteStarted, noteOutcome,
+      noteStage, noteWrite, noteReconnect, noteHubTiming, noteHubStreamTiming, noteStarted, noteOutcome,
       noteStream, noteStreamPaint, summaryFor,
       traces: () => Array.from(records.values(), buildTrace),
       formatTraces,
@@ -3534,7 +3549,7 @@
   const STAND_IN_TITLE_MAX = 120;
 
   function handleStreamDelta(rawDelta) {
-    const delta = rawDelta?.delta && typeof rawDelta.delta === 'object' ? rawDelta.delta : rawDelta;
+    let delta = rawDelta?.delta && typeof rawDelta.delta === 'object' ? rawDelta.delta : rawDelta;
     if (!delta || typeof delta !== 'object') return;
     if (delta.deliveryVersion === 1 && delta.deliveryId) {
       wakeDeliveryLookup(delta);
@@ -3549,14 +3564,32 @@
     const runIsCodex = /*parity:live_steps_and_focus*/ prov === 'codex';
     const realId = cleanTargetThreadId(delta.realThreadId || delta.threadId || '');
     const draftId = String(delta.draftThreadId || delta.draftId || '').trim();
+    const tid = realId || draftId || String(delta.runKey || delta.runId || '').trim();
+    if (!tid) return;
+    const prevLiveEntry = liveStreamsByThreadId.get(tid) || null;
+    // A relayed copy can arrive behind the local connection for the same run.
+    if (delta.runKey && delta.runKey === prevLiveEntry?.runKey && delta.seq < prevLiveEntry.seq &&
+        !(delta.updatedAt > prevLiveEntry.updatedAt)) return;
+    if (delta.firstTextTiming) {
+      // Never copy the sample into a live thread, cached message or snapshot.
+      const { firstTextTiming, ...frame } = delta;
+      S.sendTimings?.noteHubStreamTiming?.(firstTextTiming);
+      delta = frame;
+    }
     const streamCmdId = String(delta.cmdId || '').trim();
     if (delta.textDelta || delta.thinkingDelta) S.sendTimings?.output(realId, draftId, streamCmdId);
-    const hasDeltaText = Boolean(
-      (typeof delta.textDelta === 'string' && delta.textDelta.length > 0) ||
+    // Apply the same complete-partition check as a thread redraw. Unlabelled
+    // text remains readable. Labelled progress belongs in the activity fold.
+    const parts = Array.isArray(delta.publicSegments)
+      ? S.projectPublicTurn?.({ text: delta.fullText, publicSegments: delta.publicSegments })
+      : null;
+    const labelled = parts?.source === 'segments';
+    const hasDeltaText = labelled ? Boolean(parts.answer.trim()) : Boolean(
+      (typeof delta.textDelta === 'string' && delta.textDelta.trim().length > 0) ||
       (typeof delta.fullText === 'string' && delta.fullText.trim().length > 0)
     );
     const hasDeltaActivity = Boolean(
-      hasDeltaText ||
+      hasDeltaText || parts?.progress.length ||
       (typeof delta.thinkingDelta === 'string' && delta.thinkingDelta.length > 0) ||
       (typeof delta.fullThinking === 'string' && delta.fullThinking.trim().length > 0) ||
       delta.activeTool ||
@@ -3605,8 +3638,6 @@
       S.noteGroupingDraftBound?.(draftId, realId, prov, { certain: true });
     }
 
-    const tid = realId || draftId || String(delta.runKey || delta.runId || '').trim();
-    if (!tid) return;
     // An earlier answer can still be part of the transcript. Its final frame
     // cannot mark a different, confirmed prompt on this thread as completed.
     const waitingFor = S.pendingStartCommand?.(tid);
@@ -3622,10 +3653,6 @@
     // the steer. A page that watched the run from before that point holds the earlier part in its live bubble; a page
     // with no live entry yet holds it in a thread copy built before that split (the PC's streaming reply). Both times
     // come from the PC's clock (the copy carries `liveSteerSplitAt`), never the page's.
-    const prevLiveEntry = liveStreamsByThreadId.get(tid) || null;
-    // A relayed copy can arrive behind the local connection for the same run.
-    if (delta.runKey && delta.runKey === prevLiveEntry?.runKey && delta.seq < prevLiveEntry.seq &&
-        !(delta.updatedAt > prevLiveEntry.updatedAt)) return;
     const deltaSplitAt = Number(delta.steerSplitAt || 0);
     const steerSplitNow = prevLiveEntry
       ? deltaSplitAt > Number(prevLiveEntry.steerSplitAt || 0)
@@ -3638,6 +3665,11 @@
       provider: prov,
       receivedAt: Date.now()
     };
+    if (labelled) {
+      mergedDelta.publicSegments = delta.publicSegments.map(({ id, kind, text }) => ({ id, kind, text }));
+    } else if (delta.publicSegments || mergedDelta.fullText !== prevLiveEntry?.fullText) {
+      delete mergedDelta.publicSegments;
+    }
     if (delta.status === 'working') delete mergedDelta.promptSuggestion;
     liveStreamsByThreadId.set(tid, mergedDelta);
 
@@ -3833,6 +3865,7 @@
     // Keep late frames associated with their own turn during a redraw. The
     // local association is excluded from serialized messages and snapshots.
     if (streamMsg) {
+      if (labelled && streamMsg.text === delta.fullText) streamMsg.publicSegments = mergedDelta.publicSegments;
       Object.defineProperty(streamMsg, 'streamCmdId', { value: mergedDelta.cmdId, configurable: true });
     }
     S.threadsCache[tid].messages = msgs;
@@ -5115,6 +5148,7 @@
         messages: remoteMsgs
       };
       if (remoteMsgs.length > 0) {
+        if (!storedCopy && !remoteThread.isHistoricalWindow) S.noteThreadResponse?.(tid);
         pendingThreadRequests.delete(tid);
       }
     }

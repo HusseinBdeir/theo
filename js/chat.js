@@ -7603,6 +7603,7 @@
         }
       }
       const streamSpecs = [];
+      let renderedResponse;
       const usedStreamKeys = new Set();
       const allocStreamKey = (prefix, rawId) => {
         const base = `${prefix}:${rawId}`;
@@ -8107,6 +8108,12 @@
             ${showTurnFoot ? `<div class="turn-foot turn-foot-assistant tabular" data-dp-key="turn-foot">${copyBtnHtml}${timeLabel ? `<span class="turn-foot-time"${assistantTsAttr}>${S.esc(timeLabel)}</span>` : ''}</div>` : ''}
           </div>
         `;
+        if (isLastTurn && !threadDetail?.isHistoricalWindow && pendingResponsePaint.has(paneTid)) {
+          const hasText = Boolean(cleanedText?.trim());
+          const hasActivity = Boolean(hasText || progressSegments.length || stepSpecs.length || liveActivityHtml ||
+            formattedLiveTool || liveFocusBanner || m.thinking || m.stepsChecklist?.length);
+          if (hasActivity) renderedResponse = { hasText, hasActivity };
+        }
         const stepsSig = stepSpecs.map((s) => s.sig).join('\u0001');
         streamSpecs.push({
           key: allocStreamKey('turn', turnIdKey),
@@ -8173,6 +8180,7 @@
           return targetEl;
         }
       });
+      if (renderedResponse) noteResponseRender(paneTid, renderedResponse);
       hydrateChatInlineImages(streamEl, pane);
       if (isFocusedPane && activeUserTurnEdit && activeUserTurnEdit.threadId === paneTid) {
         const editTa = streamEl.querySelector('.user-edit-textarea');
@@ -17968,6 +17976,62 @@
 
   const PROMPT_CONFIRM_NOTICE_MS = 3000;
   const activePromptStarts = new Map();
+  // The Working line can retire on a tool event. Keep only the identifiers
+  // and history boundary needed to time a later full redraw or reconnect.
+  const pendingResponsePaint = new Map();
+  function trackResponsePaint(tid, { cmdId, messageId, assistantCountBefore, lastAssistantId }) {
+    pendingResponsePaint.delete(tid);
+    if (pendingResponsePaint.size >= 64) pendingResponsePaint.delete(pendingResponsePaint.keys().next().value);
+    pendingResponsePaint.set(tid, { cmdId, messageId, assistantCountBefore, lastAssistantId });
+  }
+
+  function historyBeforeResponse(tid) {
+    return {
+      assistantCountBefore: countAssistantMessages(tid),
+      lastAssistantId: S.threadsCache?.[tid]?.messages?.findLast?.(m => m?.role === 'assistant')?.id
+    };
+  }
+
+  function responseBoundary(msgs, work) {
+    const prompt = work.messageId ? msgs.findIndex(m => m?.id === work.messageId) : -1;
+    if (prompt >= 0 || !work.lastAssistantId) return prompt;
+    // A capped transcript can replace the optimistic user id and evict an
+    // older turn. Require a user message after the previous assistant.
+    const prior = msgs.findLastIndex(m => m?.role === 'assistant' && m.id === work.lastAssistantId);
+    return prior < 0 ? -1 : msgs.findIndex((m, index) => index > prior && m?.role === 'user');
+  }
+
+  function currentResponse(tid) {
+    const pending = pendingResponsePaint.get(tid);
+    if (!pending) return;
+    const msgs = S.threadsCache[tid]?.messages;
+    const last = msgs?.at(-1);
+    if (last?.role !== 'assistant' || (last.streamCmdId && last.streamCmdId !== pending.cmdId)) return;
+    if (!last.streamCmdId && responseBoundary(msgs, pending) < 0 &&
+        countAssistantMessages(tid) <= pending.assistantCountBefore) return;
+    return { cmdId: pending.cmdId, last };
+  }
+
+  // A reconnect may supply only thread details. Record arrival before the
+  // full redraw, which can itself take several frames on a long conversation.
+  function noteThreadResponse(tid) {
+    const current = currentResponse(tid);
+    if (!current) return;
+    const { cmdId, last } = current;
+    const part = projectPublicTurn(last);
+    const hasText = Boolean(part.answer.trim());
+    const hasActivity = Boolean(hasText || part.progress.length || last.thinking || last.activeTool ||
+      last.toolCalls?.length || last.totalTurnTools || last.stepsChecklist?.length || last.focusText);
+    if (hasActivity) S.sendTimings?.noteStream?.({ thread: tid, cmdId, hasActivity, hasText });
+  }
+
+  function noteResponseRender(tid, rendered) {
+    const current = currentResponse(tid);
+    if (!current) return;
+    S.sendTimings?.noteStreamPaint?.({ thread: tid, cmdId: current.cmdId, ...rendered });
+    // If the PC's start result is late it still needs the pre-send boundary.
+    if (rendered.hasText && S.threadsCache[tid]?.cloudSend?.cmdId !== current.cmdId) pendingResponsePaint.delete(tid);
+  }
   const expandedTimingCmds = new Set();
   const deliveryManualChecks = new Set();
   let promptWorkingTickTimer = null;
@@ -18051,7 +18115,6 @@
     if (post.hasActivity || post.hasText) {
       deliveryTimings.mark(work.cmdId, 'firstActivity');
       if (post.hasText) deliveryTimings.mark(work.cmdId, 'firstText');
-      S.sendTimings?.noteStreamPaint?.({ thread: tid, cmdId: work.cmdId, hasActivity: true, hasText: post.hasText });
       work.activityArrived = true;
     }
     if (post.ended) work.turnEnded = true;
@@ -18059,13 +18122,15 @@
     if (row) {
       const st = String(row.status || '').toLowerCase();
       const lbl = String(row.statusLabel || '');
+      const rowAt = Number(row.updatedAt || row.lastWorkedAt || row.at || 0);
       if (st === 'working' || row.dot === 'running') {
-        work.sawRowWorking = true;
+        // The optimistic running dot reuses the previous host timestamp.
+        if (rowAt > work.rowAtStart) work.workingRowAt = Math.max(work.workingRowAt, rowAt);
       } else if (['failed', 'error', 'cancelled', 'stopped'].includes(st) || /^(failed|cancelled|stopped)$/i.test(lbl)) {
         work.turnEnded = true;
       } else if (
         ['completed', 'done', 'idle'].includes(st) &&
-        (work.sawRowWorking || Number(row.updatedAt || row.lastWorkedAt || row.at || 0) > work.startedAt)
+        (work.workingRowAt ? rowAt >= work.workingRowAt : rowAt > Math.max(work.startedAt, work.rowAtStart))
       ) {
         work.turnEnded = true;
       }
@@ -18157,26 +18222,36 @@
         .map(a => String(a.approvalId || a.id || ''))
         .filter(Boolean)
     );
+    const pending = pendingResponsePaint.get(cleanTid);
+    const before = pending?.cmdId === cleanCmd ? pending : historyBeforeResponse(cleanTid);
     activePromptStarts.set(cleanTid, {
       cmdId: cleanCmd,
       messageId: String(messageId || ''),
       startedAt: Date.now(),
-      assistantCountBefore: countAssistantMessages(cleanTid),
+      assistantCountBefore: before.assistantCountBefore,
+      lastAssistantId: before.lastAssistantId,
       liveReceivedAtBefore: Number(prevLive?.receivedAt || 0),
       liveRefBefore: prevLive || null,
       approvalIdsBefore: prevApprovals,
-      sawRowWorking: Boolean(row && (row.status === 'working' || row.dot === 'running')),
+      rowAtStart: Number(row?.updatedAt || row?.lastWorkedAt || row?.at || 0),
+      workingRowAt: 0,
       activityArrived: false,
       turnEnded: false,
       stoppedTicking: false
     });
+    trackResponsePaint(cleanTid, activePromptStarts.get(cleanTid));
     schedulePromptWorkingTick();
   }
 
   function migratePromptWorkingStart(fromTid, toTid) {
     const from = String(fromTid || '').trim();
     const to = String(toTid || '').trim();
-    if (!from || !to || from === to || !activePromptStarts.has(from)) return;
+    if (!from || !to || from === to) return;
+    if (pendingResponsePaint.has(from)) {
+      trackResponsePaint(to, pendingResponsePaint.get(from));
+      pendingResponsePaint.delete(from);
+    }
+    if (!activePromptStarts.has(from)) return;
     const entry = activePromptStarts.get(from);
     activePromptStarts.delete(from);
     const row = (S.appState?.rows || []).find(r => r && r.id === to);
@@ -18185,7 +18260,8 @@
       ...entry,
       assistantCountBefore: Math.min(entry.assistantCountBefore, countAssistantMessages(to)),
       liveReceivedAtBefore: entry.liveReceivedAtBefore || Number(prevLive?.receivedAt || 0),
-      sawRowWorking: Boolean(entry.sawRowWorking || (row && (row.status === 'working' || row.dot === 'running')))
+      rowAtStart: Number(row?.updatedAt || row?.lastWorkedAt || row?.at || 0),
+      workingRowAt: 0
     });
     schedulePromptWorkingTick();
   }
@@ -18193,6 +18269,7 @@
   function clearPromptWorkingStart(tid, cmdId = '') {
     const cleanTid = String(tid || '').trim();
     let clearedCmd = String(cmdId || '').trim();
+    if (!clearedCmd || pendingResponsePaint.get(cleanTid)?.cmdId === clearedCmd) pendingResponsePaint.delete(cleanTid);
     if (cleanTid && activePromptStarts.has(cleanTid)) {
       const cur = activePromptStarts.get(cleanTid);
       if (!clearedCmd || cur.cmdId === clearedCmd) {
@@ -18353,6 +18430,32 @@
     renderDeliverySurfaces();
   }
 
+  // A receipt, queue change or start notice changes only the status line.
+  // Keep history in place. Use the normal render for missing lines, recovery
+  // controls and focused buttons so their state follows the existing path.
+  function patchReceiptLine(tid, cmdId) {
+    if (typeof document === 'undefined' || !S.domPatch?.setOuterHtml) return false;
+    const panes = S.getChatStreamContainersForThread?.(tid);
+    if (!panes?.length) return false;
+    const lines = panes.map(({ streamEl }) => streamEl.querySelector(':scope > .prompt-status-line[data-delivery-cmd]'));
+    if (lines.some(el => !el || el.dataset.deliveryCmd !== cmdId ||
+        !el.classList.contains('is-quiet-line') || el.contains(document.activeElement))) return false;
+    const [spec] = deliveryStatus(tid);
+    if (!spec || lines.some(el => el.getAttribute('data-dp-key') !== spec.key)) return false;
+    const pinned = panes.map(({ streamEl }) => getChatStreamDistFromBottom(streamEl) <= CHAT_JUMP_BOTTOM_THRESHOLD_PX);
+    for (const el of lines) {
+      if (S.domPatch.setOuterHtml(el, spec.html) !== el) return false;
+      el.__turnHtml = spec.html;
+      el.__turnSig = spec.sig;
+    }
+    S.updateComposerActionButton?.();
+    // On a phone the new Cancel button can make the line taller.
+    panes.forEach(({ streamEl }, index) => {
+      if (pinned[index]) streamEl.scrollTop = streamEl.scrollHeight;
+    });
+    return true;
+  }
+
   // A v1 receipt from the PC: transport.js calls this on the first receipt and on every update, the watcher with a
   // status lookup, Stop with the cancel's answer. Revisions only go up, and a receipt for another command or from
   // another PC changes nothing. A receipt alone never reads as Running (that comes from the verified start result or
@@ -18398,7 +18501,7 @@
         : state === 'queued' ? `Queued on ${pc}${why ? ': ' + why : '.'}`
         : `Starting on ${pc}.`;
       saveDelivery(tid, next);
-      renderChatView();
+      if (!patchReceiptLine(tid, id)) renderChatView();
       renderDeliverySurfaces();
       if (!deliveryInFlight.has(id) && !deliveryChecks.has(id)) watchCloudDraft(tid, id, saved.started);
       return true;
@@ -18702,9 +18805,9 @@
       if (['done', 'completed', 'failed', 'error', 'cancelled', 'stopped', 'idle'].includes(liveSt)) {
         ended = true;
       }
-      const liveText = Boolean(String(live.fullText || '').trim());
+      const liveText = projectPublicTurn({ text: live.fullText, publicSegments: live.publicSegments });
       const liveAct = Boolean(
-        liveText ||
+        liveText.answer.trim() || liveText.progress.length ||
         String(live.fullThinking || '').trim() ||
         live.activeTool ||
         (Array.isArray(live.toolSteps) && live.toolSteps.length > 0) ||
@@ -18714,7 +18817,7 @@
         Number(live.pendingPermissionCount) > 0 ||
         live.liveActivity?.active
       );
-      if (liveText) hasText = true;
+      if (liveText.answer.trim()) hasText = true;
       if (liveAct) hasActivity = true;
     }
     if (
@@ -18725,16 +18828,17 @@
     }
     const msgs = S.threadsCache?.[tid]?.messages;
     if (Array.isArray(msgs) && msgs.length) {
-      const msgIdx = work.messageId ? msgs.findIndex(m => m && m.id === work.messageId) : -1;
+      const msgIdx = responseBoundary(msgs, work);
       const tail = msgIdx >= 0 ? msgs.slice(msgIdx + 1) : [];
       const fromThisTurn = m => m?.role === 'assistant' && (!m.streamCmdId || m.streamCmdId === work.cmdId);
       const lastAssistant = msgIdx >= 0 ? tail.find(fromThisTurn) :
         msgs.filter(m => m?.role === 'assistant').slice(work.assistantCountBefore).find(fromThisTurn);
       if (lastAssistant) {
         hasAssistantTurn = true;
-        const mText = Boolean(String(lastAssistant.text || '').trim());
+        const part = projectPublicTurn(lastAssistant);
+        const mText = Boolean(part.answer.trim());
         const mAct = Boolean(
-          mText ||
+          mText || part.progress.length ||
           String(lastAssistant.thinking || lastAssistant.latestThinking || '').trim() ||
           (Array.isArray(lastAssistant.thoughtBlocks) && lastAssistant.thoughtBlocks.length > 0) ||
           lastAssistant.activeTool ||
@@ -20000,6 +20104,9 @@
       deliveryInFlight.delete(cmdId);
       return;
     }
+    // A live reply or a foreground transcript can beat the send RPC. Save
+    // the history boundary now, without declaring the command started.
+    if (storedHere) trackResponsePaint(deliveryId, { cmdId, messageId: optMsgId, ...historyBeforeResponse(deliveryId) });
     S.sendTimings?.mark(cmdId, 'dispatch');
     deliveryTimings.mark(cmdId, 'transit');
     const res = await (storedHere
@@ -22382,6 +22489,7 @@
     deliveryUncertain,
     noteDeliveryProgress,
     noteTurnRealActivity,
+    noteThreadResponse,
     pendingStartCommand: tid => {
       const work = activePromptStarts.get(tid);
       return work && !work.stoppedTicking ? work.cmdId : '';

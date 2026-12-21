@@ -103,6 +103,19 @@ const create = require('node:vm').runInNewContext('(' + factory.trim() + ')');
   assert.equal(tr.intervals.hubQueueWait, 15);
   assert.equal(tr.intervals.hubToProviderAccepted, 1970);
 
+  assert.equal(tr.intervals.hubAcceptedToText, null);
+  assert.equal(tr.intervals.hubTextToFlush, null);
+  trace.noteHubStreamTiming({ token: corrHex, route: 'local', ms: { firstOutput: 100 } });
+  trace.noteHubStreamTiming({ token: 'b'.repeat(32), route: 'relay', ms: { firstOutput: 200 } });
+  trace.noteHubStreamTiming({
+    token: corrHex, route: 'relay', ms: { firstOutput: 4100, firstTextFlush: 4117, secret: 42 }
+  });
+  trace.noteHubStreamTiming({ token: corrHex, route: 'relay', ms: { firstOutput: 4200 } });
+  const updated = trace.traces()[0];
+  assert.equal(updated.hub.secret, undefined);
+  assert.equal(updated.intervals.hubAcceptedToText, 2110);
+  assert.equal(updated.intervals.hubTextToFlush, 17);
+
   // Privacy guard: zero raw IDs, account names, or unallowlisted tokens anywhere in exports.
   trace.begin('cmd-bad-tok', 'thread-bad', clock);
   const badRawId = ['cmd', 'bad', 'tok'].join('-');
@@ -186,6 +199,30 @@ const create = require('node:vm').runInNewContext('(' + factory.trim() + ')');
   assert.equal(trB.client.started, 250);
   assert.equal(trB.client.firstActivity, 310);
   assert.equal(trB.client.firstText, 450);
+}
+
+// A stale frame must not close the current timing record or retire Working.
+{
+  const vm = require('node:vm');
+  const trace = create(() => 25);
+  trace.begin('cmd-test', 'session', 0);
+  trace.noteStarted('cmd-test', 'relay');
+  const activity = [];
+  const box = {
+    S: { sendTimings: trace, isDoorProvider: () => true, providerOfFeature: p => p,
+      noteTurnRealActivity: (...args) => activity.push(args) },
+    liveStreamsByThreadId: new Map([['session', { runKey: 'run', seq: 12, updatedAt: 120 }]]),
+    cleanTargetThreadId: x => x || ''
+  };
+  const start = source.indexOf('  function handleStreamDelta(rawDelta) {');
+  const end = source.indexOf('  function rejectPendingRpcsForSocket', start);
+  assert.ok(start > 0 && end > start);
+  vm.runInNewContext(source.slice(start, end), box);
+  box.handleStreamDelta({ provider: 'claude', threadId: 'session', runKey: 'run', seq: 11,
+    updatedAt: 110, status: 'completed', textDelta: 'old', fullText: 'old' });
+  assert.equal(activity.length, 0);
+  assert.equal(trace.traces()[0].client.firstText, undefined);
+  assert.equal(trace.noteStream({ thread: 'session', hasText: true }), true);
 }
 
 console.log('PASS bounded browser timing, correct draft, privacy, Hub timing allowlist, 2s boundary recovery, overlapping turns and trace viewer');
