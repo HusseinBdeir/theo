@@ -4646,6 +4646,36 @@
     return picked.slice(0, PWA_TABS_MAX_IDS).sort();
   }
 
+  // Sidebar presence uses only recent window heartbeats. The archive reporter below
+  // deliberately retains sleeping windows and saved preferences for much longer.
+  let otherWindowTabs = new Set();
+  let otherWindowExpiry;
+  function refreshOtherWindowTabs(redraw = true) {
+    clearTimeout(otherWindowExpiry);
+    const now = Date.now();
+    const windows = S.loadJson(PWA_TABS_WINDOWS_KEY, null);
+    const next = new Set();
+    let expires = Infinity;
+    for (const [wid, entry] of Object.entries(windows || {})) {
+      if (wid === pwaTabsWindowId || !Array.isArray(entry?.ids)) continue;
+      const at = Number(entry.at);
+      const until = at + 3 * PWA_TABS_WINDOW_BEAT_MS;
+      if (!(until > now && at <= now + 60000)) continue;
+      expires = Math.min(expires, until);
+      for (const id of entry.ids.slice(0, PWA_TABS_MAX_IDS)) {
+        if (typeof id === 'string' && PWA_TABS_ID_RE.test(id)) next.add(id);
+      }
+    }
+    if (Number.isFinite(expires)) otherWindowExpiry = setTimeout(refreshOtherWindowTabs, expires - now);
+    if (next.size === otherWindowTabs.size && [...next].every(id => otherWindowTabs.has(id))) return;
+    otherWindowTabs = next;
+    if (redraw) S.renderIdeSidebar?.();
+  }
+  refreshOtherWindowTabs(false);
+  window.addEventListener('storage', (event) => {
+    if (event.key === PWA_TABS_WINDOWS_KEY || event.key === null) refreshOtherWindowTabs();
+  });
+
   // The device's list: every window's set plus the saved prefs (the tabs the app reopens with). Windows of one app
   // share the device id but not their tabs (prefs are read once per page), so each window keeps its own set in
   // localStorage, refreshed each minute while it runs, and every window reports the same union instead of overwriting
@@ -9627,6 +9657,7 @@
   let pulseTiersCardOpen = null;
 
   Object.assign(S, {
+    isOpenInOtherWindow: id => otherWindowTabs.has(id),
     DEFAULT_EDGE_RELAY_URL,
     MAX_CLOUD_FALLBACK_CHARS,
     MAX_LIVE_WS_ATTACHMENT_BYTES,

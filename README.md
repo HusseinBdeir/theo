@@ -23,6 +23,10 @@ If the computer refuses a message, the draft stays available. **Retry connection
 
 Check #147 exercises the phone controls, recovery and rapid taps with simulated delivery.
 
+## Desktop sidebar
+
+Within a date or project, open sessions appear ahead of closed sessions. The sidebar counts tabs in other THEO windows in the same browser profile while their reports are fresh (three minutes). The **Open** filter includes them too. Closing a tab only affects the current window. Linked sessions stay with their parent, and pinned sessions keep their priority.
+
 ## Sessions search
 
 On desktop and phone, search results show the most recently active session first. Linked sessions use their own activity time. Conversation matches appear alongside title matches, with a snippet or an **in chat** shortcut. Cancel the search to restore pins, groups and linked sessions under their parents. If you explicitly choose **Clear filters** first, those filters stay cleared. Successful workspace link checks can be expanded with **Show all**. A direct search lists individual matches.

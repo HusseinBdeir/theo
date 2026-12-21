@@ -37144,7 +37144,31 @@ async function main() {
           evalJs(`(() => { const b = document.querySelector('#ide-editor-tabs [data-close-editor-tab="${id90(n)}"]'); if (!b) return 'no x'; b.click(); return 'ok'; })()`);
         const settle90 = () => new Promise((r) => setTimeout(r, 160));
 
-        const beforeClose90 = await look90();
+        // A fresh tab in another window ranks by activity but stays under that window's control.
+        const peer90 = (active) => evalJs(`(() => {
+          const key = 'theo_pwa_tabs_windows_v1';
+          const wins = JSON.parse(localStorage.getItem(key) || '{}');
+          if (${active}) {
+            wins.peer90 = { at: Date.now(), ids: ['${id90(1)}'] };
+            wins.stale90 = { at: Date.now() - 3600000, ids: ['${id90(2)}'] };
+          } else {
+            delete wins.peer90;
+            delete wins.stale90;
+          }
+          localStorage.setItem(key, JSON.stringify(wins));
+          window.dispatchEvent(new StorageEvent('storage', { key, newValue: JSON.stringify(wins) }));
+        })()`);
+        try {
+          await peer90(true);
+          const peerOpen = await look90(false);
+          assert.deepStrictEqual(peerOpen.order, [3, 11, 10, 6, 7, 1, 4, 5, 8, 2, 9], '#90 fresh peer tab by activity');
+          assert.ok(peerOpen.lit.includes(1) && !peerOpen.tabs.includes(1), '#90 peer tab stays in its own window');
+          assert.strictEqual(await evalJs(`!!document.querySelector('#ide-sidebar-tree [data-close-editor-tab="${id90(1)}"]')`), false);
+        } finally {
+          await peer90(false);
+        }
+
+        const beforeClose90 = await look90(false);
         assert.deepStrictEqual(beforeClose90.order, [3, 11, 10, 6, 7, 4, 5, 8, 1, 2, 9], '#90 newest open family first');
         assert.strictEqual(await tabX90(6), 'ok', '#90 close linked tabs with parent');
         await settle90();

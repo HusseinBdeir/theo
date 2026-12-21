@@ -1491,6 +1491,11 @@
     return Boolean(r?.open && !closedEditorTabIds.has(sid));
   }
 
+  // Other windows affect visibility and order only. Tab actions still belong to this window.
+  function isSidebarTab(r) {
+    return isSessionOpenTab(r) || (!r.archived && S.isOpenInOtherWindow?.(r.id));
+  }
+
   const historyViews = new Map();
   const historyWeek = 7 * 86400000;
   const isRecentSection = id => id === 'ungrouped' || String(id).startsWith('recent:');
@@ -4685,7 +4690,7 @@
         m &&
           !m.archived &&
           (S.isRowPinned(m) ||
-            isSessionOpenTab(m) ||
+            isSidebarTab(m) ||
             m.status === 'working' ||
             m.status === 'waiting' ||
             S.isSessionActivelyRunning(m.id) ||
@@ -6258,7 +6263,8 @@
     const isLinkedDraft = Boolean(r.isLinkedDraft || r.id === '__new__');
     const provKey = S.providerOfFeature(r.provider, 'provider_ui_label');
     const isSelected = r.id === curSelected;
-    const isOpenTab = isLinkedDraft ? true : isSessionOpenTab(r);
+    const canCloseTab = isLinkedDraft || isSessionOpenTab(r);
+    const isOpenTab = canCloseTab || (!r.archived && S.isOpenInOtherWindow?.(r.id));
     const isPinnedRow = isLinkedDraft ? false : S.isRowPinned(r);
     const qCnt = isLinkedDraft ? 0 : getSessionPendingQuestionCount(r);
     const dotCls = isLinkedDraft ? 'open' : ideRowDotClass(r, qCnt, isOpenTab);
@@ -6322,7 +6328,7 @@
     // r.id leads the signature: a draft row's node adopted by its real id (keyed alias) redraws its buttons' ids.
     // Where the session's waiting prompt is (renderDeliveryPillHtml): the row redraws when that changes.
     const dlvSig = isLinkedDraft ? '' : S.deliverySummary?.(r.id)?.stage || '';
-    const sig = `${r.id}|${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${cutSig}|${acctSig}|${inChatCount}|${subSig}|${dlvSig}`;
+    const sig = `${r.id}|${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${canCloseTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${cutSig}|${acctSig}|${inChatCount}|${subSig}|${dlvSig}`;
     // Held redraws are keyed by the row node, not the session id, so a draft row adopted by its real id never
     // leaves a draft-id redraw behind.
     if (!rowEl.__dpRowKey) rowEl.__dpRowKey = `row-inner:${++ideRowDeferSeq}`;
@@ -6346,7 +6352,7 @@
         qCnt,
         bgInfo,
         age,
-        isOpenTab,
+        canCloseTab,
         relMark,
         inChatCount,
         hasDraft,
@@ -8506,7 +8512,7 @@
       if (S.prefs.sidebarFilter === 'working' && !isRunningSession(r)) return false;
       if (S.prefs.sidebarFilter === 'needs_input' && !isRowNeedsInput(r)) return false;
       if (S.prefs.sidebarFilter === 'unread' && !r.unread) return false;
-      if (S.prefs.sidebarFilter === 'open' && !isSessionOpenTab(r) && !(linkedDraftAllowOrphan && r.id === linkedDraftParentId)) return false;
+      if (S.prefs.sidebarFilter === 'open' && !isSidebarTab(r) && !(linkedDraftAllowOrphan && r.id === linkedDraftParentId)) return false;
       if (draftsFilterOn) {
         // Like Smart Fold's hover freeze: a row drawn last time stays while the pointer is in the tree, so a
         // draft cleared by a press's blur never pulls a row out from under that press.
@@ -8520,7 +8526,7 @@
         }
       }
       if (smartFoldActive) {
-        if (!r.pinned && !needsAttention(r) && !isRowOpenInSmartFold(r, { allowHoverFreeze: true, linkedDraftParentId: linkedDraftAllowOrphan ? linkedDraftParentId : '' })) return false;
+        if (!r.pinned && !needsAttention(r) && !S.isOpenInOtherWindow?.(r.id) && !isRowOpenInSmartFold(r, { allowHoverFreeze: true, linkedDraftParentId: linkedDraftAllowOrphan ? linkedDraftParentId : '' })) return false;
         if (r.id) nextSmartFoldOpenIds.add(r.id);
       }
       if (q) {
@@ -8541,7 +8547,7 @@
       for (const id of nextDraftsFilterIds) lastRenderedDraftsFilterIds.add(id);
     }
 
-    const openSortIds = q ? null : getOpenTabSortIds();
+    const openSortIds = q ? null : getOpenTabSortIds(S.appState?.rows, isSidebarTab);
     const filtered = q ? rawFiltered : rawFiltered.sort(makeOpenTabsFirstComparator(openSortIds));
     const linkedDraftParentVisible = Boolean(
       linkedDraftAny &&
@@ -10612,10 +10618,10 @@
 
   // Desktop and phone rank parents and standalone sessions by their own tabs and last work.
   // Children and linked drafts join their parent after sorting.
-  function getOpenTabSortIds(allRows = S.appState?.rows || []) {
+  function getOpenTabSortIds(allRows = S.appState?.rows || [], isOpen = isSessionOpenTab) {
     const ids = new Set();
     for (const r of allRows) {
-      if (r?.id && !r.archived && isSessionOpenTab(r)) ids.add(r.id);
+      if (r?.id && !r.archived && isOpen(r)) ids.add(r.id);
     }
     return ids;
   }
