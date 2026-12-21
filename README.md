@@ -13,6 +13,8 @@ THEO manages Codex, Claude Code and Google Antigravity sessions across paired co
 
 Tap the line above **Message** to check where a new message will go, choose a model or account, or review access. A pinned account or raised access appears on the line. A reply keeps its destination in the conversation header. Changing fleet permissions affects every connected computer and requires confirmation in setup.
 
+In Antigravity, choose **Default** for normal work or **Plan** to plan first. **Orchestrate** opens the separate THEO job panel for all providers.
+
 Tap **+** for a photo or file, a file mention, or commands. Typing `@` or `/` works at the cursor. When dictation is available, **Send** takes the microphone’s place as soon as the draft has text or an attachment. Use **+ → Dictate** to keep dictating. While work is running, **Stop** stays in the phone header.
 
 If the computer refuses a message, the draft stays available. **Retry connection** checks availability. Tap **Send** when you’re ready to try again. A queued message is still awaiting delivery. Use the app menu for **Alerts** and the saved conversation’s menu for **Find** and **Jump within conversation**.

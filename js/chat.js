@@ -5074,7 +5074,14 @@
     }
   }
 
-  function syncComposerGitAndModeControls(activeRow, threadDetail, provKey, isNewDraft) {
+  // Keep the stored and wire value distinct from THEO's shared Orchestrate action.
+  function antigravityComposerMode() {
+    return String(S.prefs.agyComposerMode || '').trim().toLowerCase() === 'plan'
+      ? { mode: 'plan', label: 'Plan', next: 'orchestrator', nextLabel: 'Default' }
+      : { mode: 'orchestrator', label: 'Default', next: 'plan', nextLabel: 'Plan' };
+  }
+
+  function syncComposerModeControls(provKey) {
     const modeBtn = S.$('composer-claude-mode-btn');
     if (modeBtn) {
       if (/*parity:composer_mode_pill*/ /*codex:own*/ provKey === 'claude') {
@@ -5114,29 +5121,15 @@
     const agyModeBtn = S.$('composer-agy-mode-btn');
     if (agyModeBtn) {
       if (/*parity:composer_mode_pill*/ /*codex:own*/ provKey === 'antigravity') {
-        const curAgyMode =
-          String(S.prefs.agyComposerMode || 'orchestrator').trim().toLowerCase() === 'plan'
-            ? 'plan'
-            : 'orchestrator';
-        const longLbl = curAgyMode === 'plan' ? 'Plan' : 'Orchestrator';
-        const shortLbl = curAgyMode === 'plan' ? 'Plan' : 'Orch';
+        const { mode, label, nextLabel } = antigravityComposerMode();
         agyModeBtn.hidden = false;
-        agyModeBtn.className = `composer-agy-mode-pill ${curAgyMode === 'plan' ? 'is-plan' : 'is-orchestrator'}`;
-        agyModeBtn.dataset.curAgyMode = curAgyMode;
-        agyModeBtn.dataset.microTip =
-          curAgyMode === 'plan'
-            ? 'Antigravity Plan mode (click to switch to Orchestrator)'
-            : 'Antigravity Orchestrator mode (click to switch to Plan)';
-        agyModeBtn.setAttribute(
-          'aria-label',
-          curAgyMode === 'plan'
-            ? 'Antigravity mode Plan, click to switch to Orchestrator'
-            : 'Antigravity mode Orchestrator, click to switch to Plan'
-        );
-        const modeSig = `${curAgyMode}:${longLbl}`;
-        if (agyModeBtn.dataset.modeHtmlSig !== modeSig) {
-          agyModeBtn.dataset.modeHtmlSig = modeSig;
-          agyModeBtn.innerHTML = `<span class="claude-mode-pill-dot" aria-hidden="true"></span><span class="agy-mode-long">${S.esc(longLbl)}</span><span class="agy-mode-short">${S.esc(shortLbl)}</span>`;
+        agyModeBtn.className = `composer-agy-mode-pill is-${mode}`;
+        agyModeBtn.dataset.curAgyMode = mode;
+        agyModeBtn.dataset.microTip = `Antigravity ${label} mode (click to switch to ${nextLabel})`;
+        agyModeBtn.setAttribute('aria-label', `Antigravity mode ${label}, click to switch to ${nextLabel}`);
+        if (agyModeBtn.dataset.modeHtmlSig !== mode) {
+          agyModeBtn.dataset.modeHtmlSig = mode;
+          agyModeBtn.innerHTML = `<span class="claude-mode-pill-dot" aria-hidden="true"></span><span>${S.esc(label)}</span>`;
         }
       } else {
         agyModeBtn.hidden = true;
@@ -5174,7 +5167,7 @@
       if (control) {
         const current = (control.querySelector('.agy-mode-long') || control).textContent.trim();
         const next = control === modeBtn ? ({Bypass:'Auto', Auto:'Plan', Plan:'Bypass'})[current] || 'Bypass'
-          : control === agyModeBtn ? (current === 'Plan' ? 'Orchestrator' : 'Plan') : '';
+          : control === agyModeBtn ? antigravityComposerMode().nextLabel : '';
         const fleetWide = control === modeBtn;
         const scope = fleetWide ? 'Fleet permissions' : control === agyModeBtn ? 'Mode' : 'Session access';
         access.textContent = scope + ' · ' + current + (next ? '  ·  Switch to ' + next : '  ›');
@@ -5193,6 +5186,10 @@
       }
       setPhoneSetupPart('phone-access-label', raised);
     }
+  }
+
+  function syncComposerGitAndModeControls(activeRow, threadDetail, provKey, isNewDraft) {
+    syncComposerModeControls(provKey);
     syncPhoneComposerLayout();
 
     const gitStripEl = S.$('composer-git-strip');
@@ -5474,15 +5471,12 @@
 
   function cycleAntigravityComposerMode() {
     if (S.isPinLocked?.()) return;
-    const cur =
-      String(S.prefs.agyComposerMode || 'orchestrator').trim().toLowerCase() === 'plan'
-        ? 'plan'
-        : 'orchestrator';
-    const next = cur === 'plan' ? 'orchestrator' : 'plan';
+    const { next, nextLabel } = antigravityComposerMode();
     S.prefs.agyComposerMode = next;
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    syncComposerModeControls('antigravity');
     updateComposerModePills();
-    S.showToast?.(`Antigravity mode: ${next === 'plan' ? 'Plan' : 'Orchestrator'}`);
+    S.showToast?.(`Antigravity mode: ${nextLabel}`);
   }
 
   async function submitQuickPromptToSession(sessionId, provKey, promptText, opts = {}) {

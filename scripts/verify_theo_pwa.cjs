@@ -25236,6 +25236,15 @@ async function main() {
         assert.strictEqual(p4Dom.hasMmdSvg, true, 'Deterministic Mermaid flowchart SVG must render locally');
         assert.strictEqual(p4Dom.hasMathDisp && p4Dom.hasMathInl, true, 'LaTeX display & inline math must render');
         assert.strictEqual(p4Dom.agyPillVisible, true, 'Antigravity mode pill must be visible on AGY thread');
+        const checkAgyMode = async (mode, label, next) => {
+          const pill = await evalJs(`(() => {
+            const btn = document.getElementById('composer-agy-mode-btn');
+            return [btn.dataset.curAgyMode, btn.innerText.trim(), btn.getAttribute('aria-label'), btn.dataset.microTip];
+          })()`);
+          assert.deepStrictEqual(pill, [mode, label, `Antigravity mode ${label}, click to switch to ${next}`,
+            `Antigravity ${label} mode (click to switch to ${next})`]);
+        };
+        await checkAgyMode('orchestrator', 'Default', 'Plan');
         assert.strictEqual(p4Dom.hasProceed && p4Dom.hasChanges, true, 'Plan Artifact Proceed & Request Changes must render');
         assert.strictEqual(p4Dom.hasCollapsedInputBadge, true, 'Collapsed group must show Needs Input badge');
 
@@ -25263,6 +25272,12 @@ async function main() {
           document.getElementById('composer-agy-mode-btn')?.click();
           return true;
         })()`);
+
+        await checkAgyMode('plan', 'Plan', 'Default');
+        await evalJs("document.getElementById('composer-agy-mode-btn').click()");
+        await checkAgyMode('orchestrator', 'Default', 'Plan');
+        await evalJs("document.getElementById('composer-agy-mode-btn').click()");
+        await checkAgyMode('plan', 'Plan', 'Default');
 
         // 2c. Plan Artifact Proceed failure rolls back optimistic state cleanly even while pill is 'plan'
         await evalJs(`(() => {
