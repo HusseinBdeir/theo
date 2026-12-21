@@ -14,11 +14,13 @@
     const HUB_ROUTES = ['local', 'relay', 'http'];
     const HUB_TOKEN_RE = /^[0-9a-f]{32}$/;
     const HUB_MS_FIELDS = [
-      'entry', 'socketEntry', 'validated', 'validation', 'attachments', 'attachmentPrep',
-      'committed', 'commit', 'inboxCommitted', 'receiptReady', 'receiptEmitted',
-      'queued', 'queueWait', 'intentionalWait', 'timerLag', 'schedulerWake', 'claimed', 'starting',
-      'accountRefresh', 'accountReady', 'engineReady', 'threadReady', 'processStart',
-      'providerAccepted', 'started', 'firstActivity', 'firstText', 'settled', 'total'
+      'validated', 'attachmentsReady', 'committed', 'receiptReady', 'repeat', 'queued',
+      'waitCapacity', 'waitEarlier', 'waitSession', 'waitAccount', 'waitProvider', 'waitDevice',
+      'waitPressure', 'waitRateLimit', 'waitInteractive', 'waitOther', 'dequeued', 'admitted',
+      'claimed', 'execute', 'accountStart', 'inventoryReady', 'refreshStart', 'refreshEnd',
+      'reserved', 'runnerStart', 'engineStart', 'engineReady', 'threadStart', 'threadReady',
+      'submit', 'providerAccepted', 'firstActivity', 'firstOutput', 'outcome', 'recorded',
+      'cancelRequested', 'cancelled'
     ];
     const elapsed = r => Math.max(0, Math.round(now() - r.start));
     const diff = (a, b) => (typeof a === 'number' && typeof b === 'number' && b >= a ? b - a : null);
@@ -64,7 +66,7 @@
     }
 
     function matchStreamRecord(thread, draft, cmdId) {
-      if (cmdId && records.has(cmdId)) {
+      if (cmdId) {
         const exact = records.get(cmdId);
         return exact && !exact.closed ? exact : null;
       }
@@ -83,9 +85,9 @@
         return matches[0].stage === 'saving' || matches[0].stage === 'queued' ? null : matches[0];
       }
       const running = matches.filter(r => r.times.started !== undefined || r.stage === 'starting');
-      if (running.length) return running[running.length - 1];
+      if (running.length) return running.length === 1 ? running[0] : null;
       const eligible = matches.filter(r => r.stage !== 'saving' && r.stage !== 'queued');
-      return eligible.length ? eligible[eligible.length - 1] : null;
+      return eligible.length === 1 ? eligible[0] : null;
     }
 
     function output(thread, draft) {
@@ -157,19 +159,19 @@
       if (!r) return;
       if (opts && opts.late && r.times.receipt === undefined) r.lateReceipt = true;
       if (!timing || typeof timing !== 'object' || Array.isArray(timing)) return;
-      if (typeof timing.token === 'string' && HUB_TOKEN_RE.test(timing.token)) {
-        r.token = timing.token;
-      }
-      if (typeof timing.route === 'string' && HUB_ROUTES.includes(timing.route)) {
-        r.hubRoute = timing.route;
-      }
+      // Never combine samples across Hub restarts or different attempts.
+      if (typeof timing.token !== 'string' || !HUB_TOKEN_RE.test(timing.token) ||
+          !HUB_ROUTES.includes(timing.route) || (r.token && r.token !== timing.token) ||
+          (r.hubRoute && r.hubRoute !== timing.route)) return;
+      r.token = timing.token;
+      r.hubRoute = timing.route;
       const ms = timing.ms;
       if (ms && typeof ms === 'object' && !Array.isArray(ms)) {
         for (const f of HUB_MS_FIELDS) {
           if (!Object.prototype.hasOwnProperty.call(ms, f)) continue;
           const v = ms[f];
           if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 86400000) {
-            r.hubMs[f] = Math.round(v);
+            r.hubMs[f] ??= Math.round(v);
           }
         }
       }
@@ -246,13 +248,9 @@
     function buildTrace(r) {
       const t = r.times;
       const h = r.hubMs;
-      const hubReceiptElapsed = typeof h.receiptReady === 'number'
-        ? h.receiptReady
-        : (typeof h.committed === 'number' ? h.committed : null);
       const writeToReceipt = diff(t.socketWrite, t.receipt);
-      const residualReceiptRtt = (!r.lateReceipt && writeToReceipt !== null && hubReceiptElapsed !== null)
-        ? Math.max(0, writeToReceipt - hubReceiptElapsed)
-        : null;
+      const residualReceiptRtt = !r.lateReceipt && h.repeat === undefined && r.route === r.hubRoute
+        ? diff(h.receiptReady, writeToReceipt) : null;
       return {
         seq: r.seq,
         token: r.token,
@@ -281,13 +279,9 @@
             : null,
           textToPaint: diff(t.firstText, t.textPaint),
           hubCommit: typeof h.committed === 'number' ? h.committed : null,
-          hubReceiptReady: (typeof h.committed === 'number' && typeof h.receiptReady === 'number')
-            ? Math.max(0, h.receiptReady - h.committed)
-            : (typeof h.receiptReady === 'number' ? h.receiptReady : null),
-          hubQueueWait: typeof h.queueWait === 'number' ? h.queueWait : diff(h.queued, h.claimed),
-          hubToProviderAccepted: (typeof h.committed === 'number' && typeof h.providerAccepted === 'number')
-            ? Math.max(0, h.providerAccepted - h.committed)
-            : (typeof h.providerAccepted === 'number' ? h.providerAccepted : null)
+          hubReceiptReady: diff(h.committed, h.receiptReady),
+          hubQueueWait: diff(h.queued, h.admitted),
+          hubToProviderAccepted: diff(h.committed, h.providerAccepted)
         }
       };
     }
@@ -3903,6 +3897,13 @@
       wsPendingRpcs.set(reqId, { resolve, reject, timer, ws: wsConn });
       try {
         wsConn.send(JSON.stringify({ ...framePayload, reqId }));
+        if (framePayload.cmd?.type === 'send') {
+          const edge = wsConn === edgeWs;
+          try {
+            S.sendTimings?.noteWrite?.(framePayload.cmd.cmdId, edge ? 'relay' : 'local',
+              edge ? edgeReconnectAttempts : localWsReconnectAttempts);
+          } catch { /* A diagnostic must never turn a successful write into a retry. */ }
+        }
       } catch (err) {
         clearTimeout(timer);
         wsPendingRpcs.delete(reqId);
@@ -7413,6 +7414,7 @@
   async function waitForDelivery(cmdId, deviceId, firstReply, waitMs = DELIVERY_WAIT_MS) {
     let receipt = deliveryReceiptOf(firstReply, deviceId, cmdId);
     if (!receipt) return null;
+    try { S.sendTimings?.mark(cmdId, 'receipt'); } catch {}
     // Stop may have reached this PC before the inbox transaction committed.
     // Once it acknowledges this exact prompt, carry the same cancellation
     // forward once. The durable revision still decides who won the race.
@@ -7423,7 +7425,6 @@
     }
     // A fault while the chat draws a status must not cost the outcome of the send.
     const note = () => { try { S.noteDeliveryProgress?.(cmdId, receipt); } catch {} };
-    try { S.sendTimings?.mark(cmdId, 'receipt'); } catch {}
     try {
       S.sendTimings?.noteHubTiming?.(cmdId, receipt.timing, { late: false });
       S.sendTimings?.noteStage?.(cmdId, receipt.state);
@@ -7749,11 +7750,6 @@
           };
         }
         if (cancelled()) return stopped;
-        if (cmd.type === 'send') {
-          try {
-            S.sendTimings?.noteWrite?.(cmd.id, isEdge ? 'relay' : 'local', isEdge ? edgeReconnectAttempts : localWsReconnectAttempts);
-          } catch {}
-        }
         const response = await sendWsRpc(ws, {
           type: isEdge ? 'rpc_cmd' : 'rpc',
           targetDeviceId: wireTarget || '',

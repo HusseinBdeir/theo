@@ -18217,8 +18217,8 @@
     const revision = Number(receipt.revision) || 0;
     if (revision <= Number(saved.revision || 0)) return false;
     deliveryTimings.mark(id, state);
-    S.sendTimings?.mark?.(id, 'receipt');
     S.sendTimings?.noteHubTiming?.(id, receipt.timing, { late: !deliveryInFlight.has(id) });
+    S.sendTimings?.mark?.(id, 'receipt');
     S.sendTimings?.noteStage?.(id, state);
     const known = { revision, receiptState: state, delayedConfirm: false, ...(deviceId ? { deviceId } : {}) };
     patchOutbox(id, known);

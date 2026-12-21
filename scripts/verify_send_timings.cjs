@@ -57,7 +57,7 @@ const create = require('node:vm').runInNewContext('(' + factory.trim() + ')');
       validated: 4,
       committed: 20,
       receiptReady: 30,
-      queueWait: 15,
+      queued: 32, admitted: 47,
       providerAccepted: 1990,
       rawId: 'leak',
       negative: -10,
@@ -86,7 +86,7 @@ const create = require('node:vm').runInNewContext('(' + factory.trim() + ')');
   assert.equal(tr.reconnects, 1);
   assert.equal(tr.outcome, 'started');
   assert.deepEqual(JSON.parse(JSON.stringify(tr.hub)),
-    { validated: 4, committed: 20, receiptReady: 30, queueWait: 15, providerAccepted: 1990 });
+    { validated: 4, committed: 20, receiptReady: 30, queued: 32, admitted: 47, providerAccepted: 1990 });
 
   // Verify every injected ~2000ms boundary is recovered within 150ms.
   const within = (val, target) => typeof val === 'number' && Math.abs(val - target) <= 150;

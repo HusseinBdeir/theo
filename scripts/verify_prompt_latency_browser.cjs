@@ -298,7 +298,7 @@ function startLoopbackServer(rootDir, handlers) {
     await evalJs(`window.__theoDelivery.note(${JSON.stringify(sent.id)}, ${JSON.stringify({
       ok: true, deliveryVersion: 1, cmdId: sent.id, deviceId: PC.id, revision: 2, state: 'queued',
       reason: 'Waiting for slot',
-      timing: { token: corrHex, route: 'local', ms: { committed: 12, receiptReady: 18, queueWait: 240 } }
+      timing: { token: corrHex, route: 'local', ms: { committed: 12, receiptReady: 18, queued: 32, admitted: 272 } }
     })})`);
     const onQueued = await measureNarrowStatus();
     assert.equal(onQueued.stage, 'queued');
@@ -308,7 +308,7 @@ function startLoopbackServer(rootDir, handlers) {
 
     await evalJs(`window.__theoDelivery.note(${JSON.stringify(sent.id)}, ${JSON.stringify({
       ok: true, deliveryVersion: 1, cmdId: sent.id, deviceId: PC.id, revision: 3, state: 'starting',
-      timing: { token: corrHex, route: 'local', ms: { committed: 12, receiptReady: 18, queueWait: 240, providerAccepted: 310 } }
+      timing: { token: corrHex, route: 'local', ms: { committed: 12, receiptReady: 18, queued: 32, admitted: 272, providerAccepted: 310 } }
     })})`);
     const onStarting = await measureNarrowStatus();
     assert.equal(onStarting.stage, 'starting');
@@ -385,7 +385,7 @@ function startLoopbackServer(rootDir, handlers) {
     assert.equal(traces[0].token, corrHex);
     assert.equal(traces[0].route, 'local');
     assert.equal(traces[0].hubRoute, 'local');
-    assert.deepEqual(traces[0].hub, { committed: 12, receiptReady: 18, queueWait: 240, providerAccepted: 310 });
+    assert.deepEqual(traces[0].hub, { committed: 12, receiptReady: 18, queued: 32, admitted: 272, providerAccepted: 310 });
 
     const expandedAfterText = await measureNarrowStatus();
     assert.match(expandedAfterText.timingsText, /First response /);
