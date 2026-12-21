@@ -16374,6 +16374,11 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   opacity: 0.4;
 }
 
+.ide-other-window {
+  flex: none;
+  color: var(--text-muted);
+}
+
 .ide-dot.closed {
   display: none;
 }

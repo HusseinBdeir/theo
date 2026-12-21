@@ -37157,7 +37157,7 @@ async function main() {
           const key = 'theo_pwa_tabs_windows_v1';
           const wins = JSON.parse(localStorage.getItem(key) || '{}');
           if (${active}) {
-            wins.peer90 = { at: Date.now(), ids: ['${id90(1)}'] };
+            wins.peer90 = { at: Date.now(), ids: ['${id90(1)}', '${id90(5)}'] };
             wins.stale90 = { at: Date.now() - 3600000, ids: ['${id90(2)}'] };
           } else {
             delete wins.peer90;
@@ -37194,8 +37194,20 @@ async function main() {
         );
 
         // Closing 5's tab drops its row among the closed ones by its age (after 2, before 9).
-        assert.strictEqual(await tabX90(5), 'ok', '#90 tab 5 has its x');
-        await settle90();
+        const presence90 = () => evalJs(`(() => {
+          const row = document.querySelector('#ide-sidebar-tree [data-ide-open-session="${id90(5)}"]');
+          return [!!row.querySelector('.ide-dot.open'), !!row.querySelector('.ide-other-window'), !!row.querySelector('[data-close-editor-tab]')];
+        })()`);
+        try {
+          await peer90(true);
+          assert.deepStrictEqual(await presence90(), [true, false, true], '#90 local tab takes priority');
+          assert.strictEqual(await tabX90(5), 'ok', '#90 tab 5 has its x');
+          await settle90();
+          assert.deepStrictEqual(await presence90(), [false, true, false], '#90 local close clears grey dot while peer remains');
+        } finally {
+          await peer90(false);
+        }
+        assert.deepStrictEqual(await presence90(), [false, false, false], '#90 peer closed too');
         const x590 = await look90();
         assert.ok(!x590.tabs.includes(5), `#90 tab 5 closed: ${JSON.stringify(x590)}`);
         assert.deepStrictEqual(x590.order, [3, 11, 10, 4, 8, 6, 7, 1, 2, 5, 9], `#90 closed tab drops below open roots: ${JSON.stringify(x590)}`);

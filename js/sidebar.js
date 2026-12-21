@@ -6166,7 +6166,11 @@
         ? `<button type="button" class="ide-sub-toggle tabular${subCollapsed ? ' is-collapsed' : ''}" data-sub-toggle="${S.esc(r.id)}" aria-expanded="${!subCollapsed}" data-micro-tip="${S.esc(subCollapsed ? `Show ${subCount} linked session${subCount === 1 ? '' : 's'}` : `Hide ${subCount} linked session${subCount === 1 ? '' : 's'}`)}" aria-label="${S.esc(subCollapsed ? `Show ${subCount} linked sessions` : `Hide ${subCount} linked sessions`)}"><span class="ide-sub-chev" aria-hidden="true">${subCollapsed ? '▸' : '▾'}</span><span>${subCount}</span>${subDotsHtml}</button>`
         : '';
     return `
-      <span class="ide-dot ${dotCls}"></span>
+      ${
+        dotCls === 'elsewhere'
+          ? '<svg class="ide-other-window" role="img" aria-label="Open in another THEO tab or window" data-micro-tip="Open in another THEO tab or window" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="5" width="10" height="10" rx="1.5"/><path d="M5 3V2a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-1"/></svg>'
+          : `<span class="ide-dot ${dotCls}"></span>`
+      }
       <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
       ${
         isPinnedRow
@@ -6272,7 +6276,9 @@
     const isOpenTab = canCloseTab || (!r.archived && S.isOpenInOtherWindow?.(r.id));
     const isPinnedRow = isLinkedDraft ? false : S.isRowPinned(r);
     const qCnt = isLinkedDraft ? 0 : getSessionPendingQuestionCount(r);
-    const dotCls = isLinkedDraft ? 'open' : ideRowDotClass(r, qCnt, isOpenTab);
+    // Idle grey dots follow this window's close action. Keep activity and unread states ahead of presence.
+    const status = isLinkedDraft ? 'open' : ideRowDotClass(r, qCnt, canCloseTab);
+    const dotCls = status === 'closed' && isOpenTab ? 'elsewhere' : status;
     const age = isLinkedDraft ? 'draft' : shortSidebarAge(getRowLastWorkedMs(r));
     const bgInfo = isLinkedDraft ? null : getSessionRunningBgInfo(r);
     const bgSig = isLinkedDraft ? '' : bgInfoSig(bgInfo) + JSON.stringify([r.waitWatch, r.waitReviews, S.activityBadge?.(r)]);
