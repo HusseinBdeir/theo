@@ -158,7 +158,7 @@ module.exports = {
       assert.ok(!await visible('#btn-chat-more') && !await visible('#composer-send-btn'), '#147 no draft More or empty Send');
       assert.match(await text('#phone-route-label'), /Default/i);
       assert.strictEqual(await text('#phone-auto-label'), 'Auto');
-      assert.match(await text('#phone-access-label'), /bypass/i, '#147 elevated default');
+      assert.match(await text('#phone-access-label'), /^Full access$/, '#147 elevated default');
       await checkChevron(true);
       const menuName = await evalJs('q147("#phone-chat-menu").getAttribute("aria-label")');
       assert.match(menuName, /menu/i);
@@ -338,7 +338,7 @@ module.exports = {
       if (await visible('#model-picker-popover')) await closeSetup();
       assert.match(await text('#phone-auto-label'), /Opus/i);
       assert.match(await text('#phone-pin-label'), /pinned.*writer147/i);
-      assert.match(await text('#phone-access-label'), /bypass/i);
+      assert.match(await text('#phone-access-label'), /^Full access$/);
       await attach();
       assert.strictEqual(await evalJs('input147.value'), '');
       assert.ok(!await visible('#btn-composer-voice'));
