@@ -22312,8 +22312,7 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   padding: 0 6px;
 }
 
-.rec-card-dismiss-btn,
-.mismatch-strip-dismiss {
+.rec-card-dismiss-btn {
   width: 22px;
   height: 22px;
   padding: 0;
@@ -22328,14 +22327,12 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   flex-shrink: 0;
 }
 
-.rec-card-dismiss-btn svg,
-.mismatch-strip-dismiss svg {
+.rec-card-dismiss-btn svg {
   width: 13px;
   height: 13px;
 }
 
-.rec-card-dismiss-btn:hover,
-.mismatch-strip-dismiss:hover {
+.rec-card-dismiss-btn:hover {
   background: var(--tint-2);
   color: var(--text-heading);
 }
@@ -22462,71 +22459,6 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   color: var(--text-primary);
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-.composer-mismatch-strip {
-  margin-bottom: 6px;
-  padding: 3px 4px 3px 8px;
-  border-radius: var(--r-md);
-  background: var(--chip-bg);
-  border: 1px solid var(--brass-line);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 28px;
-}
-
-.composer-mismatch-strip[hidden] {
-  display: none !important;
-}
-
-.mismatch-strip-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-}
-
-.mismatch-strip-copy {
-  font-size: var(--fs-xs);
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-
-.mismatch-strip-acts {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.mismatch-strip-apply {
-  height: 20px;
-  padding: 0 8px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--brass-line);
-  background: var(--brass-glow);
-  color: var(--brass);
-  font-family: var(--font-ui);
-  font-size: var(--fs-2xs);
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.mismatch-strip-apply:hover,
-.mismatch-strip-apply:focus-visible {
-  background: var(--brass);
-  color: var(--on-accent-ink);
-  outline: none;
 }
 
 .composer-standby-strip {
@@ -28252,12 +28184,12 @@ html.phone-home #view-chat #composer-box > :is(#composer-queued-strip, #composer
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-html.phone-home #view-chat #chat-composer-form > :is(.composer-readonly-note, .composer-plan-strip, .composer-git-strip, .composer-standby-strip, .composer-recommend-card, .composer-mismatch-strip, .composer-suggest-strip, #outcome-receipts, #session-account-events):not([hidden]) {
+html.phone-home #view-chat #chat-composer-form > :is(.composer-readonly-note, .composer-plan-strip, .composer-git-strip, .composer-standby-strip, .composer-recommend-card, .composer-suggest-strip, #outcome-receipts, #session-account-events):not([hidden]) {
   max-height: 30dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-html.phone-home.composer-kb-open #view-chat #chat-composer-form > :is(.composer-readonly-note, .composer-plan-strip, .composer-git-strip, .composer-standby-strip, .composer-recommend-card, .composer-mismatch-strip, .composer-suggest-strip, #outcome-receipts, #session-account-events):not([hidden]) {
+html.phone-home.composer-kb-open #view-chat #chat-composer-form > :is(.composer-readonly-note, .composer-plan-strip, .composer-git-strip, .composer-standby-strip, .composer-recommend-card, .composer-suggest-strip, #outcome-receipts, #session-account-events):not([hidden]) {
   max-height: 96px;
 }
 

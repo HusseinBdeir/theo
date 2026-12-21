@@ -14039,16 +14039,12 @@
 
   const RECOMMEND_SPARK_SVG =
     '<svg class="rec-spark-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2l1.4 3.8L13.2 7.2l-3.8 1.4L8 12.4 6.6 8.6 2.8 7.2l3.8-1.4z"/></svg>';
-  let recUiSyncTimer = 0;
   let recUiPointerDown = false;
   let recUiPendingSync = false;
   let activeRecommendCardState = { open: false, boundKey: '', fromMetaPrompt: false, source: '' };
   let lastComposerRecResult = null;
   let lastRenderedRecommendCardSig = '';
-  let lastRenderedMismatchSig = '';
   let lastRenderedStandbyStripSig = '';
-  let activeMismatchDismissSig = '';
-  const dismissedMismatchSigs = new Set();
 
   function renderComposerStandbyStrip() {
     const stripEl = S.$('composer-standby-strip');
@@ -14176,7 +14172,7 @@
     return S.providerOfFeature(row?.provider || S.threadsCache?.[sel]?.provider, 'provider_ui_label');
   }
   // The recommender compares the Gemini and Claude accounts and models (the model_recommendation row is not built
-  // for Codex): in a Codex draft or session it offers nothing, so no card or strip can turn the draft into another
+  // for Codex): in a Codex draft or session it offers nothing, so no card can turn the draft into another
   // provider's or score it as an Antigravity one.
   function isCodexComposerContext() {
     return /*parity:model_recommendation*/ composerContextProvider() === 'codex';
@@ -14198,20 +14194,10 @@
     return true;
   }
 
-  function scheduleComposerRecommendationSync(delayMs = 250) {
-    clearTimeout(recUiSyncTimer);
-    recUiSyncTimer = setTimeout(() => {
-      recUiSyncTimer = 0;
-      syncComposerRecommendationUi();
-    }, Math.max(0, Number(delayMs || 0)));
-  }
-
-  function syncComposerRecommendationUi(opts = {}) {
+  function syncComposerRecommendationUi() {
     const cardEl = S.$('composer-recommend-card');
-    const stripEl = S.$('composer-mismatch-strip');
-    if (!cardEl && !stripEl) return;
+    if (!cardEl) return;
     bindRecUiPointerGuard(cardEl);
-    bindRecUiPointerGuard(stripEl);
     if (recUiPointerDown) {
       recUiPendingSync = true;
       return;
@@ -14227,39 +14213,14 @@
       S.renderModelPickerRecommendation();
     }
 
-    if (S.isPinLocked?.() || isCodexComposerContext()) {
+    // Only score the draft for a recommendation panel the user has opened.
+    if (!activeRecommendCardState.open || S.isPinLocked?.() || isCodexComposerContext()) {
       hideComposerRecommendCard();
-      if (stripEl && !stripEl.hidden) stripEl.hidden = true;
-      if (stripEl && lastRenderedMismatchSig !== '') {
-        stripEl.innerHTML = '';
-        lastRenderedMismatchSig = '';
-      }
       return;
     }
 
-    const inp = S.$('composer-input');
-    const promptText = String(inp?.value || '');
+    const promptText = String(S.$('composer-input')?.value || '');
     const trimmed = promptText.trim();
-    const voiceBusy = Boolean(voiceRecInstance || voiceDrainingRec || voiceMediaRecorder || voiceTranscribing);
-    const hasSlashTrigger = /^\s*\/(plan|boost|goal|opus-)\b/i.test(trimmed) && trimmed.length >= 6;
-    const isCardOpen = Boolean(activeRecommendCardState.open);
-    if (opts.onlyOpenPanels && !isCardOpen) return;
-    const shouldCheckMismatch = !isCardOpen && !voiceBusy && (trimmed.length >= 24 || hasSlashTrigger);
-
-    if (!isCardOpen && !shouldCheckMismatch) {
-      if (cardEl && !cardEl.hidden) cardEl.hidden = true;
-      if (cardEl && lastRenderedRecommendCardSig !== '') {
-        cardEl.innerHTML = '';
-        lastRenderedRecommendCardSig = '';
-      }
-      if (stripEl && !stripEl.hidden) stripEl.hidden = true;
-      if (stripEl && lastRenderedMismatchSig !== '') {
-        stripEl.innerHTML = '';
-        lastRenderedMismatchSig = '';
-      }
-      activeMismatchDismissSig = '';
-      return;
-    }
 
     const rec = S.recommendAccountAndModel?.({
       promptText,
@@ -14270,146 +14231,93 @@
     const fmt = S.formatModelRecommendationText?.(rec);
     if (!fmt) return;
 
-    if (isCardOpen && cardEl) {
-      if (stripEl && !stripEl.hidden) stripEl.hidden = true;
-      if (stripEl && lastRenderedMismatchSig !== '') {
-        stripEl.innerHTML = '';
-        lastRenderedMismatchSig = '';
-      }
-      const acctRowsHtml = (fmt.accountComparisons || [])
-        .map((ac) => {
-          const statusTxt = ac.isWinner
-            ? 'Best'
-            : ac.isBusyBlocked
-              ? 'Busy'
-              : ac.atFailoverLimit
-                ? 'Limit'
-                : ac.unprobedStandby
-                  ? 'Unprobed'
-                  : ac.isActiveAccount
-                    ? 'Active'
-                    : 'Standby';
-          const statusCls = ac.isWinner
-            ? ' is-best'
-            : ac.isBusyBlocked || ac.atFailoverLimit
-              ? ' is-warn'
-              : ac.isActiveAccount
-                ? ' is-active'
-                : '';
-          const remTxt = ac.remainingPct !== null ? `${ac.remainingPct}%` : '--';
-          const expTxt = ac.expiringSoonHours !== null ? ` · ${ac.resetInLabel}` : '';
-          const isProbing = Boolean(S.isAccountQuotaProbing?.(ac.accountId));
-          const rowBtnHtml = `
-            <button type="button" class="rec-card-acct-row${ac.isWinner ? ' is-winner' : ''}${ac.isBusyBlocked ? ' is-busy' : ''}" data-rec-card-pick-acct="${S.esc(ac.accountId)}" data-rec-acct-prov="${S.esc(ac.provider)}" data-rec-acct-model="${S.esc(ac.modelId)}" data-rec-acct-effort="${S.esc(ac.effort)}">
-              <span class="prov-glyph">${S.PROVIDER_ICONS?.[ac.provider] || ''}</span>
-              <span class="rec-acct-name">${S.esc(ac.targetLabel)}</span>
-              <span class="rec-acct-model">${S.esc(ac.modelDisplay)}</span>
-              <span class="rec-acct-status${statusCls}">${S.esc(statusTxt)}</span>
-              <span class="rec-acct-pct tabular">${S.esc(`${remTxt}${expTxt}`)}</span>
-            </button>
-          `;
-          if (!ac.unprobedStandby) {
-            return `<div class="rec-card-acct-item">${rowBtnHtml}</div>`;
-          }
-          return `
-            <div class="rec-card-acct-item">
-              ${rowBtnHtml}
-              <button type="button" class="rec-acct-probe-btn" data-probe-standby-account="${S.esc(ac.accountId)}" data-probe-acct-prov="${S.esc(ac.provider)}"${isProbing ? ' disabled aria-busy="true"' : ''} aria-label="${S.esc(`Probe ${ac.targetLabel} quota now`)}">${isProbing ? 'Probing...' : 'Probe now'}</button>
-            </div>
-          `;
-        })
-        .join('');
-
-      const canUseHere = Boolean(rec.suggestNewSession && rec.inPlaceRecommendation);
-      const canSendAnyway = Boolean(activeRecommendCardState.fromMetaPrompt && trimmed);
-      const sig = `${draftKey}|${fmt.targetSummary}|${fmt.reason}|${fmt.runnerUpText}|${fmt.actionLabel}|${canUseHere ? 1 : 0}|${canSendAnyway ? 1 : 0}|${acctRowsHtml.length}|${(fmt.accountComparisons || []).map((a) => `${a.accountId}:${a.remainingPct}:${a.isWinner}:${a.isBusyBlocked ? 1 : 0}${a.atFailoverLimit ? 1 : 0}${a.isActiveAccount ? 1 : 0}:${a.unprobedStandby ? 1 : 0}:${S.isAccountQuotaProbing?.(a.accountId) ? 1 : 0}`).join(',')}`;
-      if (sig !== lastRenderedRecommendCardSig) {
-        const primaryActionLabel = fmt.actionLabel === 'Use' ? 'Apply' : fmt.actionLabel;
-        cardEl.innerHTML = `
-          <div class="rec-card-head">
-            <span class="rec-card-head-left">
-              ${RECOMMEND_SPARK_SVG}
-              <span class="rec-card-title">Model Recommendation</span>
-              <span class="rec-card-intent-pill">${S.esc(fmt.intentBadge)}</span>
-            </span>
-            <span class="rec-card-actions">
-              ${
-                fmt.available
-                  ? fmt.isAlreadySelected
-                    ? '<span class="rec-card-selected-pill">Selected</span>'
-                    : `<button type="button" class="rec-card-apply-btn" data-rec-card-apply="primary">${S.esc(primaryActionLabel)}</button>`
-                  : ''
-              }
-              ${
-                canUseHere
-                  ? '<button type="button" class="rec-card-sec-btn" data-rec-card-apply="inplace">Use here</button>'
-                  : ''
-              }
-              ${
-                canSendAnyway
-                  ? '<button type="button" class="rec-card-sec-btn" data-rec-card-send-anyway="1">Send as prompt</button>'
-                  : ''
-              }
-              <button type="button" class="rec-card-dismiss-btn" data-rec-card-dismiss="1" aria-label="Dismiss recommendation">${SUGGEST_DISMISS_SVG}</button>
-            </span>
-          </div>
-          <div class="rec-card-body">
-            <div class="rec-card-headline">${S.esc(fmt.headline)}</div>
-            <div class="rec-card-reason">${S.esc(fmt.reason)}</div>
-            ${fmt.runnerUpText ? `<div class="rec-card-runnerup">${S.esc(fmt.runnerUpText)}</div>` : ''}
-          </div>
-          ${acctRowsHtml ? `<div class="rec-card-acct-list" role="group" aria-label="Compare signed-in account pools">${acctRowsHtml}</div>` : ''}
+    const acctRowsHtml = (fmt.accountComparisons || [])
+      .map((ac) => {
+        const statusTxt = ac.isWinner
+          ? 'Best'
+          : ac.isBusyBlocked
+            ? 'Busy'
+            : ac.atFailoverLimit
+              ? 'Limit'
+              : ac.unprobedStandby
+                ? 'Unprobed'
+                : ac.isActiveAccount
+                  ? 'Active'
+                  : 'Standby';
+        const statusCls = ac.isWinner
+          ? ' is-best'
+          : ac.isBusyBlocked || ac.atFailoverLimit
+            ? ' is-warn'
+            : ac.isActiveAccount
+              ? ' is-active'
+              : '';
+        const remTxt = ac.remainingPct !== null ? `${ac.remainingPct}%` : '--';
+        const expTxt = ac.expiringSoonHours !== null ? ` · ${ac.resetInLabel}` : '';
+        const isProbing = Boolean(S.isAccountQuotaProbing?.(ac.accountId));
+        const rowBtnHtml = `
+          <button type="button" class="rec-card-acct-row${ac.isWinner ? ' is-winner' : ''}${ac.isBusyBlocked ? ' is-busy' : ''}" data-rec-card-pick-acct="${S.esc(ac.accountId)}" data-rec-acct-prov="${S.esc(ac.provider)}" data-rec-acct-model="${S.esc(ac.modelId)}" data-rec-acct-effort="${S.esc(ac.effort)}">
+            <span class="prov-glyph">${S.PROVIDER_ICONS?.[ac.provider] || ''}</span>
+            <span class="rec-acct-name">${S.esc(ac.targetLabel)}</span>
+            <span class="rec-acct-model">${S.esc(ac.modelDisplay)}</span>
+            <span class="rec-acct-status${statusCls}">${S.esc(statusTxt)}</span>
+            <span class="rec-acct-pct tabular">${S.esc(`${remTxt}${expTxt}`)}</span>
+          </button>
         `;
-        lastRenderedRecommendCardSig = sig;
-      }
-      cardEl.hidden = false;
-      return;
-    }
+        if (!ac.unprobedStandby) {
+          return `<div class="rec-card-acct-item">${rowBtnHtml}</div>`;
+        }
+        return `
+          <div class="rec-card-acct-item">
+            ${rowBtnHtml}
+            <button type="button" class="rec-acct-probe-btn" data-probe-standby-account="${S.esc(ac.accountId)}" data-probe-acct-prov="${S.esc(ac.provider)}"${isProbing ? ' disabled aria-busy="true"' : ''} aria-label="${S.esc(`Probe ${ac.targetLabel} quota now`)}">${isProbing ? 'Probing...' : 'Probe now'}</button>
+          </div>
+        `;
+      })
+      .join('');
 
-    if (cardEl && !cardEl.hidden) cardEl.hidden = true;
-    if (cardEl && lastRenderedRecommendCardSig !== '') {
-      cardEl.innerHTML = '';
-      lastRenderedRecommendCardSig = '';
-    }
-
-    if (opts.onlyOpenPanels || !stripEl) return;
-    if (!rec.shouldHintInComposer || !fmt.available) {
-      if (!stripEl.hidden) stripEl.hidden = true;
-      if (lastRenderedMismatchSig !== '') {
-        stripEl.innerHTML = '';
-        lastRenderedMismatchSig = '';
-      }
-      activeMismatchDismissSig = '';
-      return;
-    }
-
-    const dismissSig = `${draftKey}|${rec.hintReason}|${fmt.winner?.accountId || ''}|${fmt.winner?.modelId || ''}|${fmt.winner?.effort || ''}|${rec.currentSelection?.modelId || ''}|${rec.currentSelection?.accountId || ''}`;
-    activeMismatchDismissSig = dismissSig;
-    if (dismissedMismatchSigs.has(dismissSig)) {
-      if (!stripEl.hidden) stripEl.hidden = true;
-      if (lastRenderedMismatchSig !== '') {
-        stripEl.innerHTML = '';
-        lastRenderedMismatchSig = '';
-      }
-      return;
-    }
-
-    const btnText = fmt.needsNewSession ? 'New Chat' : 'Switch';
-    const renderSig = `${dismissSig}|${fmt.compactHintText}|${btnText}`;
-    if (renderSig !== lastRenderedMismatchSig) {
-      stripEl.innerHTML = `
-        <span class="mismatch-strip-main">
-          ${RECOMMEND_SPARK_SVG}
-          <span class="mismatch-strip-copy" data-micro-tip="${S.esc(fmt.text)}">${S.esc(fmt.compactHintText)}</span>
-        </span>
-        <span class="mismatch-strip-acts">
-          <button type="button" class="mismatch-strip-apply" data-mismatch-apply="1">${S.esc(btnText)}</button>
-          <button type="button" class="mismatch-strip-dismiss" data-mismatch-dismiss="1" aria-label="Dismiss model suggestion">${SUGGEST_DISMISS_SVG}</button>
-        </span>
+    const canUseHere = Boolean(rec.suggestNewSession && rec.inPlaceRecommendation);
+    const canSendAnyway = Boolean(activeRecommendCardState.fromMetaPrompt && trimmed);
+    const sig = `${draftKey}|${fmt.targetSummary}|${fmt.reason}|${fmt.runnerUpText}|${fmt.actionLabel}|${canUseHere ? 1 : 0}|${canSendAnyway ? 1 : 0}|${acctRowsHtml.length}|${(fmt.accountComparisons || []).map((a) => `${a.accountId}:${a.remainingPct}:${a.isWinner}:${a.isBusyBlocked ? 1 : 0}${a.atFailoverLimit ? 1 : 0}${a.isActiveAccount ? 1 : 0}:${a.unprobedStandby ? 1 : 0}:${S.isAccountQuotaProbing?.(a.accountId) ? 1 : 0}`).join(',')}`;
+    if (sig !== lastRenderedRecommendCardSig) {
+      const primaryActionLabel = fmt.actionLabel === 'Use' ? 'Apply' : fmt.actionLabel;
+      cardEl.innerHTML = `
+        <div class="rec-card-head">
+          <span class="rec-card-head-left">
+            ${RECOMMEND_SPARK_SVG}
+            <span class="rec-card-title">Model Recommendation</span>
+            <span class="rec-card-intent-pill">${S.esc(fmt.intentBadge)}</span>
+          </span>
+          <span class="rec-card-actions">
+            ${
+              fmt.available
+                ? fmt.isAlreadySelected
+                  ? '<span class="rec-card-selected-pill">Selected</span>'
+                  : `<button type="button" class="rec-card-apply-btn" data-rec-card-apply="primary">${S.esc(primaryActionLabel)}</button>`
+                : ''
+            }
+            ${
+              canUseHere
+                ? '<button type="button" class="rec-card-sec-btn" data-rec-card-apply="inplace">Use here</button>'
+                : ''
+            }
+            ${
+              canSendAnyway
+                ? '<button type="button" class="rec-card-sec-btn" data-rec-card-send-anyway="1">Send as prompt</button>'
+                : ''
+            }
+            <button type="button" class="rec-card-dismiss-btn" data-rec-card-dismiss="1" aria-label="Dismiss recommendation">${SUGGEST_DISMISS_SVG}</button>
+          </span>
+        </div>
+        <div class="rec-card-body">
+          <div class="rec-card-headline">${S.esc(fmt.headline)}</div>
+          <div class="rec-card-reason">${S.esc(fmt.reason)}</div>
+          ${fmt.runnerUpText ? `<div class="rec-card-runnerup">${S.esc(fmt.runnerUpText)}</div>` : ''}
+        </div>
+        ${acctRowsHtml ? `<div class="rec-card-acct-list" role="group" aria-label="Compare signed-in account pools">${acctRowsHtml}</div>` : ''}
       `;
-      lastRenderedMismatchSig = renderSig;
+      lastRenderedRecommendCardSig = sig;
     }
-    stripEl.hidden = false;
+    cardEl.hidden = false;
   }
 
   function handleComposerSuggestKeydown(e) {
@@ -20970,45 +20878,6 @@
         }
         return;
       }
-      const mismatchStrip = ev.target?.closest?.('#composer-mismatch-strip');
-      if (mismatchStrip) {
-        if (S.isPinLocked?.()) return;
-        if (ev.target.closest('[data-mismatch-dismiss]')) {
-          ev.preventDefault();
-          if (activeMismatchDismissSig) {
-            dismissedMismatchSigs.add(activeMismatchDismissSig);
-            while (dismissedMismatchSigs.size > 200) {
-              const first = dismissedMismatchSigs.values().next().value;
-              if (!first) break;
-              dismissedMismatchSigs.delete(first);
-            }
-          }
-          syncComposerRecommendationUi();
-          return;
-        }
-        if (ev.target.closest('[data-mismatch-apply]')) {
-          ev.preventDefault();
-          const inpNow = S.$('composer-input');
-          const recNow =
-            lastComposerRecResult ||
-            S.recommendAccountAndModel?.({
-              promptText: String(inpNow?.value || ''),
-              attachments: composerAttachments
-            });
-          if (!recNow) return;
-          const applied = S.applyModelRecommendation?.(recNow, {
-            preferNewSession: Boolean(recNow.suggestNewSession),
-            carryDraft: true
-          });
-          if (applied?.applied) {
-            syncComposerRecommendationUi();
-          }
-          const toastMsg = S.formatModelApplyToast?.(applied, recNow);
-          if (toastMsg) S.showToast?.(toastMsg);
-          return;
-        }
-        return;
-      }
       const strip = ev.target?.closest?.('#composer-suggest-strip');
       if (!strip || S.isPinLocked?.()) return;
       const dismissBtn = ev.target?.closest?.('[data-suggest-dismiss]');
@@ -21330,16 +21199,9 @@
       updateComposerActionButton({ skipRecSync: true });
       updateComposerSlashPopover();
       scheduleComposerDraftSave();
-      if (!String(el.value || '').trim()) {
-        clearTimeout(recUiSyncTimer);
-        recUiSyncTimer = 0;
+      const picker = S.$('model-picker-popover');
+      if (activeRecommendCardState.open || (picker && !picker.hidden)) {
         syncComposerRecommendationUi();
-      } else {
-        const modPopOpen = Boolean(S.$('model-picker-popover') && !S.$('model-picker-popover').hidden);
-        if (activeRecommendCardState.open || modPopOpen) {
-          syncComposerRecommendationUi({ onlyOpenPanels: true });
-        }
-        scheduleComposerRecommendationSync(250);
       }
     });
     S.$('composer-input')?.addEventListener('click', () => {
@@ -21838,7 +21700,6 @@
     turnNamedRequestId,
     resolveQuestionsForTurn,
     scheduleComposerDraftSave,
-    scheduleComposerRecommendationSync,
     sessionHasComposerDraft,
     setComposerCodexAccess,
     stepKindFilterByTurnKey,

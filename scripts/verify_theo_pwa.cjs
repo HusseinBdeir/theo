@@ -27834,7 +27834,7 @@ async function main() {
       }
     }
 
-    // ---- Adversarial #68: Model Picker Plan Phase 2 (Plain-English Recommendation Text & 3 Trigger Surfaces) ----
+    // ---- Adversarial #68: Model Picker Plan Phase 2 (Plain-English Recommendation Text & On-Demand Recommendations) ----
     {
       const prevState67 = srv.mockStatePayload;
       const now67 = Date.now();
@@ -28309,7 +28309,7 @@ async function main() {
         assert.strictEqual(surf2.cmdPaletteOpenedCard, true, 'Command Palette Recommend item must open #composer-recommend-card');
         assert.strictEqual(surf2.cmdAfterSendAnyway?.type, 'send', 'Send as prompt must dispatch the prompt');
 
-        // 4. Surface 3: Debounced 250ms #composer-mismatch-strip + selection preservation + Dismiss + New Chat draft carry + PIN lock + 320px overflow
+        // Typing must leave model recommendations closed, including the former mismatch triggers.
         await evalJs(`((snapJson) => {
           const snap = JSON.parse(snapJson);
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
@@ -28326,51 +28326,26 @@ async function main() {
         await new Promise((r) => setTimeout(r, 420));
 
         const surf3Pre = await evalJs(`(async () => {
-          const stripEl = document.getElementById('composer-mismatch-strip');
           const inp = document.getElementById('composer-input');
-          const idleHidden = Boolean(stripEl && stripEl.hidden);
-          inp.value = 'short check';
-          inp.dispatchEvent(new Event('input', { bubbles: true }));
-          await new Promise((r) => setTimeout(r, 320));
-          const shortHidden = Boolean(stripEl && stripEl.hidden);
-
+          const quiet = () => !document.getElementById('composer-mismatch-strip') &&
+            document.getElementById('composer-recommend-card').hidden;
           inp.focus();
-          const longText = 'Build, verify, and deploy Phase 2 across isabi-app and isabi carefully';
-          inp.value = longText;
-          inp.setSelectionRange(7, 13);
-          inp.dispatchEvent(new Event('input', { bubbles: true }));
-          await new Promise((r) => setTimeout(r, 80));
-          const debounceNotBypassed = Boolean(stripEl && stripEl.hidden);
-          await new Promise((r) => setTimeout(r, 250));
-          const shownOnMismatch = Boolean(stripEl && !stripEl.hidden);
-          const stripText = stripEl?.textContent || '';
-          const selPreserved = inp.selectionStart === 7 && inp.selectionEnd === 13 && document.activeElement === inp;
-
-          // Pointer-hold guard must defer during pointerdown and unlock on contextmenu without wedging
-          stripEl?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-          window.dispatchEvent(new Event('contextmenu', { bubbles: true }));
-          await new Promise((r) => setTimeout(r, 20));
-
-          // Dismiss hides for that signature and stays hidden on further typing
-          document.querySelector('#composer-mismatch-strip [data-mismatch-dismiss]')?.click();
-          await new Promise((r) => setTimeout(r, 30));
-          const hiddenAfterDismiss = Boolean(stripEl && stripEl.hidden);
-          inp.value = longText + ' now';
-          inp.dispatchEvent(new Event('input', { bubbles: true }));
-          await new Promise((r) => setTimeout(r, 320));
-          const stayedHiddenAfterDismiss = Boolean(stripEl && stripEl.hidden);
-
-          return { idleHidden, shortHidden, debounceNotBypassed, shownOnMismatch, stripText, selPreserved, hiddenAfterDismiss, stayedHiddenAfterDismiss };
+          for (const text of ['short check', 'i feel like the process of sending',
+            'Build, verify, and deploy Phase 2 across isabi-app and isabi carefully']) {
+            inp.value = text;
+            inp.setSelectionRange(7, 10);
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            if (!quiet()) return 'immediate suggestion';
+            await new Promise((r) => setTimeout(r, 340));
+            if (!quiet()) return 'delayed suggestion';
+            if (inp.value !== text || inp.selectionStart !== 7 || inp.selectionEnd !== 10 ||
+                document.activeElement !== inp) return 'draft or selection changed';
+          }
+          return 'quiet';
         })()`);
-        assert.strictEqual(surf3Pre.idleHidden, true, '#composer-mismatch-strip must be hidden when idle');
-        assert.strictEqual(surf3Pre.shortHidden, true, '#composer-mismatch-strip must stay hidden below 24 chars');
-        assert.strictEqual(surf3Pre.debounceNotBypassed, true, '#composer-mismatch-strip must stay hidden before 250ms debounce expires');
-        assert.strictEqual(surf3Pre.shownOnMismatch, true, '#composer-mismatch-strip must appear after 250ms debounce on mismatch');
-        assert.strictEqual(surf3Pre.selPreserved, true, 'Debounced mismatch strip must never clobber composer focus or caret selection');
-        assert.strictEqual(surf3Pre.hiddenAfterDismiss, true);
-        assert.strictEqual(surf3Pre.stayedHiddenAfterDismiss, true);
+        assert.strictEqual(surf3Pre, 'quiet', 'Typing must preserve the draft and selection without recommending a switch');
 
-        // Trigger fresh mismatch via /plan prefix when Antigravity pools are tight (<15% vs Claude 92%) -> verify PIN lock blocks -> unlock -> click New Chat -> verify draft carried + 320px overflow 0
+        // A slash command stays quiet even with low quota. Test New Chat through the explicit card.
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 568, deviceScaleFactor: 2, mobile: true }, sessionId);
         const surf3Mobile = await evalJs(`(async () => {
           const st = window.__theoTestWs.getState();
@@ -28378,13 +28353,12 @@ async function main() {
             for (const bar of acct?.usage?.allLimits || []) bar.pct = 92;
           }
           const inp = document.getElementById('composer-input');
-          const stripEl = document.getElementById('composer-mismatch-strip');
           const draftText = '/plan VAT FIFO migration ledger architecture audit';
           inp.value = draftText;
           inp.dispatchEvent(new Event('input', { bubbles: true }));
           await new Promise((r) => setTimeout(r, 340));
-          const shownForPlan = Boolean(stripEl && !stripEl.hidden);
-          const overflow320Strip = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+          const quietForPlan = !document.getElementById('composer-mismatch-strip') && document.getElementById('composer-recommend-card').hidden;
+          const overflow320Draft = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
 
           // Check 320x568 #model-picker-rec + #composer-recommend-card + [data-rec-card-apply="inplace"] (Use here)
           document.getElementById('composer-model-btn')?.click();
@@ -28398,7 +28372,7 @@ async function main() {
           await new Promise((r) => setTimeout(r, 40));
           const stayedInPlaceAfterUseHere = window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === 'p67-mid-agy';
 
-          // Reset current thread model back to low flash so mismatch strip returns for PIN + New Chat carry test
+          // Reopen the manual card for PIN protection and New Chat draft carry.
           window.__theoTestWs.getModelRecommenderApi().setSessionModelConfig({
             provider: 'antigravity',
             modelId: 'gemini-3.8-flash',
@@ -28408,15 +28382,20 @@ async function main() {
           inp.value = draftText + ' v2';
           inp.dispatchEvent(new Event('input', { bubbles: true }));
           await new Promise((r) => setTimeout(r, 340));
-
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          document.getElementById('btn-model-picker-recommend')?.click();
+          await new Promise((r) => setTimeout(r, 40));
+          const apply = document.querySelector('#composer-recommend-card [data-rec-card-apply="primary"]');
+          if (!apply || apply.textContent.trim() !== 'New Chat') throw new Error('Missing manual New Chat action');
           const pinOverlay = document.getElementById('pin-overlay');
           if (pinOverlay) pinOverlay.hidden = false;
-          document.querySelector('#composer-mismatch-strip [data-mismatch-apply]')?.click();
+          apply.click();
           await new Promise((r) => setTimeout(r, 30));
           const stillOldThreadWhenPin = window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === 'p67-mid-agy';
           if (pinOverlay) pinOverlay.hidden = true;
 
-          document.querySelector('#composer-mismatch-strip [data-mismatch-apply]')?.click();
+          apply.click();
           await new Promise((r) => setTimeout(r, 50));
           const afterApplyThread = window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId;
           const carriedDraftText = document.getElementById('composer-input')?.value || '';
@@ -28424,8 +28403,8 @@ async function main() {
           const overflow320After = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
           const titleCount = document.querySelectorAll('[title]').length;
           return {
-            shownForPlan,
-            overflow320Strip,
+            quietForPlan,
+            overflow320Draft,
             overflow320PickerRec,
             overflow320Card,
             hasUseHereBtn,
@@ -28438,20 +28417,20 @@ async function main() {
             titleCount
           };
         })()`);
-        assert.strictEqual(surf3Mobile.shownForPlan, true);
-        assert.strictEqual(surf3Mobile.overflow320Strip, 0, '320x568 with mismatch strip must have 0px horizontal overflow');
+        assert.strictEqual(surf3Mobile.quietForPlan, true);
+        assert.strictEqual(surf3Mobile.overflow320Draft, 0, '320x568 while typing must have 0px horizontal overflow');
         assert.strictEqual(surf3Mobile.overflow320PickerRec, 0, '320x568 with #model-picker-rec must have 0px horizontal overflow');
         assert.strictEqual(surf3Mobile.overflow320Card, 0, '320x568 with #composer-recommend-card must have 0px horizontal overflow');
         assert.strictEqual(surf3Mobile.hasUseHereBtn, true, 'Use here button must render when cross-provider New Chat is suggested');
         assert.strictEqual(surf3Mobile.stayedInPlaceAfterUseHere, true, 'Use here must keep active session instead of opening __new__');
-        assert.strictEqual(surf3Mobile.stillOldThreadWhenPin, true, 'PIN lock must block #composer-mismatch-strip apply');
+        assert.strictEqual(surf3Mobile.stillOldThreadWhenPin, true, 'PIN lock must block manual New Chat');
         assert.strictEqual(surf3Mobile.afterApplyThread, '__new__', 'Exhausted mid-session recommendation must open __new__ when cross-provider wins');
         assert.strictEqual(surf3Mobile.carriedDraftText, '/plan VAT FIFO migration ledger architecture audit v2', 'New Chat switch must carry typed draft text');
         assert.strictEqual(surf3Mobile.oldHasDraft, false, 'Old session must not keep a duplicate stale draft after carrying it to New Chat');
         assert.strictEqual(surf3Mobile.overflow320After, 0, '320x568 after New Chat carry must have 0px horizontal overflow');
         assert.strictEqual(surf3Mobile.titleCount, 0, '0 native [title] attributes allowed');
 
-        console.log('[PASS] Adversarial #68: Model Picker Plan Phase 2 (plain-English recommender copy, picker card, /recommend & meta-prompt interception, Launchpad chip, debounced mismatch strip, draft carry, XSS/PIN/320px guards) verified');
+        console.log('[PASS] Adversarial #68: Model Picker Plan Phase 2 (plain-English recommender copy, picker card, /recommend & meta-prompt interception, Launchpad chip, quiet typing, draft carry, XSS/PIN/320px guards) verified');
       } finally {
         srv.mockStatePayload = prevState67;
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId).catch(() => {});
@@ -29810,7 +29789,7 @@ async function main() {
           assert.strictEqual(phoneGate.hasBadGlyphs, false, `${vp.width}x${vp.height} copy must contain zero em-dashes or arrows`);
         }
 
-        // 4. PIN-lock end-to-end blocking across #composer-recommend-card, #model-picker-popover, and #composer-mismatch-strip
+        // 4. PIN-lock end-to-end blocking across #composer-recommend-card and #model-picker-popover
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
         await new Promise((r) => setTimeout(r, 450));
@@ -29860,19 +29839,6 @@ async function main() {
           document.querySelector('#model-picker-accounts [data-probe-standby-account]')?.click();
           document.querySelector('#model-picker-body .vs-model-eff-chip')?.click();
 
-          // Surface C: #composer-mismatch-strip
-          if (cardStillOpenWhenPin && document.getElementById('composer-recommend-card')) {
-            if (pinOverlay) pinOverlay.hidden = true;
-            document.querySelector('#composer-recommend-card [data-rec-card-dismiss]')?.click();
-            await new Promise((r) => setTimeout(r, 40));
-            if (pinOverlay) pinOverlay.hidden = false;
-          }
-          const stripVisibleBeforePin = document.getElementById('composer-mismatch-strip')?.hidden === false;
-          document.querySelector('#composer-mismatch-strip [data-mismatch-apply]')?.click();
-          document.querySelector('#composer-mismatch-strip [data-mismatch-dismiss]')?.click();
-          await new Promise((r) => setTimeout(r, 30));
-          const stripStillVisibleAfterPin = document.getElementById('composer-mismatch-strip')?.hidden === false;
-
           const cmdWhilePin = window.__theoLastQuarantinedCmd;
           const afterPrefs = JSON.stringify({
             tid: api.getPrefs().selectedThreadId,
@@ -29882,16 +29848,12 @@ async function main() {
           if (pinOverlay) pinOverlay.hidden = true;
           return {
             cardStillOpenWhenPin,
-            stripVisibleBeforePin,
-            stripStillVisibleAfterPin,
             cmdWhilePin,
             prefsUnchanged: beforePrefs === afterPrefs
           };
         })()`);
 
         assert.strictEqual(pinLock71.cardStillOpenWhenPin, true, 'PIN lock must block #composer-recommend-card actions & dismiss');
-        assert.strictEqual(pinLock71.stripVisibleBeforePin, true, '#composer-mismatch-strip must be visible before PIN test');
-        assert.strictEqual(pinLock71.stripStillVisibleAfterPin, true, 'PIN lock must block #composer-mismatch-strip apply & dismiss');
         assert.strictEqual(pinLock71.cmdWhilePin, null, 'PIN lock must dispatch 0 commands across all recommendation surfaces');
         assert.strictEqual(pinLock71.prefsUnchanged, true, 'PIN lock must mutate 0 thread/model prefs');
 
@@ -34569,7 +34531,7 @@ async function main() {
           await new Promise((r) => setTimeout(r, 80));
           const pAfterP3 = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
           const chipAfterP3 = document.getElementById('composer-model-label')?.textContent?.trim() || '';
-          const mismatchAfterP3Hidden = Boolean(document.getElementById('composer-mismatch-strip')?.hidden);
+          const mismatchAfterP3Hidden = !document.getElementById('composer-mismatch-strip');
 
           // Click + New on Phase 4 (Opus 5.5 Extra High)
           document.querySelector('#composer-plan-strip [data-plan-toggle]')?.click();
@@ -34643,7 +34605,7 @@ async function main() {
           document.querySelector('#composer-plan-strip [data-plan-start]')?.click();
           await new Promise((r) => setTimeout(r, 90));
           const idleClFableChip = document.getElementById('composer-model-label')?.textContent?.trim() || '';
-          const idleClFableMismatchHidden = Boolean(document.getElementById('composer-mismatch-strip')?.hidden);
+          const idleClFableMismatchHidden = !document.getElementById('composer-mismatch-strip');
 
           // Navigating to Home after clicking + Phase 2 clears abandoned newDraftModelOverride
           const openParent = document.createElement('span');
@@ -41213,14 +41175,13 @@ async function main() {
           `#102 hover pauses a toast and leaving resumes it: ${JSON.stringify({ hoverAt102, hoverMid102, hoverEnd102 })}`
         );
 
-        // A strip above the message box that spans the pane (here the model-mismatch strip with its Switch button at the
-        // right end) is never covered by four stacked toasts.
+        // Four stacked toasts must avoid a full-width notice above the message box.
         const strip102 = await evalJs(`(async () => {
           ${helpers102}
-          const strip = document.getElementById('composer-mismatch-strip');
-          const was = { hidden: strip.hidden, html: strip.innerHTML };
-          strip.innerHTML = '<span>Opus 5.5 suits this prompt better</span><button type="button">Switch</button>';
-          strip.hidden = false;
+          const strip = document.createElement('div');
+          strip.style.cssText = 'width:100%;height:30px';
+          strip.textContent = 'Test notice';
+          document.getElementById('chat-composer-form').prepend(strip);
           await frames(2);
           clear();
           for (let i = 1; i <= 4; i++) toast('Strip 102 #' + i);
@@ -41234,8 +41195,7 @@ async function main() {
             belowTopBar: shown.every((t) => t.top >= topBarBottom() - 0.5)
           };
           clear();
-          strip.innerHTML = was.html;
-          strip.hidden = was.hidden;
+          strip.remove();
           return out;
         })()`);
         assert.deepStrictEqual(

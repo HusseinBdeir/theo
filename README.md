@@ -13,6 +13,10 @@ THEO manages Codex, Claude Code and Google Antigravity sessions across paired co
 
 An open session shows **Live** when it has a recorded release and work has settled. The check disappears during follow-up work, background tasks, requests for input, usage limits and interruptions. It returns if the release still applies. Queue positions, **Releasing** and release problems stay visible while work continues.
 
+## Model recommendations
+
+Typing a draft leaves the chat box free of automatic model suggestions. In Antigravity and Claude Code, open the model picker or use `/recommend` to compare models on demand.
+
 ## Reading session activity
 
 The line above the composer follows the selected session. Green means the assistant is working. Blue marks background work. The timer shows elapsed time when the start is known, and the update age shows when THEO last observed activity. A quiet operation can still be running.
