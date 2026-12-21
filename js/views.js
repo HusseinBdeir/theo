@@ -6028,7 +6028,7 @@
         ? 'working'
         : r.limitWait && !r.archived
           ? 'limit'
-          : r.cutOff && !r.archived
+          : S.hasUnresolvedCutOff(r) && !r.archived
             ? 'cutoff'
             : r.unread
               ? 'unread'

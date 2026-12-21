@@ -16685,6 +16685,7 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 
 .cutoff-notice {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin: 10px 0 4px;
@@ -16705,9 +16706,20 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 }
 
 .cutoff-notice-text {
-  flex: 1 1 auto;
+  flex: 1 1 14em;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.cutoff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.cutoff-actions .cutoff-resolve {
+  color: var(--text-primary);
 }
 
 .cutoff-notice-btn {

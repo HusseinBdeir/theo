@@ -1501,7 +1501,7 @@
   const isRecentSection = id => id === 'ungrouped' || String(id).startsWith('recent:');
   function needsAttention(r) {
     return r.unread || r.status === 'working' || r.status === 'waiting' || r.pendingQuestion ||
-      r.cutOff || r.limitWait || r.bgRunningCount || r.scheduledWorkUntil > Date.now() / 1000 ||
+      hasUnresolvedCutOff(r) || r.limitWait || r.bgRunningCount || r.scheduledWorkUntil > Date.now() / 1000 ||
       r.draft || hasSessionDraft(r.id) || S.getSessionReleaseMark?.(r);
   }
 
@@ -2290,13 +2290,19 @@
   }
 
   // "Cut off" (owner 2026-12-10, after "this chat closed by itself"): a Claude session whose turn stopped inside a
-  // command because its process was stopped under it carries row.cutOff = { at, call, autoUntil? } (theo-hub store.js,
+  // command because its process was stopped under it carries row.cutOff = { at, call, key?, autoUntil? } (theo-hub store.js,
   // projected by data.js), so it never reads as finished. Crimson, the hue of a stage that needs the owner: "Cut off",
   // then "Resuming" once pressed, which asks the PC holding the session to resume it with the note THEO's own
   // auto-resume sends (sessionAction cutOffResume, live link only). A press is remembered per cut for 2 min, so a frame
   // that still carries the mark while the run starts does not turn the pill back. The PC decides; this only draws.
   const CUT_OFF_RESUMING_MS = 120000;
   const cutOffResumeAsked = new Map();
+  const resolvingCuts = new Set();
+  // A cached frame can arrive after the host has confirmed the resolution.
+  const resolvedCuts = new Map();
+  function hasUnresolvedCutOff(row) {
+    return Boolean(row?.cutOff && (!row.cutOff.key || resolvedCuts.get(row.id) !== row.cutOff.key));
+  }
 
   function formatCutOffClock(ms) {
     const t = Number(ms) || 0;
@@ -2314,11 +2320,11 @@
   }
 
   function getSessionCutOffMark(r) {
-    const co = r && r.id && !r.archived && r.cutOff && typeof r.cutOff === 'object' ? r.cutOff : null;
+    const co = r && r.id && !r.archived && hasUnresolvedCutOff(r) && typeof r.cutOff === 'object' ? r.cutOff : null;
     // A session that is running, asking or paused on a limit again has moved on, whatever an older field says.
     if (!co || !(Number(co.at) > 0) || r.status === 'working' || r.status === 'waiting' || r.limitWait) return null;
     if (S.isSessionActivelyRunning(r.id)) return null;
-    const key = `${r.id}:${Number(co.at)}`;
+    const key = `${r.id}:${co.key || Number(co.at)}`;
     const askedAt = Number(cutOffResumeAsked.get(key) || 0);
     if (askedAt > 0 && Date.now() - askedAt >= CUT_OFF_RESUMING_MS) cutOffResumeAsked.delete(key);
     const call = String(co.call || '').trim();
@@ -2332,7 +2338,7 @@
       text: 'Cut off',
       resuming: false,
       line,
-      tip: `${line}: ${cutOffEngineWords(r)} stopped before the command finished, so the turn never ended. ${auto ? 'THEO resumes it by itself shortly; tap to resume now.' : 'Tap to resume it.'}`
+      tip: `${line}: ${cutOffEngineWords(r)} stopped before the ${call ? 'command' : 'turn'} finished. ${auto ? 'THEO resumes it by itself shortly; tap to resume now.' : 'Tap to resume it.'}`
     };
   }
 
@@ -2354,7 +2360,17 @@
   function renderCutOffNoticeHtml(r) {
     const mark = getSessionCutOffMark(r);
     if (!mark) return '';
-    return `<div class="cutoff-notice" data-dp-key="cutoff-notice" role="status"><span class="cutoff-notice-ico" aria-hidden="true">${S.UI_ICONS.cutOff || ''}</span><span class="cutoff-notice-text">${S.esc(mark.line)}. ${S.esc(cutOffEngineWords(r, 'Its'))} stopped before the command finished.</span><button type="button" class="cutoff-notice-btn" data-cut-off-resume="${S.esc(r.id)}"${mark.resuming ? ' aria-disabled="true"' : ''}>${mark.resuming ? 'Resuming' : 'Resume'}</button></div>`;
+    const key = r.cutOff.key;
+    const resolving = resolvingCuts.has(key);
+    const disabled = mark.resuming || resolving ? ' disabled aria-disabled="true"' : '';
+    const resolve = key
+      ? `<button type="button" class="cutoff-notice-btn cutoff-resolve" data-cut-off-resolve="${S.esc(r.id)}" data-cut-key="${S.esc(key)}" data-micro-tip="Clear this warning and stop retries without resuming"${disabled}>${resolving ? 'Resolving?' : 'Mark as resolved'}</button>`
+      : '';
+    return `<div class="cutoff-notice" data-dp-key="cutoff-notice" role="status">
+      <span class="cutoff-notice-ico" aria-hidden="true">${S.UI_ICONS.cutOff || ''}</span>
+      <span class="cutoff-notice-text">${S.esc(mark.line)}. ${S.esc(cutOffEngineWords(r, 'Its'))} stopped before the ${r.cutOff.call ? 'command' : 'turn'} finished.</span>
+      <span class="cutoff-actions"><button type="button" class="cutoff-notice-btn" data-cut-off-resume="${S.esc(r.id)}"${disabled}>${mark.resuming ? 'Resuming' : 'Resume'}</button>${resolve}</span>
+    </div>`;
   }
 
   function redrawCutOffSurfaces() {
@@ -2363,14 +2379,40 @@
     S.renderChatView?.();
   }
 
+  async function resolveCutOffSession(sid, key) {
+    const row = S.appState?.rows?.find((x) => x?.id === sid);
+    const mark = getSessionCutOffMark(row);
+    if (!mark || mark.resuming || !key || row.cutOff.key !== key || resolvingCuts.has(key)) return;
+    resolvingCuts.add(key);
+    redrawCutOffSurfaces();
+    try {
+      const res = await S.dispatchRemoteCommand({
+        type: 'sessionAction', action: 'cutOffResolve', subAction: 'cutOffResolve',
+        id: sid, threadId: sid, cutOffKey: key, liveOnly: true,
+        provider: S.providerOfFeature(row.provider, 'cut_off_mark'),
+        ...(row.deviceId ? { targetDeviceId: row.deviceId } : {})
+      }).catch(() => null);
+      const { answered, reply } = S.readDirectPcReply(res);
+      if (answered && res?.ok && reply.ok && reply.resolved === true && reply.id === sid && reply.cutOffKey === key) {
+        resolvedCuts.set(sid, key);
+        S.showToast('Marked as resolved. No message sent.');
+      } else {
+        S.showToast(String(reply?.error || res?.error || 'Could not confirm the resolution. Check the connection to that PC.'));
+      }
+    } finally {
+      resolvingCuts.delete(key);
+      redrawCutOffSurfaces();
+    }
+  }
+
   // The press: ask the PC holding the session to resume it (live link only, never queued). It checks the session
   // again and sends once (theo-hub compat/claude-continuity.cjs resumeCutOffClaudeSession); a refusal comes back as words.
   async function resumeCutOffSession(sessionId) {
     const sid = String(sessionId || '').trim();
     const row = sid ? (S.appState?.rows || []).find((x) => x && x.id === sid) : null;
     const mark = row ? getSessionCutOffMark(row) : null;
-    if (!row || !mark || mark.resuming) return;
-    const key = `${sid}:${Number(row.cutOff.at)}`;
+    if (!row || !mark || mark.resuming || resolvingCuts.has(row.cutOff.key)) return;
+    const key = `${sid}:${row.cutOff.key || Number(row.cutOff.at)}`;
     cutOffResumeAsked.set(key, Date.now());
     redrawCutOffSurfaces();
     const res = await S.dispatchRemoteCommand({
@@ -6258,7 +6300,7 @@
         ? 'waiting'
         : r.limitWait && !r.archived
           ? 'limit'
-          : r.cutOff && !r.archived
+          : hasUnresolvedCutOff(r) && !r.archived
             ? 'cutoff'
             : r.unread
               ? 'unread'
@@ -10717,6 +10759,8 @@
     renderCutOffPillHtml,
     renderCutOffNoticeHtml,
     resumeCutOffSession,
+    resolveCutOffSession,
+    hasUnresolvedCutOff,
     handleSubSessionClick,
     handleSubSessionSessAct,
     isParentSubSessionsCollapsed,

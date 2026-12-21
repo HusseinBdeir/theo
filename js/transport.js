@@ -7105,7 +7105,8 @@
       subActionName === 'releaseShipNext' ||
       subActionName === 'releaseEntryTicket' ||
       subActionName === 'accountSignInCode' ||
-      subActionName === 'cutOffResume'
+      subActionName === 'cutOffResume' ||
+      subActionName === 'cutOffResolve'
         ? 30000
         : subActionName === 'accountRefresh'
           ? 20000

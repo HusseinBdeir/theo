@@ -35,6 +35,10 @@ If the computer refuses a message, the draft stays available. **Retry connection
 
 Check #147 exercises the phone controls, recovery and rapid taps with simulated delivery.
 
+## Interrupted sessions
+
+Open a **Cut off** session. Choose **Resume** to continue the work or **Mark as resolved** if you already handled it. Resolution clears this warning and stops retries for this interruption without sending a message, archiving the session or changing its history. Other reasons for **Needs attention** still apply. The owning PC must be online and running a Hub that supports resolution.
+
 ## Desktop sidebar
 
 Within a date or project, open sessions appear ahead of closed sessions. The sidebar counts tabs in other THEO windows in the same browser profile while their reports are fresh (three minutes). The **Open** filter includes them too. Closing a tab only affects the current window. For idle, read sessions, a grey dot means the tab is open here. Overlapping windows mean it is open only in another THEO browser tab or window. Activity and unread indicators take priority. Linked sessions stay with their parent, and pinned sessions keep their priority.

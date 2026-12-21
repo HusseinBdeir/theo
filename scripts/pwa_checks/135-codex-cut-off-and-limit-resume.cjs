@@ -25,7 +25,7 @@ module.exports = {
         readOnly: false,
         deviceId: 'pc-cx135',
         at: cutAt,
-        cutOff: { at: cutAt, call: 'Command: npm', autoUntil: now + 3600000 }
+        cutOff: { at: cutAt, key: 'a'.repeat(32), call: 'Command: npm', autoUntil: now + 3600000 }
       },
       {
         id: 'cx135-limit',
@@ -161,6 +161,37 @@ module.exports = {
         JSON.stringify(cutCmd)
       );
       await waitCond(`(document.querySelector('${pill('cx135-cut', 'cutoff-pill')}')?.textContent || '').trim() === 'Cut off'`, 'refusal puts the pill back');
+
+      // Clearing a warning needs a direct reply for this exact interruption. A queued or
+      // unrelated answer leaves both surfaces intact, and the command never asks for a run.
+      const resolve = async (key) => evalJs(`(() => {
+        window.__theoLastQuarantinedCmd = null;
+        window.__THEO_TEST_QUARANTINE_RES = { ok: true, mode: 'edge_ws', out: {
+          ok: true, id: 'cx135-cut', resolved: true, cutOffKey: ${JSON.stringify(key)}
+        } };
+        const button = document.querySelector('#chat-stream [data-cut-off-resolve]');
+        const label = button.textContent;
+        button.click();
+        button.click();
+        return label;
+      })()`);
+      assert.equal(await resolve('b'.repeat(32)), 'Mark as resolved');
+      await waitCond(`window.__theoLastQuarantinedCmd?.subAction === 'cutOffResolve' &&
+        Boolean(document.querySelector('#chat-stream [data-cut-off-resolve]:enabled'))`, 'wrong reply leaves notice');
+      const cmd = await evalJs('window.__theoLastQuarantinedCmd');
+      assert.deepStrictEqual([cmd.threadId, cmd.provider, cmd.liveOnly, cmd.targetDeviceId, cmd.cutOffKey, cmd.prompt],
+        ['cx135-cut', 'codex', true, 'pc-cx135', 'a'.repeat(32), undefined]);
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 2, mobile: true }, sessionId);
+      await waitCond(`(() => {
+        const actions = document.querySelector('#chat-stream .cutoff-actions');
+        const r = actions?.getBoundingClientRect();
+        return r?.width > 0 && r.left >= 0 && r.right <= innerWidth && actions.scrollWidth <= actions.clientWidth;
+      })()`, 'both actions fit a narrow phone');
+      await resolve('a'.repeat(32));
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+      await waitCond(`!document.querySelector('#chat-stream .cutoff-notice') &&
+        !document.querySelector('${pill('cx135-cut', 'cutoff-pill')}') &&
+        !document.querySelector('${pill('cx135-cut', 'ide-dot.cutoff')}')`, 'matching confirmation clears the warning');
 
       // 4. The Claude row's press still names Claude.
       await evalJs(`(() => {

@@ -773,6 +773,7 @@
     setSessionAccess: 'composer_mode_pill',
     setCodexAccess: 'composer_mode_pill',
     cutOffResume: 'cut_off_mark',
+    cutOffResolve: 'cut_off_mark',
     limitResumeNow: 'limit_wait_pill'
   });
   function commandFeatureKey(cmdObj) {

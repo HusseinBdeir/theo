@@ -5136,6 +5136,13 @@
 
       const limitNowBtn = e.target.closest('[data-limit-resume-now]'); // v155.4.0 usage-limit pill: resume now, never open
       if (limitNowBtn) { e.preventDefault(); e.stopPropagation(); await S.resumeLimitWaitNow(limitNowBtn.dataset.limitResumeNow); return; }
+      const resolveCut = e.target.closest('[data-cut-off-resolve]');
+      if (resolveCut) {
+        e.preventDefault();
+        e.stopPropagation();
+        await S.resolveCutOffSession(resolveCut.dataset.cutOffResolve, resolveCut.dataset.cutKey);
+        return;
+      }
       const cutOffBtn = e.target.closest('[data-cut-off-resume]'); // "Cut off" pill and notice: resume, never open
       if (cutOffBtn) { e.preventDefault(); e.stopPropagation(); await S.resumeCutOffSession(cutOffBtn.dataset.cutOffResume); return; }
       // Release line (Retry, Check now, Ship next) and the Pulse top-up card: sidebar.js handleReleaseLineClick.
