@@ -11684,9 +11684,9 @@
     { id: '/new-agy', label: '/new-agy', desc: 'Start a fresh Google Antigravity session tab', kind: 'action', act: 'new-agy', baseWeight: 76 },
     { id: '/new-claude', label: '/new-claude', desc: 'Start a fresh Claude Code session tab', kind: 'action', act: 'new-claude', baseWeight: 74 },
     { id: '/new-codex', label: '/new-codex', desc: 'Start a fresh Codex session tab', kind: 'action', act: 'new-codex', baseWeight: 73.8 },
-    { id: '/opus-audit', label: '/opus-audit', desc: 'Route Cross-Check to healthiest Opus 5.5 pool', kind: 'action', act: 'opus-audit', baseWeight: 73.5 },
-    { id: '/opus-propagate', label: '/opus-propagate', desc: 'Route 5-vertical propagation to healthiest Opus 5.5 pool', kind: 'action', act: 'opus-propagate', baseWeight: 73.4 },
-    { id: '/opus-prose', label: '/opus-prose', desc: 'Route EN | عربي | FR or docs to healthiest Opus 5.5 pool', kind: 'action', act: 'opus-prose', baseWeight: 73.3 },
+    { id: '/opus-audit', label: '/opus-audit', desc: 'Route Cross-Check to healthiest Opus pool', kind: 'action', act: 'opus-audit', baseWeight: 73.5 },
+    { id: '/opus-propagate', label: '/opus-propagate', desc: 'Route 5-vertical propagation to healthiest Opus pool', kind: 'action', act: 'opus-propagate', baseWeight: 73.4 },
+    { id: '/opus-prose', label: '/opus-prose', desc: 'Route EN | عربي | FR or docs to healthiest Opus pool', kind: 'action', act: 'opus-prose', baseWeight: 73.3 },
 
 
 
@@ -14678,8 +14678,10 @@
     'gemini-3.8-flash': 'Flash',
     'orchestrator-carbon': 'Orch · Carbon',
     'orchestrator-argon': 'Orch · Argon',
+    'claude-opus-5-6': 'Opus 5.6',
     'claude-opus-5-5': 'Opus 5.5',
     'claude-fable-5-2': 'Fable 5.2',
+    'claude-sonnet-5-6': 'Sonnet 5.6',
     'claude-sonnet-5-5': 'Sonnet 5.5'
   };
 
@@ -15330,13 +15332,17 @@
     } else if (/^(?:flash|3\.8 flash|flash 3\.8|gemini flash|gemini 3\.8 flash|gemini flash 3\.8)$/.test(core)) {
       const finEff = eff === 'xhigh' ? 'high' : eff || 'high';
       spec = { provider: 'antigravity', family: 'flash', modelId: 'gemini-3.8-flash', customModel: 'Gemini 3.8 Flash', effort: finEff, famName: 'Gemini 3.8 Flash', badgeName: '3.8 Flash' };
-    } else if (/^(?:opus|opus 5\.5)$/.test(core)) {
+    } else if (/^(?:opus|opus 5\.6)$/.test(core)) {
+      spec = { provider: 'claude', family: 'opus-5-6', modelId: 'claude-opus-5-6', customModel: 'Claude Opus 5.6', effort: eff || 'xhigh', famName: 'Opus 5.6' };
+    } else if (core === 'opus 5.5') {
       spec = { provider: 'claude', family: 'opus-5-5', modelId: 'claude-opus-5-5', customModel: 'Claude Opus 5.5', effort: eff || 'xhigh', famName: 'Opus 5.5' };
     } else if (core === 'opus 4.7') {
       spec = { provider: 'claude', family: 'opus-4-7', modelId: 'claude-opus-4-7', customModel: 'Claude Opus 4.7', effort: eff || 'high', famName: 'Opus 4.7' };
     } else if (/^(?:fable|fable 5\.2)$/.test(core)) {
       spec = { provider: 'claude', family: 'fable-5-2', modelId: 'claude-fable-5-2', customModel: 'Fable 5.2', effort: eff || 'high', famName: 'Fable 5.2' };
-    } else if (/^(?:sonnet|sonnet 5\.5)$/.test(core)) {
+    } else if (/^(?:sonnet|sonnet 5\.6)$/.test(core)) {
+      spec = { provider: 'claude', family: 'sonnet-5-6', modelId: 'claude-sonnet-5-6', customModel: 'Claude Sonnet 5.6', effort: eff || 'high', famName: 'Sonnet 5.6' };
+    } else if (core === 'sonnet 5.5') {
       const finEff = eff === 'xhigh' ? 'high' : eff || 'high';
       spec = { provider: 'claude', family: 'sonnet-5-5', modelId: 'claude-sonnet-5-5', customModel: 'Claude Sonnet 5.5', effort: finEff, famName: 'Sonnet 5.5' };
     } else if (core === 'sonnet 4.6') {
@@ -16599,13 +16605,17 @@
               ? /hydrogen/i
               : fam === 'flash'
                 ? /3\.8|flash/i
-                : fam === 'opus-5-5'
+                : fam === 'opus-5-6'
+                  ? /opus[-.\s]*5[-.\s]*6/i
+                  : fam === 'opus-5-5'
                   ? /opus[-.\s]*5[-.\s]*5/i
                   : fam === 'opus-4-7'
                     ? /opus[-.\s]*4[-.\s]*7/i
                     : fam === 'fable-5-2'
                       ? /fable/i
-                      : fam === 'sonnet-5-5'
+                      : fam === 'sonnet-5-6'
+                        ? /sonnet[-.\s]*5[-.\s]*6/i
+                        : fam === 'sonnet-5-5'
                         ? /sonnet[-.\s]*5[-.\s]*5/i
                         : fam === 'sonnet-4-6'
                           ? /sonnet[-.\s]*4[-.\s]*6/i
@@ -16613,9 +16623,9 @@
       if (matchRe) {
         hit = usable.find((m) => matchRe.test(`${m.id || ''} ${m.label || ''} ${m.shortLabel || ''}`)) || null;
       }
-      if (!hit && (fam === 'opus-5-5' || fam === 'opus-4-7')) {
+      if (!hit && (fam === 'opus-5-6' || fam === 'opus-5-5' || fam === 'opus-4-7')) {
         hit = usable.find((m) => /opus/i.test(`${m.id || ''} ${m.label || ''}`)) || null;
-      } else if (!hit && (fam === 'sonnet-5-5' || fam === 'sonnet-4-6')) {
+      } else if (!hit && (fam === 'sonnet-5-6' || fam === 'sonnet-5-5' || fam === 'sonnet-4-6')) {
         hit = usable.find((m) => /sonnet/i.test(`${m.id || ''} ${m.label || ''}`)) || null;
       }
     }

@@ -1075,17 +1075,40 @@
     ],
     claude: [
       {
-        id: 'claude-opus-5-5',
-        label: 'Claude Opus 5.5',
-        shortLabel: 'Claude Opus 5.5',
+        id: 'claude-opus-5-6',
+        label: 'Claude Opus 5.6',
+        shortLabel: 'Claude Opus 5.6',
         badge: '1M',
         desc: 'Primary 1M-context reasoning & multi-file coding model',
-        cliModel: 'claude-opus-5-5',
+        cliModel: 'claude-opus-5-6',
         supportsEffort: true,
         efforts: ['low', 'medium', 'high', 'xhigh'],
         defaultEffort: 'xhigh',
         contextLimit: 1000000,
         isDefault: true
+      },
+      {
+        id: 'claude-sonnet-5-6',
+        label: 'Claude Sonnet 5.6',
+        shortLabel: 'Claude Sonnet 5.6',
+        badge: '1M',
+        desc: 'Fast multi-file coding & verification across 1M context',
+        cliModel: 'claude-sonnet-5-6',
+        supportsEffort: true,
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        contextLimit: 1000000
+      },
+      {
+        id: 'claude-opus-5-5',
+        label: 'Claude Opus 5.5',
+        shortLabel: 'Claude Opus 5.5',
+        badge: '1M',
+        desc: 'Previous Opus, 1M-context reasoning & multi-file coding',
+        cliModel: 'claude-opus-5-5',
+        supportsEffort: true,
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        defaultEffort: 'xhigh',
+        contextLimit: 1000000
       },
       {
         id: 'claude-sonnet-5-5',
@@ -1822,8 +1845,10 @@
       }
       if (low.includes('opus')) {
         return (
-          effCatalog.find((m) => m.id === 'claude-opus-5-5' || m.id.includes('opus'))?.id ||
-          'claude-opus-5-5'
+          (
+            effCatalog.find((m) => m.id === 'claude-opus-5-6') ||
+            effCatalog.find((m) => m.id === 'claude-opus-5-5' || m.id.includes('opus'))
+          )?.id || 'claude-opus-5-6'
         );
       }
       return '';
@@ -2072,6 +2097,8 @@
     if (low.includes('opus-4-7') || low.includes('opus 4.7')) {
       return `Claude Opus 4.7 (1M)${claudeSuffix}`;
     }
+    if (low.includes('opus-5-6') || low.includes('opus 5.6')) return `Claude Opus 5.6${claudeSuffix}`;
+    if (low.includes('sonnet-5-6') || low.includes('sonnet 5.6')) return `Claude Sonnet 5.6${claudeSuffix}`;
     if (low.includes('opus-5-5') || low.includes('opus 5.5')) return `Claude Opus 5.5${claudeSuffix}`;
     if (low.includes('sonnet-5-5') || low.includes('sonnet 5.5')) return `Claude Sonnet 5.5${claudeSuffix}`;
     if (low.includes('haiku-5-5') || low.includes('haiku 5.5')) return `Claude Haiku 5.5${claudeSuffix}`;
@@ -2080,7 +2107,7 @@
       return `Claude Sonnet 4.6${claudeSuffix}`;
     }
     if (!s || /*parity:not_a_provider*/ low === 'claude' || low.includes('opus')) {
-      return `Claude Opus 5.5${claudeSuffix}`;
+      return `Claude Opus 5.6${claudeSuffix}`;
     }
     if (low.includes('haiku')) return `Claude Haiku 4.5${claudeSuffix}`;
     return s;
@@ -3898,7 +3925,7 @@
           : 'spec & math review';
     } else if (intent.kind === 'deliverable_trilingual') {
       intentBadge = 'Docs & i18n';
-      fitPhrase = 'deliverables & trilingual copy fit Opus 5.5';
+      fitPhrase = 'deliverables & trilingual copy fit Opus';
     } else if (intent.kind === 'visual_browser_ui') {
       intentBadge = 'Browser UI';
       if (/*parity:model_recommendation*/ winner.provider === 'claude') {
@@ -4656,8 +4683,8 @@
     {
       id: 'cross-check',
       label: 'Cross-Check',
-      tip: 'Adversarial Opus 5.5 diff or spec check from the healthiest free Opus pool',
-      hint: 'Paste diff, commit, or spec for adversarial Opus 5.5 verification…'
+      tip: 'Adversarial Opus diff or spec check from the healthiest free Opus pool',
+      hint: 'Paste diff, commit, or spec for adversarial Opus verification…'
     },
     {
       id: 'propagate',
@@ -4668,7 +4695,7 @@
     {
       id: 'prose',
       label: 'Trilingual / Docs',
-      tip: 'Draft EN | عربي | FR copy or human-prepared .docx / .pptx / .pdf deliverables on Opus 5.5',
+      tip: 'Draft EN | عربي | FR copy or human-prepared .docx / .pptx / .pdf deliverables on Opus',
       hint: 'Draft EN | عربي | FR copy or human-prepared .docx / .pptx / .pdf deliverable…'
     }
   ];
@@ -7539,6 +7566,7 @@
     const clCat = latestModelVersionsOnly(getEffectiveModelCatalog('claude')).filter((m) => !isExcludedCandidateModel(m));
     const agyOpusEntry = agyCat.find((m) => m.id.includes('opus')) || null;
     const clOpusEntry =
+      clCat.find((m) => m.id === 'claude-opus-5-6') ||
       clCat.find((m) => m.id === 'claude-opus-5-5') ||
       clCat.find((m) => m.id.includes('opus')) ||
       clCat[0] ||
@@ -7605,7 +7633,7 @@
         hint: spec.hint,
         unavailable: true,
         provider: 'claude',
-        modelId: 'claude-opus-5-5',
+        modelId: 'claude-opus-5-6',
         effort: 'xhigh',
         poolBadge: 'Sign in',
         poolLabel: 'No signed-in Opus pool',
@@ -7654,7 +7682,7 @@
     const winner = /*parity:model_recommendation*/ provider === 'claude' ? bestCl : bestAgy;
     const modelId =
       /*parity:model_recommendation*/ provider === 'claude'
-        ? clOpusEntry?.id || 'claude-opus-5-5'
+        ? clOpusEntry?.id || 'claude-opus-5-6'
         : agyOpusEntry?.id || 'claude-opus-5-5';
     const effort = /*parity:model_recommendation*/ provider === 'claude' ? 'xhigh' : 'high';
     const remainingPct = winner ? winner.rem : null;
@@ -7721,7 +7749,7 @@
     if (typeof S.isPinLocked === 'function' && S.isPinLocked()) return null;
     const route = resolveBestOpusPoolRoute(workloadId);
     if (route.unavailable) {
-      S.showToast?.('Connect host or sign in to Claude Code to route Opus 5.5 workloads');
+      S.showToast?.('Connect host or sign in to Claude Code to route Opus workloads');
       return null;
     }
     S.activeOpusRouteWorkload = route.workloadId;

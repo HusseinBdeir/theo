@@ -220,7 +220,7 @@
     composerMode: 'reply',
     composerRepoPrefix: '',
     customBridgeUrl: '',
-    selectedModelByProvider: { antigravity: 'gemini-4-carbon', claude: 'claude-opus-5-5' },
+    selectedModelByProvider: { antigravity: 'gemini-4-carbon', claude: 'claude-opus-5-6' },
     selectedThinkingEffort: { antigravity: 'high', claude: 'xhigh' },
     threadModelConfig: {},
     standbyPrestageUndoByProv: {},
@@ -444,13 +444,13 @@
           ),
       claude: rawStoredModelExplicit
         ? Boolean(rawStoredModelExplicit.claude)
-        : Boolean(rawSavedModels?.claude && !['claude-opus-4-7', 'claude-opus-5-5'].includes(String(rawSavedModels.claude).trim()))
+        : Boolean(rawSavedModels?.claude && !['claude-opus-4-7', 'claude-opus-5-5', 'claude-opus-5-6'].includes(String(rawSavedModels.claude).trim()))
     };
   }
   const effAgyCat = S.getEffectiveModelCatalog('antigravity');
   const effClaudeCat = S.getEffectiveModelCatalog('claude');
   const defaultAgyModelId = effAgyCat.find((m) => m.isDefault)?.id || effAgyCat[0]?.id || 'gemini-4-carbon';
-  const defaultClaudeModelId = effClaudeCat.find((m) => m.isDefault)?.id || effClaudeCat[0]?.id || 'claude-opus-5-5';
+  const defaultClaudeModelId = effClaudeCat.find((m) => m.isDefault)?.id || effClaudeCat[0]?.id || 'claude-opus-5-6';
   if (
     !prefs.selectedModelByProvider ||
     typeof prefs.selectedModelByProvider !== 'object' ||
@@ -479,7 +479,7 @@
     const liveDefId = effCat.find((m) => m.isDefault)?.id || effCat[0]?.id || '';
     if (!liveDefId) return;
     if (!prefs.selectedModelByProvider || typeof prefs.selectedModelByProvider !== 'object') {
-      prefs.selectedModelByProvider = { antigravity: 'gemini-4-carbon', claude: 'claude-opus-5-5' };
+      prefs.selectedModelByProvider = { antigravity: 'gemini-4-carbon', claude: 'claude-opus-5-6' };
     }
     prefs.selectedModelByProvider[cleanProv] = liveDefId;
   }
