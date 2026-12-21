@@ -1414,7 +1414,10 @@
       if (!document.hidden && S.appState?.browserWork) paint();
     });
 
-    return { renderThread, activityHtml, inspectorHtml, speedLine };
+    function currentJob(id) {
+      return read(Date.now())?.jobs.find(j => j.threadId === id && j.active && !j.ambiguous);
+    }
+    return { renderThread, activityHtml, inspectorHtml, speedLine, currentJob };
   }
   S.browserWork = createBrowserWorkView();
 
@@ -4452,7 +4455,123 @@
     return parts.join('');
   }
 
+  function activityWarning(row) {
+    if (!row || row.archived || row.draft || S.isSurfaceOffline?.() || S.isRowHostOffline?.(row)) return '';
+    if (row.preflight?.state === 'stalled') return 'Release checks stopped';
+    if (row.cutOff && row.status !== 'working') return 'Turn interrupted';
+    // Ignore failed jobs from an older turn once a more recent task has run.
+    const latest = row.bgTasks?.reduce((best, t) => !best || t?.startedAt > best.startedAt ? t : best, null);
+    if (latest && ['stalled', 'interrupted'].includes(latest.state) && !latest.isDaemon &&
+        !(latest.completedAt && latest.completedAt + 2000 < row.at && row.turnComplete)) {
+      return latest.state === 'stalled' ? 'Background task stalled' : 'Background task interrupted';
+    }
+    return '';
+  }
+
+  function activityIcon(kind) {
+    if (kind === 'stalled' || kind === 'completed') {
+      const shape = kind === 'stalled'
+        ? '<path d="M8 1.5 15 14H1Z"/><path d="M8 6v3m0 2.4v.1"/>'
+        : '<circle cx="8" cy="8" r="6.5"/><path d="m5 8 2 2 4-4"/>';
+      return '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.65">' + shape + '</svg>';
+    }
+    return '<i aria-hidden="true"></i>';
+  }
+
+  function activityBadge(row, showText = false) {
+    const reason = activityWarning(row);
+    const background = row?.preflight?.state === 'running' && !S.isRowHostOffline?.(row) && !S.isSurfaceOffline?.();
+    if (!reason && !background) return '';
+    const kind = reason ? 'stalled' : 'background';
+    const label = reason ? 'Stalled' : 'Background';
+    const tip = reason ? label + ' \u00b7 ' + reason : 'Release checks running in the background';
+    return '<span class="activity-badge" data-kind="' + kind + '" role="img" aria-label="' + tip +
+      '" data-micro-tip="' + tip + '">' + activityIcon(kind) + (showText ? label : '') + '</span>';
+  }
+
+  function sessionActivity(row, detail, now) {
+    const state = (kind, label, operation = '', start = 0, update = 0) => ({kind, label, operation, start, update});
+    if (S.isSurfaceOffline?.() || S.isRowHostOffline?.(row)) return state('idle', 'Offline', 'Live status unavailable');
+    const frame = S.liveStreamsByThreadId?.get(row.id);
+    const live = frame?.status === 'working' && now - frame.receivedAt < 45000;
+    if (live ? frame.pendingPermissionCount > 0 : row.pendingQuestion || row.status === 'waiting') {
+      return state('waiting', 'Needs input');
+    }
+    const run = S.appState?.activeDirectRuns?.find(r => r.threadId === row.id);
+    const tasks = (row.bgRunningCount > 0 || row.bgTasks?.some(t => t.state === 'running'))
+      ? S.getSessionBackgroundTasks?.(row, detail) : null;
+    const bg = tasks?.runningCount > 0;
+    const active = live || run || row.directStreaming || (row.status === 'working' && !bg);
+    if (active && S.isSessionActivelyRunning(row.id, {foregroundOnly:true})) {
+      const label = String(row.statusLabel || '').trim();
+      const tool = (live && frame.activeTool) || run?.activeTool;
+      const what = tool ? 'Running ' + tool : /^(running |browser |retry|reading |editing |writing |searching |testing |building |deploying )/i.test(label)
+        ? label : row.waitWatch ? 'Waiting for progress' : 'In progress';
+      const started = detail?.liveActivity?.startedAt;
+      const begun = row.runStartedAt || run?.startedAt || (live && frame.startedAt) ||
+        (typeof started === 'number' ? started : Date.parse(started));
+      return state('working', 'Working', what, begun, Math.max(live ? frame.receivedAt : 0, run?.updatedAt || 0, row.at || 0));
+    }
+    const warning = activityWarning(row);
+    if (warning) return state('stalled', 'Stalled', warning);
+    const pf = row.preflight;
+    if (pf?.state === 'running') return state('background', 'Background', 'Release checks', pf.startedAt);
+    if (pf) return state('idle', 'Unverified', 'Release process unconfirmed');
+    if (bg) {
+      const task = tasks.runningTasks[0];
+      return state('background', 'Background', task?.summary || 'Task running', task?.startedAt, task?.silentSince || row.at);
+    }
+    const job = S.browserWork?.currentJob?.(row.id);
+    if (job) return job.stale || job.offline ? state('idle', 'Unverified', 'Browser status unavailable')
+      : state('background', 'Background', job.state === 'queued' ? 'Browser queued' : 'Browser check', job.startedAt, job.updatedAt);
+    if (row.limitWait) return state('waiting', 'Waiting', 'Account limit');
+    if (row.releaseHold) return state('waiting', 'Release', row.releaseMark?.text || 'In queue');
+    if (row.statusLabel === 'Stopped') return state('idle', 'Stopped');
+    if (row.turnComplete === true && row.lastAssistantText && !['not_live','not_done','working','question'].includes(row.turnOutcome)) {
+      return state('completed', 'Completed', 'Assistant reply');
+    }
+    return state('idle', 'Idle', 'No active work reported');
+  }
+
+  function refreshSessionActivity(row, detail) {
+    const el = S.$('session-activity');
+    if (!el) return;
+    if (arguments.length === 0) {
+      if (el.hidden) return;
+      const id = S.prefs.selectedThreadId;
+      row = S.appState?.rows?.find(r => r.id === id);
+      detail = S.threadsCache[id];
+    }
+    el.hidden = !row?.id || row.draft || row.archived || row.id.startsWith('__');
+    if (el.hidden) return;
+    // Reuse the space between Orchestrate and the account. Phones hide
+    // that entire row, so keep their line in the visible composer dock.
+    const desktop = !S.isPhoneHome?.() && S.$('btn-composer-orchestrate')?.parentElement;
+    if (desktop && el.parentElement !== desktop) desktop.append(el);
+    if (!desktop && el.parentElement !== S.$('chat-composer-dock')) S.$('chat-wait-watch')?.before(el);
+    const now = Date.now();
+    const {kind, label, operation, start, update} = sessionActivity(row, detail, now);
+    const heading = el.querySelector('.activity-state');
+    if (el.dataset.kind !== kind || heading.textContent !== label) {
+      el.dataset.kind = kind;
+      heading.innerHTML = activityIcon(kind) + S.esc(label);
+    }
+    const description = el.querySelector('.activity-operation');
+    if (description.textContent !== operation) description.textContent = description.dataset.microTip = operation;
+    const elapsed = ms => {
+      const s = Math.max(0, Math.floor((now - ms) / 1000));
+      return (s >= 60 ? Math.floor(s / 60) + 'm ' : '') + (s % 60) + 's';
+    };
+    const clocks = [];
+    if (start > 0 && start <= now) clocks.push(elapsed(start));
+    if (update > 0 && update <= now && (!clocks.length || now - update >= 10000)) clocks.push('Updated ' + elapsed(update) + ' ago');
+    const clock = el.querySelector('.activity-clock');
+    const time = clocks.join(' \u00b7 ');
+    if (clock.textContent !== time) clock.textContent = time;
+  }
+
   function renderChatBgTasks(activeRow, threadDetail, provKey, isNewDraft) {
+    refreshSessionActivity(isNewDraft ? null : activeRow, threadDetail);
     S.browserWork.renderThread(activeRow, isNewDraft);
     const strip = S.$('chat-wait-watch');
     if (strip) {
@@ -7004,7 +7123,7 @@
     const activity = phone && !request && r.status === 'working' && !isRowHostOffline(r) &&
       !S.isSurfaceOffline() && /^(?:running |browser |retry|reading |editing |writing |searching |testing |building |deploying )/i.test(String(r.statusLabel || '').trim()) &&
       String(r.statusLabel || '').trim().slice(0, 60);
-    const wait = waitWatchHtml(r);
+    const wait = activityBadge(r, true) + waitWatchHtml(r);
     // One status per row, the most useful one (Wave 4): a request leads (phoneState), then a prompt that did not
     // go out or is still on this device, then live activity, then an unsent draft, then the routine state.
     const delivery = phone && !request ? S.deliverySummary?.(r.id) : null;
@@ -10359,6 +10478,8 @@
     getSessionBackgroundTasks,
     refreshSilentTaskAges,
     waitWatchHtml,
+    activityBadge,
+    refreshSessionActivity,
     silentAgeHtml,
     handleMfgTopupAction,
     handleSessionsBulkClick,

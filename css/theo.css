@@ -6673,6 +6673,79 @@ html[data-theme="dark"] .toast-cta {
 .wait-watch.ww-escalated { --watch-color: var(--violet); }
 .ide-tree-row .wait-watch { flex: 0 0 auto; }
 .ide-tree-row .wait-watch > span { display: none; }
+/* Session activity sits outside the scrolling transcript. Keep the operation
+   flexible so the status and timer stay readable on a phone. */
+#session-activity:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  width: min(760px, calc(100% - 32px));
+  margin: 0 auto 5px;
+  min-height: 24px;
+  padding: 2px 4px;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.composer-orchestration-actions > #session-activity:not([hidden]) {
+  margin: 0;
+  width: auto;
+  min-width: 0;
+  flex: 1;
+  container-type: inline-size;
+}
+@container (max-width: 310px) {
+  #session-activity .activity-clock { display: none; }
+}
+@container (max-width: 165px) {
+  #session-activity .activity-operation { display: none; }
+}
+.activity-badge, .activity-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.activity-badge { vertical-align: middle; }
+.activity-state i, .activity-badge i {
+  width: 7px;
+  height: 7px;
+  margin-inline: 3px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+#session-activity[data-kind="working"] i { background: var(--emerald); }
+#session-activity[data-kind="waiting"] i,
+#session-activity[data-kind="background"] i,
+.activity-badge[data-kind="background"] i { background: var(--steel); }
+#session-activity[data-kind="stalled"] .activity-state,
+.activity-badge[data-kind="stalled"] { color: var(--crimson); }
+#session-activity[data-kind="completed"] svg { color: var(--emerald); }
+.activity-clock { flex: none; white-space: nowrap; }
+.activity-operation {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #session-activity:is([data-kind="working"], [data-kind="background"]) i {
+    animation: session-breathe 1.8s ease-in-out infinite;
+  }
+}
+@keyframes session-breathe {
+  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--text-secondary) 14%, transparent); }
+}
+@media (max-width: 540px) {
+  #session-activity:not([hidden]) { flex-wrap: wrap; gap: 0 8px; padding: 0; }
+  .activity-clock { margin-left: auto; }
+  .activity-operation { flex-basis: 100%; order: 1; }
+}
+
 #chat-wait-watch:not([hidden]) {
   display: flex;
   flex-wrap: wrap;

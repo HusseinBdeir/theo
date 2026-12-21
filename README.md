@@ -13,6 +13,14 @@ THEO manages Codex, Claude Code and Google Antigravity sessions across paired co
 
 An open session shows **Live** when it has a recorded release and work has settled. The check disappears during follow-up work, background tasks, requests for input, usage limits and interruptions. It returns if the release still applies. Queue positions, **Releasing** and release problems stay visible while work continues.
 
+## Reading session activity
+
+The line above the composer follows the selected session. Green means the assistant is working. Blue marks background work. The timer shows elapsed time when the start is known, and the update age shows when THEO last observed activity. A quiet operation can still be running.
+
+A red triangle means the turn or a tracked task stalled or was interrupted. The orange dot still means unread. For an ISABI release request identified in the last reply, the paired computer checks the preflight process until the release joins the queue. Offline or unverified status means THEO cannot confirm activity. A completed assistant reply confirms the turn ended. Check the Live badge for release delivery.
+
+Run `node scripts/verify_wait_watch.cjs` to check the indicators on both themes.
+
 ## Writing on a phone
 
 Tap the line above **Message** to check where a new message will go, choose a model or account, or review access. A pinned account or raised access appears on the line. A reply keeps its destination in the conversation header.

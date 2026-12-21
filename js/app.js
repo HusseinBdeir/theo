@@ -8396,6 +8396,7 @@
                   : `${sec}s`;
             }
           });
+          S.refreshSessionActivity?.();
           S.refreshVisibleTurnTimestamps?.();
           const tid = prefs.selectedThreadId;
           if (

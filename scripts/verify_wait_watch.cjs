@@ -26,6 +26,8 @@ async function main() {
     const expression = [
       '(() => {',
       'document.head.appendChild(document.createElement("style")).textContent=' + JSON.stringify(css) + ';',
+      ...['activityWarning','activityIcon','activityBadge','sessionActivity','refreshSessionActivity'].map(name=>section(views,name)),
+      'const shell=' + JSON.stringify(html.match(/<div id="session-activity"[\s\S]*?<\/div>/)[0]) + ';',
       section(views,'formatSilentAge'),section(views,'waitWatchHtml'),section(chat,'deriveClientLiveActivity'),
       'const now=Date.now(); let S; return (' + function test() {
         S = {esc: v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;'),
@@ -48,11 +50,40 @@ async function main() {
           active: deriveClientLiveActivity(stream,[running],stale,true),
           parallel: deriveClientLiveActivity(stream,[{state:'running',kind:'read',file:'live.js'},done],stale,true)
         };
+        document.body.insertAdjacentHTML('afterbegin', shell + '<span class="ide-dot unread"></span>');
+        S.$ = id => document.getElementById(id);
+        S.isSessionActivelyRunning = () => true;
+        S.threadsCache = {};
+        S.prefs = {selectedThreadId:'worker'};
+        const bar = S.$('session-activity');
+        const paint = row => {
+          refreshSessionActivity({id:'a',...row});
+          return bar.dataset.kind;
+        };
+        const off = {preflight:{state:'stalled'},unread:true,turnComplete:true,lastAssistantText:'Checks running'};
+        const results = [
+          paint({status:'working',runStartedAt:now-60000, statusLabel:'Running <bad>'}),
+          bar.querySelector('.activity-clock').textContent,
+          !bar.querySelector('bad'),
+          paint({preflight:{state:'running',startedAt:now-60000}}),
+          paint({preflight:{state:'unknown'}}),
+          paint({turnComplete:true,lastAssistantText:'ok'}),
+          paint({status:'waiting'}), paint({}), paint({bgTasks:[{state:'stalled'}]}),
+          paint({cutOff:{}}), paint(off), activityBadge(off).includes('svg'), off.unread
+        ];
+        S.isRowHostOffline = () => true;
+        results.push(paint(off),activityBadge(off));
+        S.isRowHostOffline = () => false;
+        refreshSessionActivity(null);
+        results.push(bar.hidden);
+        paint(off);
         const palettes = ['light','dark'].map(theme=>{
           document.documentElement.dataset.theme=theme;
           const yellow = getComputedStyle(strip.querySelector('.ww-prolonged')).backgroundColor;
           const queued = {waitWatch:{level:'waiting',minutes:21,count:4,browserQueued:true,sharedMonitor:true}};
-          return {activity,yellow, compact:waitWatchHtml(queued), detail:waitWatchHtml(queued,true),
+          const triangle = bar.querySelector('svg');
+          const distinct = getComputedStyle(triangle).color !== getComputedStyle(document.querySelector('.ide-dot.unread')).backgroundColor;
+          return {results, distinct, activity,yellow, compact:waitWatchHtml(queued), detail:waitWatchHtml(queued,true),
             icons:strip.querySelectorAll('svg').length,repeat:!!strip.querySelector('.ww-loop path'),
             parent:strip.querySelector('[data-open-chat]')?.dataset.openChat, noInjection:!strip.querySelector('worker'),
             timer:deriveClientLiveActivity({createdAt:new Date().toISOString()},[],{id:'worker'},true).elapsedLabel};
@@ -65,6 +96,11 @@ async function main() {
     assert(!res.exceptionDetails,res.exceptionDetails?.exception?.description);
     for (const result of res.result.value) {
       const a = result.activity;
+      assert.match(result.results[1], /^1m /);
+      result.results[1] = 'timer';
+      assert.deepEqual(result.results,['working','timer',true,'background','idle','completed','waiting','idle',
+        'stalled','stalled','stalled',true,true,'idle','',true]);
+      assert(result.distinct);
       assert.equal(a.finished,null);
       assert.equal(a.completed,null);
       assert.equal(a.between.target,'');
@@ -83,6 +119,7 @@ async function main() {
       assert.match(result.timer,/^180m /);
     }
     await tab.close();
+    console.log('PASS session activity, timer, offline, stalled triangle and unread dot in both themes');
     console.log('PASS clock, loop, parent link, yellow in light and dark, three-hour turn, completed and parallel tools');
   } finally { await browser.close(); }
 }
