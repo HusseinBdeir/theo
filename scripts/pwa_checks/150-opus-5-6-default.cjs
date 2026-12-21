@@ -128,6 +128,22 @@ module.exports = {
         `#150 Claude model names: ${JSON.stringify(names)}`
       );
 
+      // 2b. A session that ran on a named version keeps that version for its next message (red-team 2026-12-21:
+      //     "Opus 5.5" and "Sonnet 5.5" fell through to the newest model); an unversioned Opus is Opus 5.6.
+      const next = await evalJs(`(() => {
+        const api = window.__theoTestWs.getModelRecommenderApi();
+        const cli = (model) => {
+          const cfg = api.getEffectiveSessionModelConfig({ id: 'p150-' + model, provider: 'claude', model }, 'claude', false);
+          return cfg ? cfg.cliModel : null;
+        };
+        return { o55: cli('Opus 5.5'), s55: cli('Sonnet 5.5'), o55slug: cli('claude-opus-5-5[1m]'), o56: cli('Opus 5.6'), bare: cli('Opus') };
+      })()`);
+      assert.deepStrictEqual(
+        next,
+        { o55: 'claude-opus-5-5', s55: 'claude-sonnet-5-5', o55slug: 'claude-opus-5-5', o56: 'claude-opus-5-6', bare: 'claude-opus-5-6' },
+        `#150 a session's named model is the one its next message runs on: ${JSON.stringify(next)}`
+      );
+
       // 3. Grouping labels.
       const labels = await evalJs(`(() => {
         const g = window.__theoGrouping;

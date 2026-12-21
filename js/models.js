@@ -1837,6 +1837,13 @@
           )?.id || wantId
         );
       }
+      // A name with a version ("Opus 5.5", "claude-sonnet-5-5[1m]") is that version while the picker lists it;
+      // only an unversioned or unlisted name falls back to the family's newest below (Opus 5.6 since 2026-12-21).
+      const versioned = /\b(opus|sonnet|haiku)[\s-]*(\d+)[.-](\d+)\b/.exec(low);
+      if (versioned) {
+        const wantId = `claude-${versioned[1]}-${versioned[2]}-${versioned[3]}`;
+        if (effCatalog.some((m) => m.id === wantId)) return wantId;
+      }
       if (low.includes('haiku')) {
         return effCatalog.find((m) => m.id.includes('haiku'))?.id || '';
       }
