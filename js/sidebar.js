@@ -3731,16 +3731,6 @@
     );
     const altUpHint = isAppleKb ? '⌥↑' : 'Alt+↑';
     const altDownHint = isAppleKb ? '⌥↓' : 'Alt+↓';
-    // Upgrade Plan Phase 2: the account row's menu keeps the fleet Claude mode (Bypass / Auto / Plan) one click away
-    // now that the row is compact; the composer's mode pill stays the other way in.
-    const curClaudeMode = /*parity:fleet_permission_mode*/ prov === 'claude' ? String(S.getEffectiveClaudePermissionMode?.() || '') : '';
-    const claudeModeItemsHtml =
-      /*parity:fleet_permission_mode*/ prov === 'claude' && Array.isArray(S.CLAUDE_PERM_MODES)
-        ? `<div class="ctx-menu-sep" role="separator"></div>${S.CLAUDE_PERM_MODES.map((m) => {
-            const on = m.id === curClaudeMode;
-            return `<button type="button" class="ctx-menu-item${on ? ' active' : ''}" role="menuitemradio" aria-checked="${on ? 'true' : 'false'}" data-acct-menu-act="claude-mode" data-claude-mode="${S.esc(m.id)}" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}"><span class="ctx-menu-label"><span class="ctx-menu-ico">${on ? S.UI_ICONS.check || '✓' : ''}</span><span>Claude mode: ${S.esc(m.label)}</span></span></button>`;
-          }).join('')}<div class="ctx-menu-sep" role="separator"></div>`
-        : '';
     menuEl.innerHTML = `
       ${
         info.signedIn && !isActive
@@ -3764,7 +3754,6 @@
           ? `<button type="button" class="ctx-menu-item active" data-toggle-acct-sort="1"><span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.check || '✓'}</span><span>Sorted by Headroom</span></span><span class="meta-timestamp">Manual</span></button>`
           : ''
       }
-      ${claudeModeItemsHtml}
       <button type="button" class="ctx-menu-item" data-acct-menu-act="refresh" data-account-id="${S.esc(accountId)}" data-account-prov="${prov}">
         <span>Refresh Quotas</span>
       </button>
@@ -4293,16 +4282,16 @@
   }
 
   // Both scopes share the same desktop menu and phone sheet. The action attributes
-  // stay separate so a session choice can never change the fleet.
+  // stay separate to match each provider's supported choices.
   function openCodexAccessMenu(anchorEl = null) {
     return openComposerAccessMenu(anchorEl, S.codexAccessMenuModel?.());
   }
 
-  function openComposerAccessMenu(anchorEl, model, fleet = false) {
+  function openComposerAccessMenu(anchorEl, model, nativeAccess = false) {
     if (S.isPinLocked()) return false;
     const menuEl = S.$('ide-context-menu');
     if (!menuEl) return false;
-    if (!menuEl.hidden && menuEl.querySelector('[data-codex-access-set], [data-fleet-access-set]')) {
+    if (!menuEl.hidden && menuEl.querySelector('[data-codex-access-set], [data-session-access-set]')) {
       closeIdeContextMenu();
       return false;
     }
@@ -4322,8 +4311,11 @@
       btn.className = `ctx-menu-item ctx-access-item${on ? ' active' : ''}`;
       btn.setAttribute('role', 'menuitemradio');
       btn.setAttribute('aria-checked', on ? 'true' : 'false');
-      btn.setAttribute(fleet ? 'data-fleet-access-set' : 'data-codex-access-set', lvl.id);
-      if (fleet) btn.dataset.accessOwner = anchorEl.id;
+      btn.setAttribute(nativeAccess ? 'data-session-access-set' : 'data-codex-access-set', lvl.id);
+      if (nativeAccess) {
+        btn.dataset.accessOwner = anchorEl.id;
+        btn.dataset.accessTarget = model.sessionId || model.key;
+      }
       const ico = document.createElement('span');
       ico.className = 'ctx-menu-ico';
       ico.setAttribute('aria-hidden', 'true');

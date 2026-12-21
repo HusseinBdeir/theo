@@ -7294,18 +7294,8 @@
       // recovery record, so a crash in flight resumes the receipt check only.
       S.outbox = S.outbox.filter(c => c !== item);
       S.saveJson(S.STORAGE_KEYS.OUTBOX, S.outbox);
-      if (item && item.type === 'setClaudePermissionMode' && item.defaultMode) {
-        const itemTs = Number(item.createdAt || 0);
-        if (itemTs > 0 && itemTs < Number(S.claudeModeState.updatedAt || 0)) {
-          continue;
-        }
-        await S.setFleetClaudeModeRemote(item.defaultMode, {
-          fromOutbox: true,
-          silent: true,
-          createdAt: itemTs
-        });
-        continue;
-      }
+      // Never replay a retired fleet permission write from an older build.
+      if (item?.type === 'setClaudePermissionMode') continue;
       if (item && item.type === 'setQuietHost' && item.targetDeviceId) {
         const itemTs = Number(item.createdAt || 0);
         const curQTs = Number(
@@ -8903,7 +8893,6 @@
         </div>
       </div>
       ${fleetRowsHtml}
-      ${S.renderClaudeModeSelectorHtml('modal')}
       <div class="meta-timestamp" style="line-height:1.45">
         ${
           connMode === 'local'

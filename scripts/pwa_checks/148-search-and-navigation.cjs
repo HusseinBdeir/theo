@@ -623,8 +623,10 @@ module.exports = {
       assert.match(await text('#cmd-status'), /Enter again/i);
       assert.strictEqual(await evalJs('document.documentElement.dataset.theme'), theme);
       await input('> Fleet Claude Mode: Plan');
+      assert.ok(!(await results()).some(r => r.act?.startsWith('claude-mode-')));
+      await input('> Quiet Host');
       const choice = (await results())[0];
-      assert.strictEqual(choice?.act, 'claude-mode-plan', '#148 privileged command discoverable by old name');
+      assert.strictEqual(choice?.act, 'toggle-quiet-host', '#148 privileged Quiet Host command discoverable');
       const prefs = () => evalJs('JSON.parse(localStorage.getItem("theo_remote_prefs_v1")).claudePermissionMode || null');
       const before = await prefs();
       await page(() => {
@@ -655,11 +657,10 @@ module.exports = {
       await key('Escape');
       assert.ok(await visible('#cmd-modal') && !await visible('#cmd-confirm'));
       assert.strictEqual(await evalJs('document.activeElement.id'), 'cmd-input');
-      assert.strictEqual(await active(), 'claude-mode-plan', '#148 cancelling retains the selected permission');
-      await tap('#cmd-results [data-cmd-act="claude-mode-plan"]', true);
+      assert.strictEqual(await active(), 'toggle-quiet-host', '#148 cancelling retains the selected command');
+      await tap('#cmd-results [data-cmd-act="toggle-quiet-host"]', true);
       assert.ok(await visible('#cmd-confirm') && !await visible('#phone-menu'));
-      assert.match(await text('#cmd-confirm-text'), /plan/i);
-      assert.match(await text('#cmd-confirm-text'), /fleet|(?:every|all) (?:your |connected )?(?:pc|device|computer)/i);
+      assert.match(await text('#cmd-confirm-text'), /Quiet Host/i);
       await tap('#cmd-confirm-cancel');
       assert.ok(await visible('#cmd-modal') && !await visible('#cmd-confirm'));
       assert.deepStrictEqual(await prefs(), before, '#148 cancelling keeps the previous mode');
@@ -861,7 +862,7 @@ module.exports = {
             assert.match(summary, capacity);
           }
           assert.doesNotMatch(await text('#settings-summary'), /Antigravity/i);
-          assert.match(await text('#settings-permission'), /every connected computer/i);
+          assert.match(await text('#settings-permission'), /each chat/i);
           assert.ok(await visible('#settings-appearance #btn-palette-picker'));
           assert.ok(await visible('#view-analytics a[href="/recovery/"]'));
           assert.ok(!await visible('#settings-diagnostics #btn-sync-now'));
@@ -869,8 +870,7 @@ module.exports = {
           for (const selector of ['#btn-sync-now', '[data-open-pwa-speed]', '#btn-settings-connection']) {
             assert.ok(await visible('#settings-diagnostics ' + selector), '#148 Diagnostics offers ' + selector);
           }
-          await tap('#settings-permission-change', true);
-          assert.ok(await visible('#settings-devices[open] #settings-claude-mode-card button'));
+          assert.ok(!await visible('#settings-claude-mode-card'));
           assert.ok(!await visible('#settings-devices [data-toggle-3p-quota]'), '#148 no unsupported provider');
         }
         await back();
@@ -888,7 +888,7 @@ module.exports = {
       await tap('#phone-menu-settings');
       assert.ok(await visible('#settings-accounts') && await visible('#settings-pair'));
       assert.match(await text('#settings-accounts'), /sign in/i);
-      assert.ok(!await visible('#settings-permission') && !await visible('#settings-claude-mode-card'),
+      assert.ok(!await visible('[data-set-claude-mode]') && !await visible('#settings-claude-mode-card'),
         '#148 hide unsupported Claude permissions while disconnected');
       assert.ok(await visible('#view-analytics a[href="/recovery/"]'));
       await tap('#settings-pair', true);

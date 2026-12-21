@@ -60,7 +60,8 @@ module.exports = {
       device: { ...PC, capabilities: ['antigravity', 'claude', 'codex'] },
       devices: [{ ...PC, online: true, local: true, capabilities: ['antigravity', 'claude', 'codex'] }],
       rows: rows || [
-        row('p137-claude', 'claude', 'A Claude session 137'),
+        row('p137-claude', 'claude', 'A Claude session 137', {sessionAccess:'full'}),
+        row('p137-agy', 'antigravity', 'An Antigravity session 137', {sessionAccess:'full'}),
         row('p137-run', 'codex', 'A Codex session THEO runs 137', { readOnly: false, codexAccess: 'ask', accountMark: { exact: true, label: 'Work', accountId: ACCT_A, selection: 'pinned' } }),
         row('p137-wide', 'codex', 'A Codex session in a wide folder 137', { readOnly: false, codexAccess: 'ask', codexAccessNote: TOO_WIDE, folder: '<img src=x onerror="window.__xss137=1">' }),
         row('p137-own', 'codex', 'A Codex session from a terminal 137', { readOnly: true }),
@@ -105,6 +106,7 @@ module.exports = {
       if (id === 'p137-own') return thread(id, 'A Codex session from a terminal 137', { readOnly: true });
       if (id === 'p137-old') return thread(id, 'A Codex session of an older PC 137');
       if (id === 'p137-full') return thread(id, 'A Codex session at the default 137', { codexAccess: 'full' });
+      if (id === 'p137-agy') return { ...thread(id, 'An Antigravity session 137'), provider:'antigravity' };
       if (id === 'p137-claude') return { ...thread(id, 'A Claude session 137'), provider: 'claude' };
       return null;
     };
@@ -147,14 +149,14 @@ module.exports = {
           const { attachments, ...plain } = cmd || {};
           const rec = { ...JSON.parse(JSON.stringify(plain)), leftAt: performance.now(), answeredAt: 0 };
           window.__sent137.push(rec);
-          if (cmd && cmd.type === 'sessionAction' && cmd.subAction === 'setCodexAccess') {
+          if (cmd && cmd.type === 'sessionAction' && ['setSessionAccess','setCodexAccess'].includes(cmd.subAction)) {
             const plan = window.__pill137 || {};
             if (plan.delayMs) await new Promise((r) => setTimeout(r, plan.delayMs));
             rec.answeredAt = performance.now();
             if (plan.refuse) return { ok: false, noRetry: true, error: plan.refuse };
             if (plan.noLink) return { ok: false, mode: 'no_live_link' };
             if (plan.noAnswer) return { ok: true, mode: 'quarantined' };
-            return { ok: true, mode: 'quarantined', out: { ok: true, subAction: 'setCodexAccess', provider: 'codex', id: cmd.id, access: plan.access || cmd.access, wanted: cmd.access, ...(plan.note ? { note: plan.note } : {}), running: Boolean(plan.running) } };
+            return { ok: true, mode: 'quarantined', out: { ok: true, subAction: cmd.subAction, provider: cmd.provider, id: cmd.id, access: plan.access || cmd.access, wanted: cmd.access, ...(plan.note ? { note: plan.note } : {}), running: Boolean(plan.running) } };
           }
           rec.answeredAt = performance.now();
           return { ok: true, mode: 'quarantined', ...(cmd && cmd.type === 'send' && cmd.newSession ? { id: 'p137-new', threadId: 'p137-new', provider: 'codex' } : {}) };
@@ -448,6 +450,18 @@ module.exports = {
       await openSession('p137-claude', 'An earlier answer in p137-claude.');
       const onClaude = await pill();
       assert.deepStrictEqual([onClaude.shown, onClaude.claude], [false, true], `#137 a Claude session keeps its own pill and has no Codex one: ${JSON.stringify(onClaude)}`);
+      await evalJs('window.__pill137 = null');
+      for (const [provider, id] of [['claude','p137-claude'], ['antigravity','p137-agy']]) {
+        if (id === 'p137-agy') await openSession(id, 'An earlier answer in p137-agy.');
+        const selector = '[data-session-access-open="'+provider+'"]';
+        assert.match(await evalJs(`document.querySelector('${selector}').innerText`), /Full access/);
+        await evalJs(`document.querySelector('${selector}').click()`);
+        await evalJs(`document.querySelector('[data-session-access-set="auto"]').click()`);
+        await sleep(160);
+        assert.match(await evalJs(`document.querySelector('${selector}').innerText`), /Auto/);
+        const writes = (await sent()).filter(c => ['setSessionAccess','setClaudePermissionMode'].includes(c.subAction || c.type));
+        assert.deepStrictEqual(writes.map(c => [c.sessionId,c.provider,c.access,c.targetDeviceId,c.liveOnly]), [[id,provider,'auto',PC.id,true]]);
+      }
       // The command itself is refused for a session THEO only reads, whatever calls it.
       const forced = await evalJs(`window.__theoTestWs.dispatchRemoteCommand({ type: 'sessionAction', subAction: 'setCodexAccess', action: 'setCodexAccess', id: 'p137-own', sessionId: 'p137-own', provider: 'codex', access: 'folder' }).then((r) => ({ ok: r && r.ok, blocked: r && r.blocked }))`);
       assert.deepStrictEqual([forced.ok, (await sent()).filter((c) => c.subAction === 'setCodexAccess').length], [false, 0], `#137 a level is never sent for a read-only session: ${JSON.stringify(forced)}`);
@@ -463,11 +477,11 @@ module.exports = {
       const acctsGone = await acctPills();
       assert.deepStrictEqual(acctsGone.map((a) => [a.id, a.active]), [[ACCT_A, false]], `#137 with the picked account gone the picker returns to Auto: ${JSON.stringify(acctsGone)}`);
       await closeSelector();
-      assert.strictEqual((await pill()).level, 'folder', '#137 a new draft starts at the level last picked on this device');
+      assert.strictEqual((await pill()).level, 'full', '#137 a new draft starts with its own default');
       await sent();
       await typeAndSend('after the account left 137');
       const noAcct = (await sent()).filter((c) => c.type === 'send');
-      assert.deepStrictEqual(noAcct.map((c) => [c.provider, c.newSession, c.accountId, c.codexAccess]), [['codex', true, undefined, 'folder']], `#137 the message names no account that is gone: ${JSON.stringify(noAcct)}`);
+      assert.deepStrictEqual(noAcct.map((c) => [c.provider, c.newSession, c.accountId, c.codexAccess]), [['codex', true, undefined, 'full']], `#137 the message names no account that is gone: ${JSON.stringify(noAcct)}`);
 
       // A PC that takes no level (a build before the pill): no pill on a draft, and the message names none.
       srv.mockStatePayload = stateWith({ levels: false });

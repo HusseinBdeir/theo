@@ -5074,66 +5074,68 @@
     }
   }
 
-  // Fleet bypass is shared. Without bypass the Antigravity runner requests
-  // review, even when Claude uses its own Auto or Plan policy.
-  function fleetAccessMenuModel(btn) {
-    const agy = btn.id === 'composer-agy-mode-btn';
-    const current = S.getEffectiveClaudePermissionMode();
-    const levels = [
-      { id: 'bypassPermissions', label: 'Full access', short: 'Full', cls: 'is-full',
-        desc: 'Claude Code and Antigravity can run commands without asking.' },
-      { id: 'auto', label: agy ? 'Review' : 'Auto', cls: 'is-ask',
-        desc: 'Antigravity requests review. Claude Code checks sensitive actions automatically.' }
-    ];
-    if (!levels.some(l => l.id === current)) {
-      const label = { plan: 'Plan only', acceptEdits: 'Accept edits', default: 'Ask first' }[current] || 'Custom';
-      levels.push({ id: current, label: agy ? 'Review' : label, cls: 'is-ask',
-        desc: `Current policy for Claude Code is ${label}. Antigravity requests review.` });
-      if (agy) levels[1].label = 'Claude Auto';
+  // All providers share the composer menu and send barrier. Only offer
+  // policies the provider can enforce on both new and resumed turns.
+  const nativeAccessLevels = {
+    claude: [
+      { id: 'full', label: 'Full access', short: 'Full', cls: 'is-full', desc: 'Claude Code can run commands without asking.' },
+      { id: 'auto', label: 'Auto', cls: 'is-ask', desc: 'Claude Code checks sensitive actions automatically.' },
+      { id: 'ask', label: 'Ask first', short: 'Ask', cls: 'is-ask', desc: 'Claude Code asks for actions that need permission under its normal rules.' }
+    ],
+    antigravity: [
+      { id: 'full', label: 'Full access', short: 'Full', cls: 'is-full', desc: 'Antigravity can run commands without asking.' },
+      { id: 'auto', label: 'Auto', cls: 'is-ask', desc: 'Antigravity evaluates tool requests automatically.' }
+    ]
+  };
+  const draftAccess = new Map(Object.entries(S.prefs.draftSessionAccess || {}));
+  function saveDraftAccess() {
+    S.prefs.draftSessionAccess = Object.fromEntries(draftAccess);
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+  }
+  function sessionAccessMenuModel(provider) {
+    const levels = nativeAccessLevels[provider];
+    if (!levels) return null;
+    const sid = String(S.prefs.selectedThreadId || '');
+    const draft = S.isNewSessionMode?.() || !sid || sid === '__home__' || sid === '__new__';
+    const key = provider + ':' + currentComposerDraftKey();
+    let current = levels.find(l => l.id === draftAccess.get(key))?.id || 'full';
+    if (!draft) {
+      const row = (S.appState?.rows || []).find(r => r.id === sid) || S.threadsCache?.[sid];
+      if (!row || row.provider !== provider || isReadOnlySession(sid)) return null;
+      const local = sessionAccessLocal.get(sid);
+      current = local?.until > Date.now() ? local.access : row.sessionAccess;
+      if (!levels.some(l => l.id === current)) return null;
     }
-    if (agy && S.prefs.agyComposerMode === 'plan') {
-      const shared = levels.find(l => l.id === current);
-      return { heading: 'Antigravity on this device', current: 'legacy', levels: [
-        { id: 'legacy', label: 'Plan only', cls: 'is-read', desc: 'Keep your saved planning restriction.' },
-        { id: 'restore', label: `Use fleet access (${shared.label})`, desc: 'Remove the saved planning restriction on this device.' }
-      ], note: 'Use /plan for a single planning request.' };
-    }
-    return { heading: 'Access on all computers', current, levels,
-      note: 'Applies to Claude Code and Antigravity on every connected computer. Use /plan for one message.' };
+    return {heading:'Session access', current, levels, provider, key, sessionId:draft ? '' : sid,
+      note:'Only this session. Changes apply to the next turn. Use /plan for one message.'};
   }
 
-  function handleFleetAccessClick(e) {
-    const fleetBtn = e.target.closest('[data-fleet-access-open]');
-    if (fleetBtn) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (fleetBtn.hidden || S.isShellNavigationBlocked()) return true;
+  function handleSessionAccessClick(e) {
+    const btn = e.target.closest('[data-session-access-open]');
+    const pick = e.target.closest('[data-session-access-set]');
+    if (!btn && !pick) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    const owner = btn || S.$(pick.dataset.accessOwner);
+    if (pick) S.closeIdeContextMenu();
+    if (!owner || owner.hidden || S.isPinLocked() || S.isShellNavigationBlocked()) return true;
+    const model = sessionAccessMenuModel(owner.dataset.sessionAccessOpen);
+    if (!model) return true;
+    if (btn) {
       S.closeComposerPlusMenu?.();
       S.haptic(8);
-      S.openComposerAccessMenu(fleetBtn, fleetAccessMenuModel(fleetBtn), true);
-      return true;
-    }
-    const fleetPick = e.target.closest('[data-fleet-access-set]');
-    if (fleetPick) {
-      e.preventDefault();
-      e.stopPropagation();
-      const owner = S.$(fleetPick.dataset.accessOwner);
-      S.closeIdeContextMenu();
-      if (S.isShellNavigationBlocked() || !owner || owner.hidden || !owner.hasAttribute('data-fleet-access-open')) return true;
-      const model = fleetAccessMenuModel(owner);
-      const choice = model.levels.find(l => l.id === fleetPick.dataset.fleetAccessSet);
-      if (!choice || choice.id === model.current) return true;
-      if (choice.id === 'restore') {
-        if (window.confirm(`${choice.label} for Antigravity on this device? This removes your saved Plan restriction.`)) {
-          cycleAntigravityComposerMode();
-        }
-        return true;
+      S.openComposerAccessMenu(owner, model, true);
+    } else if (pick.dataset.accessTarget === (model.sessionId || model.key)) {
+      const level = model.levels.find(l => l.id === pick.dataset.sessionAccessSet);
+      if (!level || level.id === model.current) return true;
+      if (model.sessionId) void changeSessionAccess(model.sessionId, level, model.provider, model.levels);
+      else {
+        draftAccess.set(model.key, level.id);
+        saveDraftAccess();
+        renderChatView(false);
       }
-      if (!window.confirm(`Change access for Claude Code and Antigravity on every connected computer? ${choice.desc}`)) return true;
-      void S.setFleetClaudeModeRemote(choice.id);
-      return true;
     }
-    return false;
+    return true;
   }
 
   function renderComposerAccessButton(btn, lvl, tip, aria) {
@@ -5155,7 +5157,8 @@
         ? /*parity:composer_mode_pill*/ /*codex:own*/ provKey !== 'claude'
         : /*parity:composer_mode_pill*/ /*codex:own*/ provKey !== 'antigravity';
       if (btn.hidden) continue;
-      const model = fleetAccessMenuModel(btn);
+      const model = sessionAccessMenuModel(provKey);
+      if (!model) { btn.hidden = true; continue; }
       const lvl = model.levels.find(l => l.id === model.current);
       renderComposerAccessButton(btn, lvl, `${model.heading} \u00b7 ${lvl.label}. ${lvl.desc}`,
         `${model.heading} \u00b7 ${lvl.label}. Choose access.`);
@@ -5183,7 +5186,7 @@
       let raised = '';
       if (control) {
         const current = (control.querySelector('.agy-mode-long') || control).textContent.trim();
-        const scope = control === codexAccessBtn ? 'Session access' : fleetAccessMenuModel(control).heading;
+        const scope = 'Session access';
         access.textContent = scope + ' \u00b7 ' + current + '  \u203a';
         if (control.classList.contains('is-full')) raised = current;
         access.onclick = event => {
@@ -5314,7 +5317,7 @@
   // else still asks), Read only (Codex runs commands without asking and its sandbox blocks their file writes). So
   // the pill only ever restricts a session. The PC that runs the session keeps the choice (its row says `codexAccess`) and reads it at the session's
   // next turn, so a message to a session that exists never names a level: only the pill's own command changes it. A
-  // new session's first message names the level its draft shows (the owner's last choice on this device, in prefs).
+  // new session's first message names the level its draft shows and clears that draft choice after sending.
   // The words say what a level does not do as well: on Windows Codex's sandbox limits what a command may write, not
   // what it may read or reach over the network (theo-hub test/codex-runs.test.cjs section 17 holds that fact). So
   // the two levels that stop asking are a guard against accidents, never a security wall: a command can read THEO's
@@ -5345,10 +5348,10 @@
   const codexAccessLevelOf = (id) => CODEX_ACCESS_LEVELS.find((l) => l.id === id) || null;
   // What this page asked the PC for, until the PC's own row says it: { access, note, until }. A choice on its way is
   // kept longer than one the PC has answered (its next list carries the answer).
-  const codexAccessLocal = new Map();
+  const sessionAccessLocal = new Map();
   // The pill's command on its way to the PC, by session, as a promise of whether the PC took it: a message typed
   // right after a tap waits for it, and is not sent when the level did not change.
-  const codexAccessPending = new Map();
+  const sessionAccessPending = new Map();
 
   // The pill's state for the open view: { kind: 'draft' | 'session' | '', sessionId, level, note }.
   //   'draft': a new Codex session's own draft, on a PC that takes a level;
@@ -5368,9 +5371,9 @@
     const row = (S.appState?.rows || []).find((r) => r && r.id === sel) || null;
     const rec = row || S.threadsCache?.[sel] || null;
     if (!rec || /*parity:composer_mode_pill*/ S.providerOfFeature(rec.provider, 'composer_mode_pill') !== 'codex') return none;
-    const local = codexAccessLocal.get(sel);
+    const local = sessionAccessLocal.get(sel);
     if (local && local.until > Date.now()) return { kind: 'session', sessionId: sel, level: local.access, note: local.note || '' };
-    if (local) codexAccessLocal.delete(sel);
+    if (local) sessionAccessLocal.delete(sel);
     const level = codexAccessLevelOf(String(rec.codexAccess || ''))?.id || '';
     if (!level) return none;
     return { kind: 'session', sessionId: sel, level, note: String(rec.codexAccessNote || '') };
@@ -5424,41 +5427,45 @@
       return false;
     }
     if (ctx.level === lvl.id && !ctx.note) return true;
-    codexAccessLocal.set(sid, { access: lvl.id, note: '', until: Date.now() + 60 * 1000 });
+    return changeSessionAccess(sid, lvl, 'codex', CODEX_ACCESS_LEVELS);
+  }
+
+  async function changeSessionAccess(sid, lvl, provider, levels) {
+    if (sessionAccessPending.has(sid) || sid.startsWith('draft-')) return false;
+    sessionAccessLocal.set(sid, { access: lvl.id, note: '', until: Date.now() + 60 * 1000 });
     renderChatView(false);
-    const outcome = sendCodexAccessToPc(sid, lvl);
-    codexAccessPending.set(sid, outcome);
+    const outcome = sendAccessToPc(sid, lvl, provider, levels);
+    sessionAccessPending.set(sid, outcome);
     const took = await outcome;
-    if (codexAccessPending.get(sid) === outcome) codexAccessPending.delete(sid);
+    if (sessionAccessPending.get(sid) === outcome) sessionAccessPending.delete(sid);
     return took;
   }
 
   // The pill's command, sent and answered: true when the PC took the choice (the pill then shows the PC's word).
-  async function sendCodexAccessToPc(sid, lvl) {
-    // Over a live link or not at all (`liveOnly`): a choice of what Codex may do without asking is never left in
+  async function sendAccessToPc(sid, lvl, provider, levels) {
+    // A live-only access change must never be left in
     // the cloud queue or this device's outbox to land later, unseen.
-    const sentCmd = S.dispatchRemoteCommand({
-      type: 'sessionAction',
-      action: 'setCodexAccess',
-      subAction: 'setCodexAccess',
-      id: sid,
-      sessionId: sid,
-      provider: 'codex',
-      access: lvl.id,
-      liveOnly: true
-    });
+    const action = /*parity:composer_mode_pill*/ provider === 'codex' ? 'setCodexAccess' : 'setSessionAccess';
     let res = null;
     try {
-      res = await sentCmd;
+      res = await S.dispatchRemoteCommand({
+        type: 'sessionAction',
+        action, subAction: action,
+        id: sid,
+        sessionId: sid,
+        provider,
+        access: lvl.id,
+        liveOnly: true
+      });
     } catch {}
     const out = res?.out && typeof res.out === 'object' ? res.out : {};
-    // A later tap on the same session has taken over the pill: this answer only reports a failure.
-    const stillMine = codexAccessLocal.get(sid)?.access === lvl.id;
-    const applied = codexAccessLevelOf(String(out.access || ''));
+    // Only the pending choice can update this session.
+    const stillMine = sessionAccessLocal.get(sid)?.access === lvl.id;
+    const applied = levels.find(l => l.id === out.access);
     // Only the PC's own answer changes the pill: no answer (no live link, a timeout, an older PC) puts it back to
     // what the PC's list says.
     if (!res || res.ok === false || out.ok === false || !applied) {
-      if (stillMine) codexAccessLocal.delete(sid);
+      if (stillMine) sessionAccessLocal.delete(sid);
       renderChatView(false);
       const why =
         res?.mode === 'no_live_link'
@@ -5472,26 +5479,17 @@
     }
     const note = String(out.note || '').trim();
     // The PC answered: its word, held only until its next list carries the same.
-    if (stillMine) codexAccessLocal.set(sid, { access: applied.id, note, until: Date.now() + 20 * 1000 });
+    if (stillMine) sessionAccessLocal.set(sid, { access: applied.id, note, until: Date.now() + 20 * 1000 });
     renderChatView(false);
     S.showToast?.(note || `${applied.label}: ${applied.desc}${out.running ? ' From the next message.' : ''}`);
     // Taken: the level picked, or Ask each time in its place (the PC's answer for a folder it will not open up).
     return applied.id === lvl.id || applied.id === 'ask';
   }
 
-  // Older clients stored Plan across messages. Only an explicit, confirmed
-  // return to fleet access clears that restriction.
-  function cycleAntigravityComposerMode() {
-    if (S.isPinLocked?.() || S.prefs.agyComposerMode !== 'plan') return;
-    S.prefs.agyComposerMode = 'orchestrator';
-    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
-    syncComposerModeControls('antigravity');
-  }
-
   function composerRequestMode(provider, prompt) {
     const planning = /^\/plan(?:\s|$)/i.test(prompt.trim());
     if (/*parity:composer_mode_pill*/ /*codex:none*/ provider === 'antigravity') {
-      return planning || S.prefs.agyComposerMode === 'plan' ? 'plan' : 'orchestrator';
+      return planning ? 'plan' : 'orchestrator';
     }
     if (/*parity:composer_mode_pill*/ /*codex:none*/ provider === 'claude' && planning) return 'plan';
     return undefined;
@@ -11678,9 +11676,9 @@
     { id: '/opus-audit', label: '/opus-audit', desc: 'Route Cross-Check to healthiest Opus 5.5 pool', kind: 'action', act: 'opus-audit', baseWeight: 73.5 },
     { id: '/opus-propagate', label: '/opus-propagate', desc: 'Route 5-vertical propagation to healthiest Opus 5.5 pool', kind: 'action', act: 'opus-propagate', baseWeight: 73.4 },
     { id: '/opus-prose', label: '/opus-prose', desc: 'Route EN | عربي | FR or docs to healthiest Opus 5.5 pool', kind: 'action', act: 'opus-prose', baseWeight: 73.3 },
-    { id: '/mode-bypass', label: '/mode-bypass', desc: 'Fleet Claude Mode: Bypass (full control across every PC)', kind: 'action', act: 'claude-mode-bypass', baseWeight: 73 },
-    { id: '/mode-auto', label: '/mode-auto', desc: 'Fleet Claude Mode: Auto (classifier safety check across every PC)', kind: 'action', act: 'claude-mode-auto', baseWeight: 71 },
-    { id: '/mode-plan', label: '/mode-plan', desc: 'Fleet Claude Mode: Plan (read-only planning across every PC)', kind: 'action', act: 'claude-mode-plan', baseWeight: 70 },
+
+
+
     { id: '/inspector', label: '/inspector', desc: 'Toggle Split Inspector (Files & Preview, Git, Tasks & Outline)', kind: 'action', act: 'inspector', baseWeight: 72 },
     { id: '/bgtasks', label: '/bgtasks', desc: 'Inspect live background tasks & subagents', kind: 'action', act: 'bgtasks', baseWeight: 68 },
     { id: '/stop', label: '/stop', desc: 'Interrupt the currently running session', kind: 'action', act: 'stop', baseWeight: 64 },
@@ -12088,12 +12086,6 @@
         S.applyOpusWorkloadRoute('propagate');
       } else if (item.act === 'opus-prose') {
         S.applyOpusWorkloadRoute('prose');
-      } else if (item.act === 'claude-mode-bypass') {
-        await S.setFleetClaudeModeRemote('bypassPermissions');
-      } else if (item.act === 'claude-mode-auto') {
-        await S.setFleetClaudeModeRemote('auto');
-      } else if (item.act === 'claude-mode-plan') {
-        await S.setFleetClaudeModeRemote('plan');
       } else if (item.act === 'bgtasks') {
         const ctxPop = S.$('ctx-popover');
         if (ctxPop) ctxPop.hidden = true;
@@ -18645,14 +18637,14 @@
       S.showToast(readOnlySessionNote(S.prefs.selectedThreadId));
       return;
     }
-    // A Codex pill tapped just before Send: its command reaches the PC first, so this message's turn runs at the
+    // A permission pill tapped just before Send: its command reaches the PC first, so this message's turn runs at the
     // level the pill shows. When the PC did not take the choice the message is not sent (it would run at the level
     // the owner had just moved away from); the text stays in the box.
     const pillSid = S.isNewSessionMode?.() ? '' : String(S.prefs.selectedThreadId || '');
-    if (pillSid && codexAccessPending.has(pillSid)) {
+    if (pillSid && sessionAccessPending.has(pillSid)) {
       let pillTook = false;
       try {
-        pillTook = (await codexAccessPending.get(pillSid)) === true;
+        pillTook = (await sessionAccessPending.get(pillSid)) === true;
       } catch {}
       if (String(S.prefs.selectedThreadId || '') !== pillSid || S.isNewSessionMode?.()) return;
       if (!pillTook) {
@@ -18869,7 +18861,12 @@
     const provider = isNew
       ? choice?.provider || newModeProv || 'antigravity'
       : activeRow?.provider || S.threadsCache[S.prefs.selectedThreadId]?.provider || 'antigravity';
-    const requestMode = composerRequestMode(provider, rawText);
+    const draftPolicy = isNew ? sessionAccessMenuModel(provider) : null;
+    // Older hosts understand the first turn's mode even before the update
+    // that saves the choice under the new conversation ID.
+    const requestMode = draftPolicy && draftPolicy.current !== 'full' && !/^\/plan(?:\s|$)/i.test(rawText)
+      ? (draftPolicy.current === 'ask' ? 'default' : 'auto')
+      : composerRequestMode(provider, rawText);
     const targetId = isNew ? '' : S.prefs.selectedThreadId;
     const modelCfg = choice?.modelCfg || S.getEffectiveSessionModelConfig(activeRow, provider, isNew);
     // An existing Claude chat whose account the owner picked in its own model picker since its last message sends
@@ -19171,7 +19168,7 @@
         // A session this page just started takes messages (a Codex one reads so until its PC's own row says it).
         readOnly: false,
         // (A Codex one shows the level it was sent with until its PC's row says its own.)
-        ...(newCodexAccess ? { codexAccess: newCodexAccess } : {}),
+        ...(newCodexAccess ? { codexAccess: newCodexAccess } : draftPolicy ? { sessionAccess: draftPolicy.current } : {}),
         title: cleanTitle,
         model: modelCfg.displayLabel,
         effort: modelCfg.effort,
@@ -19456,7 +19453,7 @@
       ...(stagedAccountId ? { accountId: stagedAccountId } : {}),
       ...(accountMove ? { accountId: accountMove.to, switchFromAccountId: accountMove.from } : {}),
       ...(expectOwnFolder ? { expectOwnFolder: true } : {}),
-      ...(newCodexAccess ? { codexAccess: newCodexAccess } : {}),
+      ...(newCodexAccess ? { codexAccess: newCodexAccess } : draftPolicy ? { sessionAccess: draftPolicy.current } : {}),
       prompt: text,
       group: targetGroupId || undefined,
       groupName: targetGroupName || undefined,
@@ -19654,6 +19651,11 @@
       setTimeout(() => S.syncData(), 12000);
     }
 
+    if (draftPolicy && draftAccess.delete(draftPolicy.key)) saveDraftAccess();
+    if (newCodexAccess) {
+      delete S.prefs.codexAccessMode;
+      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    }
     // A Codex turn the PC runs at another level than the one chosen says why (Work in folder in a folder too wide
     // for it runs as Ask each time).
     const codexAccessNote = isNew ? String(res?.out?.codexAccessNote || '').trim() : '';
@@ -21756,7 +21758,7 @@
     publicTurnSig,
     onStreamDetailsToggle,
     codexAccessMenuModel,
-    handleFleetAccessClick,
+    handleSessionAccessClick,
     countDraftSelections,
     extractQuestionsStepIndex,
     flushComposerDraftSave,

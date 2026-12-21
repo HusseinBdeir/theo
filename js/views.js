@@ -6630,17 +6630,6 @@
         sheet.close();
       }
     }, true);
-    // A permission change that reaches every computer says so and waits for a yes, wherever its buttons are drawn
-    // (Settings, connection details), on every screen. The mode already on is not asked about.
-    document.addEventListener('click', e => {
-      const btn = e.target.closest?.('[data-set-claude-mode]');
-      if (!btn || btn.classList.contains('is-active') || S.isShellNavigationBlocked()) return;
-      const label = (S.CLAUDE_PERM_MODES || []).find(m => m.id === btn.dataset.setClaudeMode)?.label || btn.textContent.trim();
-      if (!window.confirm(`Set Claude Code permissions to ${label} on every connected computer?`)) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    }, true);
   }
 
   function phoneNavigate(from, to) {
@@ -8719,7 +8708,7 @@
   // the capacity it has left and anything restricting it, then the connection and the permission scope, each beside
   // the step that changes it. Quotas open in Accounts & usage and the device detail below opens on demand. Sign-in,
   // pairing and recovery stay reachable from here with nothing connected. A provider with no signed-in account has
-  // no line, and the permission line shows only where Claude Code is signed in.
+  // no line, and the access line explains where to change a session.
   let settingsSummaryBound = false;
   function renderSettingsSummary() {
     const box = S.$('settings-summary');
@@ -8761,8 +8750,8 @@
       : '') + (!paired || offline
       ? `<button type="button" class="${paired ? 'btn-ghost-sm' : 'btn-brass-sm'}" id="settings-pair" data-settings-act="pair">Pair</button>`
       : '');
-    const claudeOn = hasSignedInProviderRemote('claude');
-    const mode = claudeOn ? (S.CLAUDE_PERM_MODES || []).find((x) => x.id === S.getEffectiveClaudePermissionMode()) : null;
+
+
     S.domPatch.setHtml(box, `
       <div class="settings-summary-row is-head">
         <span class="settings-summary-copy">
@@ -8779,13 +8768,12 @@
         </span>
         <span class="settings-summary-acts">${connAct}</span>
       </div>
-      ${mode ? `<div class="settings-summary-row" id="settings-permission">
+      <div class="settings-summary-row" id="settings-permission">
         <span class="settings-summary-copy">
-          <span class="settings-appearance-title">Claude Code permissions · ${S.esc(mode.label)}</span>
-          <span class="settings-appearance-sub">Applies to every connected computer</span>
+          <span class="settings-appearance-title">Session access</span>
+          <span class="settings-appearance-sub">Choose access beside the model in each chat. On a phone, open Setup.</span>
         </span>
-        <button type="button" class="btn-ghost-sm" id="settings-permission-change" data-settings-act="permission">Change</button>
-      </div>` : ''}`);
+      </div>`);
     const detail = S.$('settings-devices');
     if (detail) {
       // Open where there is room, and whenever pairing or the connection needs attention; otherwise on demand
@@ -8808,9 +8796,9 @@
       }
       const open = S.$('settings-devices');
       if (open) open.open = true;
-      const target = act === 'pair' ? S.$('input-pair-six-code') : S.$('settings-claude-mode-card');
+      const target = S.$('input-pair-six-code');
       target?.scrollIntoView({ block: 'center' });
-      (act === 'pair' ? target : target?.querySelector('button'))?.focus({ preventScroll: true });
+      target?.focus({ preventScroll: true });
     });
   }
 
@@ -8853,15 +8841,8 @@
 
       const hide3pSettings = S.isThirdPartyQuotaHidden();
       // A provider's own controls show only where that provider is signed in (docs/premium-experience.md Wave 3)
-      const showClaudeControls = hasSignedInProviderRemote('claude');
       const showAgyControls = hasSignedInProviderRemote('antigravity');
       pairingGrid.innerHTML = `
-        <div class="pairing-card claude-fleet-mode-card" id="settings-claude-mode-card"${showClaudeControls ? '' : ' hidden'}>
-          <div class="eyebrow">Fleet Claude Permission Mode</div>
-          <p class="meta-timestamp" style="margin:6px 0">One tap switches Claude Code across every paired PC, phone CLI run, and open tab through THEO Store on Cloudflare. A PC that is offline picks up the new mode as soon as it reconnects.</p>
-          ${showClaudeControls ? S.renderClaudeModeSelectorHtml('settings') : ''}
-        </div>
-
         <div class="pairing-card" id="settings-agy-3p-quota-card"${showAgyControls ? '' : ' hidden'}>
           <div class="eyebrow">Antigravity Quota Display</div>
           <p class="meta-timestamp" style="margin:6px 0">Show Gemini models together with the separate Claude &amp; GPT third-party quota pool, or hide the third-party pool across all THEO views.</p>
@@ -9252,7 +9233,6 @@
     const phone = S.isPhoneHome();
     const tid = S.cleanTargetThreadId?.(S.prefs.selectedThreadId) || '';
     const inThread = Boolean(S.prefs.activeTab === 'chat' && tid && !S.isNewSessionMode());
-    const curMode = S.getEffectiveClaudePermissionMode();
     const pf = S.getUnifiedFleetDevices?.() || [];
     const quietTarget =
       (S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
@@ -9312,15 +9292,6 @@
             { act: 'pin-chat', guard: 'state', title: 'Pin or unpin this chat', sub: 'In the session list', aliases: ['Pin / Unpin Active Chat in Session List'] }
           ]
         : []),
-      ...S.CLAUDE_PERM_MODES.map((m) => ({
-        act: `claude-mode-${m.id === 'bypassPermissions' ? 'bypass' : m.id}`,
-        guard: 'scope',
-        current: curMode === m.id,
-        title: `Claude permissions: ${m.label}`,
-        sub: `${curMode === m.id ? 'On now · ' : ''}Every connected computer · ${m.desc}`,
-        confirm: `Set Claude Code permissions to ${m.label} on every connected computer?`,
-        aliases: [`Fleet Claude Mode: ${m.label}`, `mode ${m.label}`]
-      })),
       ...(quietTarget
         ? [{
             act: 'toggle-quiet-host',

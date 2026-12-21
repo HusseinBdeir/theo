@@ -11,9 +11,9 @@ THEO manages Codex, Claude Code and Google Antigravity sessions across paired co
 
 ## Writing on a phone
 
-Tap the line above **Message** to check where a new message will go, choose a model or account, or review access. A pinned account or raised access appears on the line. A reply keeps its destination in the conversation header. Changing fleet permissions affects every connected computer and requires confirmation in setup.
+Tap the line above **Message** to check where a new message will go, choose a model or account, or review access. A pinned account or raised access appears on the line. A reply keeps its destination in the conversation header.
 
-The access button beside the model shows the current permission level. On a phone, open Setup to see the choices. **Full access** lets the provider run commands without asking. Codex access belongs to the session. Claude Code and Antigravity share a setting across connected computers. Changing it requires confirmation. With bypass off, Antigravity requests review while Claude Code follows its selected policy. If you previously saved **Plan only** for Antigravity, select **Use fleet access** to remove that restriction on this device.
+The access button beside the model shows the current permission level. On a phone, open Setup to see the choices. **Full access** lets the provider run commands without asking. New sessions start with Full access. Each session keeps its own choice on its host. A change applies on the next turn and leaves other sessions and computers alone. Claude Code offers Auto and Ask first. Antigravity offers Auto. Codex offers Ask each time, Work in folder and Read only. Use `/plan` for a single planning request.
 
 Start a message with `/plan` to request a plan. Claude Code and Antigravity use planning mode for that turn. Codex receives the prompt with its session access unchanged. **Orchestrate** opens the separate THEO job panel for all providers.
 
@@ -31,7 +31,7 @@ On desktop and phone, search results show the most recently active session first
 
 Open **Menu → Search THEO** or press **Ctrl+K** or **⌘K** on desktop. Choose a recent conversation, type a title, or enter at least three characters to also search message text. For tools, choose **All commands** or type the action name. Use **Find** in a conversation to search just that thread.
 
-Search asks you to confirm a fleet permission change before applying it to all connected computers. Reading an alert leaves the decision in **Needs you**. If the computer refuses an approval or denial, reopen the request there. A queued decision is still waiting for confirmation.
+Reading an alert leaves the decision in **Needs you**. If the computer refuses an approval or denial, reopen the request there. A queued decision is still waiting for confirmation.
 
 Use **Menu → Settings & devices** for appearance and open **Diagnostics** there for manual sync and PWA Speed.
 

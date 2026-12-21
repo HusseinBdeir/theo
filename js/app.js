@@ -225,7 +225,6 @@
     threadModelConfig: {},
     standbyPrestageUndoByProv: {},
     claudePermissionMode: null,
-    agyComposerMode: 'orchestrator',
     hideThirdPartyQuota: false,
     accountSortByHeadroom: false,
     foldedAccountProviders: [],
@@ -1079,28 +1078,7 @@
     }
   }
 
-  const CLAUDE_PERM_MODES = [
-    {
-      id: 'bypassPermissions',
-      label: 'Bypass',
-      desc: 'Full autonomous control across every PC (zero safety prompts)'
-    },
-    {
-      id: 'auto',
-      label: 'Auto',
-      desc: 'Classifier safety check on sensitive actions across every PC'
-    },
-    {
-      id: 'plan',
-      label: 'Plan',
-      desc: 'Read-only planning mode across every PC (no edits or shell writes)'
-    }
-  ];
-  const CLAUDE_PERM_EXTRA_LABELS = {
-    acceptEdits: 'Accept Edits',
-    default: 'Ask Every Tool'
-  };
-
+  // Read legacy snapshots for compatibility. Session access lives on the host row.
   function normalizeClaudePermModeClient(raw) {
     const v = String(raw || '').trim();
     if (!v) return '';
@@ -1152,56 +1130,12 @@
   }
 
   let claudeModeState = { ...bootClaudeModeFields };
-  let pendingClaudeModeOverride = null;
-  let claudeModeMutationSeq = 0;
-  let claudeModeWriteChain = Promise.resolve();
-
-  function getEffectiveClaudePermissionMode() {
-    if (
-      pendingClaudeModeOverride &&
-      Date.now() - Number(pendingClaudeModeOverride.setAt || 0) < 15000
-    ) {
-      return pendingClaudeModeOverride.defaultMode;
-    }
-    return claudeModeState.defaultMode || 'bypassPermissions';
-  }
-
-  function getClaudeModeDisplayLabel(modeId) {
-    const clean = normalizeClaudePermModeClient(modeId) || 'bypassPermissions';
-    const found = CLAUDE_PERM_MODES.find((m) => m.id === clean);
-    if (found) return found.label;
-    return CLAUDE_PERM_EXTRA_LABELS[clean] || clean;
-  }
-
   function ingestClaudePermissionModeDoc(rawDoc, opts = {}) {
     const parsed = extractClaudeModeFields(rawDoc);
     if (!parsed) return false;
     const now = Date.now();
 
-    if (
-      pendingClaudeModeOverride &&
-      now - Number(pendingClaudeModeOverride.setAt || 0) >= 15000
-    ) {
-      pendingClaudeModeOverride = null;
-    }
-
     if (!opts.forceLocal) {
-      if (pendingClaudeModeOverride) {
-        if (parsed.defaultMode === pendingClaudeModeOverride.defaultMode) {
-          if (parsed.rev >= pendingClaudeModeOverride.minRev && parsed.rev > 0) {
-            pendingClaudeModeOverride = null;
-          }
-        } else {
-          const authoritativeExternal =
-            (opts.fromWsFrame || opts.fromStore || opts.fromStoreAck) &&
-            parsed.rev >= Math.max(claudeModeState.rev, pendingClaudeModeOverride.minRev);
-          if (!authoritativeExternal) {
-            return false;
-          }
-          pendingClaudeModeOverride = null;
-        }
-      }
-
       if (claudeModeState.rev > 0) {
         if (parsed.rev <= 0 || parsed.rev < claudeModeState.rev) {
           return false;
@@ -1248,290 +1182,6 @@
     return changed;
   }
 
-  function renderClaudeModeSelectorHtml(variant = 'settings') {
-    const activeMode = getEffectiveClaudePermissionMode();
-    const activeEntry = CLAUDE_PERM_MODES.find((m) => m.id === activeMode);
-    const extraLabel = !activeEntry ? CLAUDE_PERM_EXTRA_LABELS[activeMode] || '' : '';
-    const buttonsHtml = CLAUDE_PERM_MODES.map((m) => {
-      const isSelected = activeMode === m.id;
-      return `<button type="button" class="claude-mode-seg-btn${isSelected ? ' is-active' : ''}" data-set-claude-mode="${esc(m.id)}" aria-pressed="${isSelected ? 'true' : 'false'}" aria-label="Switch fleet Claude Code mode to ${esc(m.label)}: ${esc(m.desc)}">${esc(m.label)}</button>`;
-    }).join('');
-    const extraPillHtml = extraLabel
-      ? `<span class="claude-mode-extra-pill" aria-label="Externally configured Claude permission mode">${esc(extraLabel)}</span>`
-      : '';
-
-    // Accounts & Usage cards (desktop sidebar, Pulse) carry no mode row: the composer's mode pill shows it in the chat.
-    if (variant === 'modal') {
-      return `
-        <div class="claude-mode-bar is-modal" role="group" aria-label="Fleet Claude permission mode">
-          <div class="claude-mode-head">
-            <span class="claude-mode-kicker">Fleet Claude Mode</span>
-            ${extraPillHtml}
-          </div>
-          <div class="claude-mode-seg">${buttonsHtml}</div>
-        </div>
-      `;
-    }
-    const activeDesc = activeEntry
-      ? activeEntry.desc
-      : `Custom shared mode (${extraLabel || activeMode}) — tap Bypass, Auto, or Plan to switch fleet-wide.`;
-    const revMeta =
-      claudeModeState.rev > 0
-        ? `Store rev ${claudeModeState.rev}${claudeModeState.updatedAt ? ` · ${timeAgo(claudeModeState.updatedAt)}` : ''}`
-        : 'Synced via THEO Store (Cloudflare)';
-    return `
-      <div class="claude-mode-bar is-settings" role="group" aria-label="Fleet Claude permission mode">
-        <div class="claude-mode-seg is-wide">${buttonsHtml}</div>
-        <div class="claude-mode-foot">
-          <span class="claude-mode-desc">${esc(activeDesc)}</span>
-          <span class="claude-mode-rev tabular">${esc(revMeta)}${extraLabel ? ` · ${esc(extraLabel)}` : ''}</span>
-        </div>
-      </div>
-    `;
-  }
-
-  async function setFleetClaudeModeRemote(rawMode, opts = {}) {
-    const nextMode = normalizeClaudePermModeClient(rawMode);
-    if (!CLAUDE_PERM_MODES.some((m) => m.id === nextMode)) return { ok: false, error: 'invalid_mode' };
-    S.refreshCloudConfig();
-    const itemCreatedAt = Number(opts.createdAt || 0);
-    if (
-      opts.fromOutbox &&
-      itemCreatedAt > 0 &&
-      itemCreatedAt < Number(claudeModeState.updatedAt || 0)
-    ) {
-      return {
-        ok: true,
-        superseded: true,
-        defaultMode: getEffectiveClaudePermissionMode()
-      };
-    }
-    const now = opts.fromOutbox && itemCreatedAt > 0 ? itemCreatedAt : Date.now();
-    const mySeq = opts.fromOutbox ? claudeModeMutationSeq : ++claudeModeMutationSeq;
-    const baseRev = Math.max(0, Math.floor(Number(claudeModeState.rev || 0) || 0));
-    const minExpectedRev = baseRev + 1;
-
-    if (!opts.fromOutbox) {
-      outbox = outbox.filter(
-        (c) => c && c.id !== 'cmd-claude-mode' && c.type !== 'setClaudePermissionMode'
-      );
-      saveJson(STORAGE_KEYS.OUTBOX, outbox);
-      S.renderOutboxBadge();
-      pendingClaudeModeOverride = {
-        defaultMode: nextMode,
-        setAt: now,
-        minRev: minExpectedRev
-      };
-      claudeModeState = {
-        ...claudeModeState,
-        defaultMode: nextMode,
-        updatedAt: now,
-        updatedBy: 'THEO Remote',
-        source: 'theo-remote'
-      };
-      prefs.claudePermissionMode = { ...claudeModeState };
-      saveJson(STORAGE_KEYS.PREFS, prefs);
-      if (appState && typeof appState === 'object') {
-        appState.claudePermissionMode = { ...claudeModeState };
-      }
-      recordFreqUsage('commands', `/mode-${nextMode === 'bypassPermissions' ? 'bypass' : nextMode}`);
-      S.persistCache();
-      renderAll();
-      haptic(18);
-      if (!opts.silent) {
-        const label = getClaudeModeDisplayLabel(nextMode);
-        showToast(`Fleet Claude Mode: ${label} across all PCs`);
-      }
-    }
-
-    if (isHeadlessBrowser && !window.__THEO_ALLOW_PROBE_MOCK_FETCH) {
-      return { ok: true, mode: 'headless', defaultMode: nextMode };
-    }
-
-    const runNetworkSync = async () => {
-      if (
-        mySeq !== claudeModeMutationSeq ||
-        (opts.fromOutbox &&
-          itemCreatedAt > 0 &&
-          itemCreatedAt < Number(claudeModeState.updatedAt || 0))
-      ) {
-        return { ok: true, superseded: true, defaultMode: getEffectiveClaudePermissionMode() };
-      }
-      const liveBaseRev = Math.max(baseRev, Math.floor(Number(claudeModeState.rev || 0) || 0));
-      let storePatched = false;
-      let hostReached = false;
-      let authoritativeDoc = null;
-
-      // 1. Authoritative Cloudflare THEO Store patch (reaches every PC, including ones offline right now)
-      if (S.cloudCfg.url && S.cloudCfg.key) {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 12000);
-        try {
-          const res = await fetch(S.cloudCfg.url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-            body: JSON.stringify({
-              key: S.cloudCfg.key,
-              op: 'patch',
-              ackOnly: true,
-              patch: {
-                claude_permission_mode: {
-                  defaultMode: nextMode,
-                  ...(liveBaseRev > 0 ? { expectedRev: liveBaseRev } : {}),
-                  source: 'theo-remote',
-                  updatedBy: 'THEO Remote',
-                  updatedAt: now
-                }
-              }
-            }),
-            signal: ctrl.signal
-          });
-          if (res.ok) {
-            const ack = await res.json().catch(() => ({}));
-            if (ack && ack.ok !== false) {
-              storePatched = true;
-              const retDoc =
-                ack.claude_permission_mode || ack.docs?.claude_permission_mode || null;
-              if (retDoc && typeof retDoc === 'object') {
-                authoritativeDoc = retDoc;
-                const retRev = Math.max(0, Math.floor(Number(retDoc.rev || 0) || 0));
-                if (mySeq === claudeModeMutationSeq) {
-                  const ackMode = normalizeClaudePermModeClient(
-                    retDoc.defaultMode || retDoc.mode || ''
-                  );
-                  ingestClaudePermissionModeDoc(retDoc, { fromStoreAck: true });
-                  if (ackMode && ackMode !== nextMode) {
-                    S.persistCache();
-                    renderAll();
-                    if (!opts.silent) {
-                      showToast(
-                        `↻ Synced newer Fleet Mode (${getClaudeModeDisplayLabel(ackMode)})`
-                      );
-                    }
-                    return {
-                      ok: true,
-                      conflictReconciled: true,
-                      defaultMode: getEffectiveClaudePermissionMode(),
-                      claudePermissionMode: { ...claudeModeState }
-                    };
-                  }
-                } else if (retRev > Number(claudeModeState.rev || 0)) {
-                  // Advance known Store revision for the queued newer tap without reverting its optimistic mode.
-                  claudeModeState = { ...claudeModeState, rev: retRev };
-                  if (pendingClaudeModeOverride) {
-                    pendingClaudeModeOverride.minRev = Math.max(
-                      Number(pendingClaudeModeOverride.minRev || 0),
-                      retRev + 1
-                    );
-                  }
-                }
-              }
-            }
-          }
-        } catch {} finally {
-          clearTimeout(timer);
-        }
-      }
-
-      if (mySeq !== claudeModeMutationSeq) {
-        return { ok: true, superseded: true, defaultMode: getEffectiveClaudePermissionMode() };
-      }
-
-      const wsFrame = {
-        type: 'claude_permission_mode',
-        defaultMode: authoritativeDoc?.defaultMode || nextMode,
-        rev: storePatched ? Number(authoritativeDoc?.rev || 0) : 0,
-        alreadyStored: storePatched,
-        updatedAt: Number(authoritativeDoc?.updatedAt || now),
-        updatedBy: authoritativeDoc?.updatedBy || 'THEO Remote',
-        source: authoritativeDoc?.source || 'theo-remote'
-      };
-
-      // 2. Instant <50ms Edge WebSocket fan-out to every online host & client
-      let edgeSent = false;
-      if (S.edgeWsAuthed && S.edgeWs && S.edgeWs.readyState === 1) {
-        try {
-          S.edgeWs.send(JSON.stringify(wsFrame));
-          edgeSent = true;
-          hostReached = true;
-        } catch {}
-      }
-
-      // 3. Direct Local WebSocket or HTTP Loopback Bridge
-      if (S.localWsAuthed && S.localWs && S.localWs.readyState === 1) {
-        try {
-          S.localWs.send(JSON.stringify({ ...wsFrame, edgeBroadcasted: edgeSent }));
-          hostReached = true;
-        } catch {}
-      } else if (S.connMode === 'local' && S.localBridgeBase) {
-        try {
-          const res = await S.authFetchLocal(`${S.localBridgeBase}/api/claude-permission-mode`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              defaultMode: wsFrame.defaultMode,
-              rev: wsFrame.rev,
-              alreadyStored: storePatched,
-              edgeBroadcasted: edgeSent,
-              updatedAt: wsFrame.updatedAt,
-              source: wsFrame.source,
-              updatedBy: wsFrame.updatedBy
-            })
-          });
-          if (res.ok) {
-            const out = await res.json().catch(() => ({}));
-            if (out?.claudePermissionMode && mySeq === claudeModeMutationSeq) {
-              ingestClaudePermissionModeDoc(out.claudePermissionMode, { fromStoreAck: true });
-            }
-            hostReached = true;
-          }
-        } catch {}
-      }
-
-      if (mySeq !== claudeModeMutationSeq) {
-        return { ok: true, superseded: true, defaultMode: getEffectiveClaudePermissionMode() };
-      }
-
-      // 4. Offline Outbox fallback (deduplicated single entry so offline taps replay cleanly on reconnect)
-      if (!storePatched && !hostReached) {
-        outbox = outbox.filter(
-          (c) => c && c.id !== 'cmd-claude-mode' && c.type !== 'setClaudePermissionMode'
-        );
-        outbox.push({
-          id: 'cmd-claude-mode',
-          type: 'setClaudePermissionMode',
-          defaultMode: nextMode,
-          source: 'theo-remote',
-          updatedBy: 'THEO Remote',
-          createdAt: now,
-          status: 'pending'
-        });
-        saveJson(STORAGE_KEYS.OUTBOX, outbox);
-        S.renderOutboxBadge();
-        return { ok: true, mode: 'queued', defaultMode: nextMode };
-      }
-
-      outbox = outbox.filter(
-        (c) => c && c.id !== 'cmd-claude-mode' && c.type !== 'setClaudePermissionMode'
-      );
-      saveJson(STORAGE_KEYS.OUTBOX, outbox);
-      S.renderOutboxBadge();
-      if (mySeq === claudeModeMutationSeq) {
-        S.persistCache();
-        renderAll();
-      }
-      return {
-        ok: true,
-        mode: storePatched ? 'store' : 'ws',
-        defaultMode: nextMode,
-        claudePermissionMode: { ...claudeModeState }
-      };
-    };
-
-    const p = claudeModeWriteChain.then(runNetworkSync, runNetworkSync);
-    claudeModeWriteChain = p.catch(() => ({ ok: false }));
-    return p;
-  }
   const alertedReminderIds = new Set();
   const seenQuotaAlertIds = new Set(
     Array.isArray(loadJson(STORAGE_KEYS.SEEN_QUOTA_ALERTS, []))
@@ -4190,7 +3840,6 @@
   }
 
   Object.assign(S, {
-    CLAUDE_PERM_MODES,
     THEO_CF_MIGRATE_URL,
     THEO_MIGRATE_ALLOWLIST,
     applyPairPayloadToPrefs,
@@ -4207,7 +3856,6 @@
     defaultAgyModelId,
     defaultClaudeModelId,
     extractClaudeModeFields,
-    getEffectiveClaudePermissionMode,
     getTheoMigrationMeta,
     haptic,
     hasAnyAntigravityThirdPartyBars,
@@ -4234,14 +3882,12 @@
     rankByFreq,
     reconcileIdeMicroTip,
     recordFreqUsage,
-    renderClaudeModeSelectorHtml,
     runViewBoundary,
     saveTheoMigrationMeta,
     schedulePushSync,
     seedUncheckedTheoNotifications,
     setAccountSortByHeadroom,
     setBoundedMap,
-    setFleetClaudeModeRemote,
     setHideThirdPartyQuota,
     setPinnedNav,
     showToast,
@@ -4793,7 +4439,7 @@
         }
         return;
       }
-      if (S.handleFleetAccessClick(e)) return;
+      if (S.handleSessionAccessClick(e)) return;
       const openGitReviewBtn = e.target.closest('[data-open-git-review]');
       if (openGitReviewBtn) {
         e.preventDefault();
@@ -4806,13 +4452,6 @@
         if (wsId && typeof S.fetchWorkspaceDetail === 'function') {
           S.fetchWorkspaceDetail(wsId).catch(() => {});
         }
-        return;
-      }
-      const claudeModeBtn = e.target.closest('[data-set-claude-mode]');
-      if (claudeModeBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        await setFleetClaudeModeRemote(claudeModeBtn.dataset.setClaudeMode);
         return;
       }
       const toggle3pBtn = e.target.closest('[data-toggle-3p-quota]');
@@ -4885,7 +4524,7 @@
         !e.target?.closest?.('[data-group-ctx-menu]') &&
         !e.target?.closest?.('[data-acct-ctx-menu]') &&
         !e.target?.closest?.('[data-sess-bulk-act="group"]') &&
-        !e.target?.closest?.('#btn-editor-tabs-overflow, [data-codex-access-open], [data-fleet-access-open]')
+        !e.target?.closest?.('#btn-editor-tabs-overflow, [data-codex-access-open], [data-session-access-open]')
       ) {
         S.closeIdeContextMenu();
       }
@@ -5730,10 +5369,6 @@
         const act = acctMenuAct.dataset.acctMenuAct;
         const accountId = acctMenuAct.dataset.accountId || '';
         const provider = S.accountProviderOf(acctMenuAct.dataset.accountProv);
-        if (act === 'claude-mode') {
-          await setFleetClaudeModeRemote(acctMenuAct.dataset.claudeMode || '');
-          return;
-        }
         if (act === 'switch' && accountId) {
           await S.switchAccountFromUi({ provider, accountId });
         } else if (act === 'new-session' && accountId && /*parity:start_on_chosen_account*/ S.SESSION_PROVIDERS.includes(provider)) {
@@ -7098,12 +6733,6 @@
           S.openComposerRecommendCard?.({ source: 'cmd', fromMetaPrompt: false });
         } else if (act === 'opus-audit' || act === 'opus-propagate' || act === 'opus-prose') {
           S.applyOpusWorkloadRoute(act === 'opus-audit' ? 'cross-check' : act.slice(5));
-        } else if (act === 'claude-mode-bypass') {
-          await setFleetClaudeModeRemote('bypassPermissions');
-        } else if (act === 'claude-mode-auto') {
-          await setFleetClaudeModeRemote('auto');
-        } else if (act === 'claude-mode-plan') {
-          await setFleetClaudeModeRemote('plan');
         } else if (act === 'sync') {
           S.syncData({ toast: true });
         } else if (act === 'push-test') {
@@ -8184,7 +7813,7 @@
   // files, each one loaded). Anything short of that (no answer, an older worker, a mixed or half-loaded page, a
   // cache with a hole, the controller changing again meanwhile) reloads once, as before.
   // The stamp below moves with every other ?v= (pwa-version.py), so this file knows the build it shipped in.
-  const THEO_SHELL_STAMP = 'js/app.js?v=155.134.5';
+  const THEO_SHELL_STAMP = 'js/app.js?v=155.135.0';
   const SHELL_PROOF_TIMEOUT_MS = 2000;
   const SHELL_LOAD_WAIT_MS = 4000;
 
@@ -8342,7 +7971,7 @@
       );
 
       navigator.serviceWorker
-        .register('sw.js?v=155.134.5', { updateViaCache: 'none' })
+        .register('sw.js?v=155.135.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

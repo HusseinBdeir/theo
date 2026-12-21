@@ -769,6 +769,7 @@
     stop: 'user_stop_recorded',
     cancel: 'user_stop_recorded',
     setModel: 'model_picker_catalog',
+    setSessionAccess: 'composer_mode_pill',
     setCodexAccess: 'composer_mode_pill',
     cutOffResume: 'cut_off_mark',
     limitResumeNow: 'limit_wait_pill'
