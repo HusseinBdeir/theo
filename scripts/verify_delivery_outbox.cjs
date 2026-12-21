@@ -513,6 +513,70 @@ function draftsBindByNameOnly() {
   assert.equal(f.context.pendingNewSessionBinds.has('draft-new-7'), false);
 }
 
+async function checkStatusAndRefusalOutcomes() {
+  const f = fixture();
+  f.S.dispatchRemoteCommand = () => assert.fail('Check status and outcome settlement must never dispatch a send');
+  const click = (tid, cmdId, action) => f.context.handleDeliveryAction({ target: { closest: () => ({ dataset:
+    { deliveryThread: tid, deliveryId: cmdId, deliveryAction: action } }) } });
+
+  // 1. accepted: false and started: false (including inside a done receipt outcome) settle as failed, never Working.
+  f.send('thread-acc', 'cmd-acc');
+  f.context.noteDeliveryProgress('cmd-acc', f.receipt('cmd-acc', 'done', 1, {
+    outcome: { ok: true, accepted: false, error: 'Prompt rejected by quota gate' }
+  }));
+  assert.equal(f.d('thread-acc').state, 'failed');
+  assert.match(f.d('thread-acc').text, /Prompt rejected by quota gate/);
+  assert.equal(f.context.deliveryStatus('thread-acc')[0].html.includes('data-prompt-status="working"'), false);
+
+  f.send('thread-stf', 'cmd-stf');
+  f.context.noteDeliveryProgress('cmd-stf', f.receipt('cmd-stf', 'done', 1, {
+    outcome: { ok: true, started: false, error: 'Runner did not start' }
+  }));
+  assert.equal(f.d('thread-stf').state, 'failed');
+  assert.match(f.d('thread-stf').text, /Runner did not start/);
+
+  f.send('draft-new-acc', 'cmd-new-acc');
+  f.context.noteDeliveryProgress('cmd-new-acc', f.receipt('cmd-new-acc', 'done', 1, {
+    outcome: { ok: true, accepted: false, threadId: 'real-acc' }
+  }));
+  assert.equal(f.state.bound.length, 0, 'accepted:false must never bind a draft session');
+  assert.equal(f.d('draft-new-acc').state, 'failed');
+  assert.match(f.d('draft-new-acc').text, /did not accept/);
+
+  // An empty done outcome without verified ok/started enters checking/unconfirmed, never Working.
+  f.send('thread-empty-done', 'cmd-empty-done');
+  f.context.noteDeliveryProgress('cmd-empty-done', f.receipt('cmd-empty-done', 'done', 1, { outcome: {} }));
+  assert.equal(f.d('thread-empty-done').state, 'checking');
+
+  // 2. Check status is strictly read-only, respects offline mode, and preserves recovery controls when still uncertain.
+  let lookups = 0;
+  let answer = null;
+  f.S.readDeliveryStatus = async (pc, id) => { lookups += 1; return typeof answer === 'function' ? answer(pc, id) : answer; };
+  f.send('thread-rec', 'cmd-rec', { stage: 'transit', targetDeviceId: 'pc-a', state: 'uncertain', text: 'Delivery unconfirmed.' });
+
+  // Offline Check status performs zero network lookups and keeps recovery actions intact.
+  f.S.connMode = 'offline';
+  await click('thread-rec', 'cmd-rec', 'check');
+  assert.equal(lookups, 0, 'offline Check status makes zero RPC lookups');
+  assert.equal(f.d('thread-rec').state, 'uncertain', 'recovery state preserved offline');
+  assert.match(f.context.deliveryStatus('thread-rec')[0].html, /data-delivery-action="restore"/);
+
+  // Back online, an unanswered/ambiguous Check status keeps uncertain recovery instead of locking out Restore for 30s.
+  f.S.connMode = 'local';
+  f.state.cloud = { ok: false, blocked: 'delivery_unknown' };
+  await click('thread-rec', 'cmd-rec', 'check');
+  assert.equal(lookups, 1);
+  assert.equal(f.d('thread-rec').state, 'uncertain', 'still-uncertain lookup preserves Restore draft / Dismiss');
+  assert.match(f.context.deliveryStatus('thread-rec')[0].html, /data-delivery-action="restore"/);
+
+  // Once the PC reports a verified start on Check status, recovery resolves into Working.
+  answer = () => f.receipt('cmd-rec', 'done', 2, { outcome: { ok: true, id: 'thread-rec' } });
+  await click('thread-rec', 'cmd-rec', 'check');
+  assert.equal(lookups, 2);
+  assert.equal(f.d('thread-rec'), undefined);
+  assert.match(f.context.deliveryStatus('thread-rec')[0].html, /data-prompt-status="working"/);
+}
+
 (async () => {
   await savedBeforeSend();
   await storageFailure();
@@ -524,8 +588,10 @@ function draftsBindByNameOnly() {
   await reloadRecovery();
   stagesAndTimings();
   draftsBindByNameOnly();
+  await checkStatusAndRefusalOutcomes();
   console.log('PASS delivery outbox: saved before send, storage failure, per-prompt receipts, 20 drafts out of order, ' +
-    'stop, cancel of one held prompt, same-PC lookup, reload with files, timings, drafts bound by name only');
+    'stop, cancel of one held prompt, same-PC lookup, reload with files, timings, drafts bound by name only, ' +
+    'accepted/started refusals & read-only Check status');
 })().catch(error => {
   console.error(error);
   process.exit(1);

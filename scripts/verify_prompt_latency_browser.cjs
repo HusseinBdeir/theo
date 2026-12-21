@@ -314,7 +314,8 @@ function startLoopbackServer(rootDir, handlers) {
     assert.equal(onStarting.stage, 'starting');
     assert.equal(onStarting.label, 'Starting');
 
-    // 4. Confirmed start: transitions seamlessly to "Working · Ns" with zero blank gap.
+    // 4. Confirmed start: transitions seamlessly to "Working · Ns" with zero blank gap, zero full-chat rerenders,
+    //    zero focus theft, and zero repeated screen-reader live-region announcements across 1s ticks.
     await evalJs(`window.__latRelease[${JSON.stringify(sent.id)}]({
       ok: true, mode: 'local_ws', out: { ok: true, id: 'lat-open', threadId: 'lat-open', provider: 'claude' }
     })`);
@@ -325,16 +326,64 @@ function startLoopbackServer(rootDir, handlers) {
     assert.ok(afterStart.toggleRect && afterStart.toggleRect.height >= 44, `44px tap target: ${JSON.stringify(afterStart.toggleRect)}`);
     assert.ok(afterStart.statusRect.right <= 390 && afterStart.statusRect.bottom <= afterStart.composerRect.top + 2);
 
-    // Wait >1s to confirm live Working counter ticks and tap to reveal elapsed timings.
-    await sleep(1150);
-    const ticked = await measureNarrowStatus();
-    assert.match(ticked.label, /^Working · [1-9]\d*s$/, `Working timer advances: ${ticked.label}`);
+    // Install DOM & live-region MutationObserver and focus probe across >2.1s of 1s Working timer ticks.
+    await evalJs(`(() => {
+      const stream = document.getElementById('chat-stream');
+      const statusEl = document.querySelector('#chat-stream [data-prompt-cmd=${JSON.stringify(sent.id)}]');
+      const toggleBtn = statusEl.querySelector('[data-delivery-action="toggle-timing"]');
+      window.__latStatusRef = statusEl;
+      window.__latToggleRef = toggleBtn;
+      window.__latMutations = { streamDirectChildren: 0, liveAnnouncements: 0 };
+      toggleBtn.focus();
+      window.__latObs = new MutationObserver((list) => {
+        for (const m of list) {
+          if (m.target === stream && m.type === 'childList') window.__latMutations.streamDirectChildren += 1;
+          const el = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+          const liveHost = el?.closest?.('[role="status"], [aria-live]');
+          if (liveHost && stream.contains(liveHost)) window.__latMutations.liveAnnouncements += 1;
+        }
+      });
+      window.__latObs.observe(stream, { childList: true, subtree: true, characterData: true });
+      return true;
+    })()`);
 
+    await sleep(2250);
+    const ticked = await measureNarrowStatus();
+    assert.match(ticked.label, /^Working · [2-9]\d*s$/, `Working timer advances in-place: ${ticked.label}`);
+    const tickDiscipline = await evalJs(`(() => {
+      window.__latObs.disconnect();
+      const statusEl = document.querySelector('#chat-stream [data-prompt-cmd=${JSON.stringify(sent.id)}]');
+      const toggleBtn = statusEl?.querySelector('[data-delivery-action="toggle-timing"]');
+      const srEl = statusEl?.querySelector('.prompt-status-sr');
+      const elapsedEl = statusEl?.querySelector('[data-prompt-working-elapsed]');
+      return {
+        sameStatusNode: statusEl === window.__latStatusRef,
+        sameToggleNode: toggleBtn === window.__latToggleRef,
+        focusKeptOnToggle: document.activeElement === window.__latToggleRef,
+        outerRole: statusEl?.getAttribute('role') || '',
+        srRole: srEl?.getAttribute('role') || '',
+        srText: srEl?.textContent || '',
+        elapsedAriaHidden: elapsedEl?.getAttribute('aria-hidden') || '',
+        mutations: window.__latMutations
+      };
+    })()`);
+    assert.equal(tickDiscipline.sameStatusNode, true, 'Working container node preserved without setOuterHtml rebuild');
+    assert.equal(tickDiscipline.sameToggleNode, true, 'Working toggle button preserved across 1s ticks');
+    assert.equal(tickDiscipline.focusKeptOnToggle, true, '1s working timer never steals or drops focus');
+    assert.equal(tickDiscipline.outerRole, '', 'outer Working container is not a mutating live region');
+    assert.equal(tickDiscipline.srRole, 'status', 'dedicated polite live region announces Working once');
+    assert.equal(tickDiscipline.srText, 'Working');
+    assert.equal(tickDiscipline.elapsedAriaHidden, 'true', 'elapsed seconds hidden from repeated AT announcements');
+    assert.equal(tickDiscipline.mutations.streamDirectChildren, 0, 'zero #chat-stream childList rerenders during 1s ticks');
+    assert.equal(tickDiscipline.mutations.liveAnnouncements, 0, 'zero repeated live-region mutations during 1s ticks');
+
+    // Tapping toggle reveals timings in-place without losing focus on the toggle button.
     await evalJs(`(() => { document.querySelector('#chat-stream [data-delivery-action="toggle-timing"][data-delivery-id=${JSON.stringify(sent.id)}]').click(); return true; })()`);
     const expanded = await measureNarrowStatus();
     assert.equal(expanded.expanded, 'true');
     assert.match(expanded.timingsText, /PC receipt .* · Start /);
     assert.ok(expanded.statusRect.right <= 390);
+    assert.equal(await evalJs(`document.activeElement === window.__latToggleRef`), true, 'toggle-timing keeps button focus');
 
     // 5. Streamed activity (thinking + tool call) arrives BEFORE answer text: sendTimings distinguishes activity vs text!
     await evalJs(`(() => {
@@ -390,11 +439,12 @@ function startLoopbackServer(rootDir, handlers) {
     const expandedAfterText = await measureNarrowStatus();
     assert.match(expandedAfterText.timingsText, /First response /);
 
-    // 7. Second send (untapped): Working · Ns retires automatically as soon as real activity takes over.
+    // 7. Second send (untapped): Working · Ns stops and retires immediately on tool-only output (even before any text),
+    //    and composer focus is never stolen.
     await evalJs(`(() => {
       const inp = document.getElementById('composer-input');
       inp.focus();
-      inp.value = 'Second prompt auto-retire check';
+      inp.value = 'Second prompt tool-output retire check';
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       document.getElementById('chat-composer-form').requestSubmit();
       return true;
@@ -407,6 +457,9 @@ function startLoopbackServer(rootDir, handlers) {
     await waitCond(`window.__theoDelivery.threadOf(${JSON.stringify(sent2.id)}) === ''`, 'second start settled');
     const secondWorking = await measureNarrowStatus(sent2.id);
     assert.equal(secondWorking.stage, 'working');
+    await evalJs(`(() => { document.getElementById('composer-input').focus(); return true; })()`);
+    await sleep(1100);
+    assert.equal(await evalJs(`document.activeElement?.id`), 'composer-input', 'composer focus untouched by Working tick');
     await evalJs(`(() => {
       window.__theoTestWs.handleStreamDelta({
         provider: 'claude',
@@ -414,21 +467,95 @@ function startLoopbackServer(rootDir, handlers) {
         realThreadId: 'lat-open',
         deviceId: ${JSON.stringify(PC.id)},
         status: 'working',
-        textDelta: 'Immediate live reply.',
-        fullText: 'Immediate live reply.'
+        activeTool: 'read_file',
+        toolSteps: [{ name: 'read_file', kind: 'read', file: 'js/chat.js', summary: 'Read js/chat.js', state: 'running' }]
       });
       return true;
     })()`);
     await waitCond(`!document.querySelector('#chat-stream [data-prompt-cmd=${JSON.stringify(sent2.id)}]')`,
-      'untapped Working line retires once real activity takes over');
+      'untapped Working line retires immediately on tool output');
+    assert.equal(await evalJs(`window.__theoDelivery.workingOf('lat-open')`), null, 'working timer stopped on tool output');
+    await evalJs(`(() => {
+      window.__theoTestWs.handleStreamDelta({
+        provider: 'claude',
+        threadId: 'lat-open',
+        realThreadId: 'lat-open',
+        deviceId: ${JSON.stringify(PC.id)},
+        status: 'done',
+        textDelta: 'Done.',
+        fullText: 'Done.'
+      });
+      return true;
+    })()`);
+
+    // 7b. Switch to idle lat-second: Stop/cancel immediately stops and retires Working · Ns.
+    await evalJs(`(() => {
+      const prefs = window.__theoTestWs.getModelRecommenderApi().getPrefs();
+      prefs.selectedThreadId = 'lat-second';
+      prefs.composerMode = 'reply';
+      window.__theoTestWs.renderAll();
+      const inp = document.getElementById('composer-input');
+      inp.focus();
+      inp.value = 'Third prompt stop retire check';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      document.getElementById('chat-composer-form').requestSubmit();
+      return true;
+    })()`);
+    await waitCond(`(window.__latSent || []).length === 3`, 'third prompt dispatched');
+    const sent3 = await evalJs(`window.__latSent[2]`);
+    await evalJs(`window.__latRelease[${JSON.stringify(sent3.id)}]({
+      ok: true, mode: 'local_ws', out: { ok: true, id: 'lat-second', threadId: 'lat-second', provider: 'claude' }
+    })`);
+    await waitCond(`Boolean(document.querySelector('#chat-stream [data-prompt-cmd=${JSON.stringify(sent3.id)}]'))`, 'third Working shown');
+    await evalJs(`window.__theoTestWs.stopActiveSession('lat-second')`);
+    await waitCond(`!document.querySelector('#chat-stream [data-prompt-cmd=${JSON.stringify(sent3.id)}]')`, 'Stop retires Working immediately');
+    assert.equal(await evalJs(`window.__theoDelivery.workingOf('lat-second')`), null, 'working timer stopped on Stop');
+
+    // 7c. accepted: false and started: false restore the draft and never enter Working.
+    await evalJs(`(() => {
+      const row = (window.__theoTestWs.getState()?.rows || []).find(r => r && r.id === 'lat-second');
+      if (row) { row.status = 'idle'; row.statusLabel = 'Idle'; row.dot = 'idle'; }
+      window.__theoTestWs.renderAll();
+      return true;
+    })()`);
+    for (const [idx, refusalOut] of [
+      [4, { ok: true, accepted: false, error: 'Slot rejected' }],
+      [5, { ok: true, started: false, error: 'Runner busy' }]
+    ]) {
+      const txt = 'Refused prompt #' + idx;
+      await evalJs(`((val) => {
+        const inp = document.getElementById('composer-input');
+        inp.focus();
+        inp.value = val;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('chat-composer-form').requestSubmit();
+        return true;
+      })(${JSON.stringify(txt)})`);
+      await waitCond(`(window.__latSent || []).length === ${idx}`, `refused prompt ${idx} dispatched`);
+      const refusedCmd = await evalJs(`window.__latSent[${idx - 1}]`);
+      await evalJs(`window.__latRelease[${JSON.stringify(refusedCmd.id)}]({
+        ok: true, mode: 'local_ws', out: ${JSON.stringify(refusalOut)}
+      })`);
+      await waitCond(`(document.getElementById('composer-input')?.value || '') === ${JSON.stringify(txt)}`,
+        `refused prompt ${idx} restored to composer`);
+      assert.equal(await evalJs(`Boolean(document.querySelector('#chat-stream [data-prompt-cmd=${JSON.stringify(refusedCmd.id)}]'))`),
+        false, 'refused send never shows Working');
+      assert.equal(await evalJs(`window.__theoDelivery.workingOf('lat-second')`), null);
+      await evalJs(`(() => {
+        const inp = document.getElementById('composer-input');
+        inp.value = '';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+    }
 
     // 8. Trace viewer & privacy check: numeric deliveryTimings preserved, zero raw IDs/prompts in traces or traceView.
     const legacyTimings = await evalJs(`window.__theoDelivery.timings()`);
-    assert.ok(legacyTimings.length === 2 && legacyTimings.every((t) => Object.values(t).every((v) => typeof v === 'number')));
+    assert.ok(legacyTimings.length === 5 && legacyTimings.every((t) => Object.values(t).every((v) => typeof v === 'number')));
     const view = await evalJs(`window.__theoDelivery.traceView()`);
-    assert.equal(view.count, 2);
+    assert.equal(view.count, 5);
     const exported = JSON.stringify({ legacyTimings, traces: await evalJs(`window.__theoDelivery.traces()`), view });
-    for (const secret of [sent.id, sent2.id, 'lat-open', PC.id, 'Check delayed receipt', 'Second prompt auto-retire', account.email]) {
+    for (const secret of [sent.id, sent2.id, sent3.id, 'lat-open', 'lat-second', PC.id, 'Check delayed receipt', 'Second prompt', 'Third prompt', 'Refused prompt', account.email]) {
       assert.equal(exported.includes(secret), false, `anonymous timing export leaked ${secret}`);
     }
 

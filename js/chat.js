@@ -17961,6 +17961,7 @@
   const PROMPT_CONFIRM_NOTICE_MS = 3000;
   const activePromptStarts = new Map();
   const expandedTimingCmds = new Set();
+  const deliveryManualChecks = new Set();
   let promptWorkingTickTimer = null;
 
   function formatPromptElapsedChip(ms) {
@@ -17990,32 +17991,136 @@
     return parts.join(' · ') || 'Waiting for PC receipt';
   }
 
+  function hasTickingPromptStart() {
+    for (const entry of activePromptStarts.values()) {
+      if (entry && !entry.stoppedTicking) return true;
+    }
+    return false;
+  }
+
   function stopPromptWorkingTickerIfIdle() {
-    if (activePromptStarts.size === 0 && promptWorkingTickTimer !== null) {
+    if (!hasTickingPromptStart() && promptWorkingTickTimer !== null) {
       clearTimeout(promptWorkingTickTimer);
       promptWorkingTickTimer = null;
     }
   }
 
+  function findWorkingStatusDomEls(cmdId) {
+    if (typeof document === 'undefined' || !cmdId) return [];
+    const out = [];
+    for (const el of document.querySelectorAll('#chat-stream [data-prompt-status="working"]')) {
+      if (el.dataset?.promptCmd === cmdId) out.push(el);
+    }
+    return out;
+  }
+
+  function findAnyPromptStatusDomEls(cmdId) {
+    if (typeof document === 'undefined' || !cmdId) return [];
+    const out = [];
+    for (const el of document.querySelectorAll('#chat-stream .prompt-status-line')) {
+      if (el.dataset?.promptCmd === cmdId || el.dataset?.deliveryCmd === cmdId) out.push(el);
+    }
+    return out;
+  }
+
+  function removeWorkingStatusDomEls(cmdId) {
+    for (const el of findWorkingStatusDomEls(cmdId)) {
+      el.remove();
+    }
+  }
+
+  function syncPromptWorkingEntry(tid, work) {
+    if (!work) return { hasAssistantTurn: false, hasActivity: false, hasText: false, ended: true };
+    if (
+      S.stoppedSessionsById?.has?.(tid) ||
+      S.cancelledSendIds?.has?.(work.cmdId) ||
+      Boolean(S.threadsCache?.[tid]?.cloudSend)
+    ) {
+      work.turnEnded = true;
+      work.stoppedTicking = true;
+    }
+    const post = inspectPostStartActivity(tid, work);
+    if (post.hasActivity || post.hasText) {
+      deliveryTimings.mark(work.cmdId, 'firstActivity');
+      if (post.hasText) deliveryTimings.mark(work.cmdId, 'firstText');
+      S.sendTimings?.noteStreamPaint?.({ thread: tid, cmdId: work.cmdId, hasActivity: true, hasText: post.hasText });
+      work.activityArrived = true;
+    }
+    if (post.ended) work.turnEnded = true;
+    const row = (S.appState?.rows || []).find(r => r && r.id === tid);
+    if (row) {
+      const st = String(row.status || '').toLowerCase();
+      const lbl = String(row.statusLabel || '');
+      if (st === 'working' || row.dot === 'running') {
+        work.sawRowWorking = true;
+      } else if (['failed', 'error', 'cancelled', 'stopped'].includes(st) || /^(failed|cancelled|stopped)$/i.test(lbl)) {
+        work.turnEnded = true;
+      } else if (
+        ['completed', 'done', 'idle'].includes(st) &&
+        (work.sawRowWorking || Number(row.updatedAt || row.lastWorkedAt || row.at || 0) > work.startedAt)
+      ) {
+        work.turnEnded = true;
+      }
+    }
+    if (post.hasAssistantTurn || work.activityArrived || work.turnEnded) {
+      work.stoppedTicking = true;
+    }
+    return { ...post, ended: Boolean(work.turnEnded) };
+  }
+
+  function patchWorkingStatusDomInPlace(tid, entry, nowMs) {
+    const els = findWorkingStatusDomEls(entry.cmdId);
+    if (!els.length) return;
+    const isExpanded = expandedTimingCmds.has(entry.cmdId);
+    if (entry.stoppedTicking && !isExpanded) {
+      for (const el of els) el.remove();
+      return;
+    }
+    const elapsedSec = Math.max(0, Math.floor((nowMs - entry.startedAt) / 1000));
+    const timingText = isExpanded ? formatPromptTimingBreakdown(entry.cmdId) : '';
+    const stableSig = 'working:' + entry.cmdId + ':' + (entry.stoppedTicking ? 'done' : 'live') + ':' + (isExpanded ? timingText : 'closed');
+    for (const el of els) {
+      const elapsedEl = el.querySelector('[data-prompt-working-elapsed]');
+      const labelEl = el.querySelector('.prompt-status-label');
+      if (entry.stoppedTicking) {
+        if (elapsedEl) elapsedEl.remove();
+        if (labelEl && labelEl.textContent !== 'Prompt timing') labelEl.textContent = 'Prompt timing';
+      } else if (elapsedEl) {
+        const nextElapsed = ` · ${elapsedSec}s`;
+        if (elapsedEl.textContent !== nextElapsed) elapsedEl.textContent = nextElapsed;
+      }
+      const timingEl = el.querySelector('[data-prompt-timings="1"]');
+      if (isExpanded && timingEl && timingEl.textContent !== timingText) {
+        timingEl.textContent = timingText;
+      }
+      el.__turnSig = stableSig;
+      el.__turnHtml = stableSig;
+    }
+  }
+
   function schedulePromptWorkingTick() {
-    if (typeof document === 'undefined' || promptWorkingTickTimer !== null || activePromptStarts.size === 0) return;
+    if (typeof document === 'undefined' || promptWorkingTickTimer !== null || !hasTickingPromptStart()) return;
     promptWorkingTickTimer = setTimeout(() => {
       promptWorkingTickTimer = null;
       if (activePromptStarts.size === 0) return;
       const nowMs = Date.now();
       for (const [tid, entry] of Array.from(activePromptStarts.entries())) {
-        if (nowMs - entry.startedAt > 180000 && !expandedTimingCmds.has(entry.cmdId)) {
+        if (nowMs - entry.startedAt > 180000) {
+          entry.turnEnded = true;
+          entry.stoppedTicking = true;
+        }
+        syncPromptWorkingEntry(tid, entry);
+        if (entry.stoppedTicking && !expandedTimingCmds.has(entry.cmdId)) {
           activePromptStarts.delete(tid);
+          removeWorkingStatusDomEls(entry.cmdId);
+          continue;
+        }
+        if (!document.hidden && S.prefs?.activeTab === 'chat') {
+          patchWorkingStatusDomInPlace(tid, entry, nowMs);
         }
       }
-      if (activePromptStarts.size === 0) return;
-      if (!document.hidden && S.prefs?.activeTab === 'chat') {
-        const sel = String(S.prefs?.selectedThreadId || '');
-        if ((sel && activePromptStarts.has(sel)) || Array.from(activePromptStarts.keys()).some(k => S.isThreadVisibleInChat?.(k))) {
-          renderChatView(false);
-        }
-      }
-      if (activePromptStarts.size > 0) schedulePromptWorkingTick();
+      stopPromptWorkingTickerIfIdle();
+      if (hasTickingPromptStart()) schedulePromptWorkingTick();
     }, 1000);
   }
 
@@ -18036,12 +18141,26 @@
     if (activePromptStarts.size >= 64 && !activePromptStarts.has(cleanTid)) {
       activePromptStarts.delete(activePromptStarts.keys().next().value);
     }
+    const row = (S.appState?.rows || []).find(r => r && r.id === cleanTid);
+    const prevLive = S.liveStreamsByThreadId?.get?.(cleanTid);
+    const prevApprovals = new Set(
+      (Array.isArray(S.appState?.approvals) ? S.appState.approvals : [])
+        .filter(a => a && a.sessionId === cleanTid)
+        .map(a => String(a.approvalId || a.id || ''))
+        .filter(Boolean)
+    );
     activePromptStarts.set(cleanTid, {
       cmdId: cleanCmd,
       messageId: String(messageId || ''),
       startedAt: Date.now(),
       assistantCountBefore: countAssistantMessages(cleanTid),
-      activityArrived: false
+      liveReceivedAtBefore: Number(prevLive?.receivedAt || 0),
+      liveRefBefore: prevLive || null,
+      approvalIdsBefore: prevApprovals,
+      sawRowWorking: Boolean(row && (row.status === 'working' || row.dot === 'running')),
+      activityArrived: false,
+      turnEnded: false,
+      stoppedTicking: false
     });
     schedulePromptWorkingTick();
   }
@@ -18052,20 +18171,31 @@
     if (!from || !to || from === to || !activePromptStarts.has(from)) return;
     const entry = activePromptStarts.get(from);
     activePromptStarts.delete(from);
+    const row = (S.appState?.rows || []).find(r => r && r.id === to);
+    const prevLive = S.liveStreamsByThreadId?.get?.(to);
     activePromptStarts.set(to, {
       ...entry,
-      assistantCountBefore: Math.min(entry.assistantCountBefore, countAssistantMessages(to))
+      assistantCountBefore: Math.min(entry.assistantCountBefore, countAssistantMessages(to)),
+      liveReceivedAtBefore: entry.liveReceivedAtBefore || Number(prevLive?.receivedAt || 0),
+      sawRowWorking: Boolean(entry.sawRowWorking || (row && (row.status === 'working' || row.dot === 'running')))
     });
     schedulePromptWorkingTick();
   }
 
   function clearPromptWorkingStart(tid, cmdId = '') {
     const cleanTid = String(tid || '').trim();
+    let clearedCmd = String(cmdId || '').trim();
     if (cleanTid && activePromptStarts.has(cleanTid)) {
       const cur = activePromptStarts.get(cleanTid);
-      if (!cmdId || cur.cmdId === cmdId) activePromptStarts.delete(cleanTid);
+      if (!clearedCmd || cur.cmdId === clearedCmd) {
+        clearedCmd = cur.cmdId;
+        activePromptStarts.delete(cleanTid);
+      }
     }
-    if (cmdId) expandedTimingCmds.delete(cmdId);
+    if (clearedCmd) {
+      expandedTimingCmds.delete(clearedCmd);
+      removeWorkingStatusDomEls(clearedCmd);
+    }
     stopPromptWorkingTickerIfIdle();
   }
 
@@ -18077,12 +18207,20 @@
       if (info.hasActivity || info.hasText) {
         deliveryTimings.mark(entry.cmdId, 'firstActivity');
         entry.activityArrived = true;
+        entry.stoppedTicking = true;
       }
       if (info.hasText) {
         deliveryTimings.mark(entry.cmdId, 'firstText');
       }
-      if (entry.activityArrived && !expandedTimingCmds.has(entry.cmdId)) {
+      if (info.isDone) {
+        entry.turnEnded = true;
+        entry.stoppedTicking = true;
+      }
+      if (entry.stoppedTicking && !expandedTimingCmds.has(entry.cmdId)) {
         activePromptStarts.delete(key);
+        removeWorkingStatusDomEls(entry.cmdId);
+      } else if (entry.stoppedTicking && typeof document !== 'undefined') {
+        patchWorkingStatusDomInPlace(key, entry, Date.now());
       }
     }
     stopPromptWorkingTickerIfIdle();
@@ -18135,6 +18273,9 @@
   function saveDelivery(tid, record) {
     const thread = S.threadsCache[tid];
     if (!thread) return;
+    if (activePromptStarts.has(tid) && activePromptStarts.get(tid)?.cmdId !== record?.cmdId) {
+      clearPromptWorkingStart(tid);
+    }
     thread.cloudSend = record;
     if (record.message) {
       try {
@@ -18261,6 +18402,7 @@
   function settleDeliveryReceipt(tid, cmdId, receipt) {
     const outcome = receipt.outcome && typeof receipt.outcome === 'object' ? receipt.outcome : null;
     if (receipt.state === 'cancelled') {
+      clearPromptWorkingStart(tid, cmdId);
       const saved = S.threadsCache[tid]?.cloudSend;
       if (!saved || saved.cmdId !== cmdId) return true;
       clearTimeout(deliveryTimers.get(cmdId));
@@ -18270,11 +18412,32 @@
       renderDeliverySurfaces();
       return true;
     }
-    const result = receipt.state === 'done' ? { ok: true, ...(outcome || {}) }
-      : receipt.state === 'failed'
-        ? { ...(outcome || {}), ok: false,
-            error: outcome?.error || receipt.error || 'The computer could not start this prompt.' }
-        : { ok: false, blocked: 'delivery_unknown' };
+    let result;
+    if (receipt.state === 'done') {
+      if (receiptFailed(outcome)) {
+        const defaultErr = outcome?.accepted === false
+          ? 'The computer did not accept this prompt.'
+          : 'The computer could not start this prompt.';
+        result = {
+          ...(outcome || {}),
+          ok: false,
+          error: outcome?.error || outcome?.reason || receipt.error || defaultErr
+        };
+      } else if (!isVerifiedStartResult(outcome)) {
+        result = { ok: false, blocked: 'delivery_unknown' };
+      } else {
+        result = { ok: true, ...outcome };
+      }
+    } else if (receipt.state === 'failed') {
+      clearPromptWorkingStart(tid, cmdId);
+      result = {
+        ...(outcome || {}),
+        ok: false,
+        error: outcome?.error || outcome?.reason || receipt.error || 'The computer could not start this prompt.'
+      };
+    } else {
+      result = { ok: false, blocked: 'delivery_unknown' };
+    }
     return settleDelivery(tid, cmdId, result);
   }
 
@@ -18304,7 +18467,14 @@
   }
 
   function receiptFailed(r) {
-    return [r, r?.result].some(v => v?.ok === false || v?.started === false || v?.status === 'error');
+    return [r, r?.result, r?.outcome].some(v =>
+      v?.ok === false || v?.started === false || v?.accepted === false || v?.status === 'error');
+  }
+
+  function isVerifiedStartResult(r) {
+    if (!r || typeof r !== 'object' || receiptFailed(r) || deliveryUncertain(r)) return false;
+    if ([r, r.result, r.outcome].some(v => v?.skipped || v?.queued || v?.duplicate)) return false;
+    return [r, r.result, r.outcome].some(v => v?.ok === true || v?.started === true || v?.accepted === true);
   }
 
   function deliveryUncertain(r) {
@@ -18368,7 +18538,8 @@
     const run = isNew && S.appState?.activeDirectRuns?.find(r => r?.draftId === tid && r.provider === thread.provider);
     const failed = receiptFailed(receipt);
     const uncertain = deliveryUncertain(receipt);
-    const real = isNew && !failed && !uncertain && receiptSessionId(receipt);
+    const verified = isVerifiedStartResult(receipt);
+    const real = isNew && !failed && !uncertain && verified && receiptSessionId(receipt);
     if (real) {
       if (receipt && !failed) S.showRenewalDecision?.(receipt);
       // A result that names another draft, command or PC is not this prompt's (js/sidebar.js refuses the bind): the
@@ -18392,8 +18563,7 @@
     // Only a new, non-optimistic prompt in this exact thread counts.
     const logged = !isNew && (!failed || uncertain) && !S.outbox?.some(c => c.id === cmdId) &&
       thread.messages?.some(m => matchesSentPrompt(saved, m));
-    if (logged || (!failed && !isNew && !uncertain && !receipt?.skipped && !receipt?.result?.skipped &&
-        (receipt?.ok === true || receipt?.started === true))) {
+    if (logged || (!failed && !isNew && !uncertain && verified)) {
       notePromptWorkingStart(tid, cmdId, saved.message?.id || '');
       clearDelivery(tid, cmdId);
       restoreHistoryAfterSend(tid, receipt);
@@ -18402,7 +18572,7 @@
     }
     // The socket can time out before the host posts its receipt. Give that
     // receipt and the transcript time to arrive before offering a resend.
-    if (uncertain && !['checking', 'uncertain'].includes(saved.state)) {
+    if (uncertain && !['checking', 'uncertain', 'delayed'].includes(saved.state)) {
       saveDelivery(tid, { ...saved, state: 'checking', checkUntil: Date.now() + 30000,
         text: 'Checking whether the computer received your prompt...' });
       renderChatView();
@@ -18410,15 +18580,19 @@
       return false;
     }
     const unconfirmed = uncertain || (saved.state === 'checking' && !failed);
-    if (unconfirmed && Date.now() < saved.checkUntil) return false;
+    if (unconfirmed && saved.state === 'checking' && Date.now() < saved.checkUntil) return false;
     if (failed || unconfirmed) {
+      clearPromptWorkingStart(tid, cmdId);
       if ((isNew || saved.originalDraftId) && !unconfirmed) {
         dropPendingBind(saved.originalDraftId || tid);
         forgetGroupingDraftStart(saved.originalDraftId || tid);
       }
+      const declined = [receipt, receipt?.result, receipt?.outcome].some(v => v?.accepted === false)
+        ? 'The computer did not accept this prompt.'
+        : 'The computer declined the request.';
       const reason = receipt?.blocked === 'missing_provider'
         ? 'The computer could not load the available accounts. Check Accounts & Usage and try again.'
-        : receipt?.error || receipt?.result?.error || 'The computer declined the request.';
+        : receipt?.error || receipt?.reason || receipt?.result?.error || receipt?.result?.reason || receipt?.outcome?.error || declined;
       const text = unconfirmed ? 'Delivery unconfirmed. Check the session before resending.' :
         (isNew ? 'Session could not start. ' : 'Message did not start. ') + reason;
       if (saved.state !== 'uncertain' || !unconfirmed) {
@@ -18499,25 +18673,73 @@
   }
 
   function inspectPostStartActivity(tid, work) {
-    const msgs = S.threadsCache?.[tid]?.messages;
-    if (!Array.isArray(msgs) || !msgs.length) return { hasAssistantTurn: false, hasActivity: false, hasText: false };
-    let msgIdx = work.messageId ? msgs.findIndex(m => m && m.id === work.messageId) : -1;
-    const tail = msgIdx >= 0 ? msgs.slice(msgIdx + 1) : [];
-    const lastAssistant = tail.find(m => m && m.role === 'assistant') ||
-      (countAssistantMessages(tid) > work.assistantCountBefore
-        ? [...msgs].reverse().find(m => m && m.role === 'assistant')
-        : null);
-    if (!lastAssistant) return { hasAssistantTurn: false, hasActivity: false, hasText: false };
-    const hasText = Boolean(String(lastAssistant.text || '').trim());
-    const hasActivity = Boolean(
-      hasText ||
-      String(lastAssistant.thinking || '').trim() ||
-      lastAssistant.activeTool ||
-      (Array.isArray(lastAssistant.toolCalls) && lastAssistant.toolCalls.length > 0) ||
-      String(lastAssistant.focusText || '').trim() ||
-      (Array.isArray(lastAssistant.stepsChecklist) && lastAssistant.stepsChecklist.length > 0)
+    let hasAssistantTurn = false;
+    let hasActivity = false;
+    let hasText = false;
+    let ended = false;
+    const live = S.liveStreamsByThreadId?.get?.(tid);
+    const isFreshLive = Boolean(
+      live &&
+      typeof live === 'object' &&
+      live !== work.liveRefBefore &&
+      Number(live.receivedAt || 0) >= Number(work.liveReceivedAtBefore || 0)
     );
-    return { hasAssistantTurn: true, hasActivity, hasText };
+    if (isFreshLive) {
+      const liveSt = String(live.status || '').toLowerCase();
+      if (['done', 'completed', 'failed', 'error', 'cancelled', 'stopped', 'idle'].includes(liveSt)) {
+        ended = true;
+      }
+      const liveText = Boolean(String(live.fullText || '').trim());
+      const liveAct = Boolean(
+        liveText ||
+        String(live.fullThinking || '').trim() ||
+        live.activeTool ||
+        (Array.isArray(live.toolSteps) && live.toolSteps.length > 0) ||
+        Number(live.toolStepCount) > 0 ||
+        String(live.focusText || '').trim() ||
+        (Array.isArray(live.stepsChecklist) && live.stepsChecklist.length > 0) ||
+        Number(live.pendingPermissionCount) > 0 ||
+        live.liveActivity?.active
+      );
+      if (liveText) hasText = true;
+      if (liveAct) hasActivity = true;
+    }
+    if (
+      Array.isArray(S.appState?.approvals) &&
+      S.appState.approvals.some(a => a && a.sessionId === tid && !work.approvalIdsBefore?.has?.(String(a.approvalId || a.id || '')))
+    ) {
+      hasActivity = true;
+    }
+    const msgs = S.threadsCache?.[tid]?.messages;
+    if (Array.isArray(msgs) && msgs.length) {
+      const msgIdx = work.messageId ? msgs.findIndex(m => m && m.id === work.messageId) : -1;
+      const tail = msgIdx >= 0 ? msgs.slice(msgIdx + 1) : [];
+      const lastAssistant = tail.find(m => m && m.role === 'assistant') ||
+        (countAssistantMessages(tid) > work.assistantCountBefore
+          ? [...msgs].reverse().find(m => m && m.role === 'assistant')
+          : null);
+      if (lastAssistant) {
+        hasAssistantTurn = true;
+        const mText = Boolean(String(lastAssistant.text || '').trim());
+        const mAct = Boolean(
+          mText ||
+          String(lastAssistant.thinking || lastAssistant.latestThinking || '').trim() ||
+          (Array.isArray(lastAssistant.thoughtBlocks) && lastAssistant.thoughtBlocks.length > 0) ||
+          lastAssistant.activeTool ||
+          (Array.isArray(lastAssistant.toolCalls) && lastAssistant.toolCalls.length > 0) ||
+          Number(lastAssistant.totalTurnTools) > 0 ||
+          String(lastAssistant.focusText || '').trim() ||
+          (Array.isArray(lastAssistant.stepsChecklist) && lastAssistant.stepsChecklist.length > 0) ||
+          (Array.isArray(lastAssistant.questions) && lastAssistant.questions.length > 0) ||
+          String(lastAssistant.errorText || lastAssistant.publicErrorText || '').trim()
+        );
+        if (mText) hasText = true;
+        if (mAct) hasActivity = true;
+        const mSt = String(lastAssistant.status || '').toUpperCase();
+        if (mSt === 'DONE' || mSt === 'ERROR') ended = true;
+      }
+    }
+    return { hasAssistantTurn, hasActivity, hasText, ended };
   }
 
   function deliveryStatus(tid) {
@@ -18526,22 +18748,25 @@
       const stage = deliveryStage(d);
       const offline = Boolean(S.outbox?.some(c => c.id === d.cmdId));
       const recover = Boolean(d.message && ['failed', 'delayed', 'uncertain', 'cancelled'].includes(d.state));
-      const button = (action, label, cls = 'btn prompt-status-act') => '<button type="button" class="' + cls +
-        '" data-delivery-action="' + action + '" data-delivery-id="' + S.esc(d.cmdId) +
-        '" data-delivery-thread="' + S.esc(tid) + '">' + label + '</button>';
+      const checkingBusy = deliveryManualChecks.has(d.cmdId);
+      const button = (action, label, cls = 'btn prompt-status-act', busy = false) =>
+        '<button type="button" class="' + cls + '" data-delivery-action="' + action +
+        '" data-delivery-id="' + S.esc(d.cmdId) + '" data-delivery-thread="' + S.esc(tid) + '"' +
+        (busy ? ' disabled aria-busy="true"' : '') + '>' + label + '</button>';
       const needsCheck = !offline && (d.state === 'checking' || d.state === 'uncertain' || d.state === 'delayed' ||
         (!pcHoldsDelivery(d) && d.delayedConfirm && d.state === 'sending'));
+      const checkBtnHtml = button('check', checkingBusy ? 'Checking…' : 'Check status', 'btn prompt-status-act', checkingBusy);
       // A prompt the PC holds but has not started can be cancelled there (Stop does the same).
       // Unconfirmed or delayed states offer Check status against the same command, never a resend.
       const actions = offline
         ? button('cancel', 'Cancel queued send')
         : recover
-          ? (['delayed', 'uncertain'].includes(d.state) ? button('check', 'Check status') + ' ' : '') +
+          ? (['delayed', 'uncertain'].includes(d.state) ? checkBtnHtml + ' ' : '') +
             button('restore', 'Restore draft') + ' ' + button('dismiss', 'Dismiss')
           : pcHoldsDelivery(d)
             ? button('cancel', 'Cancel')
             : needsCheck
-              ? button('check', 'Check status')
+              ? checkBtnHtml
               : '';
       const preview = recover ? '<details class="prompt-status-saved"><summary>Saved prompt</summary><div class="turn-text">' +
         S.esc(d.message.text) + '</div></details>' : '';
@@ -18566,7 +18791,7 @@
             : stage === 'starting'
               ? 'Starting'
               : (d.delayedConfirm || d.state === 'checking')
-                ? (d.checkingNow ? 'Checking status…' : 'Waiting for PC confirmation')
+                ? (d.offlineCheckNote ? 'Offline · waiting for PC confirmation' : 'Waiting for PC confirmation')
                 : 'Sending';
       const canToggleTiming = pcHoldsDelivery(d) || expandedTimingCmds.has(d.cmdId);
       const isExpanded = expandedTimingCmds.has(d.cmdId);
@@ -18593,34 +18818,34 @@
 
     const work = activePromptStarts.get(tid);
     if (!work) return [];
-    const post = inspectPostStartActivity(tid, work);
-    if (post.hasActivity || post.hasText) {
-      deliveryTimings.mark(work.cmdId, 'firstActivity');
-      if (post.hasText) deliveryTimings.mark(work.cmdId, 'firstText');
-      S.sendTimings?.noteStreamPaint?.({ thread: tid, cmdId: work.cmdId, hasActivity: true, hasText: post.hasText });
-      work.activityArrived = true;
-    }
+    const post = syncPromptWorkingEntry(tid, work);
     const isExpanded = expandedTimingCmds.has(work.cmdId);
-    if ((post.hasAssistantTurn || work.activityArrived) && !isExpanded) {
+    if ((post.hasAssistantTurn || work.activityArrived || work.turnEnded) && !isExpanded) {
       activePromptStarts.delete(tid);
       stopPromptWorkingTickerIfIdle();
       return [];
     }
+    const isTickingWorking = !work.stoppedTicking;
     const elapsedSec = Math.max(0, Math.floor((Date.now() - work.startedAt) / 1000));
     const timingText = isExpanded ? formatPromptTimingBreakdown(work.cmdId) : '';
-    const leadLabel = post.hasAssistantTurn || work.activityArrived
-      ? 'Prompt timing'
-      : `Working · ${elapsedSec}s`;
-    const html = '<div class="turn-bubble prompt-status-line is-quiet-line is-working-line" role="status" data-prompt-status="working" data-prompt-cmd="' +
+    const labelBodyHtml = isTickingWorking
+      ? 'Working<span class="prompt-status-elapsed" aria-hidden="true" data-prompt-working-elapsed="1"> · ' + elapsedSec + 's</span>'
+      : 'Prompt timing';
+    const srHtml = isTickingWorking
+      ? '<span class="prompt-status-sr" role="status" aria-live="polite" aria-atomic="true">Working</span>'
+      : '';
+    const stableSig = 'working:' + work.cmdId + ':' + (isTickingWorking ? 'live' : 'done') + ':' + (isExpanded ? timingText : 'closed');
+    const html = '<div class="turn-bubble prompt-status-line is-quiet-line is-working-line" data-prompt-status="working" data-prompt-cmd="' +
       S.esc(work.cmdId) + '" data-delivery-message="' + S.esc(work.messageId || '') + '">' +
+      srHtml +
       '<div class="prompt-status-bar">' +
       '<button type="button" class="prompt-status-toggle tabular" data-delivery-action="toggle-timing" data-delivery-id="' +
       S.esc(work.cmdId) + '" data-delivery-thread="' + S.esc(tid) + '" aria-expanded="' + (isExpanded ? 'true' : 'false') + '">' +
       '<span class="prompt-status-dot is-working" aria-hidden="true"></span><span class="prompt-status-label">' +
-      S.esc(leadLabel) + '</span></button></div>' +
+      labelBodyHtml + '</span></button></div>' +
       (isExpanded ? '<span class="prompt-status-timings tabular" data-prompt-timings="1">' + S.esc(timingText) + '</span>' : '') +
       '</div>';
-    return [{ key: 'cloud-send:' + tid, sig: html, html, stepSpecs: null }];
+    return [{ key: 'cloud-send:' + tid, sig: stableSig, turnHtml: stableSig, html, stepSpecs: null }];
   }
 
   async function handleDeliveryAction(ev) {
@@ -18628,6 +18853,45 @@
     if (!btn || S.isPinLocked?.()) return;
     const { deliveryThread: tid, deliveryId: cmdId, deliveryAction: action } = btn.dataset;
     return performDeliveryAction(tid, cmdId, action);
+  }
+
+  function patchPromptTimingToggleDomInPlace(tid, cmdId) {
+    const els = findAnyPromptStatusDomEls(cmdId);
+    if (!els.length) return false;
+    const isExpanded = expandedTimingCmds.has(cmdId);
+    const work = activePromptStarts.get(tid);
+    if (!isExpanded && work && work.stoppedTicking && !S.threadsCache?.[tid]?.cloudSend) {
+      activePromptStarts.delete(tid);
+      for (const el of els) el.remove();
+      stopPromptWorkingTickerIfIdle();
+      return true;
+    }
+    const timingText = isExpanded ? formatPromptTimingBreakdown(cmdId) : '';
+    for (const el of els) {
+      const btn = el.querySelector('[data-delivery-action="toggle-timing"]');
+      if (btn) btn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+      let timingEl = el.querySelector('[data-prompt-timings="1"]');
+      if (isExpanded) {
+        if (!timingEl && typeof document !== 'undefined') {
+          timingEl = document.createElement('span');
+          timingEl.className = 'prompt-status-timings tabular';
+          timingEl.setAttribute('data-prompt-timings', '1');
+          el.appendChild(timingEl);
+        }
+        if (timingEl) timingEl.textContent = timingText;
+      } else if (timingEl) {
+        timingEl.remove();
+      }
+      if (el.dataset?.promptStatus === 'working' && work) {
+        const stableSig = 'working:' + work.cmdId + ':' + (work.stoppedTicking ? 'done' : 'live') + ':' + (isExpanded ? timingText : 'closed');
+        el.__turnSig = stableSig;
+        el.__turnHtml = stableSig;
+      } else {
+        el.__turnSig = el.outerHTML;
+        el.__turnHtml = el.outerHTML;
+      }
+    }
+    return true;
   }
 
   async function performDeliveryAction(tid, cmdId, action) {
@@ -18639,38 +18903,76 @@
         if (expandedTimingCmds.size >= 64) expandedTimingCmds.delete(expandedTimingCmds.values().next().value);
         expandedTimingCmds.add(cmdId);
       }
-      renderChatView(false);
+      if (!patchPromptTimingToggleDomInPlace(tid, cmdId)) {
+        renderChatView(false);
+      }
       return;
     }
     if (action === 'check') {
       const thread = S.threadsCache[tid];
       const saved = thread?.cloudSend;
-      if (!saved || saved.cmdId !== cmdId) return;
-      saveDelivery(tid, { ...saved, checkingNow: true });
-      renderChatView(false);
-      const pc = saved.v === 1 ? saved.deviceId || saved.targetDeviceId : '';
-      let resolved = false;
-      if (!S.outbox?.some(c => c.id === cmdId) && pc && typeof S.readDeliveryStatus === 'function') {
-        const status = await Promise.resolve().then(() => S.readDeliveryStatus(pc, cmdId)).catch(() => null);
-        if (status) {
-          noteDeliveryProgress(cmdId, status);
-          resolved = !S.threadsCache[tid]?.cloudSend || pcHoldsDelivery(S.threadsCache[tid]?.cloudSend);
+      if (!saved || saved.cmdId !== cmdId || deliveryManualChecks.has(cmdId)) return;
+      if (S.outbox?.some(c => c.id === cmdId)) return;
+      const isOfflineNow = S.connMode === 'offline' ||
+        Boolean(S.isSurfaceOffline?.()) ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false);
+      if (isOfflineNow) {
+        if (!['failed', 'cancelled', 'uncertain', 'delayed'].includes(saved.state)) {
+          saveDelivery(tid, { ...saved, delayedConfirm: true, offlineCheckNote: true });
+          renderChatView(false);
+        }
+        return;
+      }
+      if (saved.offlineCheckNote) {
+        saveDelivery(tid, { ...saved, offlineCheckNote: false });
+      }
+      const wasRecover = ['uncertain', 'delayed'].includes(saved.state);
+      deliveryManualChecks.add(cmdId);
+      for (const el of findAnyPromptStatusDomEls(cmdId)) {
+        const b = el.querySelector('[data-delivery-action="check"]');
+        if (b) {
+          b.disabled = true;
+          b.setAttribute('aria-busy', 'true');
+          b.textContent = 'Checking…';
         }
       }
-      if (!resolved && S.threadsCache[tid]?.cloudSend?.cmdId === cmdId && typeof S.readCloudSendResult === 'function') {
-        const cloudRes = await Promise.resolve().then(() => S.readCloudSendResult(cmdId)).catch(() => null);
-        if (cloudRes && S.threadsCache[tid]?.cloudSend?.cmdId === cmdId) {
-          resolved = settleDelivery(tid, cmdId, cloudRes);
+      try {
+        const pc = saved.v === 1 ? saved.deviceId || saved.targetDeviceId : '';
+        let resolved = false;
+        if (pc && typeof S.readDeliveryStatus === 'function') {
+          const status = await Promise.resolve().then(() => S.readDeliveryStatus(pc, cmdId)).catch(() => null);
+          if (status) {
+            noteDeliveryProgress(cmdId, status);
+            resolved = !S.threadsCache[tid]?.cloudSend || pcHoldsDelivery(S.threadsCache[tid]?.cloudSend);
+          }
         }
-      }
-      if (!resolved && !String(tid || '').startsWith('draft-new-')) {
-        S.fetchThreadDetail?.(tid, thread.provider, { backgroundRefresh: true })?.catch(() => {});
+        if (!resolved && S.threadsCache[tid]?.cloudSend?.cmdId === cmdId && typeof S.readCloudSendResult === 'function') {
+          const cloudRes = await Promise.resolve().then(() => S.readCloudSendResult(cmdId)).catch(() => null);
+          if (cloudRes && S.threadsCache[tid]?.cloudSend?.cmdId === cmdId && (!wasRecover || !deliveryUncertain(cloudRes))) {
+            resolved = settleDelivery(tid, cmdId, cloudRes);
+          }
+        }
+        if (!resolved && !String(tid || '').startsWith('draft-new-') && typeof S.fetchThreadDetail === 'function') {
+          await Promise.resolve().then(() => S.fetchThreadDetail(tid, thread.provider, { backgroundRefresh: true })).catch(() => null);
+          const curSaved = S.threadsCache[tid]?.cloudSend;
+          if (curSaved?.cmdId === cmdId && S.threadsCache[tid]?.messages?.some(m => matchesSentPrompt(curSaved, m))) {
+            resolved = settleDelivery(tid, cmdId, null);
+          }
+        }
+      } finally {
+        deliveryManualChecks.delete(cmdId);
+        for (const el of findAnyPromptStatusDomEls(cmdId)) {
+          const b = el.querySelector('[data-delivery-action="check"]');
+          if (b) {
+            b.disabled = false;
+            b.removeAttribute('aria-busy');
+            b.textContent = 'Check status';
+          }
+        }
       }
       const after = S.threadsCache[tid]?.cloudSend;
       if (after?.cmdId === cmdId) {
-        saveDelivery(tid, { ...after, checkingNow: false });
         watchCloudDraft(tid, cmdId, after.started);
-        renderChatView(false);
       }
       return;
     }
@@ -19812,7 +20114,8 @@
       if ((res?.busy || res?.out?.busy) && !S.isHeadlessBrowser) {
         S.syncData?.({ toast: false })?.catch?.(() => {});
       }
-      const reason = res.error || res.out?.error || 'Failed to send message';
+      const reason = res.error || res.reason || res.out?.error || res.out?.reason ||
+        ((res.accepted === false || res.out?.accepted === false) ? 'The computer did not accept this prompt.' : 'Failed to send message');
       if (S.isPhoneHome() && draftOwnerNow === currentComposerDraftKey()) {
         const blocked = res.out?.blocked || res.blocked || '';
         const remedy = /pair|untrusted/.test(blocked) ? 'pair'
@@ -19823,24 +20126,27 @@
     }
 
     const queued = res.mode === 'cloud' || res.mode === 'queued';
+    const deferredQueue = Boolean(res.queued || res.out?.queued);
     if (queued) {
       noteSendFlushed({ draftThreadId: draftId, threadId: targetId, id: cmdId }, res);
-    } else if (isNew && !receiptSessionId(res.out) &&
-               res.mode !== 'quarantined') {
+    } else if (deferredQueue || (isNew && !receiptSessionId(res.out) && res.mode !== 'quarantined')) {
       watchCloudDraft(deliveryId, cmdId, createdAt);
     } else {
       const sentMsgId = S.threadsCache[deliveryId]?.cloudSend?.message?.id || optMsgId;
-      const verifiedStart = res.mode !== 'quarantined' || Boolean(res.out);
+      const verifiedStart = (res.mode !== 'quarantined' || Boolean(res.out)) &&
+        !res.skipped && !res.out?.skipped && !res.duplicate && !res.out?.duplicate &&
+        res.accepted !== false && res.out?.accepted !== false &&
+        res.started !== false && res.out?.started !== false;
+      clearDelivery(deliveryId, cmdId);
       if (verifiedStart) {
         const startTid = (isNew && receiptSessionId(res.out)) || deliveryId || targetId;
+        if (!isNew && res.ok) restoreHistoryAfterSend(targetId, res.out || res);
+        if (!isNew && activeRow && !S.stoppedSessionsById.has(targetId)) {
+          activeRow.status = 'working';
+          activeRow.statusLabel = 'Running';
+          activeRow.dot = 'running';
+        }
         notePromptWorkingStart(startTid, cmdId, sentMsgId);
-      }
-      clearDelivery(deliveryId, cmdId);
-      if (!isNew && res.ok && !res.queued && res.accepted !== false) restoreHistoryAfterSend(targetId, res.out || res);
-      if (!isNew && activeRow && !S.stoppedSessionsById.has(targetId)) {
-        activeRow.status = 'working';
-        activeRow.statusLabel = 'Running';
-        activeRow.dot = 'running';
       }
       renderChatView();
     }
@@ -22121,7 +22427,12 @@
         of: (tid) => (S.threadsCache[tid]?.cloudSend ? { ...S.threadsCache[tid].cloudSend } : null),
         workingOf: (tid) => {
           const w = activePromptStarts.get(tid);
-          return w ? { elapsedSec: Math.max(0, Math.floor((Date.now() - w.startedAt) / 1000)), activityArrived: w.activityArrived } : null;
+          return w ? {
+            elapsedSec: Math.max(0, Math.floor((Date.now() - w.startedAt) / 1000)),
+            activityArrived: w.activityArrived,
+            turnEnded: Boolean(w.turnEnded),
+            ticking: Boolean(promptWorkingTickTimer !== null && !w.stoppedTicking)
+          } : null;
         },
         threadOf: (cmdId) => deliveryThreadOf(cmdId),
         pending: () => Array.from(S.pendingNewSessionBinds?.values?.() || [], (b) => ({ draftThreadId: b.draftThreadId, cmdId: b.cmdId })),
