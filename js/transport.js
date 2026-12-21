@@ -7006,14 +7006,37 @@
   // A stream hint can shorten a poll. Only an authenticated lookup on
   // the original PC may advance a receipt or bind a session.
   const deliveryWaiters = new Map();
+  // A revision hint can beat the first receipt or arrive during a status
+  // lookup. Remember only hints for the lifetime of this PC's active offer.
+  const deliveryOffers = new Map();
+  function trackDeliveryOffer(cmdId, deviceId) {
+    const offer = { deviceId, revision: 0, consumed: 0 };
+    deliveryOffers.set(cmdId, offer);
+    return () => {
+      if (deliveryOffers.get(cmdId) === offer) deliveryOffers.delete(cmdId);
+    };
+  }
   function wakeDeliveryLookup(delta) {
+    const offer = deliveryOffers.get(delta.deliveryId);
+    if (offer) {
+      if (offer.deviceId !== delta.deviceId || !Number.isSafeInteger(delta.revision) ||
+          delta.revision <= offer.revision) return;
+      offer.revision = delta.revision;
+    }
     const waiter = deliveryWaiters.get(delta.deliveryId);
     if (waiter && waiter.deviceId === delta.deviceId && Number.isSafeInteger(delta.revision) &&
         delta.revision > waiter.revision) waiter.wake();
   }
   function waitForDeliveryHint(cmdId, deviceId, revision, delay) {
+    const offer = deliveryOffers.get(cmdId);
+    if (offer && offer.deviceId === deviceId && offer.revision > Math.max(revision, offer.consumed)) {
+      // Consume once. A stale read must fall back to the normal backoff.
+      offer.consumed = offer.revision;
+      return Promise.resolve();
+    }
     return new Promise((resolve) => {
       const wake = () => {
+        if (offer) offer.consumed = offer.revision;
         if (deliveryWaiters.get(cmdId)?.wake === wake) deliveryWaiters.delete(cmdId);
         clearTimeout(timer);
         resolve();
@@ -7308,6 +7331,7 @@
       const offered = wantsReceipt && (isEdge || linkedIsPinned);
       const wire = offered ? directCmd : cmd;
       const wireTarget = offered ? deliveryDevice : resolvedTargetDevice;
+      const releaseOffer = offered && trackDeliveryOffer(cmd.id, deliveryDevice);
       try {
         const attachments = Array.isArray(cmd.attachments) && cmd.attachments.length
           ? await uploadLargeAttachmentsOverWs(ws, isEdge, wireTarget, cmd.attachments)
@@ -7331,6 +7355,8 @@
       } catch (wsErr) {
         if (cmd.type === 'send' && wsErr?.message !== 'ws_not_open') return unconfirmedSend();
         if (/timeout/i.test(String(wsErr?.message || wsErr))) wsTimedOut = true;
+      } finally {
+        if (releaseOffer) releaseOffer();
       }
     }
 
@@ -7340,6 +7366,7 @@
       if (cancelled()) return stopped;
       // The bridge PC takes the v1 offer only for itself. A prompt it must pass on keeps the original request.
       const offered = linkedIsPinned;
+      const releaseOffer = offered && trackDeliveryOffer(cmd.id, deliveryDevice);
       try {
         const endpoint =
           cmd.type === 'send'
@@ -7372,6 +7399,8 @@
         }
       } catch {
         if (cmd.type === 'send') return unconfirmedSend();
+      } finally {
+        if (releaseOffer) releaseOffer();
       }
     }
 
