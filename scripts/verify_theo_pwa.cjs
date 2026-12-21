@@ -26475,14 +26475,15 @@ async function main() {
         await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
         await waitCond63(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-open-session="p63-pin-kid"]'))`, 'pinned stability rows rendered');
         const expectedStableIds63 = ['p63-pin-a', 'p63-pin-b', 'p63-c1', 'p63-c2', 'p63-unpin-par', 'p63-pin-kid', 'p63-busy-unpin'];
-        const ideBefore63 = await evalJs(`Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-row')).map((el) => el.dataset.ideOpenSession)`);
+        // Local tabs share the row style but have no session id. Compare the synced sessions only.
+        const ideBefore63 = await evalJs(`Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session]')).map((el) => el.dataset.ideOpenSession)`);
         assert.deepStrictEqual(ideBefore63, expectedStableIds63, `initial desktop order mismatch: ${JSON.stringify(ideBefore63)}`);
 
         // Push second live sync bumping p63-pin-b, p63-c2, p63-unpin-par, and p63-busy-unpin
         srv.mockStatePayload = { ...srv.mockStatePayload, rows: makeStableRows63(true) };
         await evalJs(`(() => { document.getElementById('mobile-sync-btn')?.click(); return true; })()`);
         await waitCond63(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-open-session="p63-pin-b"] .ide-dot.working'))`, 'second sync working dot applied');
-        const ideAfter63 = await evalJs(`Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-row')).map((el) => el.dataset.ideOpenSession)`);
+        const ideAfter63 = await evalJs(`Array.from(document.querySelectorAll('#ide-sidebar-tree .ide-tree-row[data-ide-open-session]')).map((el) => el.dataset.ideOpenSession)`);
         assert.deepStrictEqual(ideAfter63, expectedStableIds63, `desktop order shifted after live sync: ${JSON.stringify(ideAfter63)}`);
 
         // Verify Sessions view (#sessions-full-list) preserves identical order too
