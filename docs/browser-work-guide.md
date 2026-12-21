@@ -26,6 +26,8 @@ const titles = await withBrowserWork(urls, async (pages, signal) => {
 
 For an isolated automated test use `withBrowserWork(urls, inspect, { threadId, testKey: 'theo/composer/mode-switch' })`. Reuse the same case name across retries and include the project and variant. Give unrelated cases different names. Never put private data in the key. A test key implies read-only access to external systems. Use it only for disposable fixtures with no real side effects. Use `readOnly: true` for page inspections. Unmarked callbacks are treated as potential writes. These options describe trusted code and do not enforce network isolation.
 
+When a test deliberately fails a browser job to verify cleanup, use `isolateBrowserReceipts(t)` in `test/browser-work.test.mjs`. It keeps simulated outcomes in a temporary directory while the real browser queue and quiet periods still apply. Assert the expected error and cleanup in the test runner. Keep ordinary checks and any possible external actions on the normal reporting path.
+
 The wait limit covers admission. Use bounded navigation and action waits inside callbacks. The callback receives fresh pages in a disposable context. Cleanup closes that context, including its popups. The last local user closes the headless process. A failed callback is never replayed. Honor the signal at each safe step and keep credentials and private evidence out of logs.
 
 Use the installed `withTheoCheck` helper for signed-in work. PowerShell's `Invoke-TheoBackgroundCheck` delegates to it. Only inspect the fresh pages provided. Pause on missing sign-in. After access returns verify the destination and account again. For an uncertain write, verify the receipt or record before submitting anything. A cancellation cannot undo a submitted action.

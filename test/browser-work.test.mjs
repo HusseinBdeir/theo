@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {checkPublicStatus,withBrowserWork,runBrowserTask} from '../scripts/browser-work.mjs';
 
 test('invalid URLs and cancelled jobs never start',async()=>{
@@ -9,12 +12,42 @@ test('invalid URLs and cancelled jobs never start',async()=>{
   for(const url of ['file:///x','https://user:password@example.org']) await assert.rejects(withBrowserWork([url],()=>{}),/HTTP/);
   await assert.rejects(withBrowserWork(['https://example.org'],()=>{},{signal:AbortSignal.abort()}),/abort/i);
 });
+// Exercise real Hub cleanup without publishing deliberate errors as user jobs.
+// Only the test process sees the temporary home. The admission worker still
+// uses the installed slot, normal host lock and real quiet periods.
+function isolateBrowserReceipts(t) {
+  const realHome=os.homedir();
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'theo-browser-fixture-'));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  for (const [key,root] of Object.entries({
+    THEO_HUB_ROOT:path.join(realHome,'.theo','hub'),
+    ISABI_APP_SRC:path.join(realHome,'bhfirms','isabi-app')
+  })) {
+    const previous=process.env[key];
+    if (previous) continue;
+    process.env[key]=root;
+    t.after(()=>{
+      if (previous===undefined) delete process.env[key];
+      else process.env[key]=previous;
+    });
+  }
+  t.mock.method(os,'homedir',()=>home);
+  return id=>{
+    const receipt=path.join('.theo','browser-work',id+'.json');
+    assert.equal(fs.existsSync(path.join(realHome,receipt)),false,'fixture leaked into live browser work');
+    return JSON.parse(fs.readFileSync(path.join(home,receipt),'utf8'));
+  };
+}
+
 test('headless public work isolates storage and cleans up failed actions',async t=>{
+  const readFixture=isolateBrowserReceipts(t);
   const server=http.createServer((req,res)=>res.end('<title>Fixture</title>'));
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>server.close());
   const url='http://127.0.0.1:'+server.address().port;
   const events=[];
+  const ids=new Set();
+  const expectedFailure=Error('intentional cleanup failure');
   let calls=0;
   const run=async i=>withBrowserWork([url,url],async ([a,b])=>{
     calls++;
@@ -23,16 +56,24 @@ test('headless public work isolates storage and cleans up failed actions',async 
     await a.evaluate(x=>localStorage.setItem('id',x),String(i));
     await b.waitForFunction(()=>!!localStorage.getItem('id'));
     assert.equal(await b.evaluate(()=>localStorage.getItem('id')),String(i));
-    if(i===0) throw Error('assertion');
+    if(i===0) throw expectedFailure;
     return i;
-  },{testKey:'isolation-'+i,onStatus:e=>events.push(e.state),waitMs:240000});
+  },{
+    testKey:'theo/browser-work/isolation-'+i,
+    onStatus:e=>{ids.add(e.id);events.push(e.state);},
+    waitMs:600000
+  });
   const results=await Promise.allSettled([run(0),run(1)]);
-  assert.match(String(results[0].reason),/assertion/);
+  assert.equal(results[0].reason,expectedFailure);
   assert.ok(events.includes('Failed'));
   assert.ok(!events.includes('Uncertain'));
   assert.equal(results[1].value,1,String(results[1].reason));
   assert.equal(calls,2);
   assert.equal(events.filter(x=>x==='Closed').length,2);
+  assert.equal(ids.size,2);
+  const receipts=Array.from(ids,readFixture);
+  assert.deepEqual(receipts.map(r=>r.state).sort(),['completed','failed']);
+  assert.ok(receipts.every(r=>r.actionStarted===false));
 });
 
 test('public status checks coalesce fragments and never follow redirects',async t=>{
@@ -63,9 +104,6 @@ test('requests require a live deadline, identity and authoritative receipt befor
 });
 
 test('signed-in recovery checks identity, destination and a receipt before any resubmission',async t=>{
-  const fs=await import('node:fs');
-  const path=await import('node:path');
-  const os=await import('node:os');
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'theo-signed-fixture-'));
   const dir=path.join(home,'.theo','browser-mcp');
   fs.mkdirSync(dir,{recursive:true});
@@ -77,8 +115,7 @@ test('signed-in recovery checks identity, destination and a receipt before any r
     '  return inspect(urls.map(url=>({url:()=>url.endsWith("/login") ? "https://other.invalid/" : url})),signal,(write,category)=>{if(write!==true || category!=="form") throw Error("Missing write category")});',
     '}'
   ].join('\n'));
-  const {default:system}=await import('node:os');
-  const mock=t.mock.method(system,'homedir',()=>home);
+  const mock=t.mock.method(os,'homedir',()=>home);
   const helper=await import('../scripts/browser-work.mjs?signed-fixture');
   mock.mock.restore();
   const req={intent:'submit',actionType:'form',accountKey:'owner',recordKey:'order',urls:['https://fixture.invalid/'],deadlineAt:Date.now()+10000};
