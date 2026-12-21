@@ -2123,7 +2123,7 @@
     // row can show Live again when work settles, including after a follow-up question.
     if (mark?.cls === 'rel-live' && (
       !isSessionOpenTab(r) || r.status === 'working' || isRowNeedsInputInGroup(r) ||
-      r.limitWait || r.cutOff || r.preflight || S.activityBadge?.(r) || S.isSessionActivelyRunning(r.id)
+      r.limitWait || hasUnresolvedCutOff(r) || r.preflight || S.activityBadge?.(r) || S.isSessionActivelyRunning(r.id)
     )) return null;
     return mark;
   }

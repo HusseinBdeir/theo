@@ -4458,7 +4458,7 @@
   function activityWarning(row) {
     if (!row || row.archived || row.draft || S.isSurfaceOffline?.() || S.isRowHostOffline?.(row)) return '';
     if (row.preflight?.state === 'stalled') return 'Release checks stopped';
-    if (row.cutOff && row.status !== 'working') return 'Turn interrupted';
+    if ((S.hasUnresolvedCutOff?.(row) ?? row.cutOff) && row.status !== 'working') return 'Turn interrupted';
     // Ignore failed jobs from an older turn once a more recent task has run.
     const latest = row.bgTasks?.reduce((best, t) => !best || t?.startedAt > best.startedAt ? t : best, null);
     if (latest && ['stalled', 'interrupted'].includes(latest.state) && !latest.isDaemon &&

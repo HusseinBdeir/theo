@@ -191,6 +191,7 @@ module.exports = {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
       await waitCond(`!document.querySelector('#chat-stream .cutoff-notice') &&
         !document.querySelector('${pill('cx135-cut', 'cutoff-pill')}') &&
+        !document.querySelector('${pill('cx135-cut', 'activity-badge')}') &&
         !document.querySelector('${pill('cx135-cut', 'ide-dot.cutoff')}')`, 'matching confirmation clears the warning');
 
       // 4. The Claude row's press still names Claude.
