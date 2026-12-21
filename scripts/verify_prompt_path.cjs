@@ -15,6 +15,9 @@ process.env.THEO_SMOKE_TEST = '1';
 process.env.THEO_CLAIMED_CMDS_PATH = path.join(home, 'claims.json');
 global.fetch = () => { throw Error('offline'); };
 const { TheoRemoteBridge } = require(path.join(hub, 'remote'));
+// Match the constructor's reload while keeping all actual servers offline.
+for (const file of ['session-timing', 'session-delivery'])
+  delete require.cache[require.resolve(path.join(hub, file))];
 const delivery = require(path.join(hub, 'session-delivery'));
 const starts = new Map(), listeners = new Map(), serviceMs = new Map();
 const bridge = Object.assign(Object.create(TheoRemoteBridge.prototype), {
@@ -97,9 +100,11 @@ function stats(values) {
   try {
     await delivery.recover(bridge);
     for (const route of ['local','relay']) {
+      const combined=[];
       for (let batch=1;batch<=3;batch++) {
         const rows=[];
         for (const n of [1,1,8,20]) rows.push(...await Promise.all(Array.from({length:n},()=>run(route,seq%30))));
+        combined.push(...rows);
         console.log(JSON.stringify({route,batch,receipt:stats(rows.map(r=>r.receipt)),start:stats(rows.map(r=>r.elapsed)),
           new:stats(rows.filter(r=>r.isNew).map(r=>r.elapsed)),resume:stats(rows.filter(r=>!r.isNew).map(r=>r.elapsed)),
           cold:stats(rows.filter(r=>r.cold).map(r=>r.elapsed)),warm:stats(rows.filter(r=>!r.cold).map(r=>r.elapsed)),
@@ -108,6 +113,10 @@ function stats(values) {
             commit:r.ms.committed,admit:r.ms.admitted,claim:r.ms.claimed,record:r.ms.recorded})),
           missing:rows.filter(r=>!r.trace).length,queries:rows.reduce((n,r)=>n+r.queries,0)}));
       }
+      const by = predicate => stats(combined.filter(predicate).map(r=>r.elapsed));
+      console.log(JSON.stringify({route,batch:'all',receipt:stats(combined.map(r=>r.receipt)),
+        start:by(()=>true),new:by(r=>r.isNew),resume:by(r=>!r.isNew),cold:by(r=>r.cold),warm:by(r=>!r.cold),
+        early:combined.filter(r=>r.early).length,missing:combined.filter(r=>!r.trace).length}));
     }
     assert.equal(starts.size,180);
     assert.ok([...starts.values()].every(x=>x===1));
