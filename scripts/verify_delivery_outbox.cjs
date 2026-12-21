@@ -105,7 +105,8 @@ function fixture({ storage = {}, idb = fakeIndexedDb(), threads = {} } = {}) {
     renderChatView() { state.renders += 1; }, forgetGroupingDraftStart() {}, updateComposerActionButton() {},
     mergeIntoComposerDraft: (...args) => state.merged.push(args), stopActiveSession: tid => state.stops.push(tid),
     // The watcher's slow timers are held for the test to run; the short save deadline is real.
-    setTimeout: (fn, ms) => (ms >= 3000 ? (state.timers.push(fn), { held: fn }) : setTimeout(fn, ms)),
+    setTimeout: (fn, ms) => (ms >= 3000 || ms === 0 ?
+      (state.lastDelay = ms, state.timers.push(fn), { held: fn }) : setTimeout(fn, ms)),
     clearTimeout: id => (id && id.held ? void (state.timers = state.timers.filter(f => f !== id.held)) : clearTimeout(id))
   };
   vm.runInNewContext(delivery + '\nthis.api = { deliveryFiles, deliveryInFlight, deliveryTimings };', context);
@@ -364,6 +365,7 @@ async function watcherAsksTheSamePc() {
   back.S.readDeliveryStatus = async () => { lookups += 1; return null; };
   back.send('thread-1', 'cmd-1', { stage: 'transit', targetDeviceId: 'pc-a', state: 'uncertain', checkUntil: 0 });
   back.context.recheckDeliveries();
+  assert.equal(back.state.lastDelay, 0, 'foregrounding must not wait three more seconds');
   await back.tick(20 * 60000);
   assert.equal(lookups, 1);
   assert.equal(back.d('thread-1').state, 'uncertain', 'still unknown stays unknown');

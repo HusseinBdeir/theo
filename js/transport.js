@@ -3333,7 +3333,9 @@
     ).filter((c) => c && c.streamEl);
     if (!containers.length) return;
     const live = liveStreamsByThreadId.get(tid);
-    if (!live || live.status !== 'working' || containers.some((c) => !c.streamEl.querySelector('[data-streaming-turn="1"]'))) {
+    if (!live || live.status !== 'working' || containers.some((c) =>
+      !c.streamEl.querySelector('[data-streaming-turn="1"]') ||
+      c.streamEl.querySelector('[data-prompt-status="working"] [data-prompt-working-elapsed]'))) {
       S.renderChatView(false);
       return;
     }
@@ -3605,6 +3607,10 @@
 
     const tid = realId || draftId || String(delta.runKey || delta.runId || '').trim();
     if (!tid) return;
+    // An earlier answer can still be part of the transcript. Its final frame
+    // cannot mark a different, confirmed prompt on this thread as completed.
+    const waitingFor = S.pendingStartCommand?.(tid);
+    const previousTurn = Boolean(waitingFor && streamCmdId && streamCmdId !== waitingFor);
 
     // A run held for the owner's answer (a Claude question, permission or dialog card) still streams `working`; its
     // frame's pendingPermissionCount says it waits. The host's own row for such a run reads waiting (remote.js and
@@ -3685,7 +3691,7 @@
         S.appState.rows.unshift(row);
         S.appState.rows.sort(S.compareRowsPinnedFirst);
         streamStatusChanged = true;
-      } else if (row) {
+      } else if (row && !previousTurn) {
         const prevWorking = row.status === 'working' || row.dot === 'running';
         const prevStatus = row.status;
         if (runIsCodex && row.readOnly !== false) {
@@ -3823,6 +3829,11 @@
       streamMsg.activeTool = isWorking ? mergedDelta.activeTool || '' : '';
       streamMsg.isStreaming = isWorking;
       if (mergedDelta.deviceName) streamMsg.deviceName = mergedDelta.deviceName;
+    }
+    // Keep late frames associated with their own turn during a redraw. The
+    // local association is excluded from serialized messages and snapshots.
+    if (streamMsg) {
+      Object.defineProperty(streamMsg, 'streamCmdId', { value: mergedDelta.cmdId, configurable: true });
     }
     S.threadsCache[tid].messages = msgs;
     if (isFailed) {

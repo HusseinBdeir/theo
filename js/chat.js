@@ -18218,7 +18218,8 @@
       }
       if (entry.stoppedTicking && !expandedTimingCmds.has(entry.cmdId)) {
         activePromptStarts.delete(key);
-        removeWorkingStatusDomEls(entry.cmdId);
+        // The stream redraw replaces this line and paints the answer together.
+        // Removing it here can leave a blank frame before that redraw.
       } else if (entry.stoppedTicking && typeof document !== 'undefined') {
         patchWorkingStatusDomInPlace(key, entry, Date.now());
       }
@@ -18605,7 +18606,7 @@
     return false;
   }
 
-  function watchCloudDraft(tid, cmdId, resumeAt = 0) {
+  function watchCloudDraft(tid, cmdId, resumeAt = 0, immediate = false) {
     const thread = S.threadsCache[tid];
     if (!thread || !cmdId || deliveryTimers.has(cmdId) || thread.cloudSend?.state === 'cancelled') return;
     const started = resumeAt || Date.now();
@@ -18654,7 +18655,7 @@
         deliveryTimers.set(cmdId, setTimeout(check, saved.state === 'checking' || age < 30000 ? 5000 : age < 90000 ? 15000 : 60000));
       }
     };
-    deliveryTimers.set(cmdId, setTimeout(check, 3000));
+    deliveryTimers.set(cmdId, setTimeout(check, immediate ? 0 : 3000));
   }
 
   function noteSendFlushed(item, res) {
@@ -18715,10 +18716,9 @@
     if (Array.isArray(msgs) && msgs.length) {
       const msgIdx = work.messageId ? msgs.findIndex(m => m && m.id === work.messageId) : -1;
       const tail = msgIdx >= 0 ? msgs.slice(msgIdx + 1) : [];
-      const lastAssistant = tail.find(m => m && m.role === 'assistant') ||
-        (countAssistantMessages(tid) > work.assistantCountBefore
-          ? [...msgs].reverse().find(m => m && m.role === 'assistant')
-          : null);
+      const fromThisTurn = m => m?.role === 'assistant' && (!m.streamCmdId || m.streamCmdId === work.cmdId);
+      const lastAssistant = msgIdx >= 0 ? tail.find(fromThisTurn) :
+        msgs.filter(m => m?.role === 'assistant').slice(work.assistantCountBefore).find(fromThisTurn);
       if (lastAssistant) {
         hasAssistantTurn = true;
         const mText = Boolean(String(lastAssistant.text || '').trim());
@@ -19103,7 +19103,7 @@
           deliveryChecks.has(saved.cmdId) || Date.now() - Number(saved.started || 0) > 24 * 3600000) continue;
       clearTimeout(deliveryTimers.get(saved.cmdId));
       deliveryTimers.delete(saved.cmdId);
-      watchCloudDraft(id, saved.cmdId, saved.started);
+      watchCloudDraft(id, saved.cmdId, saved.started, true);
     }
   }
 
@@ -22373,6 +22373,10 @@
     deliveryUncertain,
     noteDeliveryProgress,
     noteTurnRealActivity,
+    pendingStartCommand: tid => {
+      const work = activePromptStarts.get(tid);
+      return work && !work.stoppedTicking ? work.cmdId : '';
+    },
     deliverySummary,
     recheckDeliveries,
     deliveryTimings,

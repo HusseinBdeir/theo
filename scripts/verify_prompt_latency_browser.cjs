@@ -457,21 +457,32 @@ function startLoopbackServer(rootDir, handlers) {
     await waitCond(`window.__theoDelivery.threadOf(${JSON.stringify(sent2.id)}) === ''`, 'second start settled');
     const secondWorking = await measureNarrowStatus(sent2.id);
     assert.equal(secondWorking.stage, 'working');
+    await evalJs(`window.__theoTestWs.handleStreamDelta({
+      provider:'claude', threadId:'lat-open', deviceId:${JSON.stringify(PC.id)},
+      cmdId:${JSON.stringify(sent.id)}, runKey:'previous-run',
+      status:'done', fullText:'Delayed first response.'
+    })`);
+    await sleep(90);
+    assert.equal((await measureNarrowStatus(sent2.id)).stage, 'working', 'late answer cannot finish next prompt');
+    assert.equal(await evalJs('window.__theoDelivery.traces()[1].client.firstText ?? null'), null);
     await evalJs(`(() => { document.getElementById('composer-input').focus(); return true; })()`);
     await sleep(1100);
     assert.equal(await evalJs(`document.activeElement?.id`), 'composer-input', 'composer focus untouched by Working tick');
-    await evalJs(`(() => {
+    const handoff = await evalJs(`(() => {
       window.__theoTestWs.handleStreamDelta({
         provider: 'claude',
         threadId: 'lat-open',
         realThreadId: 'lat-open',
         deviceId: ${JSON.stringify(PC.id)},
+        cmdId: ${JSON.stringify(sent2.id)},
+        runKey: 'current-run',
         status: 'working',
         activeTool: 'read_file',
         toolSteps: [{ name: 'read_file', kind: 'read', file: 'js/chat.js', summary: 'Read js/chat.js', state: 'running' }]
       });
-      return true;
+      return Boolean(document.querySelector('#chat-stream [data-prompt-cmd=${JSON.stringify(sent2.id)}]'));
     })()`);
+    assert.equal(handoff, true, 'working stays visible until the stream redraw');
     await waitCond(`!document.querySelector('#chat-stream [data-prompt-cmd=${JSON.stringify(sent2.id)}]')`,
       'untapped Working line retires immediately on tool output');
     assert.equal(await evalJs(`window.__theoDelivery.workingOf('lat-open')`), null, 'working timer stopped on tool output');
