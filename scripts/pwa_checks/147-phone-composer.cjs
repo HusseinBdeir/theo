@@ -332,7 +332,7 @@ module.exports = {
       await startDraft();
       await chooseWorkspace();
       await setup();
-      await pick('[data-select-model-combo="claude-opus-5-5:medium"]');
+      await pick('[data-select-model-combo="claude-opus-5-6:medium"]');
       if (!await visible('#model-picker-popover')) await setup();
       await pick('#model-picker-accounts [data-picker-select-account]');
       if (await visible('#model-picker-popover')) await closeSetup();
@@ -347,7 +347,7 @@ module.exports = {
       const sent = await evalJs('commands147');
       assert.deepStrictEqual(sent.map(c => [c.type, c.newSession, c.targetDeviceId, c.workspace, c.provider,
         c.model, c.effort, c.pinSessionAccount, c.accountId, c.attachments?.map(f => f.name)]),
-        [['send', true, pc.id, 'Atlas', 'claude', 'claude-opus-5-5', 'medium', true,
+        [['send', true, pc.id, 'Atlas', 'claude', 'claude-opus-5-6', 'medium', true,
           'claude:' + account.email, ['proof.txt']]], '#147 attachment-only send keeps explicit choices');
     }
 

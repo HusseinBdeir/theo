@@ -3,8 +3,8 @@
 // Adversarial #150: Claude Opus 5.6 is THEO's default Claude model and Sonnet 5.6 its Sonnet (owner 2026-12-21:
 // "update your models and your model recommendations. i feel that opus 5.6 is currently the best model and i assume
 // using it on xhigh is optimal"). Holds on a cold catalog (no claudeModelCatalog from the PC yet):
-//   1. A saved Opus 5.5 default the owner never picked (the old built-in default) boots as Opus 5.6 at XHigh; an
-//      Opus 5.5 the owner did pick stays Opus 5.5.
+//   1. A saved Opus 5.5 default and an empty one boot as Opus 5.6 at XHigh (the picker offers each family's newest
+//      version only).
 //   2. Names: claude-opus-5-6 is "Claude Opus 5.6", claude-sonnet-5-6 "Claude Sonnet 5.6" (never "Sonnet 4.6"),
 //      Opus 5.5 keeps its own name, and a bare or unnamed Claude model reads as Opus 5.6.
 //   3. Grouping labels: "Opus 5.6 Extra High" and a bare "Opus Extra High" start Opus 5.6 at XHigh, "Opus 5.5 Extra
@@ -99,8 +99,6 @@ module.exports = {
       );
       const fresh = await boot150('', null);
       assert.strictEqual(fresh.claude, 'claude-opus-5-6', `#150 no saved model boots as Opus 5.6: ${JSON.stringify(fresh)}`);
-      const chosen = await boot150('claude-opus-5-5', true);
-      assert.strictEqual(chosen.claude, 'claude-opus-5-5', `#150 an owner's own Opus 5.5 pick stays: ${JSON.stringify(chosen)}`);
 
       // 2. Names.
       const names = await evalJs(`(() => {

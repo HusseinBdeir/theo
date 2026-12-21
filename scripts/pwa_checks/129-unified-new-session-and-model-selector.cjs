@@ -189,10 +189,10 @@ module.exports = {
         const draftAfterTab = inp.value;
         const prefsAfterClaudeTab = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
 
-        // Pick standby Claude account (own folder) + Claude Sonnet 5.5 Medium -> closes popover and stages accountId + model on send
+        // Pick standby Claude account (own folder) + Claude Sonnet 5.6 Medium (the newest Sonnet; 5.5 left the picker 2026-12-21) -> closes popover and stages accountId + model on send
         document.querySelector('#model-picker-accounts [data-picker-select-account="claude:standby129@example.com"]')?.click();
         await new Promise((r) => setTimeout(r, 30));
-        document.querySelector('#model-picker-body [data-select-model-combo="claude-sonnet-5-5:medium"]')?.click();
+        document.querySelector('#model-picker-body [data-select-model-combo="claude-sonnet-5-6:medium"]')?.click();
         await new Promise((r) => setTimeout(r, 35));
         const popClosedAfterPick = document.getElementById('model-picker-popover')?.hidden === true;
         const pillAfterPick = document.getElementById('composer-model-label')?.textContent?.trim() || '';
@@ -230,7 +230,7 @@ module.exports = {
         if (pinOverlay) pinOverlay.hidden = true;
         document.getElementById('btn-close-model-picker')?.click();
 
-        // Dispatch prompt -> carries staged Claude Sonnet 5.5 Medium + standby129 accountId
+        // Dispatch prompt -> carries staged Claude Sonnet 5.6 Medium + standby129 accountId
         document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
         await new Promise((r) => setTimeout(r, 60));
         const sentCmd = window.__theoLastQuarantinedCmd;
@@ -313,7 +313,7 @@ module.exports = {
         group: 'grp-129'
       });
       assert.strictEqual(desk129.popClosedAfterPick, true);
-      assert.strictEqual(desk129.pillAfterPick, 'Claude Sonnet 5.5 (Medium)');
+      assert.strictEqual(desk129.pillAfterPick, 'Claude Sonnet 5.6 (Medium)');
       assert.ok(desk129.codexCardText.includes('No connected PC runs Codex') && desk129.codexCardText.includes('ChatGPT'), desk129.codexCardText);
       assert.strictEqual(desk129.codexClickableAccts, 0, 'ChatGPT preview must not render clickable account switch pills');
       assert.strictEqual(desk129.codexReadonlyAccts.length, 1, `Expected 1 read-only ChatGPT account pill: ${JSON.stringify(desk129.codexReadonlyAccts)}`);
@@ -326,7 +326,7 @@ module.exports = {
       assert.strictEqual(desk129.activeTabAfterPin, 'claude', 'PIN lock must block provider tab clicks');
       assert.strictEqual(desk129.sentCmd?.provider, 'claude');
       assert.strictEqual(desk129.sentCmd?.accountId, 'claude:standby129@example.com');
-      assert.strictEqual(desk129.sentCmd?.model, 'claude-sonnet-5-5');
+      assert.strictEqual(desk129.sentCmd?.model, 'claude-sonnet-5-6');
       assert.strictEqual(desk129.sentCmd?.effort, 'medium');
       assert.strictEqual(desk129.existingProvider, 'claude');
       assert.strictEqual(desk129.lpPillRowsHome, 0, 'Home must have zero launchpad pill rows');
@@ -409,7 +409,7 @@ module.exports = {
       assert.strictEqual(phone129.titleCount, 0);
 
       const [main, standby] = snap129.providers.claude.accounts;
-      snap129.providers.claude.accountPreviews = [['claude-opus-5-5', 'xhigh', standby.id]];
+      snap129.providers.claude.accountPreviews = [['claude-opus-5-6', 'xhigh', standby.id]];
       await boot129({ width: 1440, height: 900, mobile: false, composerMode: 'new-claude' });
       const status = () => evalJs("document.querySelector('#composer-account-btn').textContent.trim()");
       assert.match(await status(), /standby.*Auto preview/i);

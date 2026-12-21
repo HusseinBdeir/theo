@@ -18379,7 +18379,7 @@ async function main() {
     }
 
     // -------------------------------------------------------------------------
-    // Adversarial Check #45: v134 Default Claude Opus 5.5 (XHigh) + Quota-Aware
+    // Adversarial Check #45: v134 Default Claude Opus 5.5 (XHigh), Opus 5.6 since 2026-12-21 + Quota-Aware
     // 1-Tap Opus Pool Routing (Cross-Check / Propagate 5× / Trilingual / Docs)
     // -------------------------------------------------------------------------
     {
@@ -18538,9 +18538,9 @@ async function main() {
           };
         })()`);
         assert.strictEqual(probe45A.migratedFlag, 1);
-        assert.strictEqual(probe45A.migratedModel, 'claude-opus-5-5');
+        assert.strictEqual(probe45A.migratedModel, 'claude-opus-5-6');
         assert.strictEqual(probe45A.migratedEffort, 'xhigh');
-        assert.strictEqual(probe45A.claudeDefaultLabel, 'Claude Opus 5.5 (XHigh)', 'Claude Launchpad must default to Claude Opus 5.5 (XHigh)');
+        assert.strictEqual(probe45A.claudeDefaultLabel, 'Claude Opus 5.6 (XHigh)', 'Claude Launchpad must default to Claude Opus 5.6 (XHigh)');
         assert.ok(probe45A.crossBadge.includes('Antigravity 3P (100% free)'), `Cross-Check pool must name untouched Antigravity 3P headroom (got "${probe45A.crossBadge}")`);
         assert.strictEqual(probe45A.lpOpusRows, 0, 'Launchpad must not render redundant Opus route pill rows');
         assert.strictEqual(probe45A.afterCrossProv, 'antigravity', 'Cross-Check must route to Antigravity 3P when untouched');
@@ -18582,7 +18582,7 @@ async function main() {
         })()`);
         assert.ok(probe45B.crossBadgeB.includes('Claude Weekly (65% free)'), `Cross-Check pool must name the Claude Weekly pool (got "${probe45B.crossBadgeB}")`);
         assert.strictEqual(probe45B.provB, 'claude', 'When 3P < 15% free, Cross-Check must shift to Claude Weekly pool');
-        assert.strictEqual(probe45B.labelB, 'Claude Opus 5.5 (XHigh)');
+        assert.strictEqual(probe45B.labelB, 'Claude Opus 5.6 (XHigh)');
         assert.strictEqual(probe45B.over390, 0, 'Mobile 390x844 Launchpad must have 0px overflow');
 
         // Additional Red-Team Gate #45 boundary, isolation & slash checks
@@ -18596,7 +18596,7 @@ async function main() {
           };
         })()`);
         assert.strictEqual(propRes.prov, 'claude');
-        assert.strictEqual(propRes.label, 'Claude Opus 5.5 (XHigh)');
+        assert.strictEqual(propRes.label, 'Claude Opus 5.6 (XHigh)');
 
         // 2) Prose on 3P 100% vs Claude Wk 38% + non-pollution on switching to Antigravity in Model Selector + /opus-audit slash
         srv.mockStatePayload = snap45A;
@@ -18675,7 +18675,7 @@ async function main() {
         })()`);
         assert.ok(exhRes.badge.includes('Claude Weekly (10% free)'), `Exhausted 3P: pool label must name Claude Weekly (got "${exhRes.badge}")`);
         assert.strictEqual(exhRes.prov, 'claude', 'Exhausted 0% 3P must lose to 10%-free Claude Weekly');
-        assert.strictEqual(exhRes.label, 'Claude Opus 5.5 (XHigh)');
+        assert.strictEqual(exhRes.label, 'Claude Opus 5.6 (XHigh)');
 
         // 4) Signed-out Claude + low 3P (95% used -> 5% free) with catalog present must NOT route to signed-out Claude
         const snap45NoCl = mkSnap45(95, 20, 99);
@@ -18732,7 +18732,7 @@ async function main() {
           };
         })()`);
         assert.strictEqual(noCatFailoverRes.prov, 'claude', 'Absent antigravityModelCatalog must fail over to Claude Weekly');
-        assert.strictEqual(noCatFailoverRes.label, 'Claude Opus 5.5 (XHigh)', 'Missing antigravityModelCatalog must never downgrade to Gemini 4 Argon');
+        assert.strictEqual(noCatFailoverRes.label, 'Claude Opus 5.6 (XHigh)', 'Missing antigravityModelCatalog must never downgrade to Gemini 4 Argon');
 
         console.log('[PASS] Adversarial #45: Default Claude Opus 5.5 (XHigh) + Quota-Aware Opus Pool Routing verified (0px mobile overflow)');
       } finally {
