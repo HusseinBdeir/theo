@@ -7153,7 +7153,9 @@
       const query = S.$('sess-search-input').value;
       if (query.trim().length >= 3) S.scheduleTranscriptSearch(query, {immediate:true, provider:p.sessProvider});
     };
-    for (const sheet of [menu, filters, switcher, index, review]) {
+    const groups = S.$('phone-groups');
+    const groupButtons = () => [...S.$('sessions-full-list').querySelectorAll('.session-group-toggle[data-group-id]')];
+    for (const sheet of [menu, filters, switcher, index, review, groups]) {
       sheet.addEventListener('click', e => {
         if (e.target === sheet) {
           const r = sheet.getBoundingClientRect();
@@ -7227,6 +7229,26 @@
         S.closeFloatingUiMenus();
         if (isCommandPaletteOpen()) closeCommandPalette();
         menu.showModal();
+      } else if (btn.id === 'phone-jump') {
+        const buttons = groupButtons().map(toggle => {
+          const jump = document.createElement('button');
+          jump.dataset.jumpGroup = toggle.dataset.groupId;
+          jump.append(toggle.querySelector('.group-title').cloneNode(true), toggle.querySelector('.group-count-pill').cloneNode(true));
+          return jump;
+        });
+        groups.replaceChildren(groups.querySelector('header'), ...buttons);
+        groups.showModal();
+      } else if (sheet === groups && btn.hasAttribute('data-jump-group')) {
+        groups.close();
+        // A live refresh or unfolding a group can replace every row.
+        const find = () => groupButtons().find(toggle => toggle.dataset.groupId === btn.dataset.jumpGroup);
+        if (find()?.getAttribute('aria-expanded') === 'false') find().click();
+        requestAnimationFrame(() => {
+          const toggle = find();
+          if (!toggle) return S.showToast('This group is no longer visible');
+          toggle.focus({ preventScroll: true });
+          S.$('view-container').scrollTop += toggle.getBoundingClientRect().top - S.$('phone-scope').getBoundingClientRect().bottom - 6;
+        });
       } else if (btn.id === 'phone-more') {
         filters.showModal();
       } else if (btn.hasAttribute('data-phone-close')) {
@@ -7250,7 +7272,7 @@
       } else if (btn.id === 'phone-git') {
         S.closeFloatingUiMenus();
       } else if (btn.dataset.phoneStatus || btn.id === 'phone-clear') {
-        const status = btn.dataset.phoneStatus || 'all';
+        const status = btn.id === 'phone-unread' && S.prefs.sessStatus === 'unread' ? 'all' : btn.dataset.phoneStatus || 'all';
         if (btn.id === 'phone-clear') {
           S.prefs.sessProvider = 'all';
           S.prefs.selectedDeviceFilter = 'all';
@@ -7292,6 +7314,7 @@
     }
     S.$('phone-review').close();
     S.$('phone-index').close();
+    S.$('phone-groups').close();
     S.$('phone-switcher').close();
     S.$('phone-menu').close();
     S.$('phone-filters').close();
@@ -7471,6 +7494,9 @@
   function phoneSessionTitle(row) {
     const raw = row.customTitle || row.title || 'Untitled Session';
     if (row.customTitle || row.titleSource === 'user') return raw;
+    const attachment = /\s*\[Attached Files saved on workstation\]:\s*-/i.exec(raw);
+    if (S.isPhoneHome() && attachment) return raw.slice(0, attachment.index).trim() || 'Attached files';
+    if (S.isPhoneHome() && /^Read-only link check\. Verify you can read the current workspace\./i.test(raw)) return 'Read-only link check';
     const match = /^Context:\s*\[(?:Plan:\s*)?([^\]\n]+)\]\(conversation:\/\/(.+)$/i.exec(raw);
     if (!match || !match[1].trim()) return raw;
     const subject = match[1].trim();
@@ -7638,9 +7664,12 @@
       titleHint?.startsWith('#') ? [titleHint, r.folder].filter(Boolean).join(' · ') : titleHint || r.folder;
     const rcPhoneMeta = phone && !request && !pendingState && rcView ? S.esc(`${rcView.verifiedText} · ${rcView.nextText}`) : '';
     const statusText = rcPhoneMeta || (context && /^(idle|done|completed)$/i.test(state) ? '' : S.esc(state || ''));
+    const tone = !request && !pendingState && !wait && !rcPhoneMeta &&
+      (state === 'Unread' ? 'unread' : activity || state === 'Running' ? 'running' : '');
+    const statusLabel = tone ? '<strong class="phone-' + tone + '-label">' + statusText + '</strong>' : statusText;
     const phoneMeta = phone && (rcPhoneMeta
       ? [rcPhoneMeta, wait && !request ? wait : '', context && S.esc(context)]
-      : [wait && !request ? wait : statusText, context && S.esc(context)]
+      : [wait && !request ? wait : statusLabel, context && S.esc(context)]
     ).filter(Boolean).join(' · ');
     const ageHtml = ageStr ? `<span class="sess-meta-item sess-age">${S.esc(ageStr)}</span>` : '';
     const metaItems = phone ? [
@@ -8121,6 +8150,9 @@
         (!devFilterVal || !r.deviceId || r.deviceId === devFilterVal) && S.rowInProviderScope(r, S.prefs.sessProvider || 'all'));
       S.$('phone-waiting').textContent = scoped.filter(r => phoneRequests.has(r.id)).length || '';
       S.$('phone-running').textContent = scoped.filter(isWorkingRow).length || '';
+      const unread = scoped.filter(r => r.unread).length;
+      S.$('phone-unread-count').textContent = unread > 99 ? '99+' : unread;
+      S.$('phone-unread').setAttribute('aria-label', 'Unread sessions, ' + unread);
       const filters = [
         project.value, S.prefs.sessProvider !== 'all' && S.providerLabel(S.prefs.sessProvider),
         devFilterVal && (fleetDevices.find(d => d.id === devFilterVal)?.name || 'Host'),

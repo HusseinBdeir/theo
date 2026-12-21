@@ -104,6 +104,8 @@ module.exports = {
       if (!chat) {
         Object.assign(data[1], { status: 'waiting', needsInput: true, dot: 'waiting' });
         Object.assign(data[3], { status: 'failed', dot: 'error', statusLabel: 'Failed' });
+        Object.assign(data[5], { unread: true, dot: 'unread', title: 'Compare two layouts [Attached Files saved on workstation]: - pasted-image.png' });
+        data[6].title = 'Read-only link check. Verify you can read the current workspace. Do not edit or run commands.';
         Object.assign(data[4], { status: 'working', dot: 'running', statusLabel: 'Running tests' });
       }
       const snap = srv.mockStatePayload = { ok: true, generatedAt: now, device: { ...pc, role: 'host' },
@@ -185,6 +187,16 @@ module.exports = {
       assert.ok(layout.rows.every(r => r.title >= 16 && r.meta >= 14 && (!r.complete || r.touch)));
       assert.ok(first.icon.every(n => n >= 18 && n <= 20), '#149 action icon size');
       assert.ok(first.left >= 16 && first.left === first.right);
+      assert.strictEqual(await text(card(5) + ' .sess-title'), 'Compare two layouts');
+      assert.strictEqual(await text(card(6) + ' .sess-title'), 'Read-only link check');
+      assert.strictEqual(await text('#phone-unread-count'), '1');
+      await click('#phone-jump', true);
+      await click('#phone-groups [data-jump-group]', true);
+      assert.ok(!await visible('#phone-groups'));
+      await click('#phone-unread', true);
+      assert.deepStrictEqual(await page(s => all149(s).map(el => el.dataset.sessionId), cards), ['case149-5']);
+      await click('#phone-unread', true);
+      assert.strictEqual(await page(s => all149(s).length, cards), rows.length);
       const before = await page(s => all149(s).map(el => el.getBoundingClientRect().top), cards);
       await page(() => {
         const ws = window.__theoTestWs;

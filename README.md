@@ -49,6 +49,12 @@ Open a **Cut off** session. Choose **Resume** to continue the work or **Mark as 
 
 Within a date or project, open sessions appear ahead of closed sessions. The sidebar counts tabs in other THEO windows in the same browser profile while their reports are fresh (three minutes). The **Open** filter includes them too. Closing a tab only affects the current window. For idle, read sessions, a grey dot means the tab is open here. Overlapping windows mean it is open only in another THEO browser tab or window. Activity and unread indicators take priority. Linked sessions stay with their parent, and pinned sessions keep their priority. Subsessions open as tabs only when you open them. Startup, replacement tabs and automatic split view choices skip them. Tabs you already opened are restored.
 
+## Sessions on a phone
+
+Tap **Sessions ?** to jump to a group, including a collapsed one. Tap **Unread** to catch up, then tap it again to return to All. Its count follows the selected project, provider and device. **Needs you** and **Running** open their own queues. Swipe a row or tap **?** for actions.
+
+Generated titles omit the workstation attachment list and shorten routine workspace check prompts. Renamed titles, original messages and the verification rules for successful checks stay intact.
+
 ## Sessions search
 
 On desktop and phone, search results show the most recently active session first. Linked sessions use their own activity time. Conversation matches appear alongside title matches, with a snippet or an **in chat** shortcut. Cancel the search to restore pins, groups and linked sessions under their parents. If you explicitly choose **Clear filters** first, those filters stay cleared. Successful workspace link checks can be expanded with **Show all**. A direct search lists individual matches.

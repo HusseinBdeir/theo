@@ -27718,7 +27718,8 @@ html:not(.phone-home) .phone-only,
 .phone-home #mobile-bottom-dock,
 .phone-home .mobile-wordmark-stack,
 .phone-home .mobile-badge,
-.phone-home .mobile-actions > :not(#mobile-push-btn,.phone-menu-trigger),
+.phone-home .mobile-actions > :not(#mobile-push-btn,.phone-menu-trigger,#phone-unread),
+.phone-home:not(:has(#view-sessions.active)) #phone-unread,
 .phone-home:has(#view-sessions.active) .mobile-topbar .phone-back,
 .phone-home #ide-editor-tabs-bar,
 .phone-home #view-chat :is(#btn-toggle-inspector,#btn-bg-tasks,#btn-split-editor,.chat-more-mobile-only,#chat-more-wrap.is-draft),
@@ -27872,7 +27873,7 @@ html.phone-home.sessions-kb-open:has(#view-sessions.active:not(.is-select-mode))
 /* Leave the last 44px for the row menu. Enlarge the linked-count target toward
    the age, within the card, without making the supporting line taller. */
 .phone-home #sessions-full-list .sess-sub-toggle {
-  position:relative; min-width:44px; justify-content:center; margin-right:44px;
+  position:relative; min-width:44px; justify-content:center; margin-right:0;
   border:0; background:none; font-size:var(--fs-sm);
 }
 .phone-home #sessions-full-list .sess-sub-toggle::before { content:""; position:absolute; inset:-16px 0 -8px; }
@@ -29755,4 +29756,74 @@ html[data-theme="light"].phone-home :is(#phone-scope #phone-waiting:not(:empty),
 }
 .ide-row-pill.rel-pill.rc-pill {
   gap: 4px;
+}
+
+/* Phone Sessions. The heading doubles as a shortcut to the visible groups. */
+.phone-home #phone-heading-wrap {
+  position:relative; display:flex; align-items:center; min-height:44px; flex:none;
+}
+.phone-home #phone-heading-wrap img { display:none; }
+.phone-home:has(#view-sessions.active) #phone-heading-wrap img { display:block; margin:0 5px 0 4px; }
+.phone-home #phone-jump { display:none; }
+.phone-home:has(#view-sessions.active .session-group-toggle) #phone-heading-wrap { padding-right:24px; }
+.phone-home:has(#view-sessions.active .session-group-toggle) #phone-jump {
+  display:flex; position:absolute; inset:0; width:100%; justify-content:flex-end; align-items:center;
+  background:transparent; color:var(--text-secondary); border:none; padding:0 2px;
+}
+.phone-home #phone-groups [data-jump-group] {
+  display:flex; align-items:center; gap:8px; justify-content:space-between;
+}
+.phone-home #phone-unread {
+  display:flex; align-items:center; gap:6px; min-height:44px; padding:0 10px; border:none;
+  font:inherit; font-size:var(--fs-lg); font-weight:600; color:var(--text-primary);
+  background:var(--agy-soft); border-radius:var(--r-pill);
+}
+.phone-home #phone-unread svg { color:var(--agy); }
+.phone-home #phone-unread[aria-pressed=true] { background:var(--text-heading); color:var(--bg-obsidian); }
+.phone-home #phone-unread[aria-pressed=true] svg { color:inherit; }
+.phone-home #phone-scope {
+  border:0; padding-bottom:6px; gap:4px;
+  box-shadow:0 -14px var(--bg-obsidian);
+}
+.phone-home #phone-scope [data-phone-status] {
+  flex:1 1 auto; padding:0 6px; background:var(--bg-elevated); color:var(--text-primary);
+  transition:background-color .16s, color .16s;
+}
+.phone-home #phone-scope [data-phone-status][aria-pressed=true] {
+  background:var(--text-heading); color:var(--bg-obsidian);
+}
+.phone-home #phone-scope button[data-phone-status][aria-pressed]::after { content:none; }
+.phone-home #phone-scope #phone-more { box-shadow:inset 0 0 0 1px var(--border-strong); }
+.phone-home #phone-scope #phone-running:not(:empty) { background:var(--emerald-soft); }
+.phone-home #phone-scope [aria-pressed=true] #phone-running:not(:empty) { background:transparent; }
+.phone-home #sessions-full-list .session-group-header {
+  background:var(--bg-plate); border-radius:var(--r-lg); margin-block:3px;
+}
+.phone-home #sessions-full-list .session-group-toggle { padding-left:8px; }
+.phone-home #sessions-full-list .group-count-pill {
+  padding:1px 7px; border-radius:var(--r-pill); background:var(--bg-obsidian); font-weight:600;
+}
+/* Share a single column for the age and action. The whole target remains tappable. */
+.phone-home #sessions-full-list .session-card[data-session-id] .sess-right {
+  position:relative; flex-direction:column; justify-content:flex-start; min-width:44px;
+}
+.phone-home #sessions-full-list .sess-right .sess-age {
+  order:1; margin-top:-18px; line-height:1.25; pointer-events:none; z-index:1;
+}
+.phone-home #sessions-full-list .sess-right:has(.sess-age) .sess-more-btn { padding:0 0 18px; }
+.phone-home #sessions-full-list .sess-title { font-weight:600; letter-spacing:-.2px; }
+.phone-home #sessions-full-list .sess-left > .sess-status-dot { align-self:flex-start; margin-top:6px; }
+.phone-home #sessions-full-list .sess-sub-toggle { background:var(--bg-elevated); border-radius:var(--r-pill); }
+.phone-home #sessions-full-list .phone-unread-label { color:color-mix(in srgb,var(--agy) 55%,var(--text-heading)); }
+.phone-home #sessions-full-list .phone-running-label { color:color-mix(in srgb,var(--emerald) 55%,var(--text-heading)); }
+.phone-home #sessions-full-list .session-card:active,
+.phone-home #sessions-full-list .session-group-toggle:active { background:var(--brass-glow); }
+.phone-home #phone-toolbar .sess-search-wrap { box-shadow:inset 0 0 0 1px var(--border-subtle); }
+.phone-home #phone-toolbar .sess-search-wrap:focus-within { box-shadow:inset 0 0 0 2px var(--brass); }
+@media (max-width:370px) {
+  .phone-home #phone-unread span { display:none; }
+  .phone-home #phone-scope [data-phone-status] { padding-inline:2px; font-size:var(--fs-md); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .phone-home #phone-scope [data-phone-status] { transition:none; }
 }

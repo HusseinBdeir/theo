@@ -26341,6 +26341,11 @@ async function main() {
         const lwwEnd63 = transportSrc63.indexOf('\n      for (const a of snap.approvals || [])', lwwStart63);
         const rawBlock63 = transportSrc63.slice(lwwStart63, lwwEnd63).trimEnd();
         const lwwBody63 = rawBlock63.replace(/\n\s*\}\s*\n\s*\}\s*$/, '');
+        // The row merge now reconciles release status as well as the linked parent.
+        const rcStart63 = transportSrc63.indexOf('const RELEASE_CONTINUITY_STATES =');
+        const rcEnd63 = transportSrc63.indexOf('function withStoredRowsBelow(', rcStart63);
+        assert.ok(rcStart63 >= 0 && rcEnd63 > rcStart63, 'release continuity helpers for the row merge');
+        const rcHelpers63 = transportSrc63.slice(rcStart63, rcEnd63);
         const vm63 = require('vm');
         const runPairMerge63 = (prevRow, nextRow, devIdNext) => {
           const rowMap = new Map([[prevRow.id, { ...prevRow }]]);
@@ -26352,7 +26357,7 @@ async function main() {
           const rOwned = r.deviceId === devIdNext;
           const pOwned = prev.deviceId !== r.deviceId;
           const rWinsRow = rAt > pAt || (rAt === pAt && rOwned && pOwned);
-          vm63.runInNewContext(`(function(){ const rWinsRow = ${Boolean(rWinsRow)}; ${lwwBody63} })()`, {
+          vm63.runInNewContext(`(function(){ ${rcHelpers63} const rWinsRow = ${Boolean(rWinsRow)}; ${lwwBody63} })()`, {
             r,
             prev,
             snapAt,
