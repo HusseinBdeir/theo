@@ -196,8 +196,29 @@
     if (low === 'insufficient' || low === 'insufficient_evidence') return 'Insufficient benchmark evidence';
     return low.replace(/[_-]+/g, ' ').replace(/^./, c => c.toUpperCase());
   }
+  function isMkaBenchmarkSlug(name) {
+    const base = String(name || '').trim().toLowerCase().replace(/-(?:openai|anthropic|google)$/, '');
+    return /^(?:mka(?:[-_ ]climb(?:[-_ ]wsr)?)?|climb[-_ ]wsr)(?:$|[-_ ]v?\d)/.test(base);
+  }
+  function hasVisualProxyBenchmark(names) {
+    return (Array.isArray(names) ? names : []).some(n => {
+      const base = String(n || '').trim().toLowerCase();
+      return isMkaBenchmarkSlug(base) || /^(?:video[-_ ]mme|chartography|mmmu)(?:$|[-_ ])/.test(base);
+    });
+  }
+  const VISUAL_PROXY_SCOPE_CAVEAT = 'MKA (Climb WSR) and Video-MME test multimodal and video understanding. Neither measures how accurately a model spots defects in your screenshots.';
   function formatTestTitle(name) {
-    return String(name || '').replace(/-(?:openai|anthropic)$/, '').replace(/(\d)-(\d)/g, '$1.$2')
+    const stripped = String(name || '').replace(/-(?:openai|anthropic|google)$/, '');
+    if (isMkaBenchmarkSlug(stripped)) {
+      const ver = stripped
+        .replace(/^(?:mka(?:[-_ ]climb(?:[-_ ]wsr)?)?|climb[-_ ]wsr)/i, '')
+        .replace(/^[-_ ]+/, '')
+        .replace(/(\d)-(\d)/g, '$1.$2')
+        .replace(/[_-]+/g, ' ')
+        .trim();
+      return ver ? `MKA (Climb WSR) ${ver}` : 'MKA (Climb WSR)';
+    }
+    return stripped.replace(/(\d)-(\d)/g, '$1.$2')
       .replace(/[_-]+/g, ' ').replace('frontiercode', 'FrontierCode').replace('frontierswe', 'FrontierSWE')
       .replace('terminal bench', 'Terminal-Bench').replace(' aa', ' AA').replace('osworld', 'OSWorld')
       .replace('hle diamond', 'HLE Diamond').replace('automationbench', 'AutomationBench')
@@ -214,6 +235,265 @@
   const guideDate = at => at ? new Date(at * 1000).toLocaleString([], {
     month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
   }) : 'Unknown';
+  const HEALTH_SOURCE_STATUS_SET = new Set(['current', 'overdue', 'expired', 'failed', 'unknown', 'review']);
+  const HEALTH_SCHED_STATUS_SET = new Set(['current', 'overdue', 'failed', 'unknown']);
+  const HEALTH_SOURCE_MODE_SET = new Set(['static', 'download']);
+  const HEALTH_SOURCE_META = Object.freeze({
+    google: ['Google rates', 'https://ai.google.dev/gemini-api/docs/pricing'],
+    rates: ['LiteLLM rates', 'https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json'],
+    tests: ['Google tests', 'https://deepmind.google/models/gemini/'],
+    astra: ['OpenAI Astra snapshot', 'https://openai.com/index/introducing-gpt-6-3-astra/'],
+    openai: ['OpenAI snapshot', 'https://openai.com/index/introducing-gpt-6-3-astra/'],
+    anthropic: ['Anthropic snapshot', 'https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6']
+  });
+  const HEALTH_SOURCE_STATUS_LABELS = Object.freeze({
+    current: 'Current',
+    overdue: 'Overdue (>24h)',
+    expired: 'Expired (>48h)',
+    failed: 'Refresh failed',
+    review: 'Needs review',
+    unknown: 'Status unknown'
+  });
+  const HEALTH_SCHED_STATUS_LABELS = Object.freeze({
+    current: 'Current',
+    overdue: 'Overdue',
+    failed: 'Failed',
+    unknown: 'Status unknown'
+  });
+  function formatHealthSourceName(key) {
+    if (Object.hasOwn(HEALTH_SOURCE_META, key)) return HEALTH_SOURCE_META[key][0];
+    return String(key || '').replace(/[_-]+/g, ' ').replace(/^./, c => c.toUpperCase());
+  }
+  function sanitizeGuideHealth(raw, { live = false } = {}) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    if (raw.v !== undefined && raw.v !== 1) return null;
+    const validEpoch = v => Number.isFinite(v) && v > 0 && (Date.now() - v * 1000 >= -LIVE_GUIDE_MAX_AGE) ? v : null;
+    const validNonNegInt = v => Number.isSafeInteger(v) && v >= 0 ? v : null;
+    const outSources = {};
+    if (raw.sources && typeof raw.sources === 'object' && !Array.isArray(raw.sources)) {
+      for (const [k, src] of Object.entries(raw.sources)) {
+        if (Object.keys(outSources).length >= 12) break;
+        if (!/^[a-z][a-z0-9_-]{0,31}$/.test(k) || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+        outSources[k] = {
+          at: validEpoch(src.at),
+          mode: HEALTH_SOURCE_MODE_SET.has(src.mode) ? src.mode : null,
+          status: HEALTH_SOURCE_STATUS_SET.has(src.status) ? src.status : 'unknown',
+          rows: validNonNegInt(src.rows),
+          unknown: validNonNegInt(src.unknown),
+          failures: validNonNegInt(src.failures)
+        };
+      }
+    }
+    let scheduler = null;
+    if (raw.scheduler && typeof raw.scheduler === 'object' && !Array.isArray(raw.scheduler)) {
+      const s = raw.scheduler;
+      scheduler = {
+        lastRun: validEpoch(s.lastRun),
+        lastScan: live ? validEpoch(s.lastScan) : null,
+        status: HEALTH_SCHED_STATUS_SET.has(s.status) ? s.status : 'unknown'
+      };
+    }
+    const pair = p => p === null || (Array.isArray(p) && p.length === 2 &&
+      typeof p[0] === 'string' && /^(claude|gemini|gpt)-[a-z0-9.-]{1,77}$/.test(p[0]) &&
+      !/argon/i.test(p[0]) && ['low','medium','high','xhigh','fixed'].includes(p[1]));
+    const outRoutes = {};
+    if (raw.routes && typeof raw.routes === 'object' && !Array.isArray(raw.routes)) {
+      for (const [taskKey, r] of Object.entries(raw.routes)) {
+        if (!Object.hasOwn(guideTasks, taskKey) || !r || typeof r !== 'object' || Array.isArray(r)) continue;
+        outRoutes[taskKey] = {
+          ...(validEpoch(r.changedAt) && pair(r.leader) && pair(r.previous) &&
+            {changedAt:r.changedAt, leader:r.leader, previous:r.previous}),
+          missedRunAt: live && validEpoch(r.missedRunAt),
+          disagreementAt: live && validEpoch(r.disagreementAt),
+          directPeers: validNonNegInt(r.directPeers),
+          families: validNonNegInt(r.families),
+          sensitive: r.sensitive === true,
+          presetOnly: r.presetOnly === true,
+          presetSensitive: r.presetSensitive === true,
+          narrow: r.narrow === true,
+          indirect: r.indirect === true
+        };
+      }
+    }
+    if (!Object.keys(outSources).length && !scheduler && !Object.keys(outRoutes).length && raw.v !== 1) return null;
+    return { v: 1, sources: outSources, scheduler, routes: outRoutes };
+  }
+  function summarizeGuideHealthSignals(health) {
+    if (!health) return { degraded: false, totalUnknown: 0, hasUnknown: false, statusNotes: [] };
+    const srcEntries = Object.entries(health.sources || {});
+    let totalUnknown = 0;
+    let hasUnknown = false;
+    const attention = [];
+    for (const [k, s] of srcEntries) {
+      if (s.unknown !== null) {
+        hasUnknown = true;
+        totalUnknown += s.unknown;
+      }
+      if (s.status !== 'current' || (s.failures !== null && s.failures > 0)) {
+        attention.push(`${formatHealthSourceName(k)} (${HEALTH_SOURCE_STATUS_LABELS[s.status] || 'Status unknown'})`);
+      }
+    }
+    const schedBad = Boolean(health.scheduler && ['overdue', 'failed'].includes(health.scheduler.status));
+    const notes = [];
+    if (schedBad) notes.push(`Refresh job ${HEALTH_SCHED_STATUS_LABELS[health.scheduler.status].toLowerCase()}`);
+    if (attention.length) notes.push(`Check ${attention.join(', ')}`);
+    if (totalUnknown > 0) notes.push(`${totalUnknown} unknown source ${totalUnknown === 1 ? 'row' : 'rows'}`);
+    return {
+      degraded: Boolean(schedBad || attention.length > 0 || totalUnknown > 0),
+      totalUnknown,
+      hasUnknown,
+      statusNotes: notes
+    };
+  }
+  function renderGuideHealthBar(health, checked = {}) {
+    const bar = S.$('guide-health-bar');
+    if (!bar) return;
+    const srcEntries = health ? Object.entries(health.sources || {}) : [];
+    const sch = health?.scheduler || null;
+    if (!srcEntries.length && !sch) {
+      bar.hidden = true;
+      bar.classList.remove('is-warn');
+      setPickerHtml(bar, '');
+      return;
+    }
+    const sig = summarizeGuideHealthSignals(health);
+    const topParts = [];
+    if (sch) {
+      const schBits = [
+        `Hourly job · ${HEALTH_SCHED_STATUS_LABELS[sch.status] || 'Status unknown'}`,
+        sch.lastRun ? `last run ${guideDate(sch.lastRun)}` : '',
+        sch.lastScan ? `local scan ${guideDate(sch.lastScan)}` : ''
+      ].filter(Boolean);
+      topParts.push(schBits.join(' · '));
+    }
+    if (sig.hasUnknown) {
+      topParts.push(`${sig.totalUnknown} unknown ${sig.totalUnknown === 1 ? 'row' : 'rows'}`);
+    }
+    const flagged = [];
+    const healthy = [];
+    for (const [k, s] of srcEntries) {
+      const name = formatHealthSourceName(k);
+      const stamp = s.at || (Number.isFinite(checked[k]) ? checked[k] : null);
+      const when = stamp ? guideDate(stamp) : 'date unknown';
+      const modeTxt = s.mode === 'static' ? 'static' : s.mode === 'download' ? 'download' : '';
+      const extra = [
+        modeTxt,
+        HEALTH_SOURCE_STATUS_LABELS[s.status] || 'Status unknown',
+        when,
+        s.unknown > 0 ? `${s.unknown} unknown` : '',
+        s.failures > 0 ? `${s.failures} ${s.failures === 1 ? 'failure' : 'failures'}` : ''
+      ].filter(Boolean).join(', ');
+      if (s.status !== 'current' || (s.unknown !== null && s.unknown > 0) || (s.failures !== null && s.failures > 0)) {
+        flagged.push(`${name} (${extra})`);
+      } else {
+        healthy.push(stamp ? `${name} (${when})` : name);
+      }
+    }
+    const lines = [];
+    if (topParts.length) lines.push(`<p><strong>Source freshness</strong> &middot; ${S.esc(topParts.join(' · '))}</p>`);
+    if (flagged.length) lines.push(`<p><strong>Needs attention</strong> &middot; ${S.esc(flagged.join(' · '))}</p>`);
+    if (healthy.length) lines.push(`<p>${flagged.length ? 'Current · ' : 'Sources current · '}${S.esc(healthy.join(' · '))}</p>`);
+    bar.classList.toggle('is-warn', sig.degraded);
+    bar.hidden = false;
+    const expanded = bar.querySelector('details')?.open;
+    const summary = sig.degraded ? 'Source dates and warnings' : 'Source dates and refresh history';
+    setPickerHtml(bar, `<details${expanded ? ' open' : ''}><summary>${summary}</summary>${lines.join('')}</details>`);
+  }
+  function renderGuideSourceLogHtml(health, checked = {}) {
+    const srcMap = health?.sources || null;
+    if (!srcMap || !Object.keys(srcMap).length) {
+      return `<p><a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer">Google rates</a> · ${guideDate(checked.google)}<br>
+      <a href="https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json" target="_blank" rel="noopener noreferrer">LiteLLM rates</a> · ${guideDate(checked.rates)}<br>
+      <a href="https://deepmind.google/models/gemini/" target="_blank" rel="noopener noreferrer">Google tests</a> · ${guideDate(checked.tests)}<br>
+      <a href="https://openai.com/index/introducing-gpt-6-3-astra/" target="_blank" rel="noopener noreferrer">OpenAI tests</a> · GPT-6.3 Astra release<br>
+      <a href="https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6" target="_blank" rel="noopener noreferrer">Anthropic tests and safeguards</a> &middot; Opus and Sonnet 5.6 release</p>`;
+    }
+    const orderedKeys = [...new Set([...Object.keys(HEALTH_SOURCE_META).filter(k => Object.hasOwn(srcMap, k)), ...Object.keys(srcMap)])];
+    const rowsHtml = orderedKeys.map(k => {
+      const s = srcMap[k];
+      const meta = Object.hasOwn(HEALTH_SOURCE_META, k) ? HEALTH_SOURCE_META[k] : null;
+      const titleHtml = meta
+        ? `<a href="${S.esc(meta[1])}" target="_blank" rel="noopener noreferrer">${S.esc(meta[0])}</a>`
+        : `<strong>${S.esc(formatHealthSourceName(k))}</strong>`;
+      const stamp = s.at || (Number.isFinite(checked[k]) ? checked[k] : null);
+      const modeLbl = s.mode === 'static' ? 'Static snapshot' : s.mode === 'download' ? 'Downloaded' : '';
+      const statusLbl = HEALTH_SOURCE_STATUS_LABELS[s.status] || 'Status unknown';
+      const counts = [
+        s.rows !== null ? `${s.rows} ${s.rows === 1 ? 'row' : 'rows'}` : '',
+        s.unknown !== null ? `${s.unknown} unknown` : '',
+        s.failures > 0 ? `${s.failures} ${s.failures === 1 ? 'failure' : 'failures'}` : ''
+      ].filter(Boolean).join(' · ');
+      const detail = [modeLbl, statusLbl, stamp ? guideDate(stamp) : 'Date unknown', counts].filter(Boolean).join(' · ');
+      const tone = s.status === 'failed' || s.status === 'expired'
+        ? ' is-err'
+        : (s.status !== 'current' || (s.unknown !== null && s.unknown > 0) || (s.failures !== null && s.failures > 0))
+          ? ' is-warn'
+          : '';
+      return `<div class="guide-source-row${tone}" data-guide-source="${S.esc(k)}"><span>${titleHtml}</span><span>${S.esc(detail)}</span></div>`;
+    }).join('');
+    const sch = health?.scheduler;
+    const schHtml = sch
+      ? `<p><b>Refresh schedule:</b> ${S.esc([
+          HEALTH_SCHED_STATUS_LABELS[sch.status] || 'Status unknown',
+          sch.lastRun ? `Last run ${guideDate(sch.lastRun)}` : 'Last run unknown',
+          sch.lastScan ? `Last local scan ${guideDate(sch.lastScan)}` : ''
+        ].filter(Boolean).join(' · '))}</p>`
+      : '';
+    return `${schHtml}<div class="guide-source-list">${rowsHtml}</div>`;
+  }
+  function renderRouteHealthHtml(taskKey, routeHealth) {
+    if (!routeHealth || typeof routeHealth !== 'object') return '';
+    const parts = [];
+    const routeName = p => p ? modelLabel(p[0]) + ' (' + formatGuideEffort(p[1]) + ')' : 'no eligible model';
+    const observed = at => new Date(at * 1000).toLocaleString([], {dateStyle:'medium',timeStyle:'short'});
+    if (routeHealth.changedAt) {
+      parts.push('Default changed ' + observed(routeHealth.changedAt) + ' from ' +
+        routeName(routeHealth.previous) + ' to ' + routeName(routeHealth.leader) + '.');
+    }
+    if (routeHealth.missedRunAt) parts.push('Hourly gap detected ' + observed(routeHealth.missedRunAt) + '.');
+    if (routeHealth.disagreementAt) parts.push('Guide disagreement detected ' + observed(routeHealth.disagreementAt) + '.');
+    if (routeHealth.directPeers !== null || routeHealth.families !== null) {
+      const pTxt = routeHealth.directPeers === null
+        ? ''
+        : routeHealth.directPeers === 0
+          ? '0 direct peers'
+          : `${routeHealth.directPeers} direct ${routeHealth.directPeers === 1 ? 'peer' : 'peers'}`;
+      const fTxt = routeHealth.families === null
+        ? ''
+        : `${routeHealth.families} benchmark ${routeHealth.families === 1 ? 'family' : 'families'}`;
+      parts.push(`${[pTxt, fTxt].filter(Boolean).join(' · ')}.`);
+    }
+    if (routeHealth.presetOnly) {
+      parts.push('A task preset sets the order because no direct scores are available.');
+    }
+    if (routeHealth.presetSensitive) {
+      parts.push('Benchmark scores alone would put a different model first.');
+    }
+    if (routeHealth.sensitive) {
+      parts.push('Removing one benchmark family changes the winner.');
+    } else if (routeHealth.families !== null && routeHealth.families >= 2 && !routeHealth.presetOnly) {
+      parts.push('The same model leads after removing any one benchmark family.');
+    }
+    if (routeHealth.narrow && routeHealth.indirect) {
+      parts.push('The scores are close, and the top two lack a direct comparison.');
+    } else if (routeHealth.narrow) {
+      parts.push('The scores are close. Treat this lead as uncertain.');
+    } else if (routeHealth.indirect && !routeHealth.presetOnly) {
+      parts.push('The two leading models have no head-to-head score for this task.');
+    }
+    if (!parts.length) return '';
+    const warn = Boolean(
+      routeHealth.presetOnly || routeHealth.presetSensitive || routeHealth.sensitive ||
+      routeHealth.narrow || routeHealth.indirect || routeHealth.directPeers === 0
+    );
+    return `<div class="guide-route-health${warn ? ' is-warn' : ''}" data-guide-route-health="${S.esc(taskKey)}"><p><strong>Route evidence</strong> &middot; ${S.esc(parts.join(' '))}</p></div>`;
+  }
+  function describeAvailabilityDifference(view) {
+    const availReasons = formatReasonList((view?.reasonCodes || []).filter(c => c.toLowerCase() !== 'quality_order'));
+    const skippedBest = view?.best ? view.skipped?.find(s => s.model === view.best.model)?.reasonText : '';
+    return [...new Set([view?.explanation?.change, skippedBest, ...availReasons].filter(Boolean))].join(' · ') || 'Account constraint';
+  }
   // These views describe published evidence and policy. Never feed them into
   // routing or local session ratings, which use the seven stable task keys.
   const testTasks = [
@@ -225,6 +505,7 @@
     ['vals-index','Professional tasks'],
     ['hle-diamond','Expert reasoning'],
     ['graphwalks','Long-context reasoning'],
+    ['mka','Multimodal understanding (MKA · Climb WSR)'],
     ['chartography','Chart interpretation'],
     ['video-mme','Video understanding'],
     ['osworld','Computer use'],
@@ -264,7 +545,9 @@
       const results = Object.entries(values).filter(([k, v]) =>
         Object.hasOwn(data.models, k) && Number.isFinite(v) && v >= 0 && v <= 100);
       if (results.length < 2) continue;
-      const key = testTasks.find(([prefix]) => name === prefix || name.startsWith(prefix + '-'))?.[0] || 'other';
+      const key = isMkaBenchmarkSlug(name)
+        ? 'mka'
+        : (testTasks.find(([prefix]) => name === prefix || name.startsWith(prefix + '-'))?.[0] || 'other');
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push([name, results.sort((a, b) => b[1] - a[1])]);
     }
@@ -277,7 +560,11 @@
   function guideTests(tests, out) {
     const model = guidePeer.value;
     const visible = tests.filter(([, rows]) => !model || rows.some(([id]) => id === model));
-    setPickerHtml(out, '<p>Compare scores within each test. Publishers can use different tools, settings and model versions. Benchmark winners do not automatically change task assignments.</p>' +
+    const showVisualCaveat = hasVisualProxyBenchmark(tests.map(([name]) => name));
+    const caveatHtml = showVisualCaveat
+      ? `<p class="guide-scope-caveat" data-guide-caveat="visual">${S.esc(VISUAL_PROXY_SCOPE_CAVEAT)}</p>`
+      : '';
+    setPickerHtml(out, '<p class="guide-scope-note" data-guide-scope="informational"><b>Informational benchmark view</b> &middot; Viewing scores leaves your task choice and labels unchanged.</p><p>Compare scores within each test. Publishers can use different tools, settings and model versions.</p>' + caveatHtml +
       visible.map(([name, rows]) => '<section class="guide-test"><h3>' + testHeading(name) + '</h3>' +
         rows.map(([id, value]) => '<div class="guide-score' + (id === model ? ' selected' : '') + '"><span>' +
           S.esc(modelLabel(id)) + '</span><strong>' + value + '%</strong></div>').join('') + '</section>').join(''));
@@ -292,7 +579,7 @@
       ? 'Shared planner policy constrains any task for this workload before ranking. Verify account access before launch.'
       : 'Limited legacy snapshot — live restriction table requires an updated Hub. Verify provider policy and account access before assignment.';
     const modelIds = [...new Set([...Object.keys(guideData?.models || {}), ...Object.keys(table || {})])].sort();
-    setPickerHtml(out, `<p>${S.esc(desc)}</p><p>${S.esc(note)}</p>` + modelIds.map(id => {
+    setPickerHtml(out, `<p class="guide-scope-note" data-guide-scope="policy"><b>Informational policy view</b> &middot; Eligibility matrix only; choose an actionable task under Recommendations with this Workload selected to see ranked routes.</p><p>${S.esc(desc)}</p><p>${S.esc(note)}</p>` + modelIds.map(id => {
       const state = table && Object.hasOwn(table, id) ? table[id] : 'unverified';
       const cls = state === 'excluded' ? ' is-excluded' : state === 'allowed' ? ' is-allowed' : '';
       const word = state === 'excluded' ? 'Excluded' : state === 'allowed' ? 'Allowed' : 'Check support';
@@ -631,7 +918,14 @@
       if (exp.fresh.host === 'stale') confNotes.push('Host availability facts are stale.');
       if (exp.fresh.catalog === 'stale') confNotes.push('Provider catalog snapshot is stale.');
       if (exp.fresh.rates === 'stale') confNotes.push('Published rate snapshot is stale.');
-      return `<div class="guide-why" data-guide-explanation="v1"><p><strong>Why ${esc(bestShort)} over ${esc(peerFull)}?</strong> ${esc(whyParts.join(' '))}</p><p><strong>${esc(confLead)}</strong>${confNotes.length ? ' ' + esc(confNotes.join(' ')) : ''}</p></div>`;
+      const availDiffers = Boolean(
+        view.status === 'ok' && view.best && view.bestAvailable &&
+        (view.best.model !== view.bestAvailable.model || view.best.effort.toLowerCase() !== view.bestAvailable.effort.toLowerCase())
+      );
+      const availWhyHtml = availDiffers
+        ? `<p class="guide-avail-why"><strong>Why available differs:</strong> ${esc(modelLabel(view.bestAvailable.model))} (${esc(formatGuideEffort(view.bestAvailable.effort))}) is selected on ${esc(view.host)} because ${esc(modelLabel(view.best.model))} (${esc(formatGuideEffort(view.best.effort))}) could not be used (${esc(describeAvailabilityDifference(view))}).</p>`
+        : '';
+      return `<div class="guide-why" data-guide-explanation="v1"><p><strong>Why ${esc(bestShort)} over ${esc(peerFull)}?</strong> ${esc(whyParts.join(' '))}</p><p><strong>${esc(confLead)}</strong>${confNotes.length ? ' ' + esc(confNotes.join(' ')) : ''}</p>${availWhyHtml}</div>`;
     }
     // Graceful legacy fallback using task rows (no raw codes, accurate preset fit & guidance prose).
     const rows = view.rows || [];
@@ -726,12 +1020,15 @@
       <button type="button" class="guide-evidence-btn" data-guide-evidence="${S.esc(primaryKey)}" data-guide-task="${S.esc(taskKey)}">Inspect ${label(primaryKey)} performance</button>
       ${peerKey && peerKey !== primaryKey ? `<button type="button" class="guide-evidence-btn" data-guide-evidence="${S.esc(peerKey)}" data-guide-task="${S.esc(taskKey)}">Inspect ${label(peerKey)} performance</button>` : ''}
     </div>`;
+    const peerVisualCaveat = taskKey !== 'visual' && hasVisualProxyBenchmark(scores.map(([name]) => name))
+      ? `<p class="guide-scope-caveat" data-guide-caveat="visual">${S.esc(VISUAL_PROXY_SCOPE_CAVEAT)}</p>`
+      : '';
     return `${whyHtml}${evidenceActions}
       ${compareKeys.length ? `<h3>API prices <small>USD per million tokens</small></h3>
         <div class="guide-row guide-labels"><span>Tokens</span>${compareKeys.map(k => `<div>${label(k)}</div>`).join('')}</div>
         ${prices}<p>Reference rates only. Subscription limits and available quota can differ.${S.esc(rateFreshNote)}</p>` : ''}
       ${compareKeys.length === 2 ? `<h3>Shared benchmarks <small>Higher is better</small></h3>
-        ${benchmark ? `<p>Published tests span tasks and effort levels. Compare within a row. These scores are separate from local results.</p><div class="guide-row guide-labels"><span>Test</span><div>${label(compareKeys[0])}</div><div>${label(compareKeys[1])}</div></div>${benchmark}`
+        ${peerVisualCaveat}${benchmark ? `<p>Published tests span tasks and effort levels. Compare within a row. These scores are separate from local results.</p><div class="guide-row guide-labels"><span>Test</span><div>${label(compareKeys[0])}</div><div>${label(compareKeys[1])}</div></div>${benchmark}`
         : '<p>No comparable results for these models in the same published test.</p>'}` : ''}
       <p>Comparing models leaves your session and account unchanged.</p>`;
   }
@@ -756,7 +1053,6 @@
     }
     const label = k => S.esc(modelLabel(k));
     const reasons = formatReasonList(view.reasonCodes);
-    const availReasons = formatReasonList(view.reasonCodes.filter(c => c.toLowerCase() !== 'quality_order'));
     const sameRoute = Boolean(
       view.status === 'ok' && view.best && view.bestAvailable &&
       view.best.model === view.bestAvailable.model &&
@@ -767,7 +1063,7 @@
       const note = view.reasonCodes.includes('frontier_unverified') ? 'Model tier unconfirmed' : '';
       cardsHtml = `<div class="guide-single"><div class="guide-model is-available is-unified" data-guide-slot="best" data-guide-state="available"><span>Recommended · Available now on ${S.esc(view.host)}</span><strong>${label(view.best.model)}</strong>${renderCandidateMeta(view.best, { availabilityNote: note })}</div></div>`;
     } else if (view.status === 'ok' && view.best && view.bestAvailable) {
-      const why = [...new Set([view.explanation?.change, ...availReasons].filter(Boolean))].join(' · ') || 'Account constraint';
+      const why = describeAvailabilityDifference(view);
       const delta = `Changed from ${modelLabel(view.best.model)} (${formatGuideEffort(view.best.effort)}): ${why}.`;
       const bestCard = `<div class="guide-model" data-guide-slot="best" data-guide-state="best"><span>Best for the work</span><strong>${label(view.best.model)}</strong>${renderCandidateMeta(view.best)}</div>`;
       const availCard = `<div class="guide-model is-changed" data-guide-slot="available" data-guide-state="changed"><span>Best available · Availability change</span><strong>${label(view.bestAvailable.model)}</strong>${renderCandidateMeta(view.bestAvailable)}<small>${S.esc(delta)}</small></div>`;
@@ -787,13 +1083,21 @@
             : (reasons.join(' · ') || 'Live host availability was not supplied.');
       cardsHtml = `<div class="guide-single"><div class="guide-model is-unverified" data-guide-slot="best" data-guide-state="unverified"><span>Availability unverified</span><strong>${view.best ? label(view.best.model) : 'No confirmed match'}</strong>${renderCandidateMeta(view.best)}<small>${S.esc(why)}</small></div></div>`;
     }
+    const scopeNoteHtml = '<p class="guide-scope-note" data-guide-scope="actionable"><b>Task recommendation</b> &middot; See Model performance for your own results.</p>';
+    const routeHealthHtml = renderRouteHealthHtml(taskKey, guideMeta?.health?.routes?.[taskKey]);
+    const showVisualCaveat = taskKey === 'visual' ||
+      hasVisualProxyBenchmark(view.best?.evidence) ||
+      hasVisualProxyBenchmark(view.bestAvailable?.evidence);
+    const visualCaveatHtml = showVisualCaveat
+      ? `<p class="guide-scope-caveat" data-guide-caveat="visual">${S.esc(VISUAL_PROXY_SCOPE_CAVEAT)}</p>`
+      : '';
     const skippedHtml = view.skipped?.length
       ? `<p class="guide-skipped"><b>Skipped on host:</b> ${S.esc(view.skipped.map(s => `${modelLabel(s.model)} (${s.reasonText})`).join(', '))}.</p>`
       : '';
     const excludedHtml = view.excluded.length
       ? `<details class="guide-excluded"${view.status === 'blocked' ? ' open' : ''}><summary>Excluded options (${view.excluded.length})</summary>${view.excluded.map(ex => `<div class="guide-score is-excluded"><span>${label(ex.model)}</span><strong>${S.esc(enumReasonProse(ex.reason, 'Excluded by policy'))}</strong></div>`).join('')}</details>`
       : '';
-    const topHtml = `${cardsHtml}${view.workload ? `<p><b>Active workload:</b> ${S.esc(workloadLabelOf(view.workload))}.</p>` : ''}${skippedHtml}${excludedHtml}`;
+    const topHtml = `${scopeNoteHtml}${cardsHtml}${routeHealthHtml}${visualCaveatHtml}${view.workload ? `<p><b>Active workload:</b> ${S.esc(workloadLabelOf(view.workload))}.</p>` : ''}${skippedHtml}${excludedHtml}`;
     setPickerHtml(out, `<div id="guide-top-slot" data-status="${S.esc(view.status)}" data-task="${S.esc(taskKey)}">${topHtml}</div><div id="guide-peer-slot">${renderGuidePeerSectionHtml(taskKey, view, rows)}</div>`);
   }
   function guideSelect(preferred) {
@@ -1061,6 +1365,8 @@
     const localBaseRef = via === 'local' ? String(found.localBaseRef || transport?.localBridgeBase || 'local') : '';
     const localDeviceId = via === 'local' ? (found.localDeviceId || cleanGuideHostId(transport?.localWsDevice?.id)) : '';
     if (edgeWsRef) trackEdgeSocket(edgeWsRef);
+    const health = sanitizeGuideHealth(data.health, { live });
+    const healthSig = summarizeGuideHealthSignals(health);
     guideData = data;
     guideMeta = {
       host,
@@ -1073,6 +1379,7 @@
       edgeWsRef,
       localBaseRef,
       localDeviceId,
+      health,
       disconnected: false
     };
     if (guideWorkloadSel && WORKLOAD_SCOPE_KEYS.includes(workload)) guideWorkloadSel.value = workload;
@@ -1084,28 +1391,31 @@
       el.append(...entries.map(([key, title]) => new Option(title, key)));
       return el;
     };
+    const wlKeys = activeWorkloadKeys(data);
     const available = testTasks.filter(([k]) => testGroups.has(k));
     guideTask.replaceChildren(
-      group('Recommendations', tasks.map(k => [k, guideTasks[k][0]])),
-      group('Workload restrictions', activeWorkloadKeys(data).map(k => [k, workloadLabelOf(k)]))
+      group('Recommendations (actionable)', tasks.map(k => [k, guideTasks[k][0]])),
+      group('Workload restrictions (policy)', wlKeys.map(k => [k, workloadLabelOf(k)]))
     );
-    if (available.length) guideTask.append(group('Published comparisons', available));
+    if (available.length) guideTask.append(group('Published comparisons (informational)', available));
     if ([...guideTask.options].some(o => o.value === old)) guideTask.value = old;
     const testCount = [...testGroups.values()].reduce((n, rows) => n + rows.length, 0);
     const missing = Array.isArray(data.missing) ? data.missing : [];
     const gaps = Array.isArray(data.gaps) ? data.gaps : [];
     const status = S.$('guide-status');
-    status.classList.toggle('guide-warning', !live || !!missing.length || !!gaps.length);
+    status.classList.toggle('guide-warning', !live || !!missing.length || !!gaps.length || healthSig.degraded);
     status.textContent = [
       live ? 'Live guide' : 'Limited (legacy host)',
       workload !== 'none' ? workloadLabelOf(workload) : '',
       host,
       guideDate(data.at),
       Object.keys(data.models).length + ' models',
-      guideTask.options.length + ' task types',
+      tasks.length + (tasks.length === 1 ? ' actionable task' : ' actionable tasks'),
+      (wlKeys.length + available.length) + ' reference views',
       testCount + ' benchmark rows',
       missing.length ? 'Unavailable: ' + missing.join(', ') : '',
-      gaps.length ? 'Incomplete sources: ' + gaps.join(', ') : ''
+      gaps.length ? 'Incomplete sources: ' + gaps.join(', ') : '',
+      ...healthSig.statusNotes
     ].filter(Boolean).join(' · ');
     const firstDec = data.decisionVersion === 2 && data.decisions ? Object.values(data.decisions)[0] : null;
     const revLine = [
@@ -1113,15 +1423,11 @@
       (data.evidenceRevision || firstDec?.evidenceRevision) && `Evidence rev ${data.evidenceRevision || firstDec.evidenceRevision}`
     ].filter(Boolean).join(' · ');
     const checked = data.checked && typeof data.checked === 'object' ? data.checked : {};
+    renderGuideHealthBar(health, checked);
     const changes = (Array.isArray(data.changes) ? data.changes : []).slice().reverse().map(c =>
       `<p><b>${S.esc(guideDate(c.at))}</b> ${S.esc([c.added?.length && 'Available: ' + c.added.map(modelLabel).join(', '),
         c.absent?.length && 'No longer visible: ' + c.absent.map(modelLabel).join(', ')].filter(Boolean).join(' · '))}</p>`).join('');
-    setPickerHtml(S.$('guide-log').querySelector('div'), `${revLine ? `<p><b>${S.esc(revLine)}</b></p>` : ''}${changes}<p>Provider catalogs are checked hourly. Prices and Google tests refresh daily. Release comparisons use published snapshots.</p>
-      <p><a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer">Google rates</a> · ${guideDate(checked.google)}<br>
-      <a href="https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json" target="_blank" rel="noopener noreferrer">LiteLLM rates</a> · ${guideDate(checked.rates)}<br>
-      <a href="https://deepmind.google/models/gemini/" target="_blank" rel="noopener noreferrer">Google tests</a> · ${guideDate(checked.tests)}<br>
-      <a href="https://openai.com/index/introducing-gpt-6-3-astra/" target="_blank" rel="noopener noreferrer">OpenAI tests</a> · GPT-6.3 Astra release<br>
-      <a href="https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6" target="_blank" rel="noopener noreferrer">Anthropic tests and safeguards</a> &middot; Opus and Sonnet 5.6 release</p>`);
+    setPickerHtml(S.$('guide-log').querySelector('div'), `${revLine ? `<p><b>${S.esc(revLine)}</b></p>` : ''}${changes}<p>Provider catalogs are checked hourly. Prices and Google tests refresh daily. Release comparisons use published snapshots.</p>${renderGuideSourceLogHtml(health, checked)}`);
     guideSelect(guidePeer.value);
     S.$('guide-content').hidden = false;
   }
@@ -1558,6 +1864,7 @@
     });
   }
   function preparePickerRanking() {
+    syncDraftEvalAssignmentUi();
     if (!pickerTask) return;
     lastGuideTransport = S;
     pickerTask.value = inferPickerTask();
@@ -1661,6 +1968,60 @@
     const suggestionConfLabels = {high:'High', medium:'Medium', low:'Low'};
     const esc = S.esc;
     let host, version = 0, index = 0, limit = 5, days = 30, historyQuery = '', lastProjectLabels = {};
+    const openRowIds = new Set();
+    function sanitizePerformanceTrends(raw) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+      const cadenceRaw = typeof raw.cadence === 'string' ? raw.cadence.trim() : '';
+      const cadence = /^[a-z0-9][a-z0-9 _-]{0,23}$/i.test(cadenceRaw) ? cadenceRaw : '';
+      const validMs = v => Number.isFinite(v) && v > 0 && (Date.now() - v >= -LIVE_GUIDE_MAX_AGE) ? v : null;
+      const at = validMs(raw.at);
+      const checkedAt = validMs(raw.checkedAt);
+      const driftTasks = [];
+      for (const k of Array.isArray(raw.driftTasks) ? raw.driftTasks : []) {
+        if (typeof k === 'string' && Object.hasOwn(roles, k) && !driftTasks.includes(k)) driftTasks.push(k);
+      }
+      if (!cadence && !at && !checkedAt && !driftTasks.length) return null;
+      return { cadence, at, checkedAt, driftTasks };
+    }
+    function renderPerformanceTrendsHtml(trends) {
+      if (!trends) return '';
+      const checkedMs = trends.checkedAt ?? trends.at;
+      const meta = [
+        trends.cadence && `${trends.cadence.replace(/[_-]+/g, ' ')} check`,
+        checkedMs && `checked ${guideDate(checkedMs / 1000)}`
+      ].filter(Boolean).join(' · ');
+      if (trends.driftTasks.length) {
+        const names = trends.driftTasks.map(k => roles[k]).join(', ');
+        return `<div class="eval-safeguard eval-drift-banner" data-eval-trends="drift" role="status"><strong>Quality drift warning</strong> &middot; Recent decline detected in ${esc(names)}${meta ? ` (${esc(meta)})` : ''}. Inspect matching sessions below.</div>`;
+      }
+      return meta
+        ? `<p class="eval-trends-note" data-eval-trends="clear"><small>Quality drift check (${esc(meta)}): no task declines detected.</small></p>`
+        : '';
+    }
+    const TRUSTED_LABEL_SOURCES = new Set(['owner', 'assignment', 'gate', 'explicit', 'manual', 'user']);
+    function isUntrustedLabelSource(source, inferredFlag) {
+      if (inferredFlag === true) return true;
+      if (typeof source !== 'string') return false;
+      const clean = source.trim().toLowerCase();
+      return Boolean(clean && !TRUSTED_LABEL_SOURCES.has(clean));
+    }
+    function isRowTaskInferred(row) {
+      return Boolean(row && Object.hasOwn(roles, row.task) && isUntrustedLabelSource(row.taskSource, row.taskInferred));
+    }
+    function isRowComplexityInferred(row) {
+      return Boolean(row && Object.hasOwn(levels, row.complexity) && isUntrustedLabelSource(row.complexitySource, row.complexityInferred));
+    }
+    function trustedRowTask(row) {
+      return row && Object.hasOwn(roles, row.task) && !isRowTaskInferred(row) ? row.task : '';
+    }
+    function trustedRowComplexity(row) {
+      return row && Object.hasOwn(levels, row.complexity) && !isRowComplexityInferred(row) ? row.complexity : '';
+    }
+    function describeInferredOrigin(source) {
+      const clean = String(source || '').trim().toLowerCase();
+      if (clean === 'test-run' || clean === 'test_run' || clean === 'test') return 'inferred from a test run';
+      return 'inferred';
+    }
     const label = key => esc(Object.hasOwn(roles,key) ? roles[key] : 'Unclassified');
     const projectText = key => {
       if (!key) return 'Unknown project';
@@ -1784,7 +2145,7 @@
         : '';
       const exclReasons = c.reasons && typeof c.reasons === 'object'
         ? Object.entries(c.reasons).filter(([,n]) => Number.isFinite(n) && n > 0)
-            .map(([rk, n]) => `${rk.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} (${n})`).join(', ')
+            .map(([rk, n]) => `${rk.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase()} (${n})`).join(', ')
         : '';
       return `<p>${esc(guideProviderName(key) || key)} &middot; ${esc(c.found)} found &middot; ${esc(c.imported)} imported &middot; ${esc(c.excluded)} excluded${exclReasons ? ` (${esc(exclReasons)})` : ''}<br>
         ${esc(c.verified)} with verified quality evidence &middot; ${esc(c.hints || 0)} with test or review signals${delivery} &middot; ${esc(c.usageOnly)} usage only</p>`;
@@ -1820,12 +2181,36 @@
       }
       return lines.join('');
     }
+    function renderRowInferred(row) {
+      const infTask = isRowTaskInferred(row) ? row.task : '';
+      const infComp = isRowComplexityInferred(row) ? row.complexity : '';
+      if (!infTask && !infComp) return '';
+      const taskOrigin = infTask ? describeInferredOrigin(row.taskSource) : '';
+      const compOrigin = infComp ? describeInferredOrigin(row.complexitySource) : '';
+      const sameOrigin = !infTask || !infComp || taskOrigin === compOrigin;
+      const originLead = sameOrigin ? (taskOrigin || compOrigin) : 'inferred';
+      const parts = [
+        infTask && `Task: ${roles[infTask]}${!sameOrigin ? ` (${taskOrigin})` : ''}`,
+        infComp && `Difficulty: ${levels[infComp]}${!sameOrigin ? ` (${compOrigin})` : ''}`
+      ].filter(Boolean);
+      return `<div class="eval-suggestion" data-row-inferred>
+        <div><strong>Inferred label</strong> (${esc(originLead)} &middot; not counted until confirmed): ${esc(parts.join(' · '))}</div>
+        <div class="eval-actions">
+          <button type="button" data-label-act="confirm-inferred" data-inf-task="${esc(infTask)}" data-inf-complexity="${esc(infComp)}">Confirm inferred label</button>
+        </div>
+      </div>`;
+    }
     function renderRowSuggestion(row) {
       const sugTask = Object.hasOwn(roles, row.suggestedTask) ? row.suggestedTask : '';
       const sugComp = Object.hasOwn(levels, row.suggestedComplexity) ? row.suggestedComplexity : '';
       if (!sugTask && !sugComp) return '';
-      const alreadyConfirmed = (!sugTask || row.task === sugTask) && (!sugComp || row.complexity === sugComp);
+      const tTask = trustedRowTask(row);
+      const tComp = trustedRowComplexity(row);
+      const alreadyConfirmed = (!sugTask || tTask === sugTask) && (!sugComp || tComp === sugComp);
       if (alreadyConfirmed) return '';
+      const infTask = isRowTaskInferred(row) ? row.task : '';
+      const infComp = isRowComplexityInferred(row) ? row.complexity : '';
+      if ((!sugTask || sugTask === infTask) && (!sugComp || sugComp === infComp)) return '';
       const confKey = String(row.suggestionConfidence || '').toLowerCase();
       const confText = Object.hasOwn(suggestionConfLabels, confKey) ? suggestionConfLabels[confKey] : 'Low';
       const parts = [
@@ -1842,23 +2227,41 @@
     function assignment(row, v2) {
       const {interruption, ...legacyReasons} = reasons;
       const value = row.excluded ? 'exclude' : row.feedback;
-      const rating = Object.hasOwn(ratings,value) ? ratings[value] : 'Rate result';
-      const diffText = Object.hasOwn(levels, row.complexity) ? `${levels[row.complexity]} difficulty` : 'Unknown difficulty';
-      return `<details data-dp-key="eval-${esc(row.id)}" data-row="${esc(row.id)}"><summary>${row.current?'Current session · ':''}${esc(modelLabel(row.model))} · ${esc(formatGuideEffort(row.effort))}
-        <small>${esc(projectText(row.project))} · ${label(row.task)} · ${esc(diffText)} · ${esc(guideDate(row.at/1000))} · ${esc(rating)}</small></summary>
+      const exclWhy = row.excluded && row.reason && Object.hasOwn(reasons, row.reason) ? reasons[row.reason] : '';
+      const rating = Object.hasOwn(ratings,value)
+        ? (row.excluded && exclWhy ? `${ratings[value]} (${exclWhy})` : ratings[value])
+        : 'Rate result';
+      const taskInf = isRowTaskInferred(row);
+      const compInf = isRowComplexityInferred(row);
+      const origTask = trustedRowTask(row);
+      const origComp = trustedRowComplexity(row);
+      const infTask = taskInf ? row.task : '';
+      const infComp = compInf ? row.complexity : '';
+      const taskSummaryHtml = taskInf
+        ? `${esc(roles[row.task])} (${esc(describeInferredOrigin(row.taskSource))})`
+        : label(origTask);
+      const diffText = compInf
+        ? `${levels[row.complexity]} difficulty (${describeInferredOrigin(row.complexitySource)})`
+        : origComp
+          ? `${levels[origComp]} difficulty`
+          : 'Unknown difficulty';
+      const isOpen = openRowIds.has(String(row.id));
+      return `<details data-dp-key="eval-${esc(row.id)}" data-row="${esc(row.id)}" data-orig-task="${esc(origTask)}" data-orig-complexity="${esc(origComp)}" data-inferred-task="${esc(infTask)}" data-inferred-complexity="${esc(infComp)}"${isOpen ? ' open' : ''}><summary>${row.current?'Current session · ':''}${esc(modelLabel(row.model))} · ${esc(formatGuideEffort(row.effort))}
+        <small>${esc(projectText(row.project))} · ${taskSummaryHtml} · ${esc(diffText)} · ${esc(guideDate(row.at/1000))} · ${esc(rating)}</small></summary>
         ${deliveryEvidence(row)}
         ${renderRowTelemetry(row)}
         ${typeof row.review==='boolean' ? `<p>Independent review &middot; ${row.review ? 'Passed' : 'Changes requested'}</p>` : ''}
         ${typeof row.firstPass==='boolean' ? `<p>Passed on first review &middot; ${row.firstPass ? 'Yes' : 'No'}</p>` : ''}
         ${['firstCheck','testHint','taskTest','retrospective'].filter(k=>typeof row[k]==='boolean')
           .map(k=>`<p>${evidenceLabels[k]} &middot; ${row[k]?'Passed':'Failed'}</p>`).join('')}
+        ${v2 ? renderRowInferred(row) : ''}
         ${v2 ? renderRowSuggestion(row) : ''}
         <div class="eval-fields">
-          <label>Task<select data-field="task">${optionList(roles,row.task,'Unclassified')}</select></label>
-          <label>Difficulty<select data-field="complexity">${optionList(levels,row.complexity,'Unknown')}</select></label>
+          <label>Task<select data-field="task">${optionList(roles,origTask,'Unclassified')}</select></label>
+          <label>Difficulty<select data-field="complexity">${optionList(levels,origComp,'Unknown')}</select></label>
           <label>Reason<select data-field="reason">${optionList(v2 ? reasons : legacyReasons,row.reason,'Optional')}</select></label>
         </div>
-        ${v2 ? '<div class="eval-actions"><button type="button" data-label-act="save">Save labels</button></div><p>Interruptions, outages, changed scope and quota issues are excluded from scoring.</p>' : ''}
+        ${v2 ? '<div class="eval-actions"><button type="button" data-label-act="save">Save labels</button></div><p>Interruptions, outages, changed scope and quota issues are excluded from scoring. Undo rating clears the rating while keeping saved labels.</p>' : ''}
         <div class="eval-actions">${Object.entries(ratings).map(([k,title]) =>
           `<button type="button" data-feedback="${k}" aria-pressed="${k===value}">${title}</button>`).join('')}
           ${value ? '<button type="button" data-feedback="undo">Undo rating</button>' : ''}
@@ -1880,10 +2283,15 @@
     }
     function describeCanonicalConfidence(m) {
       if (!m.verified) return 'No verified outcomes';
-      const matched = (m.details || []).filter(d => d.task !== 'unknown' && d.complexity !== 'unknown' && d.project !== 'unknown');
+      const details = Array.isArray(m.details) ? m.details : [];
+      const matched = details.filter(d => d.task !== 'unknown' && d.complexity !== 'unknown' && d.project !== 'unknown');
       const count = Math.max(0, ...matched.map(d => d.roots || 0));
-      return count < 15 ? 'Limited evidence. Personal ranking needs 15 independent assignments per model in the same project, task and difficulty.'
-        : 'Check matched results. Sample size alone cannot establish a winner.';
+      if (!matched.length) {
+        return 'Task or difficulty is unclassified on verified sessions. Personal ranking needs 15 independent assignments per model in the same project, task and difficulty.';
+      }
+      return count < 15
+        ? `Limited evidence (${count}/15 matched independent). Personal ranking needs 15 independent assignments per model in the same project, task and difficulty.`
+        : `Check matched results (${count} max matched independent). Requires shared quality measure, 5-pt margin and no recent regression.`;
     }
     function describeCanonicalTrend(details) {
       const trends = details.filter(d => Number.isFinite(d.trend));
@@ -1894,8 +2302,9 @@
     }
     function renderStratumDetail(d) {
       const taskValid = Object.hasOwn(roles, d.task);
+      const diffValid = Object.hasOwn(levels, d.complexity);
       const taskName = taskValid ? roles[d.task] : 'Unclassified task';
-      const diffName = Object.hasOwn(levels, d.complexity) ? `${levels[d.complexity]} difficulty` : 'Unknown difficulty';
+      const diffName = diffValid ? `${levels[d.complexity]} difficulty` : 'Unknown difficulty';
       const provName = guideProviderName(d.provider) || d.provider || '';
       const effName = d.effort ? formatGuideEffort(d.effort) : '';
       const head = [projectText(d.project), taskName, diffName, effName, provName].filter(Boolean).join(' · ');
@@ -1907,7 +2316,9 @@
       if (d.acceptedN > 0) observed.push(`${d.accepted}/${d.acceptedN} accepted`);
       if (d.signals?.firstPass?.n) observed.push(`${d.firstPass}/${d.signals.firstPass.n} passed first review`);
       if (d.signals?.regression?.n) observed.push(`${d.defects} regressions in ${d.signals.regression.n} checks`);
-      if (!taskValid || !Object.hasOwn(levels,d.complexity)) observed.push('Missing context for personal ranking');
+      if (!taskValid || !diffValid) observed.push('Missing context for personal ranking');
+      else if (d.project === 'unknown') observed.push('Unknown project excluded from matched ranking');
+      else if (roots < 15) observed.push(`${roots}/15 independent needed for personal weight`);
       const insight = observed.join(' · ');
       const missingTxt = Array.isArray(d.missing) && d.missing.length
         ? `Missing: ${d.missing.map(k => evidenceNames[k] || k).join(', ')}`
@@ -2138,10 +2549,23 @@
         const historyModels = deduped.filter(m => m.group === 'history');
         const totTotal = Number.isSafeInteger(perf.totals?.total) ? perf.totals.total : covTotals.imported;
         const totVerified = Number.isSafeInteger(perf.totals?.verified) ? perf.totals.verified : covTotals.verified;
+        const extraTotals = [
+          Number.isSafeInteger(perf.totals?.roots) && `${perf.totals.roots} independent`,
+          Number.isSafeInteger(perf.totals?.unknownTask) && `${perf.totals.unknownTask} unknown task`,
+          Number.isSafeInteger(perf.totals?.unknownComplexity) && `${perf.totals.unknownComplexity} unknown difficulty`,
+          Number.isSafeInteger(perf.totals?.excluded) && `${perf.totals.excluded} excluded`
+        ].filter(Boolean).join(' · ');
+        const routingNote = !settings.collection
+          ? 'Collection is off — new sessions are not recorded.'
+          : !settings.ranking
+            ? 'Personal ranking is off. Your history does not affect recommendations.'
+            : excluded
+              ? 'Selected project is excluded from personal ranking.'
+              : 'Only verified outcomes with confirmed labels can affect recommendations.';
         const openHistory = Boolean(historyQuery.trim()) || (activeModelFilter && historyModels.some(m => m.model === activeModelFilter));
         modelsSectionHtml = `
           <h3 id="eval-models-heading">Models in use <small>Last ${esc(days)} days</small></h3>
-          <p><b>Selected period</b> &middot; ${esc(totTotal)} ${totTotal === 1 ? 'session' : 'sessions'} &middot; ${esc(totVerified)} with verified quality evidence. Usage alone earns no score.</p>
+          <p><b>Selected period</b> &middot; ${esc(totTotal)} ${totTotal === 1 ? 'session' : 'sessions'} &middot; ${esc(totVerified)} with verified quality evidence${extraTotals ? ' &middot; ' + esc(extraTotals) : ''}. Usage alone earns no score. ${esc(routingNote)}</p>
           <div data-eval-group="current">
             ${inUse.length ? inUse.map(m => renderCanonicalModelCard(m, days)).join('') : '<p>No active picker models used in this filter window.</p>'}
           </div>
@@ -2170,6 +2594,14 @@
           ${summaries.length>limit ? '<button type="button" data-control="more">Show more models</button>':''}`;
       }
 
+      const trendsHtml = perf ? renderPerformanceTrendsHtml(sanitizePerformanceTrends(perf.trends)) : '';
+      const unlabeledVisibleCount = perf
+        ? rows.filter(r => !r.excluded && (!trustedRowTask(r) || !trustedRowComplexity(r))).length
+        : 0;
+      const sessionHelpExtra = unlabeledVisibleCount > 0
+        ? ` ${unlabeledVisibleCount} ${unlabeledVisibleCount === 1 ? 'session on this page needs' : 'sessions on this page need'} task or difficulty labels.`
+        : '';
+
       setPickerHtml(report,`<details class="eval-options" id="eval-privacy">
         <summary>Privacy and routing<small>Collection ${settings.collection?'on':'off'} · Personal ranking ${settings.ranking?'on':'off'}${excluded?' · Project excluded':''}</small></summary>
         <div class="eval-actions">${toggle('collection','Collection',settings.collection)}${toggle('ranking','Personal ranking',settings.ranking)}</div>
@@ -2180,6 +2612,7 @@
         <p>${projectsLabel}</p>
         ${selected ? `<div class="eval-actions"><button type="button" data-control="exclude" aria-pressed="${excluded}">${excluded?'Include':'Exclude'} project</button>
           <button type="button" data-control="erase">Erase project history</button></div>` : ''}</details>
+        ${trendsHtml}
         ${receipt ? `<p>Latest decision · ${esc(projectText(receipt.project))} · ${label(receipt.task)}<br>
           ${receipt.winner ? esc(modelLabel(receipt.winner)) : 'Existing guide'} · ${esc(String(receipt.reason).replaceAll('_',' '))}
           ${receipt.baseline && receipt.baseline!==receipt.winner ? ` · Baseline ${esc(modelLabel(receipt.baseline))}`:''}
@@ -2192,7 +2625,7 @@
         ${modelsSectionHtml}
         <h3 id="eval-sessions">Session feedback <small>Page ${index+1}${activeModelFilter ? ' · ' + esc(modelLabel(activeModelFilter)) : ''}</small></h3>
         ${activeModelFilter ? `<div class="eval-actions"><button type="button" data-control="clear-model">Show all models</button></div>` : ''}
-        <p>Open a session to ${perf ? 'confirm or correct labels, ' : ''}rate the result or see why an entry was excluded.</p>
+        <p>Open a session to ${perf ? 'confirm or correct labels, ' : ''}rate the result or see why an entry was excluded.${esc(sessionHelpExtra)}</p>
         ${recent.map(row => assignment(row, perf)).join('') || '<p>No other sessions in this view.</p>'}
         <div class="eval-actions">
           ${index?'<button type="button" data-control="prev">Previous sessions</button>':''}
@@ -2225,6 +2658,7 @@
       days = 30;
       historyQuery = '';
       lastProjectLabels = {};
+      openRowIds.clear();
       host = null;
       content.hidden = true;
       content.inert = false;
@@ -2362,6 +2796,13 @@
         applyHistorySearchFilter();
       }
     });
+    report.addEventListener('toggle', e => {
+      const row = e.target;
+      if (row?.dataset?.row) {
+        if (row.open) openRowIds.add(row.dataset.row);
+        else openRowIds.delete(row.dataset.row);
+      }
+    }, true);
     report.addEventListener('click', e => {
       const button = e.target.closest('button');
       if (!button || content.inert) return;
@@ -2371,24 +2812,62 @@
       if (labelAct) {
         const row = button.closest('[data-row]');
         if (!row) return;
+        openRowIds.add(row.dataset.row);
         if (labelAct === 'confirm-suggestion') {
           const change = { op: 'label', id: row.dataset.row };
           if (button.dataset.sugTask) change.task = button.dataset.sugTask;
           if (button.dataset.sugComplexity) change.complexity = button.dataset.sugComplexity;
           return update(change, 'sessions');
         }
+        if (labelAct === 'confirm-inferred') {
+          const change = { op: 'label', id: row.dataset.row };
+          const taskVal = row.querySelector('[data-field="task"]')?.value || '';
+          const compVal = row.querySelector('[data-field="complexity"]')?.value || '';
+          if (taskVal && taskVal !== (row.dataset.origTask || '')) change.task = taskVal;
+          else if (button.dataset.infTask) change.task = button.dataset.infTask;
+          if (compVal && compVal !== (row.dataset.origComplexity || '')) change.complexity = compVal;
+          else if (button.dataset.infComplexity) change.complexity = button.dataset.infComplexity;
+          return update(change, 'sessions');
+        }
         if (labelAct === 'save') {
-          const taskVal = row.querySelector('[data-field="task"]')?.value || 'unknown';
-          const compVal = row.querySelector('[data-field="complexity"]')?.value || 'unknown';
-          return update({ op: 'label', id: row.dataset.row, task: taskVal, complexity: compVal }, 'sessions');
+          const taskVal = row.querySelector('[data-field="task"]')?.value || '';
+          const compVal = row.querySelector('[data-field="complexity"]')?.value || '';
+          const origTask = row.dataset.origTask || '';
+          const origComp = row.dataset.origComplexity || '';
+          const infTask = row.dataset.inferredTask || '';
+          const infComp = row.dataset.inferredComplexity || '';
+          const change = { op: 'label', id: row.dataset.row };
+          if (taskVal) change.task = taskVal;
+          else if (origTask || !infTask || (!compVal && !origComp)) change.task = 'unknown';
+          if (compVal) change.complexity = compVal;
+          else if (origComp || !infComp || (!taskVal && !origTask)) change.complexity = 'unknown';
+          return update(change, 'sessions');
         }
       }
       if (feedback) {
         const row = button.closest('[data-row]');
+        if (!row) return;
+        openRowIds.add(row.dataset.row);
         const change = {op:'feedback',id:row.dataset.row,feedback};
         if (feedback !== 'undo') {
+          const isV2View = Boolean(daysBar && !daysBar.hidden);
           for (const field of row.querySelectorAll('[data-field]')) {
-            if (field.value) change[field.dataset.field] = field.value;
+            const fname = field.dataset.field;
+            if (fname === 'task' || fname === 'complexity') {
+              const orig = (fname === 'task' ? row.dataset.origTask : row.dataset.origComplexity) || '';
+              if (isV2View) {
+                if (field.value !== orig) {
+                  change[fname] = field.value || 'unknown';
+                  // Older clients echoed inferred values. A new selection from an empty field is explicit.
+                  if (field.value && fname === 'task' && field.value === row.dataset.inferredTask) change.confirmTask = true;
+                  if (field.value && fname === 'complexity' && field.value === row.dataset.inferredComplexity) change.confirmComplexity = true;
+                }
+              } else if (field.value) {
+                change[fname] = field.value;
+              }
+            } else if (field.value) {
+              change[fname] = field.value;
+            }
           }
         }
         return update(change,'sessions');
@@ -2458,9 +2937,10 @@
     guide.addEventListener('close', () => {
       guideVersion++;
       guideData = null;
-      guideMeta = { host: '', hostId: '', live: false, limited: true, workload: 'none', transport: null };
+      guideMeta = { host: '', hostId: '', live: false, limited: true, workload: 'none', transport: null, health: null };
       if (guideWorkloadSel) guideWorkloadSel.value = 'none';
       testGroups.clear();
+      renderGuideHealthBar(null);
       S.$('guide-content').hidden = true;
       S.$('guide-log').open = false;
     });
@@ -2479,6 +2959,137 @@
     }
     guidePeer.onchange = () => guideCompare(true);
   }
+  const DRAFT_EVAL_LEVELS = Object.freeze({ low: 'Low', medium: 'Medium', high: 'High' });
+  let draftEvalAssignment = { task: '', complexity: '', hadPromptText: false };
+  function isEligibleUnlinkedNewDraft() {
+    if (typeof S.isPinLocked === 'function' && S.isPinLocked()) return false;
+    const inNewMode = typeof S.isNewSessionMode === 'function' && Boolean(S.isNewSessionMode());
+    const tid = String(S.prefs?.selectedThreadId || '').trim();
+    const isDraft = inNewMode || !tid || tid === '__new__' || tid === '__home__';
+    if (!isDraft) return false;
+    return !String(S.prefs?.newSessionParentId || '').trim();
+  }
+  function syncDraftEvalAssignmentUi() {
+    const eligible = isEligibleUnlinkedNewDraft();
+    const emptyAfterPrompt = Boolean(
+      draftEvalAssignment.hadPromptText && !String(S.$('composer-input')?.value || '').trim()
+    );
+    if ((!eligible || emptyAfterPrompt) && (draftEvalAssignment.task || draftEvalAssignment.complexity || draftEvalAssignment.hadPromptText)) {
+      draftEvalAssignment = { task: '', complexity: '', hadPromptText: false };
+    }
+    const wrap = S.$('picker-eval-assignment');
+    if (!wrap) return;
+    const onlyAccounts = Boolean(S.$('model-picker-popover')?.classList?.contains('accounts-only'));
+    wrap.hidden = !eligible || onlyAccounts;
+    const taskSel = S.$('draft-eval-task');
+    const compSel = S.$('draft-eval-complexity');
+    const clearBtn = S.$('draft-eval-clear');
+    const statusEl = S.$('draft-eval-status');
+    if (taskSel && taskSel.value !== draftEvalAssignment.task) taskSel.value = draftEvalAssignment.task;
+    if (compSel && compSel.value !== draftEvalAssignment.complexity) compSel.value = draftEvalAssignment.complexity;
+    const hasTask = Boolean(draftEvalAssignment.task && Object.hasOwn(guideTasks, draftEvalAssignment.task));
+    const hasComp = Boolean(draftEvalAssignment.complexity && Object.hasOwn(DRAFT_EVAL_LEVELS, draftEvalAssignment.complexity));
+    if (clearBtn) clearBtn.hidden = !hasTask && !hasComp;
+    if (statusEl) {
+      if (hasTask && hasComp) {
+        statusEl.textContent = `This draft only · ${guideTasks[draftEvalAssignment.task][0]} · ${DRAFT_EVAL_LEVELS[draftEvalAssignment.complexity]} difficulty.`;
+      } else if (hasTask || hasComp) {
+        statusEl.textContent = 'Choose both task and difficulty to record a label (one field alone is skipped).';
+      } else {
+        statusEl.textContent = 'Choose both fields to label this draft. Leave them blank to skip.';
+      }
+    }
+  }
+  function clearEvaluationAssignment() {
+    draftEvalAssignment = { task: '', complexity: '', hadPromptText: false };
+    syncDraftEvalAssignmentUi();
+  }
+  function readEvaluationAssignment() {
+    if (!isEligibleUnlinkedNewDraft()) {
+      if (draftEvalAssignment.task || draftEvalAssignment.complexity || draftEvalAssignment.hadPromptText) {
+        clearEvaluationAssignment();
+      }
+      return null;
+    }
+    const { task, complexity } = draftEvalAssignment;
+    if (!Object.hasOwn(guideTasks, task) || !Object.hasOwn(DRAFT_EVAL_LEVELS, complexity)) {
+      return null;
+    }
+    return { v: 1, task, complexity };
+  }
+  S.readEvaluationAssignment = readEvaluationAssignment;
+  S.clearEvaluationAssignment = clearEvaluationAssignment;
+  if (S.isHeadlessBrowser) {
+    readGuide.readEvaluationAssignment = readEvaluationAssignment;
+    readGuide.clearEvaluationAssignment = clearEvaluationAssignment;
+  }
+  (() => {
+    const draftTaskSel = S.$('draft-eval-task');
+    const draftCompSel = S.$('draft-eval-complexity');
+    const draftClearBtn = S.$('draft-eval-clear');
+    if (draftTaskSel) {
+      draftTaskSel.replaceChildren(
+        new Option('Unlabeled (skip)', ''),
+        ...Object.entries(guideTasks).map(([k, [title]]) => new Option(title, k))
+      );
+      draftTaskSel.onchange = () => {
+        if (!isEligibleUnlinkedNewDraft()) return clearEvaluationAssignment();
+        draftEvalAssignment.task = Object.hasOwn(guideTasks, draftTaskSel.value) ? draftTaskSel.value : '';
+        if (String(S.$('composer-input')?.value || '').trim()) draftEvalAssignment.hadPromptText = true;
+        syncDraftEvalAssignmentUi();
+      };
+    }
+    if (draftCompSel) {
+      draftCompSel.replaceChildren(
+        new Option('Unlabeled (skip)', ''),
+        ...Object.entries(DRAFT_EVAL_LEVELS).map(([k, title]) => new Option(title, k))
+      );
+      draftCompSel.onchange = () => {
+        if (!isEligibleUnlinkedNewDraft()) return clearEvaluationAssignment();
+        draftEvalAssignment.complexity = Object.hasOwn(DRAFT_EVAL_LEVELS, draftCompSel.value) ? draftCompSel.value : '';
+        if (String(S.$('composer-input')?.value || '').trim()) draftEvalAssignment.hadPromptText = true;
+        syncDraftEvalAssignmentUi();
+      };
+    }
+    if (draftClearBtn) {
+      draftClearBtn.onclick = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        clearEvaluationAssignment();
+      };
+    }
+    const compInp = S.$('composer-input');
+    if (compInp && typeof compInp.addEventListener === 'function') {
+      compInp.addEventListener('input', () => {
+        if (!isEligibleUnlinkedNewDraft()) {
+          if (draftEvalAssignment.task || draftEvalAssignment.complexity || draftEvalAssignment.hadPromptText) {
+            clearEvaluationAssignment();
+          }
+          return;
+        }
+        const hasTxt = Boolean(String(compInp.value || '').trim());
+        if (hasTxt) {
+          if (draftEvalAssignment.task || draftEvalAssignment.complexity) draftEvalAssignment.hadPromptText = true;
+        } else if (draftEvalAssignment.hadPromptText) {
+          clearEvaluationAssignment();
+        }
+      });
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('click', e => {
+        if (e.target?.closest?.('[data-quick-new], [data-launch-repo], [data-opus-route]')) {
+          clearEvaluationAssignment();
+          return;
+        }
+        if (draftEvalAssignment.task || draftEvalAssignment.complexity || draftEvalAssignment.hadPromptText) {
+          queueMicrotask(() => {
+            if (!isEligibleUnlinkedNewDraft()) clearEvaluationAssignment();
+          });
+        }
+      }, true);
+    }
+    syncDraftEvalAssignmentUi();
+  })();
   // What a provider name means to this app (the same rule as theo-hub compat/provider-capabilities.cjs).
   // PROVIDERS: every provider THEO knows. LIVE_PROVIDERS: the ones this app lists, opens and sends to. Codex is
   // known and not live until its phases land: a Codex command is never sent, and nothing of Codex is ever shown or run
@@ -5570,6 +6181,8 @@
     // accounts, and why (a draft that can start one is a Codex draft, and gets Codex's own list below).
     if (/*parity:provider_ui_label*/ viewProv === 'codex' && !isCodexPicker) {
       if (rankBar) rankBar.hidden = true;
+      const evalBox = S.$('picker-eval-assignment');
+      if (evalBox) evalBox.hidden = true;
       renderModelPickerAccounts(cleanProv, modelCfg);
       const recEl = S.$('model-picker-rec');
       if (recEl) {
@@ -5579,6 +6192,7 @@
       setPickerHtml(bodyEl, renderCodexBlockedPanelHtml());
       return;
     }
+    syncDraftEvalAssignmentUi();
     const eligible = getEffectiveModelCatalog(cleanProv).filter(m => m.liveCatalogEntry?.inClientPicker !== false);
     const catalog = latestModelVersionsOnly(eligible);
     if (titleEl) {
@@ -6061,6 +6675,7 @@
   let syncingOpenPickerOnDraftEdit = false;
 
   function renderModelPickerRecommendation() {
+    syncDraftEvalAssignmentUi();
     if (!String(S.$('composer-input')?.value || '').trim() && (pickerWorkloadChoice.workload || pickerWorkloadChoice.draftText)) {
       pickerWorkloadChoice = { draftText: '', workload: '' };
     }
@@ -10163,6 +10778,7 @@
     canStartOnChosenAccount,
     classifyPromptIntent,
     clearStandbyPrestageUndo,
+    clearEvaluationAssignment,
     evaluateStandbyPrestageCandidate,
     extractAccountPoolSnapshot,
     formatModelApplyToast,
@@ -10197,6 +10813,7 @@
     positionModelPickerPopover,
     preparePickerRanking,
     probeStandbyAccountQuota,
+    readEvaluationAssignment,
     recommendAccountAndModel,
     removeAccountFromUi,
     renderModelPickerPopover,

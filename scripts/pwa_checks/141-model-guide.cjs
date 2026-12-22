@@ -1121,6 +1121,277 @@ module.exports = {
           if (st141) st141.providers = savedProvs141;
         }
 
+        // 8.75. Wave 3 guide.health (dates, source condition, unknown counts, scheduler, route directPeers/families/sensitive/presetOnly/presetSensitive/narrow/indirect),
+        // actionable vs informational views, why available differs, actual MKA (Climb WSR) label & visual scope caveat, and older-host compatibility
+        await read(liveDeskTransport, 'none');
+        const olderV2NoHealthClean = $('guide-health-bar')?.hidden === true &&
+          $('guide-status').textContent.includes('7 actionable tasks') &&
+          $('guide-status').textContent.includes('reference views') &&
+          !$('guide-status').textContent.includes('task types');
+
+        const wave3HealthGuide = freshNone();
+        wave3HealthGuide.models = {
+          ...wave3HealthGuide.models,
+          'gemini-helium': { provider: 'gemini', rates: [1.5, 7.5] }
+        };
+        for (const wlKey of ['llm-training', 'llm-pretraining', 'specialized-kernels']) {
+          wave3HealthGuide.restrictions = {
+            ...wave3HealthGuide.restrictions,
+            [wlKey]: { ...wave3HealthGuide.restrictions[wlKey], 'gemini-helium': 'allowed' }
+          };
+        }
+        wave3HealthGuide.scores = [
+          ...wave3HealthGuide.scores,
+          ['mka', { 'gemini-helium': 84.4, 'gemini-4-hydrogen': 84.0 }],
+          ['video-mme-v2', { 'gemini-helium': 87.5, 'gemini-4-hydrogen': 87.0 }]
+        ];
+        wave3HealthGuide.tasks = {
+          ...wave3HealthGuide.tasks,
+          visual: [['gemini-helium', 'xhigh', 2, 2, true], ['gemini-4-hydrogen', 'xhigh', 2, 1, true]],
+          quick: [['gpt-7-luna', 'xhigh', 2, 2, true], ['gemini-4-hydrogen', 'xhigh', 2, 1, true], ['claude-haiku-5-5', 'fixed', 2, 1, false]]
+        };
+        wave3HealthGuide.decisions = {
+          ...wave3HealthGuide.decisions,
+          visual: {
+            schemaVersion: 2, policyVersion: 1, task: 'visual', decisionAtMs: Date.now() - 1000,
+            workload: 'none', workloads: [], hostId: 'desk-141', catalogRevision: 'sample-a', evidenceRevision: 'sample-e',
+            status: 'ok',
+            best: { model: 'gemini-helium', provider: 'antigravity', effort: 'xhigh', confidence: 'compared', evidence: ['mka', 'video-mme-v2'] },
+            bestAvailable: { model: 'gemini-helium', provider: 'antigravity', effort: 'xhigh', confidence: 'compared', evidence: ['mka', 'video-mme-v2'] },
+            reasonCodes: [], excluded: []
+          },
+          quick: {
+            ...wave3HealthGuide.decisions.quick,
+            decisionAtMs: Date.now() - 1000,
+            skipped: [{ model: 'gpt-7-luna', reason: 'quota' }],
+            reasonCodes: [],
+            explanation: {
+              v: 1,
+              order: ['fit', 'project', 'price4to1', 'net', 'family', 'version', 'id'],
+              fresh: { host: 'current', catalog: 'current', rates: 'current' },
+              change: 'quota',
+              peers: [{
+                model: 'gemini-4-hydrogen',
+                decisive: 'price4to1',
+                basis: ['family_rule', 'family_rule'],
+                shared: [],
+                project: 'not_requested',
+                confidence: 'limited',
+                missing: ['quick_time', 'corrections', 'subscription_use']
+              }]
+            }
+          }
+        };
+        wave3HealthGuide.health = {
+          v: 1,
+          scheduler: { lastRun: nowSec - 180, lastScan: nowSec - 300, status: 'current' },
+          sources: {
+            tests: { at: nowSec - 100000, mode: 'download', status: 'overdue', rows: 14, unknown: 2, failures: 1 },
+            rates: { at: nowSec - 3600, mode: 'download', status: 'current', rows: 28, unknown: 0, failures: 0 },
+            google: { at: nowSec - 3600, mode: 'download', status: 'current', rows: 9, unknown: 0, failures: 0 },
+            astra: { at: nowSec - 700000, mode: 'static', status: 'review', rows: 6, unknown: 0, failures: 0 },
+            anthropic: { at: nowSec - 180000, mode: 'static', status: 'current', rows: 8, unknown: 0, failures: 0 },
+            '<img src=x onerror=alert(1)>': { at: nowSec, mode: 'download', status: 'failed', rows: -3, unknown: 99, failures: 5 }
+          },
+          routes: {
+            visual: { leader: ['gemini-helium','xhigh'], previous: ['gemini-4-hydrogen','xhigh'],
+              changedAt: nowSec - 75 * 3600, missedRunAt: nowSec - 7200, disagreementAt: nowSec - 3600,
+              directPeers: 1, families: 2, sensitive: true, presetOnly: false, presetSensitive: false, narrow: true, indirect: true },
+            ui: { directPeers: 0, families: 0, sensitive: false, presetOnly: true, presetSensitive: false, narrow: false, indirect: false },
+            quick: { directPeers: 0, families: 1, sensitive: false, presetOnly: true, presetSensitive: true, narrow: false, indirect: false },
+            code: { directPeers: 3, families: 3, sensitive: false, presetOnly: false, presetSensitive: false, narrow: false, indirect: false }
+          }
+        };
+        await read(transportForDesk(desk, () => new Response(JSON.stringify({ ok: true, guide: wave3HealthGuide }))), 'none');
+        const hBar = $('guide-health-bar');
+        const hBarTxt = hBar?.textContent || '';
+        const statusHealthTxt = $('guide-status')?.textContent || '';
+        const logHtmlTxt = $('guide-log')?.textContent || '';
+        const healthSourcesAndCountsOk = Boolean(
+          hBar && !hBar.hidden && hBar.classList.contains('is-warn') &&
+          $('guide-status').classList.contains('guide-warning') &&
+          statusHealthTxt.includes('2 unknown source rows') &&
+          statusHealthTxt.includes('Google tests (Overdue (>24h))') &&
+          hBarTxt.includes('Hourly job · Current') &&
+          hBarTxt.includes('local scan') &&
+          hBarTxt.includes('2 unknown rows') &&
+          hBarTxt.includes('Google tests (download, Overdue (>24h)') &&
+          hBarTxt.includes('OpenAI Astra snapshot (static, Needs review') &&
+          logHtmlTxt.includes('14 rows · 2 unknown · 1 failure') &&
+          logHtmlTxt.includes('Static snapshot · Needs review') &&
+          !dialog.querySelector('img')
+        );
+
+        const optgroupLabels = [...task.querySelectorAll('optgroup')].map(g => g.label);
+        const optgroupsSeparated = optgroupLabels.includes('Recommendations (actionable)') &&
+          optgroupLabels.includes('Workload restrictions (policy)') &&
+          optgroupLabels.includes('Published comparisons (informational)');
+
+        select(task, 'visual');
+        const visOutTxt = $('guide-result').textContent;
+        const visMkaAndSensitivityOk = Boolean(
+          dialog.querySelector('[data-guide-scope="actionable"]') &&
+          visOutTxt.includes('MKA (Climb WSR)') &&
+          !(/\bMka\b/.test(visOutTxt)) &&
+          visOutTxt.includes('Video-MME v2') &&
+          visOutTxt.includes('Default changed ' + new Date((nowSec - 75 * 3600) * 1000).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})) &&
+          /from Gemini 4 Hydrogen .* to Gemini Helium/.test(visOutTxt) &&
+          visOutTxt.includes('Hourly gap detected') && visOutTxt.includes('Guide disagreement detected') &&
+          visOutTxt.includes('1 direct peer · 2 benchmark families') &&
+          visOutTxt.includes('Removing one benchmark family changes the winner.') &&
+          visOutTxt.includes('The scores are close, and the top two lack a direct comparison.') &&
+          visOutTxt.includes('Neither measures how accurately a model spots defects in your screenshots')
+        );
+
+        select(task, 'quick');
+        const quickOutTxt = $('guide-result').textContent;
+        const quickPresetAndAvailDiffOk = Boolean(
+          quickOutTxt.includes('0 direct peers · 1 benchmark family') &&
+          quickOutTxt.includes('A task preset sets the order') &&
+          quickOutTxt.includes('Benchmark scores alone would put a different model first.') &&
+          quickOutTxt.includes('Why available differs:') &&
+          quickOutTxt.includes('Gemini 4 Hydrogen (Extra high)') &&
+          quickOutTxt.includes('Quota exhausted on higher-ranked route')
+        );
+
+        select(task, 'code');
+        const codeOutTxt = $('guide-result').textContent;
+        const codeStableOk = codeOutTxt.includes('3 direct peers · 3 benchmark families') &&
+          codeOutTxt.includes('The same model leads after removing any one benchmark family.');
+
+        select(task, 'mka');
+        const mkaBenchTxt = $('guide-result').textContent;
+        const mkaInformationalOk = Boolean(
+          dialog.querySelector('[data-guide-scope="informational"]') &&
+          mkaBenchTxt.includes('Informational benchmark view') &&
+          mkaBenchTxt.includes('MKA (Climb WSR)') &&
+          mkaBenchTxt.includes('Neither measures how accurately a model spots defects in your screenshots')
+        );
+
+        select(task, 'llm-training');
+        const policyScopeOk = Boolean(dialog.querySelector('[data-guide-scope="policy"]'));
+
+        // Limited shared file-preview report must never expose local scan timestamp from scheduler
+        await read(transportForDesk(desk, u => {
+          if (u.pathname === '/api/model-guide') return new Response('Not Found', { status: 404 });
+          return new Response(JSON.stringify({ ok: true, content: JSON.stringify(wave3HealthGuide) }));
+        }), 'none');
+        const sharedStrippedScan = !(($('guide-health-bar')?.textContent || '').includes('local scan')) &&
+          !(($('guide-log')?.textContent || '').includes('Last local scan'));
+
+        const healthNoOverflow = $('guide-public').scrollWidth <= $('guide-public').clientWidth + 1;
+        check.wave3GuideHealthAndMka = Boolean(
+          olderV2NoHealthClean && healthSourcesAndCountsOk && optgroupsSeparated &&
+          visMkaAndSensitivityOk && quickPresetAndAvailDiffOk && codeStableOk &&
+          mkaInformationalOk && policyScopeOk && sharedStrippedScan && healthNoOverflow
+        );
+
+        // 8.85. Wave 3 opt-in draft task+difficulty assignment (default blank, zero inference, both required, anti-bleed across sessions/parents/cleared prompts)
+        const prefs141 = api.getPrefs();
+        const savedSelTid = prefs141?.selectedThreadId;
+        const savedCompMode = prefs141?.composerMode;
+        const hadParentKey = Boolean(prefs141 && Object.hasOwn(prefs141, 'newSessionParentId'));
+        const savedParentId = prefs141?.newSessionParentId;
+        try {
+          if (pickerPop.hidden) $('composer-model-btn').click();
+          composer.value = 'Implement OAuth PKCE callback handler and unit tests — sentinel 141';
+          select(pickerTask, 'code');
+          if (prefs141) {
+            prefs141.selectedThreadId = '__new__';
+            prefs141.composerMode = 'new-antigravity';
+            prefs141.newSessionParentId = '';
+          }
+          read.clearEvaluationAssignment?.();
+          api.renderModelPickerPopover('antigravity', api.getEffectiveSessionModelConfig(null, 'antigravity', true));
+          const evalWrap = $('picker-eval-assignment');
+          const dTask = $('draft-eval-task');
+          const dComp = $('draft-eval-complexity');
+          const dClear = $('draft-eval-clear');
+
+          // Picker 'Rank for' infers 'code', while opt-in draft task+difficulty stay blank and return null
+          const defaultBlankNoInference = Boolean(
+            evalWrap && !evalWrap.hidden &&
+            pickerTask.value === 'code' &&
+            dTask.value === '' && dComp.value === '' &&
+            read.readEvaluationAssignment() === null
+          );
+
+          // Choosing only one field returns null
+          select(dTask, 'code');
+          const onlyTaskNull = read.readEvaluationAssignment() === null && !dClear.hidden;
+          select(dTask, '');
+          select(dComp, 'high');
+          const onlyCompNull = read.readEvaluationAssignment() === null;
+
+          // Choosing both explicitly returns { v: 1, task, complexity }
+          select(dTask, 'systems');
+          const bothSetVal = read.readEvaluationAssignment();
+          const bothExplicitOk = bothSetVal?.v === 1 && bothSetVal?.task === 'systems' && bothSetVal?.complexity === 'high';
+
+          // Mobile / desktop responsive geometry with #picker-eval-assignment visible
+          const evalPickerFit = pickerPop.scrollWidth <= pickerPop.clientWidth + 1 &&
+            (window.innerWidth > 480 || (
+              Math.round(dTask.getBoundingClientRect().height) >= 44 &&
+              Math.round(dComp.getBoundingClientRect().height) >= 44 &&
+              parseFloat(getComputedStyle(dTask).fontSize) >= 16
+            ));
+
+          // Clearing typed composer prompt clears opt-in assignment on next picker sync (prevents prompt bleed without mutating saved drafts)
+          composer.value = '';
+          api.renderModelPickerRecommendation();
+          const clearedOnEmptyPrompt = read.readEvaluationAssignment() === null && dTask.value === '' && dComp.value === '';
+
+          // Re-set on new prompt, then link under a parent -> suppressed & cleared
+          composer.value = 'Independent task before parent link';
+          select(dTask, 'review');
+          select(dComp, 'medium');
+          const beforeParentOk = read.readEvaluationAssignment()?.task === 'review';
+          if (prefs141) prefs141.newSessionParentId = 'parent-root-141';
+          const linkedDraftCleared = read.readEvaluationAssignment() === null && dTask.value === '' && dComp.value === '' && evalWrap.hidden;
+          if (prefs141) prefs141.newSessionParentId = '';
+
+          // Re-set on unlinked new draft, then switch to an existing session -> suppressed & cleared (prevents session bleed)
+          api.renderModelPickerPopover('antigravity', api.getEffectiveSessionModelConfig(null, 'antigravity', true));
+          select(dTask, 'ui');
+          select(dComp, 'low');
+          const beforeSwitchOk = read.readEvaluationAssignment()?.task === 'ui';
+          if (prefs141) {
+            prefs141.composerMode = 'reply';
+            prefs141.selectedThreadId = 'existing-thread-141';
+          }
+          const sessionSwitchCleared = read.readEvaluationAssignment() === null && dTask.value === '' && dComp.value === '' && evalWrap.hidden;
+
+          // Returning to a fresh new draft remains blank
+          if (prefs141) {
+            prefs141.composerMode = 'new-antigravity';
+            prefs141.selectedThreadId = '__new__';
+          }
+          api.renderModelPickerPopover('antigravity', api.getEffectiveSessionModelConfig(null, 'antigravity', true));
+          const freshDraftBlankAfterReturn = read.readEvaluationAssignment() === null && dTask.value === '' && dComp.value === '' && !evalWrap.hidden;
+
+          // Explicit Clear button resets selections
+          select(dTask, 'quick');
+          select(dComp, 'low');
+          dClear.click();
+          const clearBtnWorked = read.readEvaluationAssignment() === null && dTask.value === '' && dComp.value === '' && dClear.hidden;
+
+          check.wave3OptInEvaluationAssignment = Boolean(
+            defaultBlankNoInference && onlyTaskNull && onlyCompNull && bothExplicitOk &&
+            evalPickerFit && clearedOnEmptyPrompt && beforeParentOk && linkedDraftCleared &&
+            beforeSwitchOk && sessionSwitchCleared && freshDraftBlankAfterReturn && clearBtnWorked
+          );
+        } finally {
+          read.clearEvaluationAssignment?.();
+          if (prefs141) {
+            prefs141.selectedThreadId = savedSelTid;
+            prefs141.composerMode = savedCompMode;
+            if (hadParentKey) prefs141.newSessionParentId = savedParentId;
+            else delete prefs141.newSessionParentId;
+          }
+          composer.value = sentinelDraft;
+          api.renderModelPickerRecommendation();
+        }
+
         // 9. Non-mutation of draft, model, account, and storage
         check.draftPreserved = composer.value === sentinelDraft &&
           ($('composer-model-label')?.textContent || '') === beforeModel &&
@@ -1147,7 +1418,7 @@ module.exports = {
       'pickerShared', 'responsiveLayout', 'trainingDraftGuard', 'wsHostAndOffline',
       'limitedV2NeverVerified', 'legacyHourlyFallback', 'freshnessRules',
       'v2HostLimitedEffort', 'strictLiveV2', 'v2ExplanationAndPeerPin',
-      'staleProvenanceGuard', 'draftPreserved'
+      'staleProvenanceGuard', 'wave3GuideHealthAndMka', 'wave3OptInEvaluationAssignment', 'draftPreserved'
     ]) {
       assert.strictEqual(result[k], true, '#141 model guide ' + k + ': ' + JSON.stringify(result));
     }

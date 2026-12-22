@@ -62,11 +62,11 @@ The preview uses the strongest source shared by the candidates. These multiplier
 | First recognized test summary after an observed edit | 20% |
 | Session completion or usage alone | 0% |
 
-For example, three independent assignments with only inferred tests give 10% × 20% = 2% personal weight. The remaining 98% comes from benchmarks. A test may fail by design. Test coverage and task difficulty may differ. A small lead in an early comparison does not establish that a model is better.
+For example, three independent assignments with a confirmed task and only a first test result give 10% × 20% = 2% personal weight in the preview. The remaining 98% comes from benchmarks. If the task itself was inferred from a test run, the assignment stays out of this preview until confirmed. A test may fail by design. Test coverage and task difficulty may differ. A small lead in an early comparison does not establish that a model is better.
 
 ## What gets collected
 
-The hourly local scan matches recognized test commands to recorded tool results. An observed test command gives an initial coding label. Unknown difficulty stays unknown. A later recognized edit clears the latest observed check. The first test signal stays separate. Missing or truncated summaries may leave a run unscored. Only derived fields enter the evaluation database. No commands, transcripts or test logs are copied into it.
+The hourly local scan matches recognized test commands to recorded tool results. An observed test command suggests Coding. An explicit task from a release check or an exact review receipt supersedes that suggestion. An owner correction takes precedence. Unknown difficulty stays unknown. A later recognized edit clears the latest observed check. The first test signal stays separate. Missing or truncated summaries may leave a run unscored. Only derived fields enter the evaluation database. No commands, transcripts or test logs are copied into it.
 
 Suggestions are display-only. The first rubric uses the type and number of edited files. It can suggest UI, systems or code for a clear pattern of file types, and review for repeated inspections without edits. One or two implementation and test files suggest low difficulty, three through seven medium and eight or more high. Mixed or weak signals can leave a field blank. Confirm or correct the labels in **Session feedback** independently of a quality rating. Undo rating preserves saved labels. Setting a task to Unclassified or a difficulty to Unknown clears that label. Interrupted work and other exclusions stay out of scoring. The current session can be rated once it has been imported. **Privacy and routing** controls collection, ranking and project history.
 
@@ -81,6 +81,28 @@ Run `node evaluation-store.js --dry-run` in the Hub checkout before importing a 
 A local gate can supply a directly metered `subscription` object with `used` greater than zero, `unit` equal to `credits`, `requests` or `usd`, `attribution` set to `direct` and `shared` set to false. Only submit a correction count or rollback when the evidence belongs to that revision. A rollback invalidates first-pass success. To correct a mistaken rollback, send a matching gate with `revert` set to true before resubmitting the verdict. Revert withdraws the last submitted update.
 
 These additional test and retrospective signals only affect previews. The automated pilot requires explicit selection. A scoped recommendation can use personal results only for eligible candidates with matching project, task, known difficulty and exact model and effort. It needs at least 15 independent assignments per candidate with a shared verified measure. Related workers and retries count together. Five-point margin checks, quality, uncertainty, recency and serious-defect checks still apply.
+
+## Keeping the comparison current
+
+The existing hourly job checks the picker and the local scan. Downloads normally start after 23 hours so a healthy hourly run can refresh them within a day. A newly verified picker entry can trigger an earlier request. Repeated failures back off from one hour to twelve. A failed download keeps the last accepted values and date. If a few benchmark rows change while the table is intact, the unaffected rows refresh. Held rows retain their original dates and expire individually. A held metric signals an incomplete refresh to the hourly job. A picker change allows one early retry before the usual backoff resumes. A download becomes overdue after 24 hours and stops contributing after 48. A new model name in a public price list does not make it runnable.
+
+Google benchmark tables and the two price feeds are downloaded. OpenAI Astra and Anthropic tables are dated manual snapshots. Review them weekly and when the picker gains a model. Missing results, new labels and changed scales need reconciliation. A new picker family stays outside automatic routing until reviewed. A new version needs its own observations. An explicit model choice still goes through policy, tool, effort and availability checks.
+
+The guide and the command line show when an hourly check last observed a change to the default model or effort. The first check establishes a baseline. The previous and current choices survive rotation of the 72 most recent checks. A personal choice or an account substitution does not change this history. Recent missed runs and differences between the guide and its ranked list appear locally.
+
+A direct comparison uses the same row, version and test setup for both models. Repeated versions of a benchmark family share one vote per peer. A narrow result can change with small score differences. An indirect result lacks a head-to-head test between the leading pair. The guide also checks whether removing one test family changes the winner and whether the preset and evidence-only leaders differ. A role preference can decide a task with no comparable scores. Reference prices cannot tell you which model works fastest.
+
+For visual analysis, DeepMind MKA (Climb WSR) and Video-MME support a narrow Helium lead over Hydrogen in the December 2026 comparison. Neither tests your own screenshots. Use annotated examples with known defects and clean controls for that decision. Coding results are also only a proxy for review quality and long-running systems work.
+
+## Personal labels and follow-up
+
+Choose both a task and difficulty before sending a new independent draft to label it. Leaving either field empty skips the label. The host associates the choice with the actual session and project when they are known. Linked workers, reruns and inferred categories cannot supply independent votes. For a session without a known project, check the import in Model performance. A test run can suggest Coding. Rating the result leaves this suggestion unconfirmed until you select or confirm the task. Correct labels, undo a rating or exclude an interrupted assignment there. The ranking follows the latest correction.
+
+Matched comparisons use the preceding 90 days. Personal evidence can contribute 40% at 15 independent assignments per side, 60% at 30 and 80% at 50. These are upper weights subject to the existing eligibility, quality and uncertainty checks. Usage frequency never determines quality. Collection and ranking settings still apply independently. There are no background model trials.
+
+With collection and ranking enabled the host checks for declines on every scan. It records four weekly comparisons and then compares 30-day windows. A decline of five points in a sufficiently sampled group warrants investigation. A missing comparison means there was too little matching evidence. The aggregate is local and clears when collection or ranking is disabled or affected data is erased.
+
+After a release, inspect the next two hourly runs and the next daily refresh. Compare the current guide with the host and CLI. Check the local files `~/.theo/model-choice/health.json` and `cycles.json` for gaps, source warnings and changes in the seven leaders. Restore only a verified compatible cache on rollback, retaining its original source timestamps. Expired evidence stays expired. Never roll back the private evaluation file over corrections or erasure requests.
 
 ## Checking a release
 

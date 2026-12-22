@@ -20701,6 +20701,12 @@
       isNew && S.prefs.newSessionParentId
         ? S.getEffectiveParentIdOrSelf?.(S.prefs.newSessionParentId) || String(S.prefs.newSessionParentId || '').trim()
         : '';
+    // One draft only. A failed delivery retries the same saved request.
+    let evaluationAssignment;
+    if (isNew) {
+      if (!targetParentId) evaluationAssignment = S.readEvaluationAssignment?.();
+      S.clearEvaluationAssignment?.();
+    }
     const targetParentRow = targetParentId
       ? (S.appState?.rows || []).find((r) => r && r.id === targetParentId && !r.archived) || null
       : null;
@@ -21134,6 +21140,7 @@
           ? { linkedMode: 'chat' }
           : {}),
       attachments: preparedFileAttachments,
+      ...(evaluationAssignment ? { evaluationAssignment } : {}),
       newSession: isNew
     };
     let deliveryId = draftId || targetId;

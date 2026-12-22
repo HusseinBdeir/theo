@@ -96,7 +96,7 @@ test('Model performance is host-bound, private and responsive (legacy v1 Hub com
     assert.match(await report(), /Post-release speed check .* Passed/);
     assert.match(await evaluate("$('eval-report').textContent"),/98% benchmarks .* 2% session results/);
     assert.equal(await evaluate("document.querySelectorAll('img').length"),0);
-    for (const width of [320,390,1080]) {
+    for (const width of [320,390,1080,1440]) {
       await send('Emulation.setDeviceMetricsOverride',{width,height:720,deviceScaleFactor:1,mobile:width<600});
       assert.equal(await evaluate(`document.querySelectorAll('details').forEach(d=>d.open=true);
         $('guide-private').scrollWidth <= $('guide-private').clientWidth+1`),true,'overflow at '+width);
@@ -106,7 +106,7 @@ test('Model performance is host-bound, private and responsive (legacy v1 Hub com
     await evaluate(`pick('eval-task','code')`);
     assert.deepEqual(await evaluate(`[calls.at(-1).project,calls.at(-1).task]`),['theo','code']);
     await evaluate(`act('[data-feedback=accepted]')`);
-    assert.equal(await evaluate(`calls.at(-2).feedback`),'accepted');
+    assert.deepEqual(await evaluate(`[calls.at(-2).feedback, calls.at(-2).task, calls.at(-2).complexity]`), ['accepted', 'code', 'medium']);
     await evaluate(`act('[data-feedback=undo]')`);
     assert.equal(await evaluate(`calls.at(-2).feedback`),'undo');
     await evaluate(`act('[data-control=ranking]')`);
@@ -222,10 +222,22 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
           id: 'row-luna-excl', project: 'project-111122223333', model: 'gpt-6-luna', provider: 'codex', effort: 'xhigh',
           task: 'quick', complexity: 'low', at: nowMs - 7200000,
           excluded: true, reason: 'quota', feedback: 'exclude'
+        },
+        {
+          id: 'row-luna-selected', project: 'project-111122223333', model: 'gpt-6-luna', provider: 'codex', effort: 'xhigh',
+          task: 'code', taskSource: 'test-run', complexity: 'unknown', at: nowMs - 1810000
+        },
+        {
+          id: 'row-luna-testrun', project: 'project-111122223333', model: 'gpt-6-luna', provider: 'codex', effort: 'xhigh',
+          task: 'code', taskSource: 'test-run',
+          complexity: 'unknown', at: nowMs - 1800000,
+          firstCheck: true
         }
       ];
 
       let activeScenario = 'baseline';
+      let activeTrends = null;
+      let activeExtraTotals = null;
       function buildModelsForScenario() {
         if (activeScenario === 'baseline') {
           // Matches baseline.json synthetic expectedCards: [1, 1, 1] across current, try, history
@@ -322,18 +334,32 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
 
       function replyEval(q) {
         calls.push(q);
+        const applyOwnerLabels = r => {
+          if ('task' in q) {
+            r.task = q.task;
+            r.taskSource = q.task === 'unknown' ? null : 'owner';
+            r.taskInferred = false;
+          }
+          if ('complexity' in q) {
+            r.complexity = q.complexity;
+            r.complexitySource = q.complexity === 'unknown' ? null : 'owner';
+            r.complexityInferred = false;
+          }
+        };
         if (q.op === 'label') {
           const r = rows.find(x => x.id === q.id);
-          if (r) {
-            if ('task' in q) r.task = q.task;
-            if ('complexity' in q) r.complexity = q.complexity;
-          }
+          if (r) applyOwnerLabels(r);
         }
         if (q.op === 'feedback') {
           const r = rows.find(x => x.id === q.id);
           if (r) {
             if (q.feedback === 'undo') { r.feedback = null; r.excluded = false; r.reason = null; }
-            else { r.feedback = q.feedback; r.excluded = q.feedback === 'exclude'; }
+            else {
+              r.feedback = q.feedback;
+              r.excluded = q.feedback === 'exclude';
+              if ('reason' in q) r.reason = q.reason || null;
+              applyOwnerLabels(r);
+            }
           }
         }
         const days = [7, 30, 90].includes(q.days) ? q.days : 30;
@@ -356,7 +382,8 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
           performance: {
             version: 2,
             days,
-            totals: { total: 1573, verified: 1 },
+            totals: { total: 1573, verified: 1, ...(activeExtraTotals || {}) },
+            ...(activeTrends ? { trends: activeTrends } : {}),
             models,
             options: {
               providers: ['antigravity', 'claude', 'codex'],
@@ -390,7 +417,12 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
       };
       function setPickerHtml(el, h) { el.innerHTML = h; }
       (() => { ${source} })();
-      window.__v2Test = { S, calls, rows, setScenario: s => { activeScenario = s; } };
+      window.__v2Test = {
+        S, calls, rows,
+        setScenario: s => { activeScenario = s; },
+        setTrends: t => { activeTrends = t; },
+        setExtraTotals: t => { activeExtraTotals = t; }
+      };
     `;
     await evaluate(harness);
 
@@ -496,6 +528,181 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
     // Excluded session shows exclusion reason and supports undo
     const exclText = await evaluate(`document.querySelector('[data-row="row-luna-excl"]').textContent`);
     assert.match(exclText, /Excluded from scoring · Quota/);
+    assert.match(exclText, /Exclude \(Quota\)/);
+
+    // One-tap rating + undo rating preserves open row and saved labels; combined label clear + rating sends 'unknown'
+    await evaluate(`(() => {
+      const row = document.querySelector('[data-row="row-luna-1"]');
+      row.open = true;
+      row.querySelector('[data-field="task"]').value = 'quick';
+      row.querySelector('[data-field="complexity"]').value = 'low';
+      row.querySelector('[data-field="reason"]').value = 'quality';
+      row.querySelector('[data-feedback="fixes"]').click();
+    })()`);
+    await evaluate(`new Promise(r => setTimeout(r, 40))`);
+    const rateCall = await evaluate(`window.__v2Test.calls.at(-2)`);
+    assert.deepEqual([rateCall.op, rateCall.feedback, rateCall.task, rateCall.complexity, rateCall.reason],
+      ['feedback', 'fixes', 'quick', 'low', 'quality']);
+    assert.equal(await evaluate(`document.querySelector('[data-row="row-luna-1"]').open`), true);
+
+    await evaluate(`document.querySelector('[data-row="row-luna-1"] [data-feedback="undo"]').click()`);
+    await evaluate(`new Promise(r => setTimeout(r, 40))`);
+    const undoCall = await evaluate(`window.__v2Test.calls.at(-2)`);
+    assert.deepEqual([undoCall.op, undoCall.feedback], ['feedback', 'undo']);
+
+    // The preceding drill-down filtered to quick tasks. Include coding before rating its inferred label.
+    await evaluate(`(() => {
+      const filter = document.getElementById('eval-task');
+      filter.value = '';
+      filter.dispatchEvent(new Event('change', {bubbles:true}));
+    })()`);
+    await evaluate(`new Promise(r => setTimeout(r, 60))`);
+    // A test-run inferred task is NEVER preselected or silently promoted on rating;
+    // untouched inferred Task + owner selects difficulty + rates sends ONLY changed complexity (no task);
+    // subsequent rating sends NO unchanged labels; intentional clearing sends 'unknown';
+    // explicit confirm via op:'label' promotes taskSource to 'owner'.
+    const inferredInitial = await evaluate(`(() => {
+      const row = document.querySelector('[data-row="row-luna-testrun"]');
+      row.open = true;
+      return {
+        summary: row.querySelector('summary')?.textContent || '',
+        inferredBox: row.querySelector('[data-row-inferred]')?.textContent || '',
+        taskVal: row.querySelector('[data-field="task"]').value,
+        compVal: row.querySelector('[data-field="complexity"]').value
+      };
+    })()`);
+    assert.match(inferredInitial.summary, /Coding \(inferred from a test run\)/);
+    assert.match(inferredInitial.inferredBox, /Inferred label \(inferred from a test run .* not counted until confirmed\): Task: Coding/);
+    assert.equal(inferredInitial.taskVal, '');
+    assert.equal(inferredInitial.compVal, '');
+
+    // Owner picks Difficulty='medium' without touching Task and clicks Accepted -> actual POST body must omit 'task'
+    await evaluate(`(() => {
+      const row = document.querySelector('[data-row="row-luna-testrun"]');
+      row.open = true;
+      row.querySelector('[data-field="complexity"]').value = 'medium';
+      row.querySelector('[data-feedback="accepted"]').click();
+    })()`);
+    await evaluate(`new Promise(r => setTimeout(r, 40))`);
+    const rateInferredCheck = await evaluate(`(() => {
+      const req = window.__v2Test.calls.at(-2);
+      const stored = window.__v2Test.rows.find(r => r.id === 'row-luna-testrun');
+      const domRow = document.querySelector('[data-row="row-luna-testrun"]');
+      return {
+        req,
+        hasTaskInReq: Object.prototype.hasOwnProperty.call(req, 'task'),
+        storedTaskSource: stored.taskSource,
+        storedCompSource: stored.complexitySource,
+        domTaskVal: domRow.querySelector('[data-field="task"]').value,
+        domCompVal: domRow.querySelector('[data-field="complexity"]').value,
+        stillShowsInferred: Boolean(domRow.querySelector('[data-row-inferred]'))
+      };
+    })()`);
+    assert.equal(rateInferredCheck.req.op, 'feedback');
+    assert.equal(rateInferredCheck.req.id, 'row-luna-testrun');
+    assert.equal(rateInferredCheck.req.feedback, 'accepted');
+    assert.equal(rateInferredCheck.req.complexity, 'medium');
+    assert.equal(rateInferredCheck.hasTaskInReq, false);
+    assert.equal(rateInferredCheck.storedTaskSource, 'test-run');
+    assert.equal(rateInferredCheck.storedCompSource, 'owner');
+    assert.equal(rateInferredCheck.domTaskVal, '');
+    assert.equal(rateInferredCheck.domCompVal, 'medium');
+    assert.equal(rateInferredCheck.stillShowsInferred, true);
+
+    // Changing rating without touching labels sends NO unchanged task or complexity
+    await evaluate(`document.querySelector('[data-row="row-luna-testrun"] [data-feedback="fixes"]').click()`);
+    await evaluate(`new Promise(r => setTimeout(r, 40))`);
+    const unchangedLabelsRateReq = await evaluate(`window.__v2Test.calls.at(-2)`);
+    assert.equal(unchangedLabelsRateReq.op, 'feedback');
+    assert.equal(unchangedLabelsRateReq.feedback, 'fixes');
+    assert.equal('task' in unchangedLabelsRateReq, false);
+    assert.equal('complexity' in unchangedLabelsRateReq, false);
+
+    // Intentionally clearing trusted difficulty back to Unknown ('') while rating sends complexity:'unknown' and still omits untouched inferred task
+    await evaluate(`(() => {
+      const row = document.querySelector('[data-row="row-luna-testrun"]');
+      row.open = true;
+      row.querySelector('[data-field="complexity"]').value = '';
+      row.querySelector('[data-feedback="accepted"]').click();
+    })()`);
+    await evaluate(`new Promise(r => setTimeout(r, 40))`);
+    const clearCompOnRateReq = await evaluate(`window.__v2Test.calls.at(-2)`);
+    assert.equal(clearCompOnRateReq.op, 'feedback');
+    assert.equal(clearCompOnRateReq.complexity, 'unknown');
+    assert.equal('task' in clearCompOnRateReq, false);
+
+    // Deliberately selecting the same value as an inference is different from echoing it.
+    await evaluate(`(() => {
+      const row = document.querySelector('[data-row="row-luna-selected"]');
+      row.open = true;
+      row.querySelector('[data-field="task"]').value = 'code';
+      row.querySelector('[data-feedback="accepted"]').click();
+    })()`);
+    await evaluate(`new Promise(r => setTimeout(r, 40))`);
+    const selected = await evaluate(`window.__v2Test.calls.at(-2)`);
+    assert.deepEqual([selected.op, selected.task, selected.confirmTask], ['feedback','code',true]);
+
+    // Explicit confirmation via existing op:'label' action promotes inferred task to 'owner'
+    await evaluate(`document.querySelector('[data-row="row-luna-testrun"] [data-label-act="confirm-inferred"]').click()`);
+    await evaluate(`new Promise(r => setTimeout(r, 40))`);
+    const confirmInferredCheck = await evaluate(`(() => {
+      const req = window.__v2Test.calls.at(-2);
+      const stored = window.__v2Test.rows.find(r => r.id === 'row-luna-testrun');
+      const domRow = document.querySelector('[data-row="row-luna-testrun"]');
+      return {
+        req,
+        storedTaskSource: stored.taskSource,
+        domTaskVal: domRow.querySelector('[data-field="task"]').value,
+        hasInferredBox: Boolean(domRow.querySelector('[data-row-inferred]'))
+      };
+    })()`);
+    assert.equal(confirmInferredCheck.req.op, 'label');
+    assert.equal(confirmInferredCheck.req.id, 'row-luna-testrun');
+    assert.equal(confirmInferredCheck.req.task, 'code');
+    assert.equal(confirmInferredCheck.storedTaskSource, 'owner');
+    assert.equal(confirmInferredCheck.domTaskVal, 'code');
+    assert.equal(confirmInferredCheck.hasInferredBox, false);
+
+    // Wave 3 performance.trends warning banner (brief, visible, XSS-safe, prefers checkedAt over snapshot at) + totals counts & reasons
+    const driftStampCheck = await evaluate(`(async () => {
+      const snapAt = Date.now() - 14 * 86400000;
+      const chkAt = Date.now() - 60000;
+      const fmt = ms => new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      window.__v2Test.setTrends({
+        cadence: 'weekly',
+        at: snapAt,
+        checkedAt: chkAt,
+        driftTasks: ['code', 'review', '<img src=x onerror=alert(1)>']
+      });
+      window.__v2Test.setExtraTotals({ roots: 1, unknownTask: 1238, unknownComplexity: 1840, excluded: 886 });
+      document.getElementById('guide-refresh').click();
+      await new Promise(r => setTimeout(r, 40));
+      const txt = document.querySelector('[data-eval-trends="drift"]')?.textContent || '';
+      return {
+        txt,
+        hasCheckedAt: txt.includes(fmt(chkAt)),
+        hasOldSnapAt: txt.includes(fmt(snapAt))
+      };
+    })()`);
+    assert.match(driftStampCheck.txt, /Quality drift warning .* Coding, Code review \(weekly check/);
+    assert.equal(driftStampCheck.hasCheckedAt, true);
+    assert.equal(driftStampCheck.hasOldSnapAt, false);
+    assert.equal(await evaluate(`document.querySelectorAll('img').length`), 0);
+    const periodSummaryTxt = await evaluate(`document.getElementById('eval-report').textContent`);
+    assert.match(periodSummaryTxt, /1238 unknown task · 1840 unknown difficulty · 886 excluded/);
+    assert.match(periodSummaryTxt, /Personal ranking is off/);
+
+    await evaluate(`(() => {
+      window.__v2Test.setTrends({ cadence: 'monthly', at: Date.now() - 86400000 * 10, checkedAt: Date.now() - 60000, driftTasks: [] });
+      document.getElementById('guide-refresh').click();
+    })()`);
+    await evaluate(`new Promise(r => setTimeout(r, 40))`);
+    assert.equal(await evaluate(`Boolean(document.querySelector('[data-eval-trends="drift"]'))`), false);
+    assert.match(await evaluate(`document.querySelector('[data-eval-trends="clear"]')?.textContent || ''`), /no task declines detected/);
+    await evaluate(`window.__v2Test.setTrends({ cadence: 'weekly', at: Date.now() - 86400000 * 10, checkedAt: Date.now() - 60000, driftTasks: ['code'] });`);
+
+    // Direct S.readEvaluationAssignment / S.clearEvaluationAssignment contract check
+    assert.equal(await evaluate(`window.__v2Test.S.readEvaluationAssignment()`), null);
 
     // 4. Switch to rich multi-state matrix (empty, contradictory, temporarily unavailable, stale unknown, searchable history) + period/filter checks
     await evaluate(`(() => {
@@ -573,7 +780,7 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
     })()`);
     assert.equal(unlabeledControls, 0, 'Every interactive control in #model-guide has an accessible label');
 
-    for (const width of [320, 390, 1080]) {
+    for (const width of [320, 390, 1080, 1440]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height: 720, deviceScaleFactor: 1, mobile: width < 600 });
       const fits = await evaluate(`(() => {
         document.querySelectorAll('#model-guide details').forEach(d => { d.open = true; });
