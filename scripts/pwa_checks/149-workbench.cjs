@@ -828,6 +828,52 @@ module.exports = {
       await wait(reachable + '.join() === "new149"', 'a task started during Stop all keeps its Stop');
     }
 
+    // A desktop Stop all reserves every conversation before its first command: a second press while it runs sends
+    // nothing and says so once. A stop the PC never answers ends as unconfirmed, and the next Stop all goes out.
+    async function desktopStops() {
+      await boot(1440, 900, 'batch');
+      await page(() => {
+        q149('#toast-stack').replaceChildren();
+        window.sent149 = [];
+        window.__THEO_TEST_QUARANTINE_RES = cmd => {
+          sent149.push([cmd.subAction, cmd.sessionId, Boolean(cmd.liveOnly)]);
+          if (sent149.length === 1) return new Promise(resolve => { window.first149 = resolve; });
+          return { ok: false, noRetry: true, error: 'Fixture refused this stop' };
+        };
+        q149('#btn-pulse-stop-all-bg').click();
+      });
+      await wait('typeof first149 === "function"', 'first conversation of a desktop Stop all');
+      await page(() => q149('#btn-pulse-stop-all-bg').click());
+      await sleep(200);
+      const blocked = await page(() => all149('#toast-stack .toast-msg').map(t => t.innerText.trim()));
+      assert.deepStrictEqual(blocked.length, 1, '#149 a second desktop Stop all says once that a stop is on its way: ' + JSON.stringify(blocked));
+      assert.match(blocked[0], /already on its way/);
+      await evalJs('first149({ ok: false, noRetry: true, error: "Fixture refused this stop" })');
+      await wait('sent149.length >= 2', 'second conversation of a desktop Stop all');
+      await sleep(300);
+      assert.deepStrictEqual(await evalJs('sent149.slice().sort()'), rows.slice(0, 2).map(r => ['cancelAllBgTasks', r.id, false]),
+        '#149 a desktop Stop all sends one command per conversation and nothing for the second press');
+      assert.strictEqual(await evalJs('confirmations149.length'), 0, '#149 a desktop Stop all asks no phone question');
+      // The PC never answers: each stop ends as unconfirmed at the limit, and nothing stays reserved or disabled.
+      await page(() => {
+        q149('#toast-stack').replaceChildren();
+        window.sent149 = [];
+        window.__THEO_TEST_STOP_ANSWER_MS = 300;
+        window.__THEO_TEST_QUARANTINE_RES = cmd => { sent149.push(cmd.sessionId); return new Promise(() => {}); };
+        q149('#btn-pulse-stop-all-bg').click();
+      });
+      await wait('sent149.length === 2 && all149("#toast-stack .toast-msg").length >= 2', 'both stops reach their limit');
+      await sleep(400);
+      const late = await page(() => ({ toasts: all149('#toast-stack .toast-msg').map(t => t.innerText.trim()),
+        busy: Array.from(document.querySelectorAll('[data-stop-busy]')).length }));
+      assert.ok(late.toasts.every(t => /has not confirmed the stop .* It may still arrive/.test(t)), '#149 an unanswered stop is unconfirmed: ' + JSON.stringify(late.toasts));
+      assert.strictEqual(late.busy, 0, '#149 no Stop stays disabled after the limit');
+      await page(() => { window.sent149 = []; q149('#btn-pulse-stop-all-bg').click(); });
+      await wait('sent149.length >= 1', 'the next Stop all goes out');
+      await page(() => { delete window.__THEO_TEST_STOP_ANSWER_MS; window.__THEO_TEST_QUARANTINE_RES = async () => ({ ok: false, noRetry: true, error: 'Fixture refused this stop' }); });
+      await sleep(400);
+    }
+
     async function phoneNoTasks() {
       await boot(390, 844, 'empty');
       await click('#btn-chat-more', true);
@@ -911,7 +957,7 @@ module.exports = {
     }
     try {
       const errors = [];
-      for (const test of [sessions, themes, largeText, menus, navigation, reading, readingHolds, previews, git, taskList, phoneFiles, phoneNoTasks, phoneTasks, refusedTaskStop, concurrentStops, stopOutcomes, accountsAndComputers, toolMatrix]) {
+      for (const test of [sessions, themes, largeText, menus, navigation, reading, readingHolds, previews, git, taskList, phoneFiles, phoneNoTasks, phoneTasks, refusedTaskStop, concurrentStops, stopOutcomes, desktopStops, accountsAndComputers, toolMatrix]) {
         try {
           await test();
           assert.deepStrictEqual(await evalJs('actions149'), [], '#149 fixture actions');

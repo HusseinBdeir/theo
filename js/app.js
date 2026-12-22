@@ -4341,9 +4341,12 @@
   const STOP_ON_ITS_WAY = 'A stop for this conversation is already on its way. Wait for its answer.';
 
   // Every stop, on a phone or a desktop, goes through this guard: one stop per conversation until its PC answers.
+  // A stop across several conversations reserves all of them at once, so a second press sends nothing.
   async function withPendingStops(ids, run) {
+    if (!ids.length) return;
     if (ids.some(id => pendingTaskStops.has(id))) {
-      showToast(STOP_ON_ITS_WAY);
+      showToast(ids.length === 1 ? STOP_ON_ITS_WAY
+        : 'A stop for one of these conversations is already on its way. Wait for its answer, then try again.');
       return;
     }
     for (const id of ids) pendingTaskStops.add(id);
@@ -4352,6 +4355,18 @@
     } finally {
       for (const id of ids) pendingTaskStops.delete(id);
     }
+  }
+
+  // A desktop Stop all: every conversation with running work is reserved before the first command goes out.
+  async function stopRowsTogether(rows) {
+    const targets = rows.filter(r => S.getSessionBackgroundTasks(r, threadsCache[r.id]).runningCount > 0);
+    await withPendingStops(targets.map(r => r.id), async () => {
+      for (const target of targets) {
+        const row = (appState?.rows || []).find(r => r.id === target.id);
+        if (!row || row.archived || S.getSessionBackgroundTasks(row, threadsCache[row.id]).runningCount === 0) continue;
+        await S.cancelAllSessionBgTasks(row.id, row.provider);
+      }
+    });
   }
 
   async function stopSessionTasks(sid, taskId, provider) {
@@ -4840,12 +4855,7 @@
             });
             const provScope = S.providerScopeFor(prefs.sidebarProvider, S.countRowsByProvider(preProvRows));
             const rows = preProvRows.filter((r) => S.rowInProviderScope(r, provScope));
-            for (const r of rows) {
-              const { runningCount } = S.getSessionBackgroundTasks(r, threadsCache[r.id]);
-              if (runningCount > 0) {
-                await withPendingStops([r.id], () => S.cancelAllSessionBgTasks(r.id, r.provider));
-              }
-            }
+            await stopRowsTogether(rows);
           }
         }
         return;
@@ -5861,12 +5871,7 @@
             });
             return;
           }
-          for (const r of rows) {
-            const { runningCount } = S.getSessionBackgroundTasks(r, threadsCache[r.id]);
-            if (runningCount > 0) {
-              await withPendingStops([r.id], () => S.cancelAllSessionBgTasks(r.id, r.provider));
-            }
-          }
+          await stopRowsTogether(rows);
           return;
         }
         return;

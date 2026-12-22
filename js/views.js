@@ -4862,7 +4862,7 @@
     if (res && res.ok !== false && answered && reply?.ok === true && reply.subAction === subAction &&
         reply.stopped !== false && !reply.skipped) return { ok: true };
     if (!res || res.ok === false) {
-      if (res?.timedOut) return { ok: false, unconfirmed: true };
+      if (res?.timedOut) return { ok: false, unconfirmed: true, mayArrive: Boolean(res.ownLimit) };
       if (res?.mode === 'no_live_link') return { ok: false, unreachable: true };
       return { ok: false, error: String(reply?.error || res?.error || '').trim().replace(/\.$/, '') };
     }
@@ -4874,20 +4874,21 @@
     if (outcome.unreachable) return `THEO could not confirm the stop of ${what} over a live link. Nothing was queued for later. Reconnect and refresh the task list to check before trying again.`;
     if (outcome.notSent) return `The stop of ${what} did not reach the PC over a live link, so nothing was stopped. Reconnect and try again.`;
     if (outcome.queued) return `The stop of ${what} is queued for the PC. It shows as stopped once the PC confirms.`;
-    if (outcome.unconfirmed) return `The PC has not confirmed the stop of ${what}. Refresh the task list to check before trying again.`;
+    if (outcome.unconfirmed) return `The PC has not confirmed the stop of ${what}.${outcome.mayArrive ? ' It may still arrive.' : ''} Refresh the task list to check before trying again.`;
     return `Could not stop ${what}${outcome.error ? `: ${outcome.error}` : ''}. It is still listed as running.`;
   }
 
-  // A stop waits at most this long for its answer. A later answer is not lost: the next refresh shows the real state.
-  const BG_STOP_ANSWER_MS = 30000;
-
+  // A stop waits at most this long for its answer: a live-only one 30 s, one that may still be queued 60 s. A later
+  // answer is not lost: the next refresh shows the real state.
   async function dispatchBgStop(cmd) {
     let timer = 0;
+    const testMs = S.isHeadlessBrowser ? Number(window.__THEO_TEST_STOP_ANSWER_MS) : 0;
+    const waitMs = testMs > 0 ? testMs : cmd.liveOnly ? 30000 : 60000;
     try {
       return await Promise.race([
         S.dispatchRemoteCommand(cmd),
         new Promise((resolve) => {
-          timer = setTimeout(() => resolve({ ok: false, mode: 'ws_timeout', timedOut: true }), BG_STOP_ANSWER_MS);
+          timer = setTimeout(() => resolve({ ok: false, mode: 'ws_timeout', timedOut: true, ownLimit: true }), waitMs);
         })
       ]);
     } catch (err) {
@@ -5390,6 +5391,8 @@
     }
     if (popStopAll) {
       popStopAll.hidden = runningCount === 0;
+      // The panel's Stop All waits only for a stop of the conversation it shows.
+      if (popStopAll.dataset.stopBusy) popStopAll.disabled = popStopAll.dataset.stopBusy === sid;
     }
 
     const prevScroll = popList.scrollTop;

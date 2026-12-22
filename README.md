@@ -109,7 +109,7 @@ On a phone, open **••• → Files & Preview** in the conversation. Choose *
 
 While work is running, **••• → Tasks** shows the running count. You can also open **Tasks** in Files & Preview. Check the task and conversation named in the confirmation before tapping **Stop**. When you stop work across multiple conversations, check the number of tasks and conversations first. If the task list changes or the computer goes offline, refresh before trying again.
 
-A task shows as stopped only after its computer answers that it stopped it. If the computer refuses, does not answer within 30 seconds or cannot be reached, the message says which and the task stays in the list with its **Stop**. On a phone a stop is never kept to send later. While one stop for a conversation is on its way, another stop for it waits for that answer. A task that starts during **Stop all** keeps its own **Stop**.
+A task shows as stopped only after its computer answers that it stopped it. If the computer refuses, does not answer in time (30 seconds on a phone, 60 elsewhere) or cannot be reached, the message says which and the task stays in the list with its **Stop**. On a phone a stop is never kept to send later. While one stop for a conversation is on its way, another stop for it waits for that answer, and **Stop all** reserves every conversation it covers before it starts. A task that starts during **Stop all** keeps its own **Stop**.
 
 To withdraw a message still on your phone, use **Cancel queued send**. After cancelling, **Restore draft** brings it back without sending it.
 
