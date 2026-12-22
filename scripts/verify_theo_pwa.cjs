@@ -19526,6 +19526,7 @@ async function main() {
                 reasonCodes: ['quality_order']
               };
             }
+            const allowAll = Object.fromEntries(Object.keys(models).map((m) => [m, 'allowed']));
             const guide = {
               version: 1,
               at: ts / 1000,
@@ -19538,7 +19539,7 @@ async function main() {
               tasks,
               decisionVersion: 2,
               decisions,
-              restrictions: workload !== 'none' ? { [workload]: Object.fromEntries(Object.keys(models).map((m) => [m, 'allowed'])) } : {}
+              restrictions: { 'llm-training': allowAll, 'llm-pretraining': allowAll, 'specialized-kernels': allowAll }
             };
             await window.__theoTestWs.readModelGuide({
               connMode: 'local',
@@ -28119,9 +28120,11 @@ async function main() {
                 reasonCodes: ['quality_order']
               };
             }
+            const allow67 = Object.fromEntries(Object.keys(models).map((m) => [m, 'allowed']));
             const guide = {
               version: 1, at: ts / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [],
-              models, tasks, decisionVersion: 2, decisions, restrictions: {}
+              models, tasks, decisionVersion: 2, decisions,
+              restrictions: { 'llm-training': allow67, 'llm-pretraining': allow67, 'specialized-kernels': allow67 }
             };
             await window.__theoTestWs.readModelGuide({
               connMode: 'local',
@@ -28338,6 +28341,7 @@ async function main() {
             const refreshedDecisions = Object.fromEntries(
               Object.entries(decisions67).map(([k, d]) => [k, { ...d, decisionAtMs: tsNow - 500 }])
             );
+            const allowSurf2 = Object.fromEntries(Object.keys(models67).map((m) => [m, 'allowed']));
             await window.__theoTestWs.readModelGuide({
               connMode: 'local',
               localBridgeBase: location.origin,
@@ -28346,7 +28350,11 @@ async function main() {
               get appState() { return window.__theoTestWs.getState(); },
               authFetchLocal: async () => new Response(JSON.stringify({
                 ok: true,
-                guide: { version: 1, at: tsNow / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [], models: models67, tasks: tasks67, decisionVersion: 2, decisions: refreshedDecisions, restrictions: {} }
+                guide: {
+                  version: 1, at: tsNow / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [],
+                  models: models67, tasks: tasks67, decisionVersion: 2, decisions: refreshedDecisions,
+                  restrictions: { 'llm-training': allowSurf2, 'llm-pretraining': allowSurf2, 'specialized-kernels': allowSurf2 }
+                }
               }))
             });
           };
@@ -28638,6 +28646,7 @@ async function main() {
               workload: 'none', hostId: hostId67m, status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order']
             };
           }
+          const allow67m = Object.fromEntries(Object.keys(models67m).map((m) => [m, 'allowed']));
           await window.__theoTestWs.readModelGuide({
             connMode: 'local',
             localBridgeBase: location.origin,
@@ -28646,7 +28655,11 @@ async function main() {
             get appState() { return window.__theoTestWs.getState(); },
             authFetchLocal: async () => new Response(JSON.stringify({
               ok: true,
-              guide: { version: 1, at: ts67m / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [], models: models67m, tasks: tasks67m, decisionVersion: 2, decisions: decisions67m, restrictions: {} }
+              guide: {
+                version: 1, at: ts67m / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [],
+                models: models67m, tasks: tasks67m, decisionVersion: 2, decisions: decisions67m,
+                restrictions: { 'llm-training': allow67m, 'llm-pretraining': allow67m, 'specialized-kernels': allow67m }
+              }
             }))
           });
           for (const acct of st?.providers?.antigravity?.accounts || []) {
@@ -29082,6 +29095,7 @@ async function main() {
               reasonCodes: ['quality_order']
             };
           }
+          const allow69 = Object.fromEntries(Object.keys(models69).map((m) => [m, 'allowed']));
           await window.__theoTestWs.readModelGuide({
             connMode: 'local',
             localBridgeBase: location.origin,
@@ -29092,7 +29106,8 @@ async function main() {
               ok: true,
               guide: {
                 version: 1, at: ts69 / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [],
-                models: models69, tasks: tasks69, decisionVersion: 2, decisions: decisions69, restrictions: {}
+                models: models69, tasks: tasks69, decisionVersion: 2, decisions: decisions69,
+                restrictions: { 'llm-training': allow69, 'llm-pretraining': allow69, 'specialized-kernels': allow69 }
               }
             }))
           });
@@ -29435,7 +29450,12 @@ async function main() {
                 guide: {
                   version: 1, at: ts70 / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [],
                   models: { 'claude-opus-5-5': { provider: 'claude', rates: null } },
-                  tasks: tasks70, decisionVersion: 2, decisions: decisions70, restrictions: {}
+                  tasks: tasks70, decisionVersion: 2, decisions: decisions70,
+                  restrictions: {
+                    'llm-training': { 'claude-opus-5-5': 'allowed' },
+                    'llm-pretraining': { 'claude-opus-5-5': 'allowed' },
+                    'specialized-kernels': { 'claude-opus-5-5': 'allowed' }
+                  }
                 }
               }))
             });
@@ -29851,6 +29871,7 @@ async function main() {
                 workload: 'none', hostId, status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order']
               };
             }
+            const allow71 = Object.fromEntries(Object.keys(models).map((m) => [m, 'allowed']));
             await window.__theoTestWs.readModelGuide({
               connMode: 'local',
               localBridgeBase: location.origin,
@@ -29859,7 +29880,11 @@ async function main() {
               get appState() { return window.__theoTestWs.getState(); },
               authFetchLocal: async () => new Response(JSON.stringify({
                 ok: true,
-                guide: { version: 1, at: ts / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [], models, tasks, decisionVersion: 2, decisions, restrictions: {} }
+                guide: {
+                  version: 1, at: ts / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [],
+                  models, tasks, decisionVersion: 2, decisions,
+                  restrictions: { 'llm-training': allow71, 'llm-pretraining': allow71, 'specialized-kernels': allow71 }
+                }
               }))
             });
           };
@@ -34795,6 +34820,12 @@ async function main() {
                 hostId, status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order']
               };
             }
+            const baseAllow = Object.fromEntries(Object.keys(models).map((m) => [m, 'allowed']));
+            const fullRestrictions = {
+              'llm-training': { ...baseAllow, ...(restrictions['llm-training'] || {}) },
+              'llm-pretraining': { ...baseAllow, ...(restrictions['llm-pretraining'] || {}) },
+              'specialized-kernels': { ...baseAllow, ...(restrictions['specialized-kernels'] || {}) }
+            };
             await window.__theoTestWs.readModelGuide({
               connMode: 'local',
               localBridgeBase: location.origin,
@@ -34803,7 +34834,7 @@ async function main() {
               get appState() { return window.__theoTestWs.getState(); },
               authFetchLocal: async () => new Response(JSON.stringify({
                 ok: true,
-                guide: { version: 1, at: ts / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [], models, tasks, decisionVersion: 2, decisions, restrictions }
+                guide: { version: 1, at: ts / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [], models, tasks, decisionVersion: 2, decisions, restrictions: fullRestrictions }
               }))
             }, workload);
           };

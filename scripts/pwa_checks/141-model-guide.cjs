@@ -51,12 +51,20 @@ module.exports = {
         'llm-pretraining': {
           'claude-opus-5-6': 'excluded',
           'gpt-6.3-astra': 'allowed',
-          'gemini-4-carbon': 'allowed'
+          'gemini-4-carbon': 'allowed',
+          'gpt-6.1-terra': 'allowed',
+          'gpt-7-luna': 'allowed',
+          'gemini-4-hydrogen': 'allowed',
+          'claude-haiku-5-5': 'allowed'
         },
         'specialized-kernels': {
           'claude-opus-5-6': 'excluded',
           'gemini-4-carbon': 'unverified',
-          'gpt-6.3-astra': 'allowed'
+          'gpt-6.3-astra': 'allowed',
+          'gpt-6.1-terra': 'allowed',
+          'gpt-7-luna': 'allowed',
+          'gemini-4-hydrogen': 'allowed',
+          'claude-haiku-5-5': 'allowed'
         }
       };
 
@@ -157,30 +165,39 @@ module.exports = {
 
       const buildScopedGuide = (wl, hostId = 'desk-141', decisionAtMs = Date.now() - 3000) => {
         const at = decisionAtMs / 1000;
-        const astra = (eff = 'high') => ({ model: 'gpt-6.3-astra', provider: 'codex', effort: eff, confidence: 'compared', evidence: ['frontiercode-2-0-main-anthropic'] });
-        const exOpus = [{ model: 'claude-opus-5-6', reason: wl }];
+        const rTable = restrictions[wl] || {};
         const decs = {};
+        const scopedTasks = {};
         for (const [k, base] of Object.entries(v2NoneGuide.decisions)) {
-          if (k === 'review' && wl === 'specialized-kernels') {
+          const origRows = v2NoneGuide.tasks[k] || [];
+          const allowedRows = origRows.filter(r => rTable[r[0]] === 'allowed');
+          scopedTasks[k] = allowedRows;
+          const excluded = origRows
+            .filter(r => rTable[r[0]] !== 'allowed')
+            .map(r => ({ model: r[0], reason: rTable[r[0]] === 'excluded' ? wl : 'unverified_model' }));
+          const topRow = allowedRows.find(r => r[2] > 0) || null;
+          if (!topRow) {
             decs[k] = {
               ...base, decisionAtMs, workload: wl, workloads: [wl], hostId,
-              status: 'blocked', best: null, bestAvailable: null, reasonCodes: ['restricted'], excluded: exOpus
-            };
-          } else if (base.best?.model === 'claude-opus-5-6') {
-            const c = astra(k === 'code' ? 'high' : 'xhigh');
-            decs[k] = {
-              ...base, decisionAtMs, workload: wl, workloads: [wl], hostId,
-              status: 'ok', best: c, bestAvailable: c, reasonCodes: ['effort_highest_supported'], excluded: exOpus
+              status: 'blocked', best: null, bestAvailable: null, reasonCodes: ['restricted'], excluded
             };
           } else {
+            const rawProv = v2NoneGuide.models[topRow[0]]?.provider || 'codex';
+            const prov = rawProv === 'gemini' ? 'antigravity' : rawProv;
+            const c = { model: topRow[0], provider: prov, effort: topRow[1], confidence: 'compared', evidence: ['frontiercode-2-0-main-anthropic'] };
+            const isUnver = base.status === 'unverified';
             decs[k] = {
               ...base, decisionAtMs, workload: wl, workloads: [wl],
-              hostId: base.status === 'unverified' ? null : hostId,
-              excluded: exOpus
+              hostId: isUnver ? null : hostId,
+              status: isUnver ? 'unverified' : 'ok',
+              best: c,
+              bestAvailable: isUnver ? null : c,
+              reasonCodes: isUnver ? ['unverified'] : ['effort_highest_supported'],
+              excluded
             };
           }
         }
-        return { ...v2NoneGuide, at, decisions: decs };
+        return { ...v2NoneGuide, at, tasks: scopedTasks, decisions: decs };
       };
 
       const withHost = (guide, hostId, decisionAtMs = Date.now() - 3000) => ({
@@ -511,12 +528,37 @@ module.exports = {
         const hourlyOver2hRejected = $('guide-content').hidden && $('guide-status').textContent.includes('Outdated');
         check.freshnessRules = Boolean(liveBefore120s && expiredAfter120s && liveAtOver120sRejected && liveDecOver120sRejected && hourlyOver2hRejected);
 
-        // 8. Reject wrong effort, dropped workload, excluded candidate, missing v2 fields, missing candidate, wrong/missing host
+        // 8. Reject wrong/mismatched effort, invalid hostEfforts, missing/fit=0 task row, unverified/excluded workload entry, missing v2 fields, wrong/missing host
         const freshNone = () => withHost(v2NoneGuide, 'desk-141', Date.now() - 1000);
         const expectMalformed = async (payload, wl = 'none', device = desk) => {
           await read(transportForDesk(device, () => new Response(JSON.stringify({ ok: true, guide: payload }))), wl);
           return $('guide-content').hidden && pickerRank.hidden && $('guide-status').textContent.includes('Invalid');
         };
+
+        // Verified host-limited effort downgrade (best=xhigh, bestAvailable=high with hostEfforts:['low','medium','high'] under effort_host_limited) is ACCEPTED
+        const validHostLimited = freshNone();
+        validHostLimited.decisions.systems = {
+          ...validHostLimited.decisions.systems,
+          reasonCodes: ['effort_host_limited'],
+          bestAvailable: {
+            ...validHostLimited.decisions.systems.bestAvailable,
+            effort: 'high',
+            hostEfforts: ['low', 'medium', 'high']
+          }
+        };
+        await read(transportForDesk(desk, () => new Response(JSON.stringify({ ok: true, guide: validHostLimited }))), 'none');
+        select(task, 'systems');
+        select(pickerTask, 'systems');
+        const hlGuideAvail = dialog.querySelector('[data-guide-slot="available"]')?.textContent || '';
+        const hlPickerTxt = pickerDec?.textContent || '';
+        check.v2HostLimitedEffort = !$('guide-content').hidden &&
+          dialog.querySelector('[data-guide-slot="best"]')?.textContent?.includes('Extra high effort') &&
+          hlGuideAvail.includes('Availability change') &&
+          hlGuideAvail.includes('High effort') &&
+          hlGuideAvail.includes('Adjusted to highest host-supported effort') &&
+          hlPickerTxt.includes('Best available:') &&
+          hlPickerTxt.includes('High') &&
+          hlPickerTxt.includes('Adjusted to highest host-supported effort');
 
         const wrongEffort = freshNone();
         wrongEffort.decisions.systems = {
@@ -526,6 +568,61 @@ module.exports = {
         };
         const wrongEffortRejected = await expectMalformed(wrongEffort);
 
+        // Known effort ('medium') that mismatches task row ('xhigh') without verified host-limited downgrade
+        const mismatchedKnownEffort = freshNone();
+        mismatchedKnownEffort.decisions.systems = {
+          ...mismatchedKnownEffort.decisions.systems,
+          best: { ...mismatchedKnownEffort.decisions.systems.best, effort: 'medium' },
+          bestAvailable: { ...mismatchedKnownEffort.decisions.systems.bestAvailable, effort: 'medium' }
+        };
+        const mismatchedKnownEffortRejected = await expectMalformed(mismatchedKnownEffort);
+
+        // Changed bestAvailable effort ('high' vs row 'xhigh') without effort_host_limited / hostEfforts
+        const unverifiedAvailDowngrade = freshNone();
+        unverifiedAvailDowngrade.decisions.systems = {
+          ...unverifiedAvailDowngrade.decisions.systems,
+          bestAvailable: { ...unverifiedAvailDowngrade.decisions.systems.bestAvailable, effort: 'high' }
+        };
+        const unverifiedAvailDowngradeRejected = await expectMalformed(unverifiedAvailDowngrade);
+
+        // effort_host_limited with missing hostEfforts, hostEfforts containing preferred xhigh, or non-highest choice ('medium' when 'high' is in hostEfforts)
+        const hlNoArr = freshNone();
+        hlNoArr.decisions.systems = {
+          ...hlNoArr.decisions.systems,
+          reasonCodes: ['effort_host_limited'],
+          bestAvailable: { ...hlNoArr.decisions.systems.bestAvailable, effort: 'high' }
+        };
+        const hlNoArrRejected = await expectMalformed(hlNoArr);
+
+        const hlIncludesPref = freshNone();
+        hlIncludesPref.decisions.systems = {
+          ...hlIncludesPref.decisions.systems,
+          reasonCodes: ['effort_host_limited'],
+          bestAvailable: { ...hlIncludesPref.decisions.systems.bestAvailable, effort: 'high', hostEfforts: ['low', 'medium', 'high', 'xhigh'] }
+        };
+        const hlIncludesPrefRejected = await expectMalformed(hlIncludesPref);
+
+        const hlWrongPick = freshNone();
+        hlWrongPick.decisions.systems = {
+          ...hlWrongPick.decisions.systems,
+          reasonCodes: ['effort_host_limited'],
+          bestAvailable: { ...hlWrongPick.decisions.systems.bestAvailable, effort: 'medium', hostEfforts: ['low', 'medium', 'high'] }
+        };
+        const hlWrongPickRejected = await expectMalformed(hlWrongPick);
+
+        // Candidate absent from task rows or with fit===0 in task rows
+        const missingTaskRowCand = freshNone();
+        missingTaskRowCand.decisions.review = {
+          ...missingTaskRowCand.decisions.review,
+          best: { model: 'gpt-6.3-astra', provider: 'codex', effort: 'xhigh', confidence: 'compared', evidence: [] },
+          bestAvailable: { model: 'gpt-6.3-astra', provider: 'codex', effort: 'xhigh', confidence: 'compared', evidence: [] }
+        };
+        const missingTaskRowRejected = await expectMalformed(missingTaskRowCand);
+
+        const zeroFitCand = freshNone();
+        zeroFitCand.tasks = { ...zeroFitCand.tasks, review: [['claude-opus-5-6', 'xhigh', 0, 1, false]] };
+        const zeroFitRejected = await expectMalformed(zeroFitCand);
+
         const droppedWorkloadRejected = await expectMalformed(freshNone(), 'llm-training');
 
         const fabricatedDefaultWl = freshNone();
@@ -533,12 +630,25 @@ module.exports = {
         const fabricatedDefaultRejected = await expectMalformed(fabricatedDefaultWl, 'none');
 
         const excludedLeak = buildScopedGuide('llm-training', 'desk-141');
+        excludedLeak.tasks = { ...excludedLeak.tasks, code: [['claude-opus-5-6', 'xhigh', 2, 2, true], ...excludedLeak.tasks.code] };
         excludedLeak.decisions.code = {
           ...excludedLeak.decisions.code,
           best: { model: 'claude-opus-5-6', provider: 'claude', effort: 'xhigh', confidence: 'compared', evidence: [] },
           bestAvailable: { model: 'claude-opus-5-6', provider: 'claude', effort: 'xhigh', confidence: 'compared', evidence: [] }
         };
         const excludedCandidateRejected = await expectMalformed(excludedLeak, 'llm-training');
+
+        // 'unverified' (not 'allowed') model in restrictions['llm-training'] ('gemini-4-carbon') must also be rejected
+        const unverifiedWlLeak = buildScopedGuide('llm-training', 'desk-141');
+        unverifiedWlLeak.tasks = { ...unverifiedWlLeak.tasks, ui: [['gemini-4-carbon', 'high', 2, 0, true]] };
+        unverifiedWlLeak.decisions.ui = {
+          ...unverifiedWlLeak.decisions.ui,
+          status: 'ok',
+          hostId: 'desk-141',
+          best: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high', confidence: 'role-only', evidence: [] },
+          bestAvailable: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high', confidence: 'role-only', evidence: [] }
+        };
+        const unverifiedWlCandidateRejected = await expectMalformed(unverifiedWlLeak, 'llm-training');
 
         const liveV1Rejected = await expectMalformed({ ...v1Hourly, at: Date.now() / 1000 - 5 });
 
@@ -564,7 +674,11 @@ module.exports = {
         const offlineRejected = $('guide-content').hidden && $('guide-status').textContent.includes('No report');
 
         check.strictLiveV2 = Boolean(
-          wrongEffortRejected && droppedWorkloadRejected && fabricatedDefaultRejected && excludedCandidateRejected &&
+          wrongEffortRejected && mismatchedKnownEffortRejected && unverifiedAvailDowngradeRejected &&
+          hlNoArrRejected && hlIncludesPrefRejected && hlWrongPickRejected &&
+          missingTaskRowRejected && zeroFitRejected &&
+          droppedWorkloadRejected && fabricatedDefaultRejected &&
+          excludedCandidateRejected && unverifiedWlCandidateRejected &&
           liveV1Rejected && noPolicyRejected && okMissingAvailRejected &&
           okMissingDecHostRejected && okMissingClientHostRejected && okWrongHostRejected && offlineRejected
         );
@@ -615,6 +729,10 @@ module.exports = {
           await read(transportForDesk(desk), 'none');
           const offeredUi2 = api.recommendAccountAndModel({ promptText: composer.value });
           const shiftedGuide = freshNone();
+          shiftedGuide.tasks = {
+            ...shiftedGuide.tasks,
+            ui: [...shiftedGuide.tasks.ui, ['gemini-4-hydrogen', 'xhigh', 1, 0, false]]
+          };
           shiftedGuide.decisions.ui = {
             ...shiftedGuide.decisions.ui,
             bestAvailable: { model: 'gemini-4-hydrogen', provider: 'antigravity', effort: 'xhigh', confidence: 'role-only', evidence: [] }
@@ -668,7 +786,8 @@ module.exports = {
       'open', 'v2Endpoint', 'v2Status', 'noParallelPickerEngine', 'v2Systems', 'v2QuickQuota',
       'v2VisualUiReason', 'v2ScopedWorkloads', 'v2Restrictions', 'v2Benchmarks',
       'pickerShared', 'responsiveLayout', 'trainingDraftGuard', 'wsHostAndOffline',
-      'limitedV2NeverVerified', 'legacyHourlyFallback', 'freshnessRules', 'strictLiveV2',
+      'limitedV2NeverVerified', 'legacyHourlyFallback', 'freshnessRules',
+      'v2HostLimitedEffort', 'strictLiveV2',
       'staleProvenanceGuard', 'draftPreserved'
     ]) {
       assert.strictEqual(result[k], true, '#141 model guide ' + k + ': ' + JSON.stringify(result));

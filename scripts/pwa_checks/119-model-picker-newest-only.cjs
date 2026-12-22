@@ -313,18 +313,23 @@ module.exports = {
         const mkGuide = (modelId) => {
           const ts = Date.now();
           const cand = { model: modelId, provider: 'claude', effort: 'high', confidence: 'compared', evidence: [] };
+          const tasks = {};
+          const decisions = {};
+          for (const k of ['code', 'systems', 'ui', 'visual', 'quick', 'reason', 'review']) {
+            tasks[k] = [[modelId, 'high', 2, 1, true]];
+            decisions[k] = {
+              schemaVersion: 2, policyVersion: 1, task: k, decisionAtMs: ts - 1000,
+              workload: 'none', hostId: 'host-119', status: 'ok', best: cand, bestAvailable: cand, reasonCodes: []
+            };
+          }
+          const allow = { [modelId]: 'allowed' };
           return {
             version: 1, at: ts / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [],
             models: { [modelId]: { provider: 'claude', rates: null } },
-            tasks: { code: [[modelId, 'high', 2, 1, true]] },
+            tasks,
             decisionVersion: 2,
-            decisions: {
-              code: {
-                schemaVersion: 2, policyVersion: 1, task: 'code', decisionAtMs: ts - 1000,
-                workload: 'none', hostId: 'host-119', status: 'ok', best: cand, bestAvailable: cand, reasonCodes: []
-              }
-            },
-            restrictions: {}
+            decisions,
+            restrictions: { 'llm-training': allow, 'llm-pretraining': allow, 'specialized-kernels': allow }
           };
         };
         const liveHost = { id: 'host-119', name: 'Host119', online: true };

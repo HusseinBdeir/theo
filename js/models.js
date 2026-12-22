@@ -43,6 +43,10 @@
   const HOURLY_REPORT_MAX_AGE = 2 * 60 * 60 * 1000;
   const WORKLOAD_SCOPE_KEYS = Object.freeze(['none', 'llm-training', 'llm-pretraining', 'specialized-kernels']);
   const VALID_DECISION_EFFORTS = Object.freeze({ low: 1, medium: 1, high: 1, xhigh: 1, fixed: 1 });
+  const KNOWN_DECISION_EFFORTS = Object.freeze({
+    fixed: 1, none: 1, minimal: 1, low: 1, medium: 1, high: 1, xhigh: 1, max: 1, ultra: 1, persistent: 1
+  });
+  const RANKED_DECISION_EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh']);
   const V2_DECISION_PROVIDERS = Object.freeze({
     antigravity: 'Antigravity',
     claude: 'Claude Code',
@@ -69,6 +73,7 @@
     prohibited_model: 'Prohibited by owner policy',
     pin_conflict: 'Pinned model conflicts with policy',
     effort_fallback: 'Adjusted to highest supported effort',
+    effort_host_limited: 'Adjusted to highest host-supported effort',
     effort_highest_supported: 'Using highest supported effort',
     highest_supported_effort: 'Using highest supported effort',
     fixed_effort: 'Model runs at fixed effort',
@@ -428,14 +433,31 @@
     if (preferred && peers.some(r => r[0] === preferred)) guidePeer.value = preferred;
     guideCompare();
   }
+  function verifyHostLimitedEffort(choice, preferredEffort) {
+    const ceiling = RANKED_DECISION_EFFORTS.indexOf(preferredEffort);
+    const levels = choice?.hostEfforts;
+    if (
+      ceiling <= 0 ||
+      !Array.isArray(levels) ||
+      !levels.length ||
+      levels.includes(preferredEffort) ||
+      levels.some((e) => typeof e !== 'string' || !RANKED_DECISION_EFFORTS.includes(e))
+    ) {
+      return false;
+    }
+    const highest = RANKED_DECISION_EFFORTS.slice(0, ceiling).filter((e) => levels.includes(e)).at(-1);
+    return Boolean(highest && choice.effort === highest);
+  }
   function validDecisionCandidate(cand, live, modelsMap) {
     if (cand === null) return true;
     if (!cand || typeof cand !== 'object' || Array.isArray(cand)) return false;
     if (typeof cand.model !== 'string' || !cand.model.trim()) return false;
+    if (live && /argon/i.test(cand.model)) return false;
     if (modelsMap && !Object.hasOwn(modelsMap, cand.model)) return false;
-    if (typeof cand.effort !== 'string' || !Object.hasOwn(VALID_DECISION_EFFORTS, cand.effort)) return false;
+    if (typeof cand.effort !== 'string' || !Object.hasOwn(KNOWN_DECISION_EFFORTS, cand.effort)) return false;
     if (live) {
       if (typeof cand.provider !== 'string' || !Object.hasOwn(V2_DECISION_PROVIDERS, cand.provider)) return false;
+      if (modelsMap && canonicalGuideProvider(modelsMap[cand.model]?.provider) !== cand.provider) return false;
     } else if (cand.provider !== undefined && (typeof cand.provider !== 'string' || !Object.hasOwn(GUIDE_PROVIDER_OF, cand.provider))) {
       return false;
     }
@@ -469,8 +491,26 @@
       if (data.hostId != null && (typeof data.hostId !== 'string' || data.hostId.trim() !== expectedHostId)) {
         fail('malformed', 'Guide host mismatch');
       }
-      for (const k of Object.keys(data.tasks)) {
-        if (Object.hasOwn(guideTasks, k) && !Object.hasOwn(data.decisions, k)) fail('malformed', 'Missing task decision');
+      for (const [mKey, mSpec] of Object.entries(data.models)) {
+        if (!mKey || /argon/i.test(mKey) || !mSpec || typeof mSpec !== 'object' || !Object.hasOwn(GUIDE_PROVIDER_OF, String(mSpec.provider || ''))) {
+          fail('malformed', 'Invalid live guide model entry');
+        }
+      }
+      for (const wlKey of WORKLOAD_SCOPE_KEYS.slice(1)) {
+        const policy = data.restrictions[wlKey];
+        if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
+          fail('malformed', 'Missing live workload restriction table');
+        }
+        for (const mKey of Object.keys(data.models)) {
+          if (!['allowed', 'excluded', 'unverified'].includes(policy[mKey])) {
+            fail('malformed', 'Incomplete workload restriction table');
+          }
+        }
+      }
+      for (const k of Object.keys(guideTasks)) {
+        if (!Array.isArray(data.tasks[k]) || !Object.hasOwn(data.decisions, k)) {
+          fail('malformed', 'Missing required live task or decision');
+        }
       }
     }
     if (live || data.decisionVersion !== undefined) {
@@ -492,7 +532,26 @@
       if (live && wantWorkload !== 'none' && (!rTable || typeof rTable !== 'object')) {
         fail('malformed', 'Missing requested workload restriction table');
       }
+      if (live) {
+        for (const k of Object.keys(guideTasks)) {
+          for (const row of data.tasks[k]) {
+            if (!Array.isArray(row) || row.length < 5 ||
+                typeof row[0] !== 'string' || !Object.hasOwn(data.models, row[0]) ||
+                typeof row[1] !== 'string' || !Object.hasOwn(KNOWN_DECISION_EFFORTS, row[1]) ||
+                !(row[2] === 0 || row[2] === 1 || row[2] === 2) ||
+                !Number.isFinite(row[3]) || typeof row[4] !== 'boolean') {
+              fail('malformed', 'Invalid live task row');
+            }
+            if (rTable && rTable[row[0]] !== 'allowed') {
+              fail('malformed', 'Task row model not allowed for workload');
+            }
+          }
+        }
+      }
       for (const [taskKey, dec] of Object.entries(data.decisions)) {
+        if (live && !Object.hasOwn(guideTasks, taskKey)) {
+          fail('malformed', 'Unknown live decision task');
+        }
         if (!dec || typeof dec !== 'object' || Array.isArray(dec) ||
             dec.schemaVersion !== 2 || dec.policyVersion !== 1 || dec.task !== taskKey ||
             !Object.hasOwn(dec, 'hostId') || (dec.hostId !== null && (typeof dec.hostId !== 'string' || !dec.hostId.trim())) ||
@@ -503,22 +562,31 @@
             !['ok', 'blocked', 'unverified'].includes(dec.status)) {
           fail('malformed', 'Invalid v2 decision entry');
         }
+        if (dec.excluded !== undefined && (!Array.isArray(dec.excluded) ||
+            !dec.excluded.every(e => e && typeof e === 'object' && typeof e.model === 'string' && (!live || !/argon/i.test(e.model)) && typeof e.reason === 'string'))) {
+          fail('malformed', 'Invalid excluded list');
+        }
         if (live) {
           if (typeof dec.workload !== 'string' || dec.workload !== wantWorkload) {
             fail('malformed', 'Decision workload mismatch or dropped workload');
           }
           if (dec.workloads !== undefined) {
-            if (!Array.isArray(dec.workloads) || !dec.workloads.every(w => typeof w === 'string' && WORKLOAD_SCOPE_KEYS.includes(w))) {
+            if (!Array.isArray(dec.workloads) || !dec.workloads.every(w => typeof w === 'string' && WORKLOAD_SCOPE_KEYS.includes(w) && w !== 'none')) {
               fail('malformed', 'Invalid decision workloads list');
             }
-            if (wantWorkload === 'none' && dec.workloads.some(w => w !== 'none')) {
-              fail('malformed', 'Unexpected restricted workloads on default guide');
+            if (wantWorkload === 'none' ? dec.workloads.length > 0 : !dec.workloads.includes(wantWorkload)) {
+              fail('malformed', 'Decision workloads mismatch requested scope');
             }
           }
+          const excludedList = Array.isArray(dec.excluded) ? dec.excluded : [];
+          if ((dec.best && excludedList.some(e => e.model === dec.best.model)) ||
+              (dec.bestAvailable && excludedList.some(e => e.model === dec.bestAvailable.model))) {
+            fail('malformed', 'Decision candidate present in excluded list');
+          }
           if (rTable) {
-            if ((dec.best && rTable[dec.best.model] === 'excluded') ||
-                (dec.bestAvailable && rTable[dec.bestAvailable.model] === 'excluded')) {
-              fail('malformed', 'Decision candidate excluded by workload restriction');
+            if ((dec.best && rTable[dec.best.model] !== 'allowed') ||
+                (dec.bestAvailable && rTable[dec.bestAvailable.model] !== 'allowed')) {
+              fail('malformed', 'Decision candidate not allowed by workload restriction');
             }
           }
         }
@@ -534,9 +602,33 @@
           if (dec.bestAvailable !== null) fail('malformed', 'Non-ok decision has bestAvailable');
           if (live && dec.hostId !== null && dec.hostId.trim() !== expectedHostId) fail('malformed', 'Decision host mismatch');
         }
-        if (dec.excluded !== undefined && (!Array.isArray(dec.excluded) ||
-            !dec.excluded.every(e => e && typeof e === 'object' && typeof e.model === 'string' && typeof e.reason === 'string'))) {
-          fail('malformed', 'Invalid excluded list');
+        if (live) {
+          const hasHostLimited = dec.reasonCodes.includes('effort_host_limited');
+          if (hasHostLimited && !dec.bestAvailable) {
+            fail('malformed', 'effort_host_limited requires bestAvailable');
+          }
+          if (dec.best && dec.best.hostEfforts !== undefined) {
+            fail('malformed', 'best cannot carry hostEfforts');
+          }
+          if (dec.bestAvailable && !hasHostLimited && dec.bestAvailable.hostEfforts !== undefined) {
+            fail('malformed', 'hostEfforts requires effort_host_limited');
+          }
+          const taskRows = data.tasks[taskKey];
+          for (const [slot, choice] of [['best', dec.best], ['bestAvailable', dec.bestAvailable]]) {
+            if (!choice) continue;
+            const matches = taskRows.filter(r => r[0] === choice.model);
+            if (matches.length !== 1 || !(matches[0][2] > 0)) {
+              fail('malformed', 'Decision candidate missing unique positive-fit task row');
+            }
+            const rowEffort = matches[0][1];
+            if (slot === 'bestAvailable' && hasHostLimited) {
+              if (!verifyHostLimitedEffort(choice, rowEffort)) {
+                fail('malformed', 'Invalid host-limited effort downgrade');
+              }
+            } else if (choice.effort !== rowEffort) {
+              fail('malformed', 'Decision candidate effort mismatches task row');
+            }
+          }
         }
       }
     }
@@ -7491,6 +7583,7 @@
           sharedProvider: sharedProv,
           sharedModel: String(shared.model || ''),
           sharedEffort: String(shared.effort || ''),
+          sharedHostEffortsSig: Array.isArray(shared.hostEfforts) ? shared.hostEfforts.join(',') : '',
           targetModelId: modelEntry.id,
           targetEffort: chosenEffort,
           context: offerContext
@@ -8038,7 +8131,8 @@
     if (
       canonicalGuideProvider(freshShared.provider) !== prov.sharedProvider ||
       String(freshShared.model || '') !== prov.sharedModel ||
-      String(freshShared.effort || '') !== prov.sharedEffort
+      String(freshShared.effort || '') !== prov.sharedEffort ||
+      (Array.isArray(freshShared.hostEfforts) ? freshShared.hostEfforts.join(',') : '') !== (prov.sharedHostEffortsSig || '')
     ) {
       return 'shared_choice_changed';
     }
