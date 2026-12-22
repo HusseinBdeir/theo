@@ -25,6 +25,8 @@ module.exports = {
       { id: 'u149-' + i, role: 'user', text: 'Review section ' + i },
       { id: 'a149-' + i, role: 'assistant', text: 'Section ' + i + '. ' + 'The previous paragraph stays in place. '.repeat(3) }
     ]).flat();
+    // The same conversation with one reply that names a file (Wave 3 reading checks).
+    const reader = messages.map((m, i) => i === 9 ? { ...m, text: m.text + ' The change is in [report.js](' + files[0] + ').' } : m);
     const tasks = [{ id: 'past149', state: 'completed', kind: 'bash', summary: 'Old report' },
       { id: 'live149', state: 'running', kind: 'bash', summary: 'Build index', startedAt: now - 10000 }];
     const keys = ['theo_composer_drafts_v1', 'theo_remote_prefs_v1', 'theo_remote_cache_v3',
@@ -111,7 +113,7 @@ module.exports = {
       const snap = srv.mockStatePayload = { ok: true, generatedAt: now, device: { ...pc, role: 'host' },
         devices: [pc], rows: data, workspaces: [ws], groups: [], approvals: [],
         providers: { claude: { signedIn: true, models: ['Claude Opus 5.5'], account: { email: 'test149@example.com' } } } };
-      const threads = { [id]: { ...data[0], messages } };
+      const threads = { [id]: { ...data[0], messages: mode === 'reader' ? reader : messages } };
       if (!chat) threads[data[3].id] = { ...data[3], messages: [], cloudSend: { state: 'failed', started: now,
         message: { id: 'lost149', role: 'user', text: 'Keep draft' }, cmdId: 'local149', text: 'Failed' } };
       srv.mockThreadHandler = sp => threads[sp.get('id')];
@@ -371,6 +373,48 @@ module.exports = {
         return Math.abs(e.scrollHeight - e.scrollTop - e.clientHeight) <= 1;
       }));
     }
+    // Wave 3 (docs/theo-mobile-next.md): the line being read stays put through a new turn and a file preview,
+    // and the unsent text keeps its selection.
+    async function readingHolds() {
+      await boot(390, 844, 'reader');
+      const chip = '#chat-stream [data-preview-file$="' + files[0] + '"]';
+      await click('#composer-input', true);
+      await send('Input.insertText', { text: 'note for later' });
+      await sleep(300);
+      await page(selector => {
+        q149('#composer-input').setSelectionRange(2, 6);
+        q149(selector).scrollIntoView({ block: 'center', behavior: 'instant' });
+      }, chip);
+      await wait('visible149(q149("#btn-chat-jump-bottom"))', 'reading above the end');
+      const place = () => page(selector => {
+        const stream = q149('#chat-stream'), input = q149('#composer-input');
+        return { line: q149(selector).getBoundingClientRect().top, scroll: stream.scrollTop,
+          draft: [input.value, input.selectionStart, input.selectionEnd], thread: q149('#phone-thread').dataset.thread };
+      }, chip);
+      const before = await place();
+      assert.ok(before.scroll > 100 && before.line > 60 && before.line < 600, '#149 a line in the middle of the conversation ' + JSON.stringify(before));
+      const same = (after, label) => {
+        assert.ok(Math.abs(after.line - before.line) <= 1 && Math.abs(after.scroll - before.scroll) <= 1,
+          '#149 the line being read after ' + label + ' ' + JSON.stringify([before, after]));
+        assert.deepStrictEqual([after.draft, after.thread], [['note for later', 2, 6], id], '#149 draft and conversation after ' + label);
+      };
+      // A finished turn arrives from the PC while older text is being read.
+      srv.mockThreadHandler = sp => sp.get('id') === id ? { ...rows[0], messages: [...reader,
+        { id: 'u149-new', role: 'user', text: 'One more check' }, { id: 'a149-new', role: 'assistant', text: 'Fresh section arrived.' }] } : undefined;
+      await page(id => window.__theoTestWs.fetchThreadDetail(id, 'claude', { backgroundRefresh: true }).then(() => true), id);
+      await wait('q149("#chat-stream").innerText.includes("Fresh section arrived.")', 'the new turn is drawn');
+      same(await place(), 'a new turn');
+      assert.ok(await visible('#btn-chat-jump-bottom'), '#149 the way to the newest message stays offered');
+      // The file named in the message opens over the conversation. Close and Back each return to the same line.
+      for (const close of ['#btn-close-inspector', '#view-chat [data-phone-back]']) {
+        await click(chip);
+        await wait('visible149(q149("#ide-inspector-pane")) && q149("#ide-inspector-body").innerText.includes("reviewed149")', 'file preview');
+        await click(close);
+        await wait('!visible149(q149("#ide-inspector-pane"))', 'preview closed by ' + close);
+        same(await place(), 'a preview closed by ' + close);
+      }
+    }
+
     async function largeText() {
       await boot(320, 700);
       const row = card(7);
@@ -508,7 +552,7 @@ module.exports = {
     }
     try {
       const errors = [];
-      for (const test of [sessions, themes, largeText, menus, navigation, reading, previews, git, taskList]) {
+      for (const test of [sessions, themes, largeText, menus, navigation, reading, readingHolds, previews, git, taskList]) {
         try {
           await test();
           assert.deepStrictEqual(await evalJs('actions149'), [], '#149 fixture actions');

@@ -619,6 +619,230 @@ module.exports = {
     }
 
 
+    // Wave 3 (docs/theo-mobile-next.md): drafts across a switch, uncertain and refused sends, two possible computers.
+    // A touch at a control that need not be a 44px target.
+    const press = async selector => {
+      const p = await evalJs('point147(' + JSON.stringify(selector) + ')');
+      assert.ok(p?.hit, '#147 reachable ' + selector + ' ' + JSON.stringify(p));
+      await touch(p);
+      await sleep(200);
+    };
+    const sends = () => evalJs('commands147.filter(c => c.type === "send").map(c => [c.threadId || "", c.prompt, (c.attachments || []).map(f => f.name).join()])');
+    const draft = () => page(() => {
+      const el = q147('#composer-input');
+      return [el.value, el.selectionStart, el.selectionEnd, /proof\.txt/.test(q147('#composer-attachments').innerText)];
+    });
+    const switchTo = async id => {
+      await tap('#phone-thread');
+      await wait('shown147(q147("#phone-switcher"))', 'switcher');
+      await pick('[data-switch-session="' + id + '"]');
+      await wait('q147("#phone-thread").dataset.thread === ' + JSON.stringify(id), 'switch to ' + id);
+      await sleep(250);
+    };
+    const status = '#chat-stream [data-delivery-cmd]';
+    const transcript = () => page(() => q147('#chat-stream').innerText);
+    // An unfinished delivery is kept on the device and resumed by the next page. Start each case without one.
+    const forgetDeliveries = async () => {
+      await send('Page.navigate', { url: baseUrl + '/manifest.json' });
+      await sleep(200);
+      await page(() => {
+        for (const key of Object.keys(localStorage)) if (key.startsWith('theo_delivery_v1:')) localStorage.removeItem(key);
+        return new Promise(done => {
+          const gone = indexedDB.deleteDatabase('theo_delivery_outbox_v1');
+          gone.onsuccess = gone.onerror = gone.onblocked = () => done(true);
+        });
+      });
+    };
+    const start = async (...args) => {
+      await forgetDeliveries();
+      await boot(...args);
+    };
+
+    async function switchKeepsDraft() {
+      await start(390, reply);
+      await attach();
+      await evalJs('type147("left middle right", 5, 11)');
+      await sleep(300);
+      await switchTo('chat147-1');
+      assert.deepStrictEqual(await draft(), ['', 0, 0, false], '#147 another session opens with its own empty box');
+      await evalJs('type147("second thought", 6)');
+      await sleep(300);
+      // Back to the list and into the first session again: its text, its file and the selection in the middle return.
+      await tap('#view-chat [data-phone-back]');
+      await wait('shown147(q147("#view-sessions.active"))', 'Sessions');
+      await press('#sessions-full-list [data-session-id="chat147-0"] .sess-title');
+      await wait('q147("#phone-thread").dataset.thread === "chat147-0"', 'the first session again');
+      await sleep(300);
+      assert.deepStrictEqual(await draft(), ['left middle right', 5, 11, true], '#147 a draft returns with its file and its selection');
+      await switchTo('chat147-1');
+      assert.deepStrictEqual(await draft(), ['second thought', 6, 6, false], '#147 the other draft keeps its own caret');
+      assert.deepStrictEqual(await sends(), [], '#147 switching sends nothing');
+    }
+
+    // The PC may have taken a prompt whose answer never came back. Nothing is sent again before that is checked.
+    async function uncertainSend(pcHasIt) {
+      // With a bridge address the page reads this fixture's transcript, as it reads a PC's.
+      await start(390, { ...reply, customBridgeUrl: baseUrl });
+      await page(() => {
+        type147('ship it once');
+        window.__THEO_TEST_QUARANTINE_RES = async cmd => {
+          commands147.push(structuredClone(cmd));
+          if (cmd.type === 'send' && commands147.filter(c => c.type === 'send').length === 1) throw Error('Fixture link dropped');
+          return { ok: true, mode: 'local_ws', out: { ok: true, threadId: cmd.threadId || 'sent147' } };
+        };
+        // Check and Restore sit on the prompt's own status row or on the note above the message box.
+        window.action147 = name => {
+          const row = q147('#chat-stream [data-delivery-cmd] [data-delivery-action="' + name + '"]');
+          if (shown147(row) && !row.disabled) return row;
+          const note = q147('#phone-send-note-act');
+          return shown147(note) && !note.disabled && new RegExp(name, 'i').test(note.innerText) ? note : null;
+        };
+        window.told147 = () => [q147('#chat-stream [data-delivery-cmd]')?.innerText || '',
+          shown147(q147('#phone-send-note')) ? q147('#phone-send-note').innerText : ''].join('\n');
+      });
+      const act = async name => {
+        const p = await page(name => {
+          const el = action147(name);
+          if (!el) return null;
+          el.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+          const b = el.getBoundingClientRect();
+          const x = b.x + b.width / 2, y = b.y + b.height / 2;
+          return { x, y, hit: el.contains(document.elementFromPoint(x, y)) };
+        }, name);
+        assert.ok(p?.hit, '#147 reachable ' + name + ' ' + JSON.stringify(p));
+        await touch(p);
+        await sleep(200);
+      };
+      await tap('#composer-send-btn');
+      await wait('!!action147("check")', 'an unconfirmed send offers a check');
+      const waiting = await evalJs('told147()');
+      assert.match(waiting, /waiting|checking|unconfirmed/i);
+      assert.doesNotMatch(waiting, /\bsent\b|received|delivered/i, '#147 no success before the computer confirms');
+      assert.ok(!await evalJs('!!action147("restore")'), '#147 no resend path while the first check runs');
+      assert.ok((await transcript()).includes('ship it once') && await evalJs('input147.value === ""'), '#147 the prompt stays on screen, out of the box');
+      const settled = '!action147("check") && !action147("restore") && !q147(' + JSON.stringify(status) + ')';
+      if (pcHasIt) {
+        // The transcript on the computer holds the prompt. One check settles it, with no second send.
+        srv.mockThreadHandler = sp => ({ ...threads[sp.get('id')], messages: [...threads[sp.get('id')].messages,
+          { id: 'u147-kept', role: 'user', text: 'ship it once', createdAt: new Date(Date.now() + 1000).toISOString() }] });
+        await act('check');
+        await wait(settled, 'the check finds the prompt on the computer');
+        assert.strictEqual((await transcript()).split('ship it once').length - 1, 1, '#147 a confirmed prompt shows once');
+        assert.deepStrictEqual(await sends(), [[rows[0].id, 'ship it once', '']], '#147 a check never sends again');
+        return;
+      }
+      // The computer does not have it. The check finds nothing and the half-minute wait runs out (the page clock is
+      // moved on): still one send, the prompt still on screen, and no success claimed.
+      await act('check');
+      await sleep(600);
+      await evalJs('(() => { const now = Date.now; Date.now = () => now() + 31000; })()');
+      for (let n = 0; n < 60 && !/unconfirmed/i.test(await evalJs('told147()')); n++) await sleep(200);
+      await sleep(400);
+      const unanswered = await evalJs('told147()');
+      assert.match(unanswered, /unconfirmed/i, '#147 an unanswered check ends as unconfirmed');
+      assert.doesNotMatch(unanswered, /\bsent\b|received|delivered/i);
+      assert.ok((await transcript()).includes('ship it once'), '#147 an unconfirmed prompt stays readable');
+      assert.deepStrictEqual(await sends(), [[rows[0].id, 'ship it once', '']], '#147 nothing is resent on its own');
+      // Whether the prompt may be taken back while unconfirmed is the app's rule. Where it may, taking it back and
+      // sending is the owner's own second send. Where it may not, the check stays offered.
+      if (!await evalJs('!!action147("restore")')) {
+        assert.ok(await evalJs('!!action147("check")'), '#147 an unconfirmed prompt with no way back keeps its check');
+        return;
+      }
+      await act('restore');
+      await wait('input147.value === "ship it once" && ' + settled, 'Restore draft returns the prompt');
+      await tap('#composer-send-btn');
+      await wait('commands147.filter(c => c.type === "send").length === 2', 'the owner sends again');
+      await sleep(400);
+      const ids = await evalJs('commands147.filter(c => c.type === "send").map(c => c.cmdId)');
+      assert.ok(ids[0] && ids[1] && ids[0] !== ids[1] && (await sends()).length === 2, '#147 one new command for the owner\'s resend: ' + ids);
+    }
+
+    // A slow send is refused after the owner moved on. The text and file go back to the session they were written for.
+    async function refusedAfterSwitch() {
+      await start(390, reply);
+      await attach();
+      await page(() => {
+        type147('needs the file');
+        window.__THEO_TEST_QUARANTINE_RES = cmd => {
+          commands147.push(structuredClone(cmd));
+          if (cmd.type !== 'send') return Promise.resolve({ ok: true, mode: 'local_ws', out: { ok: true } });
+          return new Promise(done => { window.refuse147 = () => done({ ok: false, error: 'Computer busy' }); });
+        };
+      });
+      await tap('#composer-send-btn');
+      await wait('typeof window.refuse147 === "function"', 'a slow send in flight');
+      assert.doesNotMatch(await text(status), /\bsent\b|received|delivered/i, '#147 a send in flight is not shown as sent');
+      await switchTo('chat147-1');
+      await evalJs('type147("other work", 3)');
+      await sleep(300);
+      await evalJs('refuse147()');
+      await sleep(600);
+      assert.deepStrictEqual(await draft(), ['other work', 3, 3, false], '#147 a refusal elsewhere leaves this box alone');
+      await switchTo('chat147-0');
+      await wait('q147("#composer-input").value === "needs the file"', 'the refused prompt is back in its own session');
+      assert.match(await text('#composer-attachments'), /proof\.txt/);
+      assert.ok(await visible('#composer-send-btn'), '#147 Send shows for the returned draft');
+      assert.deepStrictEqual(await sends(), [[rows[0].id, 'needs the file', 'proof.txt']], '#147 a refused send is not retried');
+    }
+
+    // Two computers could take a new session. The app asks and sends nothing until the owner chooses.
+    async function ambiguousDestination() {
+      const office = { ...pc, id: 'pc147b', name: 'Office', local: false };
+      const fleet = { devices: [pc, office], providersByDevice: { [office.id]: state.providers },
+        workspaces: [{ ...state.workspaces[0], deviceId: pc.id },
+          { id: 'Atlas-office', name: 'Atlas', path: 'D:/fixture/Atlas', deviceId: office.id }] };
+      await start(390, {}, rows, fleet);
+      await startDraft();
+      assert.match(await text('#phone-route-label'), /choose/i, '#147 the draft says a destination is needed');
+      await evalJs('type147("which computer")');
+      await tap('#composer-send-btn');
+      await wait('shown147(q147("#phone-send-note"))', 'the send is held for a destination');
+      assert.match(await text('#phone-send-note-text'), /choose a computer/i);
+      await inlineRemedy('Choose destination');
+      assert.deepStrictEqual([await evalJs('commands147'), await evalJs('input147.value')], [[], 'which computer'],
+        '#147 nothing is sent while two computers could take it');
+      await tap('#phone-send-note-act');
+      await wait('shown147(q147("#composer-device-select"))', 'the remedy opens the destination');
+      await page(id => {
+        const device = q147('#composer-device-select');
+        device.value = id;
+        device.dispatchEvent(new Event('change', { bubbles: true }));
+      }, office.id);
+      await closeSetup();
+      assert.match(await text('#phone-route-label'), /Office/);
+      await tap('#composer-send-btn');
+      await wait('commands147.length > 0', 'send to the chosen computer');
+      await sleep(300);
+      assert.deepStrictEqual(await evalJs('commands147.filter(c => c.type === "send").map(c => [c.newSession, c.targetDeviceId, c.prompt])'),
+        [[true, office.id, 'which computer']], '#147 one send, to the computer the owner chose');
+
+      // One computer when the draft starts, so one tap is enough. A second one appearing, or the first one dropping,
+      // never moves the draft to another computer.
+      await start(390);
+      await startDraft();
+      await evalJs('type147("stay on Studio")');
+      await page((pc, office) => {
+        const test = window.__theoTestWs;
+        test.getState().devices = [pc, office];
+        test.renderAll();
+      }, pc, office);
+      await sleep(300);
+      assert.match(await text('#phone-route-label'), /Studio/, '#147 the draft keeps the computer it started on');
+      await page(id => {
+        const test = window.__theoTestWs;
+        test.getState().devices.find(d => d.id === id).local = false;
+        test.setFleetDeviceOnline(id, false);
+        test.renderAll();
+      }, pc.id);
+      await sleep(300);
+      await tap('#composer-send-btn');
+      await wait('shown147(q147("#phone-send-note"))', 'the send is held while its computer is away');
+      assert.match(await text('#phone-send-note-text'), /unavailable|reconnect|offline/i);
+      assert.deepStrictEqual([await evalJs('commands147'), await evalJs('input147.value')], [[], 'stay on Studio'],
+        '#147 a draft is never rerouted to another computer on its own');
+    }
+
     // Measure the painted arrow relative to the letters, not the full-width
     // switch target. The header's right edge can be a long way from a short title.
     async function checkChevron(switchable) {
@@ -662,13 +886,23 @@ module.exports = {
       for (const width of [390, 768]) await rapidTap(width);
       await queued();
       await queuedDraft();
-      console.log('[PASS] Adversarial #147: phone setup, title, insertion, voice, context, routing, recovery and rapid Send taps');
+      const uncertainFound = () => uncertainSend(true), uncertainMissing = () => uncertainSend(false);
+      const failed = [];
+      for (const test of [switchKeepsDraft, uncertainFound, uncertainMissing, refusedAfterSwitch, ambiguousDestination]) {
+        try {
+          await test();
+        } catch (err) {
+          console.error('#147', test.name, err.stack);
+          failed.push(test.name);
+        }
+      }
+      assert.deepStrictEqual(failed, [], '#147 failed Wave 3 scenarios');
+      console.log('[PASS] Adversarial #147: phone setup, title, insertion, voice, context, routing, recovery and rapid Send taps, drafts across a switch, unconfirmed and refused sends, and a choice between two computers');
     } finally {
       [srv.mockStatePayload, srv.mockThreadHandler] = previous;
       await send('Emulation.setTouchEmulationEnabled', { enabled: false });
       await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-      await send('Page.navigate', { url: baseUrl + '/manifest.json' });
-      await sleep(200);
+      await forgetDeliveries().catch(() => {});
       await evalJs('(' + function clear() {
         sessionStorage.removeItem('theo_pinned_nav_v1');
         for (const key of ['theo_composer_drafts_v1', 'theo_remote_prefs_v1', 'theo_remote_cache_v3',
