@@ -129,6 +129,8 @@ Use **Menu → Settings & devices** for appearance and open **Diagnostics** ther
 
 ## Files, Git and tasks
 
+In **Files & Preview**, conversation updates keep your place while you read a document, spreadsheet, slide deck, image, source file or diff. Opening a different file starts at the top unless the link points to a specific line.
+
 On a phone, open **••• → Files & Preview** in the conversation. Choose **Git** to see the working tree. Deleted files can still have a diff. Use **Back** or close the preview to return to the same line in the conversation. The actions after the changed files prepare a message for review or a commit. You can edit the message before sending it.
 
 While work is running, **••• → Tasks** shows the running count. You can also open **Tasks** in Files & Preview. Check the task and conversation named in the confirmation before tapping **Stop**. When you stop work across multiple conversations, check the number of tasks and conversations first. If the task list changes or the computer goes offline, refresh before trying again.

@@ -95,8 +95,21 @@ module.exports = {
           return new Response('{}', { status: 403 });
         }
         if (u.pathname === '/api/studio-capabilities') return Response.json({ ok: true, workspace: ws });
+        if (u.pathname === '/api/deliverable-preview' && ['notes.md', 'next.md'].includes(u.searchParams.get('path'))) {
+          return Response.json({ ok: true, kind: 'markdown', file: u.searchParams.get('path'),
+            renderedHtml: '<p>Reading a long plan</p>'.repeat(180) + (window.append149 || '') });
+        }
+        if (u.pathname === '/api/deliverable-preview' && u.searchParams.get('path') === 'table.xlsx') {
+          return Response.json({ ok: true, kind: 'spreadsheet',
+            sheets: [{ name: 'Totals', colCount: 1, grid: Array.from({ length: 150 }, (_, i) => [i]) }] });
+        }
+        if (u.pathname === '/api/deliverable-preview' && u.searchParams.get('path') === 'deck.pptx') {
+          return Response.json({ ok: true, kind: 'pptx', slides: Array(10).fill({ title: 'Long slide', bullets: Array(160).fill('Item') }) });
+        }
         if (u.pathname !== '/api/file-preview') return local(url, options);
         const path = u.searchParams.get('path');
+        if (path.startsWith('long.js')) return Response.json({ ok: true, startLine: path.includes('#') ? 200 : 0,
+          content: 'const example = 1;\n'.repeat(350), gitDiff: '+addition\n'.repeat(350) });
         if (path === paths[1]) return Response.json({ ok: false, error: 'Deleted file', gitDiff: '@@ -1 +0,0 @@\n-removed149' });
         if (path === paths[4]) return Response.json({ ok: false, error: 'File not found' });
         if (path === paths[2]) return Response.json({ ok: false, error: 'Preview unavailable' });
@@ -106,7 +119,7 @@ module.exports = {
     async function boot(width = 390, height = 844, mode = 'sessions') {
       const chat = mode !== 'sessions' && mode !== 'fleet';
       const data = structuredClone(rows);
-      const ws = mode === 'empty' ? { ...workspace, modifiedFiles: [] } : workspace;
+      const ws = mode === 'empty' ? { ...workspace, modifiedFiles: [] } : structuredClone(workspace);
       if (mode === 'multiple') data[0].bgTasks = [...tasks, { ...tasks[1], id: 'other149', summary: 'Check index' }];
       if (mode === 'batch') {
         data[0].bgTasks = tasks;
@@ -121,6 +134,7 @@ module.exports = {
         data[6].title = 'Read-only link check. Verify you can read the current workspace. Do not edit or run commands.';
         Object.assign(data[4], { status: 'working', dot: 'running', statusLabel: 'Running tests' });
       }
+      if (mode === 'document') ws.modifiedFiles.push({ path: 'notes.md', status: 'M' }, { path: 'next.md', status: 'M' });
       const snap = srv.mockStatePayload = { ok: true, generatedAt: now, device: { ...pc, role: 'host' },
         devices: [pc], rows: data, workspaces: [ws], groups: [], approvals: [],
         providers: { claude: { signedIn: true, models: ['Claude Opus 5.5'], account: { email: 'test149@example.com' } } } };
@@ -470,6 +484,72 @@ module.exports = {
       await wait('q149("#ide-inspector-body").innerText.includes("reviewed149")', 'source');
       assert.strictEqual(await text(pathLabel), files[0]);
       assert.ok(await visible(pane + ' [data-insp-copy-code]') && await visible(pane + ' [data-step-mention-file]'));
+    }
+    async function documentScroll() {
+      await boot(1440, 900, 'document');
+      await inspector();
+      await click(body + ' [data-preview-file="notes.md"]');
+      await wait('visible149(q149(".insp-doc-stage"))', 'Markdown preview');
+      const offsets = await page(() => {
+        const stage = () => q149('#ide-inspector-body .insp-doc-stage');
+        const positions = [];
+        for (const top of [350, 770, 1280]) {
+          stage().scrollTop = top;
+          window.__theoTestWs.renderAll();
+          positions.push(stage().scrollTop);
+        }
+        return positions;
+      });
+      assert.deepStrictEqual(offsets, [350, 770, 1280], '#149 live refresh keeps Markdown reading position');
+      const open = (fileTarget, viewMode, forceRefresh = false) => page((fileTarget, viewMode, forceRefresh) => {
+        window.__theoTestWs.setInspectorOpen(true, 'files', { fileTarget, viewMode, forceRefresh });
+      }, fileTarget, viewMode, forceRefresh);
+      const holds = async selector => {
+        await wait('visible149(q149(' + JSON.stringify(selector) + '))', selector);
+        assert.strictEqual(await page(sel => {
+          q149(sel).scrollTop = 900;
+          window.__theoTestWs.renderAll();
+          return q149(sel).scrollTop;
+        }, selector), 900, '#149 refresh while reading ' + selector);
+      };
+      const pills = () => page(() => all149('.insp-file-pills button').length);
+      const before = await pills();
+      await page(id => {
+        const ws = window.__theoTestWs;
+        ws.getThreadsCache()[id].messages.at(-1).toolCalls = [{ kind: 'edit', relPath: 'new.js' }];
+        ws.renderAll();
+        window.append149 = '<p id="added149">More text</p>';
+      }, id);
+      assert.strictEqual(await pills(), before + 1);
+      assert.strictEqual(await page(() => q149('.insp-doc-stage').scrollTop), 1280);
+      await open('notes.md', 'preview', true);
+      await wait('!!q149("#added149")', 'updated Markdown');
+      assert.strictEqual(await page(() => q149('.insp-doc-stage').scrollTop), 1280);
+      await click(body + ' [data-preview-file="next.md"]');
+      await wait('q149(".insp-deliverable-label")?.innerText.includes("next.md")', 'second document');
+      assert.strictEqual(await page(() => q149('.insp-doc-stage').scrollTop), 0);
+      const lineVisible = () => page(() => {
+        const box = q149('.insp-code-surface'), line = box.querySelector('.is-hl');
+        const rect = box.getBoundingClientRect(), row = line.getBoundingClientRect();
+        return box.scrollTop > 0 && line.dataset.ln === '200' && row.top >= rect.top && row.bottom <= rect.bottom;
+      });
+      await open('long.js#L200', 'source');
+      await wait('!!q149(".insp-code-row.is-hl")', 'source line');
+      assert.ok(await lineVisible());
+      await holds('.insp-code-surface');
+      await open('long.js#L200', 'source');
+      assert.ok(await lineVisible(), 'repeat navigation after scrolling away');
+      await open('long.js', 'diff');
+      await holds('.insp-code-surface:has(.insp-diff-pre)');
+      await open('long.js', 'source');
+      assert.strictEqual(await page(() => q149('.insp-code-surface').scrollTop), 0);
+      await open('table.xlsx', 'preview');
+      await holds('.insp-sheet-grid-wrap');
+      await open('deck.pptx', 'preview');
+      await holds('.insp-ooxml-card');
+      await page(() => q149('[data-insp-dlv-deck-mode="all"]').click());
+      await wait('all149(".insp-ooxml-card").length === 10', 'all slides');
+      await holds('.insp-deck-stage');
     }
     async function previews() {
       await boot(1440, 900, 'inspector');
@@ -957,7 +1037,7 @@ module.exports = {
     }
     try {
       const errors = [];
-      for (const test of [sessions, themes, largeText, menus, navigation, reading, readingHolds, previews, git, taskList, phoneFiles, phoneNoTasks, phoneTasks, refusedTaskStop, concurrentStops, stopOutcomes, desktopStops, accountsAndComputers, toolMatrix]) {
+      for (const test of [sessions, themes, largeText, menus, navigation, reading, readingHolds, documentScroll, previews, git, taskList, phoneFiles, phoneNoTasks, phoneTasks, refusedTaskStop, concurrentStops, stopOutcomes, desktopStops, accountsAndComputers, toolMatrix]) {
         try {
           await test();
           assert.deepStrictEqual(await evalJs('actions149'), [], '#149 fixture actions');

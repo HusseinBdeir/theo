@@ -12,7 +12,35 @@
   let activeInspectorFileTarget = '';
   let activeInspectorSessionId = '';
   let activeInspectorAgentId = '';
-  let lastScrolledInspectorHlKey = '';
+  // Chat updates also render the inspector. Keep its live scroller (including
+  // selection and wheel momentum) when only the surrounding UI changed.
+  const readingSurfaces = new WeakMap();
+  function renderReadingSurface(body, key, pills, html, selector) {
+    const current = body.querySelector(selector);
+    const previous = readingSurfaces.get(current);
+    const sameView = previous?.key === key;
+    if (sameView && previous.html === html) {
+      if (previous.pills !== pills) {
+        body.querySelector(':scope > .insp-file-pills')?.remove();
+        if (pills) body.insertAdjacentHTML('afterbegin', pills);
+        previous.pills = pills;
+      }
+      return;
+    }
+
+    const top = sameView ? current.scrollTop : 0;
+    const left = sameView ? current.scrollLeft : 0;
+    body.innerHTML = pills + html;
+    const surface = body.querySelector(selector);
+    if (!surface) return;
+    readingSurfaces.set(surface, { key, pills, html });
+    if (sameView) {
+      surface.scrollTop = top;
+      surface.scrollLeft = left;
+    } else if (surface.classList.contains('insp-code-surface')) {
+      surface.querySelector(':scope > .insp-code-row.is-hl')?.scrollIntoView({ block: 'center' });
+    }
+  }
   let inspectorFetchSeq = 0;
   let activeDeliverablePage = 1;
   let activeDeliverableDeckMode = 'single';
@@ -1551,6 +1579,10 @@
     const rowPre = (S.appState?.rows || []).find((r) => r && r.id === sidPre) || null;
     if (opts.fileTarget !== undefined) {
       activeInspectorFileTarget = String(opts.fileTarget || '');
+      // An explicit line link should jump again even after scrolling away.
+      if (parsePreviewTargetClient(activeInspectorFileTarget).startLine) {
+        readingSurfaces.delete(S.$('ide-inspector-body')?.querySelector(':scope > .insp-code-surface'));
+      }
       applyRestoredDeliverableViewState(activeInspectorFileTarget, rowPre);
       if (opts.viewMode && ['preview', 'source', 'diff'].includes(opts.viewMode)) {
         S.prefs.inspectorViewMode = opts.viewMode;
@@ -1983,7 +2015,8 @@
             mdBodyHtml = `<pre class="mono">${S.esc(delivCached.sourceHtml || '')}</pre>`;
           }
           const mdBarHtml = `<div class="insp-deliverable-bar"><span class="insp-deliverable-label">${S.esc(delivCached.file || displayPath)} · Markdown</span><span class="insp-deliverable-grp">${canOpenBridgeApp ? `<button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(actionPath)}">Open App</button>` : ''}</span></div>`;
-          bodyEl.innerHTML = `${pillsHtml}<div class="insp-deliverable-stage">${mdBarHtml}<div class="insp-doc-stage"><div class="insp-doc-card">${fmHtml}<div class="md-body">${mdBodyHtml}</div></div></div></div>`;
+          renderReadingSurface(bodyEl, cacheKey, pillsHtml,
+            `<div class="insp-deliverable-stage">${mdBarHtml}<div class="insp-doc-stage"><div class="insp-doc-card">${fmHtml}<div class="md-body">${mdBodyHtml}</div></div></div></div>`, ':scope > .insp-deliverable-stage > .insp-doc-stage');
           return;
         }
         if (deliverableKind === 'image') {
@@ -2000,7 +2033,8 @@
               </span>
             </div>
           `;
-          bodyEl.innerHTML = `${pillsHtml}<div class="insp-deliverable-stage">${imgBarHtml}<div class="insp-deck-stage"><div class="insp-page-card"${widthStyle}><img src="${S.esc(delivCached.imageDataUri || '')}" alt="${S.esc(delivCached.file || displayPath)}"${imgStyle}><div class="insp-page-cap">${S.esc(delivCached.file || displayPath)}</div></div></div></div>`;
+          renderReadingSurface(bodyEl, cacheKey, pillsHtml,
+            `<div class="insp-deliverable-stage">${imgBarHtml}<div class="insp-deck-stage"><div class="insp-page-card"${widthStyle}><img src="${S.esc(delivCached.imageDataUri || '')}" alt="${S.esc(delivCached.file || displayPath)}"${imgStyle}><div class="insp-page-cap">${S.esc(delivCached.file || displayPath)}</div></div></div></div>`, ':scope > .insp-deliverable-stage > .insp-deck-stage');
           return;
         }
         if (deliverableKind === 'spreadsheet') {
@@ -2043,7 +2077,8 @@
             }
             bodyRowsHtml += `<tr>${tds}</tr>`;
           }
-          bodyEl.innerHTML = `${pillsHtml}<div class="insp-deliverable-stage"><div class="insp-deliverable-bar"><span class="insp-deliverable-label">${S.esc(delivCached.file || displayPath)} · ${sh.totalRowsInSheet || maxRows} rows</span><span class="insp-deliverable-grp"><button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(actionPath)}">Open in Excel</button></span></div><div class="insp-sheet-tabs">${tabsHtml}</div><div class="insp-sheet-grid-wrap"><table class="insp-sheet-grid"><thead>${hdrCols}</thead><tbody>${bodyRowsHtml}</tbody></table></div></div>`;
+          renderReadingSurface(bodyEl, `sheet:${idx}:${cacheKey}`, pillsHtml,
+            `<div class="insp-deliverable-stage"><div class="insp-deliverable-bar"><span class="insp-deliverable-label">${S.esc(delivCached.file || displayPath)} · ${sh.totalRowsInSheet || maxRows} rows</span><span class="insp-deliverable-grp"><button type="button" class="insp-mini-btn" data-insp-dlv-app="${S.esc(actionPath)}">Open in Excel</button></span></div><div class="insp-sheet-tabs">${tabsHtml}</div><div class="insp-sheet-grid-wrap"><table class="insp-sheet-grid"><thead>${hdrCols}</thead><tbody>${bodyRowsHtml}</tbody></table></div></div>`, ':scope > .insp-deliverable-stage > .insp-sheet-grid-wrap');
           return;
         }
         if (
@@ -2081,7 +2116,8 @@
               })
               .join('');
           }
-          bodyEl.innerHTML = `${pillsHtml}<div class="insp-deliverable-stage">${wordBarHtml}<div class="insp-doc-stage"><div class="insp-doc-card"><div class="md-body">${docInnerHtml}</div></div></div></div>`;
+          renderReadingSurface(bodyEl, cacheKey, pillsHtml,
+            `<div class="insp-deliverable-stage">${wordBarHtml}<div class="insp-doc-stage"><div class="insp-doc-card"><div class="md-body">${docInnerHtml}</div></div></div></div>`, ':scope > .insp-deliverable-stage > .insp-doc-stage');
           return;
         }
         // PDF, Word-PDF, or PPTX deck stage
@@ -2169,7 +2205,9 @@
         const thumbsHtml = !delivCached.blobUrl && pageCount > 1
           ? `<div class="insp-thumb-strip">${Array.from({ length: pageCount }, (_, i) => i + 1).map((pNum) => `<button type="button" class="insp-thumb-btn${pNum === curPage ? ' active' : ''}" data-insp-dlv-page="${pNum}">${pNum}</button>`).join('')}</div>`
           : '';
-        bodyEl.innerHTML = `${pillsHtml}<div class="insp-deliverable-stage">${barHtml}${stageHtml}${thumbsHtml}</div>`;
+        const pageView = !delivCached.blobUrl && activeDeliverableDeckMode === 'all' ? 'all' : curPage;
+        renderReadingSurface(bodyEl, `deck:${pageView}:${cacheKey}`, pillsHtml,
+          `<div class="insp-deliverable-stage">${barHtml}${stageHtml}${thumbsHtml}</div>`, ':scope > .insp-deliverable-stage > :is(.insp-deck-stage, .insp-html-frame)');
         return;
       }
 
@@ -2219,7 +2257,8 @@
       }
 
       if (effectiveMode === 'diff' && hasDiff) {
-        bodyEl.innerHTML = `${pillsHtml}<div class="insp-code-surface"><pre class="insp-diff-pre mono">${formatInspectorDiffHtml(diffText)}</pre></div>`;
+        renderReadingSurface(bodyEl, `diff:${cacheKey}`, pillsHtml,
+          `<div class="insp-code-surface"><pre class="insp-diff-pre mono">${formatInspectorDiffHtml(diffText)}</pre></div>`, ':scope > .insp-code-surface');
         return;
       }
 
@@ -2228,8 +2267,8 @@
         : (delivCached?.sourceHtml || '');
       const rawLines = String(sourceContent).replace(/\r\n/g, '\n').split('\n');
       const maxRenderLines = 900;
-      const hlStart = Number(parsed.startLine || cached?.startLine || 0);
-      const hlEnd = Math.max(hlStart, Number(parsed.endLine || cached?.endLine || hlStart));
+      const hlStart = Number(parsed.startLine || 0);
+      const hlEnd = Math.max(hlStart, Number(parsed.endLine || hlStart));
       let sliceStart = 0;
       if (rawLines.length > maxRenderLines && hlStart > maxRenderLines - 80) {
         sliceStart = Math.max(0, hlStart - 120);
@@ -2246,16 +2285,9 @@
         cached?.truncated || rawLines.length > maxRenderLines
           ? `<div class="meta-timestamp tabular" style="padding:2px 4px">Showing lines ${sliceStart + 1}–${sliceStart + visibleLines.length} of ${cached?.lineCount || rawLines.length}</div>`
           : '';
-      bodyEl.innerHTML = `${pillsHtml}<div class="insp-code-surface">${rowsHtml}</div>${truncNote}`;
+      renderReadingSurface(bodyEl, `source:${cacheKey}#${hlStart}-${hlEnd}`, pillsHtml,
+        `<div class="insp-code-surface">${rowsHtml}</div>${truncNote}`, ':scope > .insp-code-surface');
 
-      const hlScrollKey = `${cacheKey}#${hlStart}-${hlEnd}`;
-      if (hlStart > 0 && lastScrolledInspectorHlKey !== hlScrollKey) {
-        lastScrolledInspectorHlKey = hlScrollKey;
-        const firstHl = bodyEl.querySelector('.insp-code-row.is-hl');
-        if (firstHl) {
-          firstHl.scrollIntoView({ block: 'center' });
-        }
-      }
       return;
     }
 
