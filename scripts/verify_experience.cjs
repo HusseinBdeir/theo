@@ -3964,6 +3964,17 @@ async function runExperienceGate(opts = {}) {
         prefs: {theme:'dark', sound:false, activeTab:'chat', selectedThreadId:'__home__',
           composerMode:'reply', openEditorTabs:[...fixture.openTabs], collapsedQuotaCards:{}}
       });
+      // Opening Chat binds the draft and schedules a save after 400 ms.
+      // Finish that save before the guide test installs its sentinel draft.
+      const chat = await cdp.send('Runtime.evaluate', {
+        expression: `(async () => {
+          const active = () => document.getElementById('view-chat')?.classList.contains('active');
+          if (!active()) document.querySelector('.dock-btn[data-tab="chat"]')?.click();
+          await new Promise(resolve => setTimeout(resolve, 550));
+          return active();
+        })()`, awaitPromise:true, returnByValue:true
+      }, sessionId);
+      assert.equal(chat.result.value, true, 'Chat must be active for the model guide');
       await require('./pwa_checks/141-model-guide.cjs').run({assert, async evalJs(expression) {
         const out = await cdp.send('Runtime.evaluate', {
           expression, awaitPromise:true, returnByValue:true
