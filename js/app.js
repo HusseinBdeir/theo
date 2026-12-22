@@ -4336,9 +4336,28 @@
   }
 
   // The conversation, task panel and Files sheet share one confirmation for the current target.
+  const pendingTaskStops = new Set();
+
+  async function withPendingStops(ids, run) {
+    if (ids.some(id => pendingTaskStops.has(id))) return;
+    for (const id of ids) pendingTaskStops.add(id);
+    try {
+      await run();
+    } finally {
+      for (const id of ids) pendingTaskStops.delete(id);
+    }
+  }
+
+  async function stopSessionTasks(sid, taskId, provider) {
+    if (!confirmTaskStop(sid, taskId, provider)) return;
+    await withPendingStops([sid], () => taskId
+      ? S.cancelSingleBgTask(sid, taskId, provider)
+      : S.cancelAllSessionBgTasks(sid, provider));
+  }
+
   function confirmTaskStop(sid, taskId, provider) {
     const row = (appState?.rows || []).find(r => r.id === sid);
-    if (isPinLocked()) return false;
+    if (isPinLocked() || pendingTaskStops.has(sid)) return false;
     if (!row || row.archived || (provider && row.provider && provider !== row.provider) ||
         S.isSurfaceOffline?.() || S.isRowHostOffline?.(row)) {
       showToast('Refresh the connection and task list before stopping work.');
@@ -5772,7 +5791,9 @@
           if (!bgActBtn.isConnected || !bgActBtn.dataset.sessId) return;
           if (S.isPhoneHome() && bgActBtn.closest('#bg-tasks-popover, #chat-live-bgtasks, #ide-inspector-pane') &&
               sid !== prefs.selectedThreadId) return;
-          if (!confirmTaskStop(sid, act === 'stop-task' ? tid : null, prov)) return;
+          if (act === 'stop-task' && !tid) return;
+          await stopSessionTasks(sid, act === 'stop-task' ? tid : null, prov);
+          return;
         }
         if (act === 'stop-task' && sid && tid) {
           await S.cancelSingleBgTask(sid, tid, prov);
@@ -5805,22 +5826,24 @@
               return { id: r.id, provider: r.provider, device: r.deviceId, count: runningCount,
                 tasks: runningTasks.map(t => t.fullId || t.id).sort() };
             }).filter(t => t.count > 0);
-            if (!targets.length) return;
+            if (!targets.length || targets.some(t => pendingTaskStops.has(t.id))) return;
             const total = targets.reduce((n, t) => n + t.count, 0);
             if (targets.length === 1 ? !confirmTaskStop(targets[0].id, null, targets[0].provider)
               : !window.confirm(`Stop all ${total} running tasks across ${targets.length} conversations in this view?`)) return;
-            for (const target of targets) {
-              const row = appState?.rows?.find(r => r.id === target.id);
-              if (isPinLocked() || S.isSurfaceOffline?.()) return;
-              if (!row || row.archived || row.provider !== target.provider || row.deviceId !== target.device || S.isRowHostOffline?.(row)) continue;
-              const { runningCount, runningTasks } = S.getSessionBackgroundTasks(row, threadsCache[row.id]);
-              const ids = runningTasks.map(t => t.fullId || t.id).sort();
-              if (runningCount !== target.count || ids.length !== target.tasks.length || ids.some((id, i) => id !== target.tasks[i])) {
-                showToast('The task list changed. Skipped this conversation.');
-                continue;
+            await withPendingStops(targets.map(t => t.id), async () => {
+              for (const target of targets) {
+                const row = appState?.rows?.find(r => r.id === target.id);
+                if (isPinLocked() || S.isSurfaceOffline?.()) return;
+                if (!row || row.archived || row.provider !== target.provider || row.deviceId !== target.device || S.isRowHostOffline?.(row)) continue;
+                const { runningCount, runningTasks } = S.getSessionBackgroundTasks(row, threadsCache[row.id]);
+                const ids = runningTasks.map(t => t.fullId || t.id).sort();
+                if (runningCount !== target.count || ids.length !== target.tasks.length || ids.some((id, i) => id !== target.tasks[i])) {
+                  showToast('The task list changed. Skipped this conversation.');
+                  continue;
+                }
+                await S.cancelAllSessionBgTasks(row.id, row.provider);
               }
-              await S.cancelAllSessionBgTasks(row.id, row.provider);
-            }
+            });
             return;
           }
           for (const r of rows) {
@@ -7195,7 +7218,10 @@
     $('btn-stop-all-bgtasks')?.addEventListener('click', async () => {
       if (!prefs.selectedThreadId || S.isNewSessionMode()) return;
       const activeRow = (appState?.rows || []).find((r) => r.id === prefs.selectedThreadId);
-      if (S.isPhoneHome() && !confirmTaskStop(prefs.selectedThreadId, null, activeRow?.provider)) return;
+      if (S.isPhoneHome()) {
+        await stopSessionTasks(prefs.selectedThreadId, null, activeRow?.provider);
+        return;
+      }
       await S.cancelAllSessionBgTasks(prefs.selectedThreadId, activeRow?.provider || 'antigravity');
     });
     $('chat-stream')?.addEventListener('scroll', () => S.onChatStreamScroll?.('left'), { passive: true });

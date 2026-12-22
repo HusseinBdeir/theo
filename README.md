@@ -105,9 +105,11 @@ Use **Menu → Settings & devices** for appearance and open **Diagnostics** ther
 
 ## Files, Git and tasks
 
-Open **Files & Preview** from a conversation to inspect a path, then use **Git** to see the working tree or **Tasks** to see what is running. Deleted files can still have a diff. The actions after the changed files prepare a message for review or a commit. You can edit the message before sending it.
+On a phone, open **••• → Files & Preview** in the conversation. Choose **Git** to see the working tree. Deleted files can still have a diff. Use **Back** or close the preview to return to the same line in the conversation. The actions after the changed files prepare a message for review or a commit. You can edit the message before sending it.
 
-In **Tasks**, stopping an individual task or all running tasks asks for confirmation and names the conversation. A queued prompt on your phone has a separate **Cancel queued send** action. After cancelling, **Restore draft** brings it back without sending it.
+While work is running, **••• → Tasks** shows the running count. You can also open **Tasks** in Files & Preview. Check the task and conversation named in the confirmation before tapping **Stop**. When you stop work across multiple conversations, check the number of tasks and conversations first. If the task list changes or the computer goes offline, refresh before trying again.
+
+To withdraw a message still on your phone, use **Cancel queued send**. After cancelling, **Restore draft** brings it back without sending it.
 
 ## Session alerts
 
@@ -118,6 +120,8 @@ On a phone, choose **Menu → Alerts**. On larger screens, open the bell. Tap **
 Changes save locally and sync with the push subscription when connected. Muting a session type leaves sessions and pending requests in the session list and Inbox. Check #146 exercises the controls on a phone screen.
 
 ## Accounts & Usage
+
+On a phone, open **Menu → Accounts & usage** to compare limits and see which computers are online. If a conversation says **Offline**, open its **•••** menu to check which computer hosts it. If the phone has lost its connection, use **Menu → Reconnect**. Check that the computer is back online before resuming work.
 
 Open **•••** for **Details** and **Sort by quota**. Sorting is available when a provider has multiple accounts. Turn it off to restore manual order. In compact rows, ★ marks the default login only when the provider has multiple accounts. Open another account and choose **Set as default** to change it.
 

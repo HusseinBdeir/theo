@@ -108,6 +108,10 @@ module.exports = {
       const data = structuredClone(rows);
       const ws = mode === 'empty' ? { ...workspace, modifiedFiles: [] } : workspace;
       if (mode === 'multiple') data[0].bgTasks = [...tasks, { ...tasks[1], id: 'other149', summary: 'Check index' }];
+      if (mode === 'batch') {
+        data[0].bgTasks = tasks;
+        data[1].bgTasks = [{ ...tasks[1], id: 'other149', summary: 'Check index' }];
+      }
       if (mode === 'inspector') data[0].bgTasks = tasks;
       if (mode === 'live') Object.assign(data[0], { dot: 'running', status: 'working' });
       if (!chat) {
@@ -699,6 +703,65 @@ module.exports = {
       assert.deepStrictEqual(await evalJs('actions149'), [], '#149 declining a group stop sends nothing');
     }
 
+    async function refusedTaskStop() {
+      await boot(390, 844, 'multiple');
+      await click('#btn-chat-more', true);
+      await click('#phone-tasks', true);
+      await wait('all149(\'[data-bg-act="stop-task"][data-task-id="other149"]\').some(b => !b.closest("#chat-live-bgtasks"))', 'second task');
+      await page(() => {
+        window.stops149 = [];
+        window.confirm = msg => { confirmations149.push(msg); return true; };
+        window.__THEO_TEST_QUARANTINE_RES = async cmd => {
+          stops149.push([cmd.subAction, cmd.sessionId, cmd.taskId, cmd.targetDeviceId, cmd.liveOnly]);
+          await new Promise(resolve => { window.releaseStop149 = resolve; });
+          return { ok: false, noRetry: true, error: 'Fixture refused this stop' };
+        };
+        const button = all149('[data-bg-act="stop-task"][data-task-id="other149"]').find(b => !b.closest('#chat-live-bgtasks'));
+        button.click();
+        button.click();
+        q149('#btn-pulse-stop-all-bg').click();
+      });
+      await wait('typeof releaseStop149 === "function"', 'mock stop in flight');
+      await evalJs('releaseStop149()');
+      await wait('q149("#toast-stack")?.innerText.trim()', 'stop result');
+      assert.strictEqual(await evalJs('confirmations149.length'), 1, '#149 no second confirmation during the same stop');
+      const result = await page(() => ({
+        toast: q149('#toast-stack')?.innerText || '',
+        running: all149('[data-bg-act="stop-task"]').filter(b => !b.closest('#chat-live-bgtasks') && !b.disabled).map(b => b.dataset.taskId).sort()
+      }));
+      assert.doesNotMatch(result.toast, /stopped background task/i);
+      assert.match(result.toast, /refused|failed|could not|unable|not confirmed|couldn.t/i, '#149 a failed stop is explained');
+      assert.deepStrictEqual(result.running, ['live149', 'other149'], '#149 a failed command leaves both running tasks reachable');
+      assert.deepStrictEqual(await evalJs('stops149'), [['cancelBgTask', id, 'other149', pc.id, true]],
+        '#149 one live-only stop for the selected task on the right PC, never queued');
+    }
+
+    async function concurrentStops() {
+      await boot(390, 844, 'batch');
+      await page(() => {
+        window.batch149 = [];
+        window.confirm = msg => { confirmations149.push(msg); return true; };
+        window.__THEO_TEST_QUARANTINE_RES = async cmd => {
+          batch149.push([cmd.subAction, cmd.sessionId]);
+          if (batch149.length === 1) await new Promise(resolve => { window.finish149 = resolve; });
+          return { ok: false, noRetry: true, error: 'Fixture refused this stop' };
+        };
+        q149('#btn-pulse-stop-all-bg').click();
+      });
+      await wait('typeof finish149 === "function"', 'first stop in the batch');
+      await page(() => {
+        q149('#btn-pulse-stop-all-bg').click();
+        q149('#btn-stop-all-bgtasks').click();
+        finish149();
+      });
+      await wait('batch149.length >= 2', 'second stop in the batch');
+      const prompts = await evalJs('confirmations149');
+      assert.strictEqual(prompts.length, 1, '#149 one confirmation for the entire batch');
+      assert.match(prompts[0], /2 running tasks across 2 conversations/);
+      assert.deepStrictEqual(await evalJs('batch149.slice().sort()'), rows.slice(0, 2).map(r => ['cancelAllBgTasks', r.id]),
+        '#149 each conversation in the confirmed scope gets a single command');
+    }
+
     async function phoneNoTasks() {
       await boot(390, 844, 'empty');
       await click('#btn-chat-more', true);
@@ -782,7 +845,7 @@ module.exports = {
     }
     try {
       const errors = [];
-      for (const test of [sessions, themes, largeText, menus, navigation, reading, readingHolds, previews, git, taskList, phoneFiles, phoneNoTasks, phoneTasks, accountsAndComputers, toolMatrix]) {
+      for (const test of [sessions, themes, largeText, menus, navigation, reading, readingHolds, previews, git, taskList, phoneFiles, phoneNoTasks, phoneTasks, refusedTaskStop, concurrentStops, accountsAndComputers, toolMatrix]) {
         try {
           await test();
           assert.deepStrictEqual(await evalJs('actions149'), [], '#149 fixture actions');
