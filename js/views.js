@@ -8563,7 +8563,7 @@
         sessCompactBtn.id = 'btn-sess-compact-rows';
         sessCompactBtn.className = 'sess-action-btn sess-compact-rows-btn';
         sessCompactBtn.dataset.toggleCompactRows = '1';
-        sessCompactBtn.innerHTML = `${S.UI_ICONS.compactRows || ''}<span class="sess-compact-rows-lbl">Compact rows</span>`;
+        S.domPatch.setHtml(sessCompactBtn, `${S.UI_ICONS.compactRows || ''}<span class="sess-compact-rows-lbl">Compact rows</span>`);
         sessSmartFoldBtn.before(sessCompactBtn);
       }
       if (sessCompactBtn) {

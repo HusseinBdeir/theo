@@ -7060,7 +7060,7 @@
             : 'Title locked (updated Hub required to resume automatic naming)';
           hdrLockBtn.dataset.microTip = tip;
           hdrLockBtn.setAttribute('aria-label', tip);
-          hdrLockBtn.innerHTML = S.UI_ICONS.lock || '';
+          S.domPatch.setHtml(hdrLockBtn, S.UI_ICONS.lock || '');
         }
       }
     }
@@ -7091,12 +7091,12 @@
             moreLockBtn.dataset.sessTitleAct = 'resume';
             moreLockBtn.disabled = false;
             moreLockBtn.setAttribute('aria-disabled', 'false');
-            moreLockBtn.innerHTML = '<span>Resume automatic naming</span>';
+            S.domPatch.setHtml(moreLockBtn, '<span>Resume automatic naming</span>');
           } else {
             moreLockBtn.dataset.sessTitleAct = 'lock';
             moreLockBtn.disabled = false;
             moreLockBtn.setAttribute('aria-disabled', 'false');
-            moreLockBtn.innerHTML = '<span>Lock title</span>';
+            S.domPatch.setHtml(moreLockBtn, '<span>Lock title</span>');
           }
         }
       }

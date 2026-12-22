@@ -865,7 +865,7 @@
           lockMarkEl = document.createElement('span');
           lockMarkEl.className = 'ide-tab-lock';
           lockMarkEl.setAttribute('aria-hidden', 'true');
-          lockMarkEl.innerHTML = S.UI_ICONS.lock || '';
+          S.domPatch.setHtml(lockMarkEl, S.UI_ICONS.lock || '');
           if (titleEl) tabEl.insertBefore(lockMarkEl, titleEl);
           else tabEl.append(lockMarkEl);
         } else if (titleEl && lockMarkEl.nextElementSibling !== titleEl && lockMarkEl.nextElementSibling !== tabEl.querySelector(':scope > .ide-draft-mark')) {
@@ -5693,7 +5693,7 @@
       btn.id = 'ide-compact-rows-btn';
       btn.className = 'ide-link-pill ide-compact-rows-chip';
       btn.dataset.toggleCompactRows = '1';
-      btn.innerHTML = `${S.UI_ICONS.compactRows || ''}<span class="ide-compact-rows-label">Compact</span>`;
+      S.domPatch.setHtml(btn, `${S.UI_ICONS.compactRows || ''}<span class="ide-compact-rows-label">Compact</span>`);
       searchBox.append(btn);
     }
     if (btn) {

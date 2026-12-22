@@ -30327,7 +30327,7 @@ html:not(.compact-session-rows) #ide-sidebar-tree .ide-tree-row.has-modern-title
   padding-inline-start: 24px;
   padding-inline-end: 42px;
   box-sizing: border-box;
-  font-size: var(--fs-2xs);
+  font-size: var(--fs-xs);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -30487,7 +30487,7 @@ html.compact-session-rows .session-card .sess-title,
   color: var(--text-muted);
   background: transparent;
   border-color: transparent;
-  font-size: var(--fs-2xs);
+  font-size: var(--fs-xs);
 }
 
 .ide-search-wrap.has-query .ide-compact-rows-label {
