@@ -6,7 +6,7 @@ In **Model guide → Model performance**, choose the host that ran the work. Sta
 
 ## Early comparisons
 
-The comparison appears only when the leading benchmark candidates have a common measure and direct comparisons. A missing or day-old benchmark cache, disabled personal ranking, or missing overlap leaves the guide unchanged.
+On an updated host, the preview uses the selected dates and filters. Every comparison needs current, usable picker routes at the recorded effort, a common measure and direct comparisons. A missing or day-old benchmark cache, disabled personal ranking, or missing overlap leaves the guide unchanged.
 
 Expand **Early recommendations** to see each model's score, effort and number of independent assignments. A score of 50 on the benchmark scale means an even head-to-head result against the other candidates. Test pass rates appear separately.
 
@@ -76,7 +76,7 @@ A trusted local runner can submit a boolean `taskTest` or `retrospective` throug
 
 Run `node evaluation-store.js --dry-run` in the Hub checkout before importing a revised scanner. It reports aggregate coverage and compares unchanged sources twice without updating history. Files that change while it runs are counted separately. Keep unknowns, prior project exclusions and erased sessions intact. Run `node evaluation-store.js` to refresh when collection is enabled. Normal background imports use the same path.
 
-A local gate can supply a directly metered `subscription` object with `used` greater than zero, `unit` equal to `credits`, `requests` or `usd`, `attribution` set to `direct` and `shared` set to false. Only submit a correction count or rollback when the evidence belongs to that revision. A rollback invalidates first-pass success. A matching gate with `revert` set to true withdraws the last submitted update.
+A local gate can supply a directly metered `subscription` object with `used` greater than zero, `unit` equal to `credits`, `requests` or `usd`, `attribution` set to `direct` and `shared` set to false. Only submit a correction count or rollback when the evidence belongs to that revision. A rollback invalidates first-pass success. To correct a mistaken rollback, send a matching gate with `revert` set to true before resubmitting the verdict. Revert withdraws the last submitted update.
 
 These additional test and retrospective signals only affect previews. The automated pilot requires explicit selection. A scoped recommendation can use personal results only for eligible candidates with matching project, task, known difficulty and exact model and effort. It needs at least 15 independent assignments per candidate with a shared verified measure. Related workers and retries count together. Five-point margin checks, quality, uncertainty, recency and serious-defect checks still apply.
 
