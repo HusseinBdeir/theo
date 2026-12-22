@@ -5111,14 +5111,16 @@
       .map(({ row, task }) => {
         const provKey = S.providerOfFeature(row.provider, 'provider_ui_label');
         const stInfo = getBgStateBadgeInfo(task.state, task);
-        const expl = task.summary || task.command || task.id || 'Background task';
+        const rawExpl = String(task.summary || task.command || task.id || '').trim();
+        const expl = (rawExpl && S.redactSessionTitleSecrets ? S.redactSessionTitleSecrets(rawExpl) : rawExpl) || 'Background task';
+        const safeCmd = task.command && S.redactSessionTitleSecrets ? S.redactSessionTitleSecrets(task.command) : task.command;
         const timeStr = task.startedAt ? S.timeAgo(task.startedAt) : 'Active';
         return `
           <div class="pulse-bgtask-card">
             <div class="pulse-bgtask-top">
               <span class="pulse-bgtask-sess" data-open-bgtasks="${S.esc(row.id)}" data-session-prov="${provKey}" data-focus-task="${S.esc(task.id)}">
                 <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
-                <span class="pulse-bgtask-sess-title">${S.esc(row.title || 'Session')}</span>
+                <span class="pulse-bgtask-sess-title" dir="auto">${S.esc(S.getCanonicalSessionTitle ? S.getCanonicalSessionTitle(row, 'Session') : row.title || 'Session')}</span>
               </span>
               <span class="bg-kind-badge ${stInfo.cls}">
                 ${getBgKindSvg(task.kind)}
@@ -5126,7 +5128,7 @@
               </span>
             </div>
             <div class="pulse-bgtask-summary">${S.esc(expl)}</div>
-            ${task.command ? `<div class="pulse-bgtask-cmd mono">${S.esc(task.command)}</div>` : ''}
+            ${safeCmd ? `<div class="pulse-bgtask-cmd mono">${S.esc(safeCmd)}</div>` : ''}
             <div class="pulse-bgtask-foot">
               <span class="meta-timestamp tabular">${S.esc(task.id)} · ${S.esc(timeStr)}</span>
               <div class="pulse-bgtask-btns">
@@ -5236,10 +5238,18 @@
     const bg = tasks?.runningCount > 0;
     const active = live || run || row.directStreaming || (row.status === 'working' && !bg);
     if (active && S.isSessionActivelyRunning(row.id, {foregroundOnly:true})) {
-      const label = String(row.statusLabel || '').trim();
+      const label = S.redactSessionTitleSecrets ? S.redactSessionTitleSecrets(row.statusLabel) : String(row.statusLabel || '').trim();
       const tool = (live && frame.activeTool) || run?.activeTool;
-      const what = tool ? 'Running ' + tool : /^(running |browser |retry|reading |editing |writing |searching |testing |building |deploying )/i.test(label)
-        ? label : row.waitWatch ? 'Waiting for progress' : 'In progress';
+      const derived = S.hasModernTitleMeta?.(row) ? S.deriveSessionActivity?.(row)?.text || '' : '';
+      const what = derived
+        ? derived
+        : tool
+          ? 'Running ' + (S.redactSessionTitleSecrets ? S.redactSessionTitleSecrets(tool) : tool)
+          : /^(running |browser |retry|reading |editing |writing |searching |testing |building |deploying )/i.test(label)
+            ? label
+            : row.waitWatch
+              ? 'Waiting for progress'
+              : 'In progress';
       const started = detail?.liveActivity?.startedAt;
       const begun = row.runStartedAt || run?.startedAt || (live && frame.startedAt) ||
         (typeof started === 'number' ? started : Date.parse(started));
@@ -5646,6 +5656,12 @@
                 const sessMsgs = S.coalesceThreadMessages(S.threadsCache[a.sessionId]?.messages || []);
                 const qList = S.questionsForRequest(a, sessMsgs);
                 if (qList.length > 0) {
+                  const qRow = (S.appState?.rows || []).find((x) => x && x.id === a.sessionId);
+                  const safeQTitle = qRow && S.getCanonicalSessionTitle
+                    ? S.getCanonicalSessionTitle(qRow, 'Untitled Session')
+                    : S.cleanSafeSessionTitle
+                      ? S.cleanSafeSessionTitle(a.title, 'Untitled Session')
+                      : a.title || 'Untitled Session';
                   // One card per request, keyed by its own id: two requests of one session (parallel agents) each keep
                   // their own picks and are each answered under their own id (backlog 2026-12-10).
                   return S.renderInteractiveQuestionCardHtml({
@@ -5655,13 +5671,19 @@
                     approvalId: a.approvalId || a.sessionId,
                     selector: a.selector || '',
                     previewImagePath: a.previewImagePath || '',
-                    sessionTitle: a.title || 'Untitled Session',
+                    sessionTitle: safeQTitle,
                     showInspectBtn: true,
                     fromRequest: true,
                     questions: qList
                   });
                 }
               }
+              const appRow = (S.appState?.rows || []).find((x) => x && x.id === a.sessionId);
+              const safeApprovalTitle = appRow && S.getCanonicalSessionTitle
+                ? S.getCanonicalSessionTitle(appRow, 'Untitled Session')
+                : S.cleanSafeSessionTitle
+                  ? S.cleanSafeSessionTitle(a.title, 'Untitled Session')
+                  : a.title || 'Untitled Session';
               return `
                 <div class="approval-card" data-approval-id="${S.esc(a.id)}">
                   <div class="approval-top">
@@ -5671,7 +5693,7 @@
                     </span>
                     <span class="approval-tool-badge tabular">${S.esc(a.toolName || 'Permission')}</span>
                   </div>
-                  <div class="approval-title">${S.formatTurnMarkdown(a.title || 'Untitled Session', { inline: true })}</div>
+                  <div class="approval-title">${S.formatTurnMarkdown(safeApprovalTitle, { inline: true })}</div>
                   <div class="approval-detail mono">${S.esc(a.detail || '')}</div>
                   <div class="approval-actions">
                     ${
@@ -7058,9 +7080,10 @@
     const summary = resolveSessionCardSummary(row);
     // Phone home also covers widths 641–699 and short landscape beyond the sidebar breakpoint.
     if (!menu.classList.contains('is-phone-sheet')) {
-      menu.querySelectorAll('[data-ctx-menu-act="open-to-side"], [data-ctx-menu-act="pin-bg"], [data-ctx-menu-act="rename"], .meta-timestamp').forEach(el => el.remove());
+      menu.querySelectorAll('[data-ctx-menu-act="open-to-side"], [data-ctx-menu-act="pin-bg"], .meta-timestamp').forEach(el => el.remove());
       menu.querySelectorAll('[role="menuitem"]').forEach(el => el.removeAttribute('role'));
-      menu.insertAdjacentHTML('afterbegin', phoneSheetHead(row.title || 'Untitled Session', 'session actions'));
+      const headTitle = S.getCanonicalSessionTitle ? S.getCanonicalSessionTitle(row, 'Untitled Session') : (row.title || 'Untitled Session');
+      menu.insertAdjacentHTML('afterbegin', phoneSheetHead(headTitle, 'session actions'));
       showPhoneListSheet(menu, 'Session actions');
     }
     const head = menu.querySelector('.ctx-sheet-head');
@@ -7590,7 +7613,7 @@
         S.renderSessionsView();
         const query = S.$('sess-search-input').value;
         if (query.trim().length >= 3) S.scheduleTranscriptSearch(query, { immediate: true, provider: S.prefs.sessProvider });
-      } else if (sheet && btn.matches('[data-toggle-sess-select],[data-group-act],[data-session-storage],[data-history-toggle],[data-status-filter],#btn-sess-drafts-toggle,#btn-sess-active-toggle')) {
+      } else if (sheet && btn.matches('[data-toggle-sess-select],[data-group-act],[data-session-storage],[data-history-toggle],[data-history-title-preview]:not(:disabled),[data-history-title-undo]:not(:disabled),[data-status-filter],#btn-sess-drafts-toggle,#btn-sess-active-toggle')) {
         sheet.close();
       }
     }, true);
@@ -7755,10 +7778,17 @@
         btn.type = 'button';
         btn.dataset.switchSession = r.id;
         const title = document.createElement('strong');
-        title.textContent = r.title || 'Untitled session';
+        title.dir = 'auto';
+        title.textContent =
+          r.id === '__new__'
+            ? r.title || 'New session'
+            : S.getCanonicalSessionTitle
+              ? S.getCanonicalSessionTitle(r, 'Untitled session')
+              : r.title || 'Untitled session';
         const detail = document.createElement('small');
         const delivery = label === 'Delivery' && S.deliverySummary?.(r.id);
-        detail.textContent = r.id === '__new__' ? S.providerLabel(parked) : [delivery?.label, r.folder, r.deviceName, S.providerLabel(r.provider), !delivery && phoneState(r, requests),
+        const swState = r.id === '__new__' || delivery ? '' : phoneState(r, requests);
+        detail.textContent = r.id === '__new__' ? S.providerLabel(parked) : [delivery?.label, r.folder, r.deviceName, S.providerLabel(r.provider), swState,
           S.shortSidebarAge(S.getRowLastWorkedMs(r))].filter(Boolean).join(' · ');
         btn.append(title, detail);
         list.append(btn);
@@ -7838,7 +7868,19 @@
       ({pc:'Answer on PC', question:'Question', approval:'Approval', permission:'Permission', waiting:'Reply needed'})[request.kind] || 'Needs you';
     const rcView = !r.archived ? getReleaseContinuityView(r) : null;
     if (rcView) return rcView.badgeText;
-    if (isRowHostOffline(r)) return 'Offline';
+    if (isRowHostOffline(r) || S.isSurfaceOffline?.()) return 'Offline';
+    if (S.hasModernTitleMeta?.(r)) {
+      const derived = S.deriveSessionActivity?.(r);
+      if (derived?.text) {
+        if (S.isPhoneHome() && (derived.text === 'Failed' || derived.text === 'Interrupted') && r.unread) {
+          return derived.text + ' · Unread';
+        }
+        return derived.text;
+      }
+      if (r.unread) return 'Unread';
+      if (r.status === 'completed' || r.status === 'done') return 'Done';
+      return 'Idle';
+    }
     if (running || (!isReleaseContinuityDisplacingRunning(r) && r.status === 'working')) return 'Running';
     if (S.isPhoneHome() && /^(failed|error|interrupted)$/i.test(r.status)) {
       const outcome = String(r.status).toLowerCase() === 'interrupted' ? 'Interrupted' : 'Failed';
@@ -7846,26 +7888,45 @@
     }
     if (r.unread) return 'Unread';
     if (r.status === 'completed') return 'Done';
-    return r.statusLabel || r.status || '';
+    const fallbackStatus = String(r.statusLabel || r.status || '').trim();
+    return fallbackStatus && S.cleanSafeSessionTitle
+      ? S.cleanSafeSessionTitle(fallbackStatus, '')
+      : fallbackStatus;
   }
 
   // The Hub may shorten a generated link mid-UUID. Only unwrap this known
   // whole-title envelope. Keep the original for search, rename and export.
   function phoneSessionTitle(row) {
+    if (!row || typeof row !== 'object') return 'Untitled Session';
+    if (S.hasModernTitleMeta?.(row) || S.isRowTitleLocked?.(row) || row.titleSource === 'generated') {
+      return S.getCanonicalSessionTitle ? S.getCanonicalSessionTitle(row, 'Untitled Session') : (row.customTitle || row.title || 'Untitled Session');
+    }
     const raw = row.customTitle || row.title || 'Untitled Session';
-    if (row.customTitle || row.titleSource === 'user') return raw;
+    if (row.customTitle || row.titleSource === 'user') {
+      return S.cleanSafeSessionTitle ? S.cleanSafeSessionTitle(raw, 'Untitled Session') : raw;
+    }
     const attachment = /\s*\[Attached Files saved on workstation\]:\s*-/i.exec(raw);
-    if (S.isPhoneHome() && attachment) return raw.slice(0, attachment.index).trim() || 'Attached files';
+    if (S.isPhoneHome() && attachment) {
+      const head = raw.slice(0, attachment.index).trim();
+      return (S.cleanSafeSessionTitle ? S.cleanSafeSessionTitle(head, '') : head) || 'Attached files';
+    }
     if (S.isPhoneHome() && /^Read-only link check\. Verify you can read the current workspace\./i.test(raw)) return 'Read-only link check';
     const match = /^Context:\s*\[(?:Plan:\s*)?([^\]\n]+)\]\(conversation:\/\/(.+)$/i.exec(raw);
-    if (!match || !match[1].trim()) return raw;
+    if (!match || !match[1].trim()) {
+      return S.cleanSafeSessionTitle ? S.cleanSafeSessionTitle(raw, 'Untitled Session') : raw;
+    }
     const subject = match[1].trim();
     const target = match[2];
     // The 120-character preview can cut off even the first UUID component.
-    if (/^[a-f0-9]{7,8}[-a-f0-9]*(?:…|\.{3})$/i.test(target)) return subject;
+    if (/^[a-f0-9]{7,8}[-a-f0-9]*(?:…|\.{3})$/i.test(target)) {
+      return S.cleanSafeSessionTitle ? S.cleanSafeSessionTitle(subject, 'Untitled Session') : subject;
+    }
     const complete = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\)(?:\s+(.+))?$/i.exec(target);
-    if (!complete) return raw;
-    return complete[1] ? subject + ' · ' + complete[1] : subject;
+    if (!complete) {
+      return S.cleanSafeSessionTitle ? S.cleanSafeSessionTitle(raw, 'Untitled Session') : raw;
+    }
+    const joined = complete[1] ? subject + ' · ' + complete[1] : subject;
+    return S.cleanSafeSessionTitle ? S.cleanSafeSessionTitle(joined, 'Untitled Session') : joined;
   }
 
   // Resolve collisions once per filtered list, including rows split across groups.
@@ -7955,9 +8016,13 @@
     // A live command gone silent turns the pill amber and names that command (getLongestBgSilence).
     const sessBgSilence = sessBgRunning > 0 ? getLongestBgSilence(sessBgRunningTasks) : null;
     const sessBgLead = sessBgSilence?.task || sessBgRunningTasks[0];
+    const safeBgSummary =
+      sessBgLead?.summary && S.redactSessionTitleSecrets
+        ? S.redactSessionTitleSecrets(sessBgLead.summary)
+        : sessBgLead?.summary || '';
     const bgPillHtml =
       sessBgRunning > 0
-        ? `<button type="button" class="sess-bgtask-pill tabular is-running${sessBgSilence ? ' is-silent' : ''}" data-open-bgtasks="${S.esc(r.id || '')}" data-session-prov="${provKey}" aria-label="${sessBgSilence ? `Inspect running background tasks, one silent for ${S.esc(sessBgSilence.age)}` : 'Inspect running background tasks'}">${getBgKindSvg(sessBgLead?.kind || 'task')}<span class="sess-bgtask-pill-txt">${sessBgRunning} live${sessBgSilence ? ` · silent ${silentAgeHtml(sessBgSilence)}` : ''}${sessBgLead?.summary && (!phone || sessBgLead.summary !== r.title) ? ` · ${S.esc(sessBgLead.summary)}` : ''}</span></button>`
+        ? `<button type="button" class="sess-bgtask-pill tabular is-running${sessBgSilence ? ' is-silent' : ''}" data-open-bgtasks="${S.esc(r.id || '')}" data-session-prov="${provKey}" aria-label="${sessBgSilence ? `Inspect running background tasks, one silent for ${S.esc(sessBgSilence.age)}` : 'Inspect running background tasks'}">${getBgKindSvg(sessBgLead?.kind || 'task')}<span class="sess-bgtask-pill-txt">${sessBgRunning} live${sessBgSilence ? ` · silent ${silentAgeHtml(sessBgSilence)}` : ''}${safeBgSummary && (!phone || safeBgSummary !== (S.getCanonicalSessionTitle ? S.getCanonicalSessionTitle(r, '') : r.title)) ? ` · ${S.esc(safeBgSummary)}` : ''}</span></button>`
         : '';
     const fleetCount = phone ? 0 : typeof S.getUnifiedFleetDevices === 'function'
       ? S.getUnifiedFleetDevices().length
@@ -8013,10 +8078,18 @@
       typeof S.shortSidebarAge === 'function'
         ? S.shortSidebarAge(S.getRowLastWorkedMs(r))
         : S.timeAgo(S.getRowLastWorkedMs(r));
+    const modernMeta = Boolean(S.hasModernTitleMeta?.(r));
+    const compactRows = Boolean(S.isCompactRowsEnabled?.());
+    const isLocked = Boolean(S.isRowTitleLocked?.(r));
+    const derivedAct = modernMeta ? S.deriveSessionActivity?.(r) : null;
     const request = phone && phoneRequests.get(r.id);
-    const activity = phone && !request && !rcDisplaces && r.status === 'working' && !isRowHostOffline(r) &&
-      !S.isSurfaceOffline() && /^(?:running |browser |retry|reading |editing |writing |searching |testing |building |deploying )/i.test(String(r.statusLabel || '').trim()) &&
-      String(r.statusLabel || '').trim().slice(0, 60);
+    const activity = modernMeta
+      ? phone && !request && !rcDisplaces && derivedAct?.kind === 'working'
+        ? derivedAct.text
+        : ''
+      : phone && !request && !rcDisplaces && r.status === 'working' && !isRowHostOffline(r) &&
+        !S.isSurfaceOffline() && /^(?:running |browser |retry|reading |editing |writing |searching |testing |building |deploying )/i.test(String(r.statusLabel || '').trim()) &&
+        String(r.statusLabel || '').trim().slice(0, 60);
     const wait = activityBadge(r, true) + waitWatchHtml(r);
     // One status per row, the most useful one (Wave 4): a request leads (phoneState), then a prompt that did not
     // go out or is still on this device, then live activity, then an unsent draft, then the routine state.
@@ -8024,26 +8097,49 @@
     const pendingState = delivery?.stage === 'attention' ? delivery.label
       : delivery?.stage === 'saved' ? 'Queued on this phone' : '';
     const draftState = phone && !request && r.id && S.sessionHasComposerDraft?.(r.id) ? 'Draft' : '';
-    const routineState = phone && phoneState(r, phoneRequests, !rcDisplaces && (sessBgRunning > 0 || S.isSessionActivelyRunning?.(r.id)));
+    const routineState = phone && (modernMeta
+      ? isRowHostOffline(r) || S.isSurfaceOffline()
+        ? 'Offline'
+        : request
+          ? phoneState(r, phoneRequests, false)
+          : derivedAct?.text
+            ? derivedAct.text
+            : r.unread
+              ? 'Unread'
+              : 'Idle'
+      : phoneState(r, phoneRequests, !rcDisplaces && (sessBgRunning > 0 || S.isSessionActivelyRunning?.(r.id))));
     const state = phone && (pendingState || activity ||
       (draftState && !/^(running|offline)$/i.test(String(routineState || '')) && !request && !rcView ? draftState : routineState) || 'Idle');
-    const subject = phone ? (isVerifiedLinkCheck(r, phoneRequests) ? 'Workspace link check' : phoneSessionTitle(r)) : r.title || 'Untitled Session';
+    const subject = modernMeta || isLocked || r.titleSource === 'generated'
+      ? S.getCanonicalSessionTitle(r, 'Untitled Session')
+      : phone
+        ? isVerifiedLinkCheck(r, phoneRequests)
+          ? 'Workspace link check'
+          : phoneSessionTitle(r)
+        : S.cleanSafeSessionTitle
+          ? S.cleanSafeSessionTitle(r.title, 'Untitled Session')
+          : r.title || 'Untitled Session';
     const parent = subMeta?.parentTitle || subMeta?.orphanParentTitle;
     const context = [titleHint, r.folder && !titleHint?.includes(r.folder) && r.folder,
       parent ? 'Linked to ' + parent : isSubCard && 'Linked'].filter(Boolean).join(' · ');
     const rcPhoneMeta = phone && !request && !pendingState && rcView ? S.esc(`${rcView.verifiedText} · ${rcView.nextText}`) : '';
     const statusText = rcPhoneMeta || (context && !subMeta?.inheritedSection && /^(idle|done|completed)$/i.test(state) ? '' : S.esc(state || ''));
     const tone = !request && !pendingState && !wait && !rcPhoneMeta &&
-      (state === 'Unread' ? 'unread' : activity || state === 'Running' ? 'running' : '');
+      (state === 'Unread' ? 'unread' : activity || state === 'Running' || (modernMeta && derivedAct?.kind === 'working') ? 'running' : '');
     const statusLabel = tone ? '<strong class="phone-' + tone + '-label">' + statusText + '</strong>' : statusText;
     const phoneMeta = phone && (rcPhoneMeta
       ? [rcPhoneMeta, wait && !request ? wait : '', context && S.esc(context)]
       : [wait && !request ? wait : statusLabel, context && S.esc(context)]
     ).filter(Boolean).join(' · ');
     const ageHtml = ageStr ? `<span class="sess-meta-item sess-age">${S.esc(ageStr)}</span>` : '';
+    const desktopModernActHtml =
+      !phone && modernMeta && !compactRows && derivedAct?.text
+        ? `<span class="sess-meta-item sess-modern-act is-${S.esc(derivedAct.kind || 'working')}">${S.esc(derivedAct.text)}</span>`
+        : '';
     const metaItems = phone ? [
-      `<span class="sess-meta-item phone-state${request ? ' is-request' : ''}${delivery?.stage === 'attention' ? ' is-attention' : ''}">${phoneMeta}</span>`
+      `<span class="sess-meta-item phone-state${request ? ' is-request' : ''}${delivery?.stage === 'attention' || (modernMeta && derivedAct?.kind === 'error') ? ' is-attention' : ''}">${phoneMeta}</span>`
     ] : [
+      desktopModernActHtml,
       r.folder ? `<span class="sess-meta-item">${S.esc(r.folder)}</span>` : '',
       nonDefaultBranch ? `<span class="sess-meta-item">⎇ ${S.esc(nonDefaultBranch)}</span>` : '',
       displayModel ? `<span class="sess-meta-item">${S.esc(displayModel)}</span>` : '',
@@ -8091,10 +8187,14 @@
     const isSelectedCard = Boolean(sessSelectMode && r.id && sessSelectedIds.has(r.id));
     const selectCheckHtml =
       sessSelectMode && r.id
-        ? `<span class="sess-select-check${isSelectedCard ? ' is-checked' : ''}" data-sess-select-check="1" role="checkbox" aria-checked="${isSelectedCard ? 'true' : 'false'}" aria-label="Select ${S.esc(r.title || 'session')}">${S.UI_ICONS.check}</span>`
+        ? `<span class="sess-select-check${isSelectedCard ? ' is-checked' : ''}" data-sess-select-check="1" role="checkbox" aria-checked="${isSelectedCard ? 'true' : 'false'}" aria-label="Select ${S.esc(subject || 'session')}">${S.UI_ICONS.check}</span>`
+        : '';
+    const srTitleAttr =
+      (modernMeta || compactRows || isLocked) && S.buildSessionAccessibleLabel
+        ? ` aria-label="${S.esc(S.buildSessionAccessibleLabel(r, provKey, derivedAct || S.deriveSessionActivity?.(r), ageStr))}"`
         : '';
     return `
-      <div class="session-card ${statusCls}${isPinnedCard ? ' is-pinned' : ''}${isSubCard ? ' is-sub-card' : ''}${isSelectedCard ? ' is-selected' : ''}" data-session-id="${S.esc(r.id || '')}" data-session-prov="${provKey}"${isOpenTabCard ? ' data-open-tab="1"' : ''}${sessSelectMode && r.id ? ` aria-selected="${isSelectedCard ? 'true' : 'false'}"` : ''}${phone && keepPhoneRow(r) ? ' data-keep-visible' : ''}>
+      <div class="session-card ${statusCls}${isPinnedCard ? ' is-pinned' : ''}${isSubCard ? ' is-sub-card' : ''}${isSelectedCard ? ' is-selected' : ''}${modernMeta ? ' has-modern-title' : ''}${compactRows ? ' is-compact-card' : ''}${isLocked ? ' is-title-locked' : ''}" data-session-id="${S.esc(r.id || '')}" data-session-prov="${provKey}"${isOpenTabCard ? ' data-open-tab="1"' : ''}${sessSelectMode && r.id ? ` aria-selected="${isSelectedCard ? 'true' : 'false'}"` : ''}${phone && keepPhoneRow(r) ? ' data-keep-visible' : ''}>
         <div class="sess-main-row">
           <div class="sess-left">
             ${selectCheckHtml}
@@ -8102,8 +8202,9 @@
             ${phone ? '' : `<span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>`}
             <div class="sess-title-row">
               ${isPinnedCard ? `<span class="sess-pin-glyph" aria-label="Pinned chat">${S.PIN_FILLED_SVG}</span>` : ''}
+              ${isLocked && (modernMeta || r.titleLocked) ? `<span class="sess-lock-glyph" aria-hidden="true" data-micro-tip="Manual title locked">${S.UI_ICONS.lock || ''}</span>` : ''}
               ${r.id && S.sessionHasComposerDraft?.(r.id) ? `<span class="ide-draft-mark" role="img" aria-label="Unsent draft" data-micro-tip="Unsent draft">${S.UI_ICONS.pencil}</span>` : ''}
-              <span class="sess-title"${phone ? ' role="button" tabindex="0"' : ''}>${S.esc(subject)}</span>
+              <span class="sess-title" dir="auto"${phone ? ` role="button" tabindex="0"${srTitleAttr}` : srTitleAttr}>${S.esc(subject)}</span>
               ${
                 !phone && subMeta?.orphanParentTitle
                   ? `<span class="ide-orphan-parent-pill">↳ ${S.esc(subMeta.orphanParentTitle)}</span>`
@@ -8454,7 +8555,26 @@
       sessSmartFoldBtn.dataset.microTip = sessSmartFoldOn
         ? 'Smart Fold on: showing open tab chats only'
         : 'Smart Fold: hide chats not open in a tab';
+      const compactOn = Boolean(S.isCompactRowsEnabled?.());
+      let sessCompactBtn = S.$('btn-sess-compact-rows');
+      if (!sessCompactBtn && sessSmartFoldBtn.parentElement) {
+        sessCompactBtn = document.createElement('button');
+        sessCompactBtn.type = 'button';
+        sessCompactBtn.id = 'btn-sess-compact-rows';
+        sessCompactBtn.className = 'sess-action-btn sess-compact-rows-btn';
+        sessCompactBtn.dataset.toggleCompactRows = '1';
+        sessCompactBtn.innerHTML = `${S.UI_ICONS.compactRows || ''}<span class="sess-compact-rows-lbl">Compact rows</span>`;
+        sessSmartFoldBtn.before(sessCompactBtn);
+      }
+      if (sessCompactBtn) {
+        sessCompactBtn.classList.toggle('active', compactOn);
+        sessCompactBtn.setAttribute('aria-pressed', compactOn ? 'true' : 'false');
+        const cTip = compactOn ? 'Compact rows on: one-line session cards' : 'Compact rows: one-line session cards';
+        sessCompactBtn.dataset.microTip = cTip;
+        sessCompactBtn.setAttribute('aria-label', 'Compact session rows');
+      }
     }
+    S.syncHistoryBarTitleControls?.(S.$('history-phone'));
 
     // Sync active state & live counts on provider segmented buttons
     // Rows per provider (Codex rows since Codex Phase 4); a saved filter for a provider with no rows reads All.
@@ -8642,7 +8762,9 @@
       searchScope?.add(r.id);
       if (q) {
         const grpName = r.group ? groups.find((g) => g.id === r.group)?.name || '' : '';
-        const hay = `${r.title} ${r.folder} ${r.branch} ${r.model} ${r.provider} ${r.deviceName || ''} ${grpName}`.toLowerCase();
+        const aliases = (S.getSafeSessionAliases?.(r) || []).join(' ');
+        const canon = S.getCanonicalSessionTitle ? S.getCanonicalSessionTitle(r, '') : '';
+        const hay = `${canon} ${aliases} ${r.folder || ''} ${r.branch || ''} ${r.model || ''} ${r.provider || ''} ${r.deviceName || ''} ${grpName}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -8789,9 +8911,42 @@
       return;
     }
 
+    const commitSessionsListHtml = (html) => {
+      const viewEl = S.$('view-container');
+      const prevViewScroll = viewEl ? viewEl.scrollTop : 0;
+      const prevListScroll = container.scrollTop;
+      const activeEl = document.activeElement;
+      let focusRestore = null;
+      if (activeEl && container.contains(activeEl)) {
+        const cardEl = activeEl.closest('[data-session-id]');
+        if (cardEl?.dataset.sessionId) {
+          focusRestore = {
+            sid: cardEl.dataset.sessionId,
+            sel: activeEl.matches('[data-sess-ctx-menu]')
+              ? '[data-sess-ctx-menu]'
+              : activeEl.matches('.sess-title')
+                ? '.sess-title'
+                : activeEl.matches('[data-sub-toggle]')
+                  ? '[data-sub-toggle]'
+                  : activeEl.dataset?.sessAct
+                    ? `[data-sess-act="${CSS.escape(activeEl.dataset.sessAct)}"]`
+                    : ''
+          };
+        }
+      }
+      container.innerHTML = html;
+      container.scrollTop = prevListScroll;
+      if (viewEl && viewEl.scrollTop !== prevViewScroll) viewEl.scrollTop = prevViewScroll;
+      if (focusRestore && (document.activeElement === document.body || !container.contains(document.activeElement))) {
+        const nextCard = container.querySelector(`.session-card[data-session-id="${CSS.escape(focusRestore.sid)}"]`);
+        const target = (focusRestore.sel ? nextCard?.querySelector(focusRestore.sel) : null) || nextCard;
+        target?.focus?.({ preventScroll: true });
+      }
+    };
+
     const titleHints = phone ? phoneTitleHints(filtered) : null;
     if (focus && recentOnly) {
-      container.innerHTML = pendingHtml + unpairedBannerHtml + renderPhoneFocus(filtered, titleHints, linkedDraftRow, linkedDraftAllowOrphan, runningIds);
+      commitSessionsListHtml(pendingHtml + unpairedBannerHtml + renderPhoneFocus(filtered, titleHints, linkedDraftRow, linkedDraftAllowOrphan, runningIds));
       S.reconcileIdeMicroTip();
       syncSessionSelectUi();
       return;
@@ -8862,12 +9017,13 @@
         if (key === 'recent:pinned') sectionsHtml = html + sectionsHtml;
         else sectionsHtml += html;
       }
-      container.innerHTML = pendingHtml + unpairedBannerHtml + sectionsHtml;
+      commitSessionsListHtml(pendingHtml + unpairedBannerHtml + sectionsHtml);
       S.reconcileIdeMicroTip();
       syncSessionSelectUi();
       return;
     }
 
+    const historyBannerHtml = historyMode && S.renderHistoryTitleBannerHtml ? S.renderHistoryTitleBannerHtml() : '';
     const searchBandHtml = showContentSearch
       ? `<div class="mobile-search-band">${S.buildSearchFooterHtml(q, contentHits)}</div>`
       : '';
@@ -8886,10 +9042,12 @@
       const meta = orgFlat.metaById.get(r.id);
       return meta?.hitHtml || renderSessionCardHtml(r, meta, titleHints?.get(r.id));
     }).join('');
-    container.innerHTML =
+    commitSessionsListHtml(
       pendingHtml + unpairedBannerHtml +
+      historyBannerHtml +
       flatBodyHtml +
-      searchBandHtml;
+      searchBandHtml
+    );
     S.reconcileIdeMicroTip();
     syncSessionSelectUi();
     });
@@ -10326,7 +10484,7 @@
   // check whose token is missing (a title cut short with no saved prompt to read it from) or differs from the reply
   // stays its own line, as does a row the owner named. Nothing in the saved history is changed.
   function isVerifiedLinkCheck(row, requests) {
-    if (!row || row.archived || row.customTitle || row.titleSource === 'user' || row.releaseContinuity != null) return false;
+    if (!row || row.archived || row.customTitle || row.titleLocked || row.titleSource === 'user' || row.titleSource === 'generated' || row.releaseContinuity != null) return false;
     const reply = String(row.lastAssistantText || '').trim();
     if (!/^THEO-OK-[a-f0-9]{16,64}$/i.test(reply)) return false;
     const title = String(row.title || '');
@@ -10426,6 +10584,15 @@
           }]
         : []),
       { act: 'toggle-smart-fold', guard: 'state', title: `${S.isSmartFoldEnabled?.() ? 'Turn off' : 'Turn on'} Smart Fold`, sub: 'List only chats open in a tab', aliases: ['Enable Smart Fold Sidebar Mode (Open Tab Chats Only)', 'Disable Smart Fold Sidebar Mode (Open Tab Chats Only)'] },
+      { act: 'toggle-compact-rows', guard: 'state', title: `${S.isCompactRowsEnabled?.() ? 'Turn off' : 'Turn on'} Compact session rows`, sub: 'One-line sidebar and session list', aliases: ['compact mode', 'one-line session titles', 'row height'] },
+      ...(S.getTitleUpgradeScope?.()?.supported
+        ? [
+            { act: 'review-history-titles', title: 'Review older session titles', sub: 'Preview and selectively apply title upgrades', aliases: ['history title preview', 'upgrade titles'] },
+            ...(S.getLastTitleUndoBatch?.()?.batchId
+              ? [{ act: 'undo-history-titles', guard: 'state', title: 'Undo last session title apply', sub: 'Restore previous titles', aliases: ['undo title changes'] }]
+              : [])
+          ]
+        : []),
       { act: 'toggle-3p-quota', guard: 'state', title: `${S.isThirdPartyQuotaHidden() ? 'Show' : 'Hide'} Antigravity Claude & GPT quota`, sub: 'Quota display', aliases: ['Show Antigravity Claude & GPT Quota Pool', 'Hide Antigravity Claude & GPT Quota Pool'] },
       { act: 'palette', title: 'Colour palette', sub: 'Graphite, Velvet, Espresso, Daylight', aliases: ['Switch Color Palette (Graphite · Velvet · Espresso · Daylight)', 'appearance', 'color'] },
       { act: 'theme', guard: 'state', title: 'Switch dark or daylight theme', sub: 'Appearance', aliases: ['Switch Dark / Daylight Theme', 'light mode', 'dark mode'] },
@@ -10651,9 +10818,11 @@
 
     // Typed: sessions by title (exact first, then newest), commands by how well they answer, then what was said
     const titleOf = (r) => phoneSessionTitle(r).toLowerCase();
+    const canonOf = (r) => (S.getCanonicalSessionTitle ? S.getCanonicalSessionTitle(r, '') : String(r.title || '')).toLowerCase();
+    const aliasesOf = (r) => (S.getSafeSessionAliases?.(r) || []).join(' \n ').toLowerCase();
     const matchedRows = commandPaletteSessions(true).filter((r) =>
-      `${titleOf(r)} \n ${String(r.title || '').toLowerCase()} \n ${String(r.folder || '').toLowerCase()} \n ${S.providerLabel(S.providerOfFeature(r.provider, 'provider_ui_label')).toLowerCase()}`.includes(q));
-    const exactRows = matchedRows.filter((r) => titleOf(r) === q || String(r.title || '').toLowerCase() === q).sort(byRecent);
+      `${titleOf(r)} \n ${canonOf(r)} \n ${aliasesOf(r)} \n ${String(r.folder || '').toLowerCase()} \n ${S.providerLabel(S.providerOfFeature(r.provider, 'provider_ui_label')).toLowerCase()}`.includes(q));
+    const exactRows = matchedRows.filter((r) => titleOf(r) === q || canonOf(r) === q).sort(byRecent);
     const exactIds = new Set(exactRows.map((r) => r.id));
     const otherRows = matchedRows.filter((r) => !exactIds.has(r.id)).sort((a, b) =>
       (titleOf(b).startsWith(q) ? 1 : 0) - (titleOf(a).startsWith(q) ? 1 : 0) || (a.archived ? 1 : 0) - (b.archived ? 1 : 0) || byRecent(a, b));

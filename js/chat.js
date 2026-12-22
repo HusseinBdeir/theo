@@ -6124,10 +6124,14 @@
       ? S.UI_ICONS.home
       : S.PROVIDER_ICONS[provKey] || '';
     const titleText = isNew
-      ? String(meta.activeRow?.title || 'New Session')
+      ? S.cleanSafeSessionTitle
+        ? S.cleanSafeSessionTitle(meta.activeRow?.title, 'New Session')
+        : String(meta.activeRow?.title || 'New Session')
       : isHome
         ? 'Home'
-        : String(meta.activeRow?.title || 'Untitled Session');
+        : S.getCanonicalSessionTitle && meta.activeRow
+          ? S.getCanonicalSessionTitle(meta.activeRow, 'Untitled Session')
+          : String(meta.activeRow?.title || 'Untitled Session');
     const isWorking = Boolean(!isNew && !isHome && tid && isSessionActivelyRunning(tid));
     const qCnt = !isNew && !isHome && meta.matchedRow
       ? Number(meta.matchedRow.pendingQuestionCount || (meta.matchedRow.status === 'waiting' ? 1 : 0))
@@ -7016,19 +7020,86 @@
         S.activeIdeRename.id === activeRow.id
     );
     if (titleEl && !editingHeaderTitle) {
-      titleEl.textContent = isNewDraft && S.isPhoneHome() ? 'New session' : isNewDraft
-        ? String(activeRow?.title || 'New Session')
-        : activeRow
-          ? String(activeRow.title || 'Untitled Session')
-          : 'Home';
+      titleEl.textContent = isNewDraft && S.isPhoneHome()
+        ? 'New session'
+        : isNewDraft
+          ? S.cleanSafeSessionTitle
+            ? S.cleanSafeSessionTitle(activeRow?.title, 'New Session')
+            : String(activeRow?.title || 'New Session')
+          : activeRow
+            ? S.getCanonicalSessionTitle
+              ? S.getCanonicalSessionTitle(activeRow, 'Untitled Session')
+              : String(activeRow.title || 'Untitled Session')
+            : 'Home';
+      titleEl.setAttribute('dir', 'auto');
     }
+    const hideSessionTitleActs = Boolean(isNewDraft || !activeRow?.id || activeRow.id === '__new__');
+    const activeModern = Boolean(!hideSessionTitleActs && S.hasModernTitleMeta?.(activeRow));
+    const activeLocked = Boolean(!hideSessionTitleActs && S.isRowTitleLocked?.(activeRow));
     const renameBtn = S.$('btn-chat-rename-title');
     if (renameBtn) {
-      renameBtn.hidden = Boolean(isNewDraft || !activeRow?.id || activeRow.id === '__new__');
+      renameBtn.hidden = hideSessionTitleActs;
+      let hdrLockBtn = S.$('btn-chat-title-lock');
+      if (!hdrLockBtn && renameBtn.parentElement) {
+        hdrLockBtn = document.createElement('button');
+        hdrLockBtn.type = 'button';
+        hdrLockBtn.id = 'btn-chat-title-lock';
+        hdrLockBtn.className = 'ide-mini-icon-btn chat-title-lock-btn';
+        renameBtn.after(hdrLockBtn);
+      }
+      if (hdrLockBtn) {
+        const showHdrLock = Boolean(!hideSessionTitleActs && activeLocked && (activeModern || activeRow?.titleLocked));
+        hdrLockBtn.hidden = !showHdrLock;
+        if (showHdrLock) {
+          hdrLockBtn.dataset.sessTitleAct = 'resume';
+          hdrLockBtn.dataset.id = activeRow.id;
+          hdrLockBtn.disabled = !activeModern;
+          hdrLockBtn.setAttribute('aria-disabled', activeModern ? 'false' : 'true');
+          const tip = activeModern
+            ? 'Title locked · Click to resume automatic naming'
+            : 'Title locked (updated Hub required to resume automatic naming)';
+          hdrLockBtn.dataset.microTip = tip;
+          hdrLockBtn.setAttribute('aria-label', tip);
+          hdrLockBtn.innerHTML = S.UI_ICONS.lock || '';
+        }
+      }
     }
     const moreRenameBtn = S.$('btn-chat-more-rename');
     if (moreRenameBtn) {
-      moreRenameBtn.hidden = Boolean(isNewDraft || !activeRow?.id || activeRow.id === '__new__');
+      moreRenameBtn.hidden = hideSessionTitleActs;
+      let moreLockBtn = S.$('btn-chat-more-title-lock');
+      // Older hosts only offer Rename. Preserve the phone's established
+      // session tools order when this host supports locking a title.
+      if (!activeModern && moreLockBtn) {
+        moreLockBtn.remove();
+        moreLockBtn = null;
+      }
+      if (activeModern && !moreLockBtn && moreRenameBtn.parentElement) {
+        moreLockBtn = document.createElement('button');
+        moreLockBtn.type = 'button';
+        moreLockBtn.id = 'btn-chat-more-title-lock';
+        moreLockBtn.className = 'ctx-menu-item';
+        moreLockBtn.setAttribute('role', 'menuitem');
+        const gitReview = S.$('phone-git');
+        (gitReview?.parentElement === moreRenameBtn.parentElement ? gitReview : moreRenameBtn).after(moreLockBtn);
+      }
+      if (moreLockBtn) {
+        moreLockBtn.hidden = hideSessionTitleActs;
+        if (!hideSessionTitleActs) {
+          moreLockBtn.dataset.id = activeRow.id;
+          if (activeLocked) {
+            moreLockBtn.dataset.sessTitleAct = 'resume';
+            moreLockBtn.disabled = false;
+            moreLockBtn.setAttribute('aria-disabled', 'false');
+            moreLockBtn.innerHTML = '<span>Resume automatic naming</span>';
+          } else {
+            moreLockBtn.dataset.sessTitleAct = 'lock';
+            moreLockBtn.disabled = false;
+            moreLockBtn.setAttribute('aria-disabled', 'false');
+            moreLockBtn.innerHTML = '<span>Lock title</span>';
+          }
+        }
+      }
     }
 
     const badgeEl = S.$('chat-prov-badge');
@@ -7068,7 +7139,11 @@
     S.$('chat-more-wrap')?.classList.toggle('is-draft', Boolean(isNewDraft));
     const phoneMeta = phoneTitle.querySelector('small');
     const offline = S.isPhoneHome?.() && (S.isSurfaceOffline?.() || (activeRow && S.isRowHostOffline?.(activeRow)));
-    const status = offline ? 'Offline' : String(activeRow?.statusLabel || '').trim();
+    // A row with title metadata shows its derived activity (sidebar.js deriveSessionActivity), never the raw label
+    const rowStatus = activeRow && S.hasModernTitleMeta?.(activeRow)
+      ? S.deriveSessionActivity?.(activeRow)?.text || ''
+      : activeRow?.statusLabel;
+    const status = offline ? 'Offline' : String(rowStatus || '').trim();
     const target = [threadDetail?.folder || activeRow?.folder, activeRow?.deviceName || threadDetail?.deviceName]
       .filter(Boolean).join(' · ');
     const activity = /^(idle|done|completed)$/i.test(status) && target ? '' : status;
@@ -21011,9 +21086,12 @@
       e.preventDefault();
       e.stopPropagation();
       S.closeFloatingUiMenus?.();
-      if (!S.isPinLocked?.() && !S.isNewSessionMode?.() && S.cleanTargetThreadId?.(S.prefs.selectedThreadId)) {
-        if (!S.beginIdeInlineRename?.('chat-session', S.prefs.selectedThreadId)) {
-          S.beginIdeInlineRename?.('session', S.prefs.selectedThreadId);
+      const tid = S.cleanTargetThreadId?.(S.prefs.selectedThreadId);
+      if (!S.isPinLocked?.() && !S.isNewSessionMode?.() && tid) {
+        if (S.isPhoneHome?.()) {
+          S.openSessionRenameDialog?.(tid, S.$('btn-chat-more'));
+        } else if (!S.beginIdeInlineRename?.('chat-session', tid) && !S.beginIdeInlineRename?.('session', tid)) {
+          S.openSessionRenameDialog?.(tid, S.$('btn-chat-more'));
         }
       }
       return true;

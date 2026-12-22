@@ -1845,7 +1845,10 @@
   // The feature a command serves when it only reads or files a session (the same as theo-hub remote.js
   // commandFeatureKey), else '': a command with no feature acts through the engine and is never sent for a provider
   // that is not live.
-  const READ_ONLY_SESSION_ACTIONS = Object.freeze(['archive', 'rename', 'unread', 'groupAdd', 'groupCreate', 'groupRemove', 'pin', 'setParent']);
+  const READ_ONLY_SESSION_ACTIONS = Object.freeze([
+    'archive', 'rename', 'titleResume', 'titlePreview', 'titleApply', 'titleUndo',
+    'unread', 'groupAdd', 'groupCreate', 'groupRemove', 'pin', 'setParent'
+  ]);
   // The engine commands a session is started and steered with, each with its own row (Codex Phase 5), exactly as
   // theo-hub remote.js ENGINE_COMMAND_KEYS and ENGINE_SESSION_ACTION_KEYS: a message (a steer is its own row), Stop,
   // the answer to a request, a message queued behind the turn, and the session's model.

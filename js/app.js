@@ -229,6 +229,7 @@
     accountSortByHeadroom: false,
     foldedAccountProviders: [],
     hideClaudeDesktop: false,
+    compactSessionRows: false,
     smartFoldGroups: false,
     smartFoldGroupsUpdatedAt: 0,
     groupOrder: [],
@@ -281,7 +282,11 @@
     quietMoon: uiIcon('<path d="M12.6 10.2A5.2 5.2 0 0 1 5.8 3.4a5.2 5.2 0 1 0 6.8 6.8z"/>'),
     home: uiIcon('<path d="M2.5 7.4L8 2.8l5.5 4.6V13a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/><path d="M6.3 14V9.8h3.4V14"/>'),
     inbox: uiIcon('<path d="M2.2 9.2l1.7-5a1 1 0 0 1 .95-.7h6.3a1 1 0 0 1 .95.7l1.7 5V12.5a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1z"/><path d="M2.2 9.2h3.3l.9 1.6h3.2l.9-1.6h3.3"/>'),
-    splitCols: uiIcon('<rect x="2" y="2.5" width="12" height="11" rx="1.6"/><path d="M8 2.5v11"/>')
+    splitCols: uiIcon('<rect x="2" y="2.5" width="12" height="11" rx="1.6"/><path d="M8 2.5v11"/>'),
+    lock: uiIcon('<rect x="3.5" y="7.2" width="9" height="6.3" rx="1.4"/><path d="M5.4 7.2V5.3a2.6 2.6 0 0 1 5.2 0v1.9"/>'),
+    unlock: uiIcon('<rect x="3.5" y="7.2" width="9" height="6.3" rx="1.4"/><path d="M5.4 7.2V5.3a2.6 2.6 0 0 1 4.8-1.4"/>'),
+    compactRows: uiIcon('<path d="M2.5 4.2h11M2.5 8h11M2.5 11.8h11"/>'),
+    sparkles: uiIcon('<path d="M8 2.2l1.2 3.4 3.4 1.2-3.4 1.2L8 11.4 6.8 8 3.4 6.8 6.8 5.6zM12.6 10.6l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z"/>')
   };
 
   function isQuotaCardCollapsed(collapseKey, acctId, multi, isActive) {
@@ -365,6 +370,10 @@
     prefs.palette = prefs.lastDarkPalette || 'graphite';
   }
   prefs.sidebarCollapsed = Boolean(prefs.sidebarCollapsed);
+  prefs.compactSessionRows = Boolean(prefs.compactSessionRows);
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.toggle('compact-session-rows', prefs.compactSessionRows);
+  }
   // Sidebar width in px set by dragging its edge (js/sidebar.js bindSidebarResizer); 0 = the 300 px default.
   const rawSidebarWidth = typeof prefs.sidebarWidth === 'number' ? Math.round(prefs.sidebarWidth) : 0;
   prefs.sidebarWidth = rawSidebarWidth >= 240 && rawSidebarWidth <= 600 && rawSidebarWidth !== 300 ? rawSidebarWidth : 0;
@@ -4275,6 +4284,10 @@
     $('model-guide')?.close();
     $('pwa-speed')?.close();
     $('account-order')?.close();
+    $('title-preview-dialog')?.close();
+    $('title-preview-dialog')?.remove();
+    $('session-rename-dialog')?.close();
+    $('session-rename-dialog')?.remove();
     S.stopVoiceDictation?.({ abortImmediately: true });
     S.clearActiveFleetSetupQr?.(true);
     S.teardownDeliverableInspectorFrames();
@@ -4911,7 +4924,9 @@
           S.renderIdeSidebar();
           S.fetchThreadDetail(sid, prov).catch(() => {});
         } else if (cAct === 'rename') {
-          S.beginIdeInlineRename('session', sid);
+          if (S.isPhoneHome() || !S.beginIdeInlineRename('session', sid)) {
+            S.openSessionRenameDialog?.(sid);
+          }
         } else if (cAct === 'close-tab') {
           haptic(8);
           if (prefs.activeTab === 'sessions') S.holdSessionCardOrder?.();
@@ -5696,6 +5711,54 @@
         return;
       }
 
+      if (e.target.closest('[data-toggle-compact-rows]')) {
+        e.preventDefault();
+        e.stopPropagation();
+        S.toggleCompactSessionRows?.();
+        return;
+      }
+
+      const sessTitleActBtn = e.target.closest('[data-sess-title-act]');
+      if (sessTitleActBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (sessTitleActBtn.disabled || sessTitleActBtn.getAttribute('aria-disabled') === 'true') return;
+        if (ctxMenuEl && !ctxMenuEl.hidden && sessTitleActBtn.closest('#ide-context-menu')) {
+          S.closeIdeContextMenu();
+        }
+        closeFloatingUiMenus();
+        const tAct = sessTitleActBtn.dataset.sessTitleAct;
+        const sid = sessTitleActBtn.dataset.id || S.cleanTargetThreadId?.(prefs.selectedThreadId) || '';
+        if (tAct === 'lock' && sid) await S.lockSessionTitle?.(sid);
+        else if (tAct === 'resume' && sid) await S.resumeSessionAutoTitle?.(sid);
+        else if (tAct === 'rename' && sid) {
+          if (S.isPhoneHome() || (!S.beginIdeInlineRename('chat-session', sid) && !S.beginIdeInlineRename('session', sid))) {
+            S.openSessionRenameDialog?.(sid);
+          }
+        }
+        return;
+      }
+
+      const histPreviewBtn = e.target.closest('[data-history-title-preview]');
+      if (histPreviewBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (histPreviewBtn.disabled || histPreviewBtn.getAttribute('aria-disabled') === 'true') return;
+        closeFloatingUiMenus();
+        await S.openHistoryTitlesReviewDialog?.(histPreviewBtn);
+        return;
+      }
+
+      const histUndoBtn = e.target.closest('[data-history-title-undo]');
+      if (histUndoBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (histUndoBtn.disabled || histUndoBtn.getAttribute('aria-disabled') === 'true') return;
+        closeFloatingUiMenus();
+        await S.undoLastTitleApplyBatch?.(histUndoBtn);
+        return;
+      }
+
       if (e.target.closest('[data-toggle-drafts-filter]')) {
         e.preventDefault();
         e.stopPropagation();
@@ -6250,7 +6313,7 @@
       if (
         sessCard &&
         sessCard.dataset.sessionId &&
-        !e.target.closest('[data-sub-toggle], [data-sess-ctx-menu], [data-close-editor-tab], [data-sess-act]')
+        !e.target.closest('[data-sub-toggle], [data-sess-ctx-menu], [data-close-editor-tab], [data-sess-act], [data-sess-title-act]')
       ) {
         const sidCard = sessCard.dataset.sessionId;
         S.useHistoryRow(sidCard);
@@ -6878,6 +6941,12 @@
           await setHideThirdPartyQuota(!isThirdPartyQuotaHidden());
         } else if (act === 'toggle-smart-fold') {
           await S.setSmartFoldRemote(!S.isSmartFoldEnabled());
+        } else if (act === 'toggle-compact-rows') {
+          S.toggleCompactSessionRows?.();
+        } else if (act === 'review-history-titles') {
+          await S.openHistoryTitlesReviewDialog?.();
+        } else if (act === 'undo-history-titles') {
+          await S.undoLastTitleApplyBatch?.();
         } else if (act === 'toggle-quiet-host') { await S.toggleQuietHostFromPalette();
         } else if (act === 'palette') {
           const pPop = $('theme-palette-popover');
@@ -7378,6 +7447,7 @@
         }
       }
       // Upgrade Plan Phase 2 & 3: Escape closes status-bar popovers; Inbox keys; ?, Alt+Shift+T, Ctrl+Tab / Alt+`
+      if ($('title-preview-dialog')?.open || $('session-rename-dialog')?.open) return;
       if (S.handleInboxKeydown?.(e)) return;
       if (S.handleEditorTabKeydown?.(e)) return;
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
@@ -7695,6 +7765,8 @@
         ($('acct-details-modal') && !$('acct-details-modal').hidden) ||
         ($('shortcuts-modal') && !$('shortcuts-modal').hidden) ||
         $('pwa-speed')?.open ||
+        $('title-preview-dialog')?.open ||
+        $('session-rename-dialog')?.open ||
         ($('link-parent-modal') && !$('link-parent-modal').hidden)
     );
   }

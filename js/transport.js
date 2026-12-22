@@ -945,6 +945,17 @@
     return rest;
   }
 
+  // Renames have their own revision. A newer message, store replay or a
+  // previously paged row may still carry an older name. Never copy aliases
+  // across owners or infer revision support from a legacy snapshot.
+  function retainNewerTitle(row, prior) {
+    if (!Number.isSafeInteger(row.titleRev) || !Number.isSafeInteger(prior?.titleRev) ||
+        prior.titleRev <= row.titleRev || prior.deviceId !== row.deviceId ||
+        prior.provider !== row.provider) return row;
+    const { title, titleRev, titleSource, titleLocked, titleAliases } = prior;
+    return { ...row, title, titleRev, titleSource, titleLocked, titleAliases };
+  }
+
   // (Check #86 runs the helpers above, with mergeRemoteThreads, outside the page.)
 
   // A PC's top-of-list copy with the sessions below it that an older store copy holds. A PC lists its pinned
@@ -1035,7 +1046,14 @@
 
   function noteListedRows(rows) {
     for (const r of Array.isArray(rows) ? rows : []) {
-      if (r && r.id) lastListedRowById.set(r.id, r);
+      if (!r?.id) continue;
+      // Local optimistic overrides mutate the visible row after this point.
+      const versioned = Number.isSafeInteger(r.titleRev);
+      lastListedRowById.set(r.id, versioned ? { ...r } : r);
+      const thread = S.threadsCache?.[r.id];
+      if (versioned && r.title && thread && (!thread.deviceId || thread.deviceId === r.deviceId)) {
+        thread.title = r.title;
+      }
     }
     if (lastListedRowById.size > LISTED_ROWS_KEEP) {
       const listedNow = new Set((Array.isArray(rows) ? rows : []).map((r) => r && r.id));
@@ -2889,6 +2907,7 @@
             }
           }
           const winRc = pickWinningReleaseContinuity(prev.releaseContinuity, r.releaseContinuity);
+          const named = rWinsRow ? retainNewerTitle(r, prev) : retainNewerTitle(prev, r);
           if (rWinsRow) {
             // What the session ran on is the winning copy's word alone (a PC too old to send ranModel leaves none).
             const {
@@ -2904,7 +2923,7 @@
               applyRowReleaseContinuity(
                 {
                   ...prevBase,
-                  ...r,
+                  ...named,
                   _snapAt: snapAt,
                   pinned: winChatPinned,
                   pinnedAt: winChatPinnedAt,
@@ -2916,6 +2935,7 @@
               )
             );
           } else if (
+            named !== prev ||
             winChatPinUpd > pChatUpd ||
             winChatPinned !== Boolean(prev.pinned) ||
             winParUpd > pParUpd ||
@@ -2926,7 +2946,7 @@
               r.id,
               applyRowReleaseContinuity(
                 {
-                  ...prev,
+                  ...named,
                   pinned: winChatPinned,
                   pinnedAt: winChatPinnedAt,
                   pinUpdatedAt: winChatPinUpd,
@@ -3046,6 +3066,7 @@
     );
 
     const unifiedRows = Array.from(rowMap.values())
+      .map(r => retainNewerTitle(r, lastListedRowById.get(r.id)))
       .map(withHostModelRestored)
       .map(withFleetReleaseMark)
       .sort(S.compareRowsPinnedFirst);
@@ -3835,7 +3856,12 @@
     if (delta.status === 'working') delete mergedDelta.promptSuggestion;
     liveStreamsByThreadId.set(tid, mergedDelta);
 
+    // A stream may precede the first list snapshot, including from an older
+    // Hub. Redact before clipping, and keep the same label in the tab cache.
+    const streamTitle = () => String(S.sessionTitleFromPrompt?.(delta.prompt) ||
+      S.redactSessionTitleSecrets?.(delta.title) || delta.title || 'Live Session').slice(0, STAND_IN_TITLE_MAX);
     let streamStatusChanged = false;
+    let listedTitle = '';
     if (S.appState && Array.isArray(S.appState.rows)) {
       let row = S.appState.rows.find((r) => r && r.id === tid);
       if (!row && realId) {
@@ -3865,7 +3891,7 @@
           id: realId,
           // Cut where the PC cuts (STAND_IN_TITLE_MAX), so the name stays the same when the real row lands; a 64 cut
           // grew a long name then.
-          title: String(keptTitle || delta.prompt || delta.title || 'Live Session').slice(0, keptTitle ? 400 : STAND_IN_TITLE_MAX),
+          title: keptTitle ? String(keptTitle).slice(0, 400) : streamTitle(),
           provider: prov,
           folder: delta.folder || delta.workspaceName || known?.folder || '',
           model: delta.model || known?.model || '',
@@ -3930,6 +3956,7 @@
             if (S.threadsCache[tid]) delete S.threadsCache[tid].promptSuggestion;
           }
         }
+        listedTitle = row.title;
         const nextWorking = row.status === 'working' || row.dot === 'running';
         // A held frame on a row this page had as finished turns it waiting: redraw for that too.
         if (prevWorking !== nextWorking || prevStatus !== row.status) streamStatusChanged = true;
@@ -3941,7 +3968,7 @@
       S.threadsCache[tid] = {
         id: tid,
         provider: prov,
-        title: String(delta.title || 'Live Session').slice(0, STAND_IN_TITLE_MAX),
+        title: listedTitle || streamTitle(),
         ...(runIsCodex ? { readOnly: false } : {}),
         messages: []
       };
@@ -5357,8 +5384,12 @@
       const fetchedAt = markFresh
         ? now
         : Number(remoteThread._fetchedAt || existing?._fetchedAt || 0);
-      const preservedTitle =
-        remoteMsgs.length === 0 &&
+      // Detail responses can be older than the host list, even on a live link.
+      const listed = S.appState?.rows?.find(r => r.id === tid);
+      const preservedTitle = Number.isSafeInteger(listed?.titleRev) &&
+        (!remoteThread.deviceId || remoteThread.deviceId === listed.deviceId) && listed.title
+        ? listed.title
+        : remoteMsgs.length === 0 &&
         (!remoteThread.title || remoteThread.title === 'Session') &&
         existing?.title &&
         existing.title !== 'Session'
@@ -7820,6 +7851,12 @@
     if (providerRefused) return providerRefused;
     // Older clients can leave editor-only actions in the offline outbox. Never replay those on reconnect.
     const action = cmdObj?.type === 'sessionAction' ? cmdObj.subAction || cmdObj.action : cmdObj?.type;
+    // A preview belongs to one live host. Do not put its names in the
+    // durable outbox or silently repeat a write after a lost reply.
+    const titleAction = cmdObj?.type === 'sessionAction' &&
+      ['titlePreview', 'titleResume', 'titleApply', 'titleUndo'].includes(action);
+    if (titleAction) cmdObj = { ...cmdObj, liveOnly: true };
+    const titleUnconfirmed = () => ({ ok: false, noRetry: true, error: 'Check the latest session titles before trying again.' });
     if (['open', 'new', 'openNew', 'reload', 'reloadWindow', 'dismissAutoReloadFailure'].includes(action)) {
       return { ok: false, noRetry: true, error: 'This editor action has been retired.' };
     }
@@ -8089,7 +8126,9 @@
         }, wsTimeoutMs);
         const result = await directResponse(response, isEdge ? 'edge_ws' : 'local_ws', offered);
         if (result) return result;
+        if (titleAction) return titleUnconfirmed();
       } catch (wsErr) {
+        if (titleAction && wsErr?.message !== 'ws_not_open') return titleUnconfirmed();
         if (cmd.type === 'send' && wsErr?.message !== 'ws_not_open') return unconfirmedSend();
         if (/timeout/i.test(String(wsErr?.message || wsErr))) wsTimedOut = true;
       } finally {
@@ -8308,7 +8347,13 @@
         });
         continue;
       }
-      const flushRes = await dispatchRemoteCommand(item).catch(() => ({
+      // An offline rename can reconnect over a live socket without ever touching
+      // the cloud queue. Let the Hub compare its original time with a later
+      // rename or Resume while keeping fresh live edits independent of clock skew.
+      const replay = item?.type === 'sessionAction' && (item.subAction || item.action) === 'rename'
+        ? { ...item, _fromTitleOutbox: true }
+        : item;
+      const flushRes = await dispatchRemoteCommand(replay).catch(() => ({
         ok: false, blocked: 'delivery_unknown', error: 'Delivery unconfirmed. Check the session.'
       }));
       if (item?.type === 'send') S.noteSendFlushed?.(item, flushRes);

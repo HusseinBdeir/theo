@@ -13,6 +13,14 @@ THEO manages Codex, Claude Code and Google Antigravity sessions across paired co
 
 Pending setup updates belong in Settings under Fleet & Device Pairing. Keep the sessions sidebar and Pulse free of setup reminders, even if a background repair fails or a cached report lists manual steps. The Hub continues checking and retrying eligible steps. Phone readiness and connection warnings remain separate.
 
+## Session titles and activity
+
+Start a session as usual. The draft shows the cleaned request immediately. A connected Hub can replace it with a short title in the background. Routine follow-ups keep the name. An explicit change of objective such as “New task: diagnose browser startup” can earn a new title. Search also matches prior names.
+
+Rename a session to keep your own title. Use **Resume automatic naming** in the session menu to let THEO name it again. Use **Compact** above the desktop list or the phone filters to hide activity. In History, choose **Review titles** to preview shorter names for up to 20 sessions on one PC. Review the proposals, select the sessions to change and apply them. Undo skips sessions that changed in the meantime.
+
+The second line uses session status and recent activity. Activity descriptions expire after 45 seconds without fresh evidence and clear on disconnect. Compact mode hides the extra line. Older Hubs still support ordinary renaming. Existing sessions keep their names until you choose to change them.
+
 ## Session release badges
 
 An open session shows **Live** when it has a recorded release and work has settled. The check disappears during follow-up work, background tasks, requests for input, usage limits and interruptions. It returns if the release still applies. Queue positions, **Releasing** and release problems stay visible while work continues.

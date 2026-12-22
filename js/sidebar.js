@@ -547,7 +547,11 @@
   }
 
   function editorTabTitle(thread) {
-    const title = String(thread?.title || '').trim();
+    if (thread && (hasModernTitleMeta(thread) || isRowTitleLocked(thread) || thread.titleSource === 'generated')) {
+      return getCanonicalSessionTitle(thread, 'Untitled Session');
+    }
+    const rawTitle = String(thread?.title || '').trim();
+    const title = rawTitle ? cleanSafeSessionTitle(rawTitle, '') : '';
     if (title && !['Session', 'New Session', 'Untitled Session'].includes(title)) return title;
     const saved = thread?.cloudSend;
     return (saved && (sessionTitleFromPrompt(saved.rawText || saved.message?.text) || 'Saved prompt')) ||
@@ -692,7 +696,8 @@
           : r.unread
             ? 'unread'
             : '';
-      const rawTitle = editorTabTitle(r.title ? r : S.threadsCache[id] || r);
+      const rawTitle = editorTabTitle(rowById.get(id) ? r : S.threadsCache[id] || r);
+      const isLocked = Boolean(!r.draft && isRowTitleLocked(r) && (hasModernTitleMeta(r) || r.titleLocked));
       const folder = String(r.folder || S.threadsCache[id]?.folder || '').trim();
       const bgInfo = getSessionRunningBgInfo(r);
       return {
@@ -702,6 +707,7 @@
         isActive,
         isSplitPeer,
         unread: Boolean(r.unread),
+        isLocked,
         provKey,
         stCls,
         rawTitle,
@@ -806,6 +812,7 @@
 
         const titleEl = document.createElement('span');
         titleEl.className = 'ide-tab-title';
+        titleEl.setAttribute('dir', 'auto');
 
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
@@ -852,6 +859,21 @@
       }
 
       const titleEl = tabEl.querySelector(':scope > .ide-tab-title');
+      let lockMarkEl = tabEl.querySelector(':scope > .ide-tab-lock');
+      if (spec.isLocked) {
+        if (!lockMarkEl) {
+          lockMarkEl = document.createElement('span');
+          lockMarkEl.className = 'ide-tab-lock';
+          lockMarkEl.setAttribute('aria-hidden', 'true');
+          lockMarkEl.innerHTML = S.UI_ICONS.lock || '';
+          if (titleEl) tabEl.insertBefore(lockMarkEl, titleEl);
+          else tabEl.append(lockMarkEl);
+        } else if (titleEl && lockMarkEl.nextElementSibling !== titleEl && lockMarkEl.nextElementSibling !== tabEl.querySelector(':scope > .ide-draft-mark')) {
+          tabEl.insertBefore(lockMarkEl, titleEl);
+        }
+      } else if (lockMarkEl) {
+        lockMarkEl.remove();
+      }
       let draftMarkEl = tabEl.querySelector(':scope > .ide-draft-mark');
       if (!spec.isHome && !spec.isInbox && hasSessionDraft(spec.id)) {
         if (!draftMarkEl) {
@@ -1762,6 +1784,7 @@
       else load();
     };
     status.textContent = view.busy ? 'Loading...' : view.partial ? 'Partial results' : history ? 'History' : '';
+    syncHistoryBarTitleControls(bar);
     if (!view.rows.size) return source;
     const known = new Set(source.map(r => JSON.stringify([r.deviceId || S.appState?.device?.id,r.id])));
     return source.concat([...view.rows].filter(([key]) => !known.has(key)).map(([,r]) => r));
@@ -1828,7 +1851,7 @@
       return {
         cardKey,
         sessionId: sid,
-        sessionTitle: String(r?.title || approval?.title || 'Session').trim(),
+        sessionTitle: r ? getCanonicalSessionTitle(r, 'Session') : cleanSafeSessionTitle(approval?.title, 'Session'),
         provider: provKey,
         // The row's own request id before the session id: a Claude Code dialog is answered by that id only.
         approvalId: appId || sid,
@@ -1894,8 +1917,10 @@
     const { runningTasks, runningCount } = S.getSessionBackgroundTasks(r, S.threadsCache[r.id]);
     if (runningCount > 0) {
       const isAgent = runningTasks.some((t) => t.kind === 'subagent');
+      const isTimer = !isAgent && runningTasks.some((t) => t.kind === 'timer' || t.kind === 'cron');
+      const leadKind = isAgent ? 'subagent' : isTimer ? 'timer' : runningTasks[0]?.kind || 'task';
       // `?.`: a page that paired this file with an older cached views.js shows the plain pill.
-      return { count: runningCount, isAgent, silence: S.getLongestBgSilence?.(runningTasks) || null };
+      return { count: runningCount, isAgent, leadKind, silence: S.getLongestBgSilence?.(runningTasks) || null };
     }
     const noArray = !Array.isArray(r.bgTasks) || r.bgTasks.length === 0;
     const fallbackCnt = noArray ? Math.max(0, Number(r.bgRunningCount || 0)) : 0;
@@ -3645,25 +3670,7 @@
     }
     if (el) el.textContent = rawNext;
     if (kind === 'session' || kind === 'chat-session') {
-      const row = (S.appState?.rows || []).find((r) => r && r.id === id);
-      if (row) {
-        row.title = rawNext;
-        noteRowOverride(id, { title: rawNext });
-        S.persistCache();
-      }
-      renderIdeSidebar();
-      S.renderSessionsView();
-      if (S.prefs.selectedThreadId === id) S.renderChatView();
-      S.dispatchRemoteCommand({
-        type: 'sessionAction',
-        action: 'rename',
-        subAction: 'rename',
-        id,
-        name: rawNext,
-        provider: row?.provider || 'antigravity',
-        targetDeviceId: row?.deviceId || ''
-      }).catch(() => {});
-      S.showToast(`Renamed to "${rawNext}"`);
+      commitSessionRename(id, rawNext);
     } else if (kind === 'group') {
       noteGroupOverride(id, { op: 'rename', name: rawNext });
       const grpObj = (S.appState?.groups || []).find((g) => g && g.id === id);
@@ -3942,7 +3949,8 @@
       </button>
       <button type="button" class="ctx-menu-item" data-ctx-menu-act="rename" data-id="${S.esc(tabId)}" data-prov="${provKey}">
         <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.pencil}</span><span>Rename Session</span></span>
-      </button>`
+      </button>
+      ${renderTitleLockMenuItemHtml(r, false)}`
           : ''
       }
       ${reopenItemHtml ? `<div class="ctx-menu-sep"></div>${reopenItemHtml}` : ''}
@@ -4058,7 +4066,7 @@
           <div class="ctx-sheet-handle" aria-hidden="true"></div>
           <div class="ctx-sheet-title-row">
             <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
-            <div class="ctx-sheet-title">${S.esc(r.title || 'Untitled Session')}</div>
+            <div class="ctx-sheet-title" dir="auto">${S.esc(getCanonicalSessionTitle(r))}</div>
             <button type="button" class="ctx-sheet-close" data-ctx-sheet-close="1" aria-label="Close session actions">${S.UI_ICONS.close}</button>
           </div>
           ${metaParts.length ? `<div class="ctx-sheet-meta tabular">${S.esc(metaParts.join(' · '))}</div>` : ''}
@@ -4095,7 +4103,8 @@
             ? action('unlink-parent', 'Unlink', 'branchMinus')
             : command('new-linked', 'New Linked Session', 'branchPlus', 'Alt+L')),
           command('inspect-outline', 'Outline &amp; Files', 'search', `${S.MOD_KEY}I`),
-          !isPhoneSheet && command('rename', 'Rename Session', 'pencil', 'F2'),
+          command('rename', 'Rename Session', 'pencil', 'F2'),
+          renderTitleLockMenuItemHtml(r, isPhoneSheet),
           next('organize', 'Organize', 'folder')
         )}
         ${section(
@@ -4606,7 +4615,7 @@
       const pid = resolveRowCanonicalParentId(root, rowById);
       const orphanParentRow = pid && pid !== root.id && !inSecIds.has(pid) ? rowById.get(pid) : null;
       const orphanParentTitle =
-        orphanParentRow && !orphanParentRow.archived ? String(orphanParentRow.title || 'Plan') : '';
+        orphanParentRow && !orphanParentRow.archived ? getCanonicalSessionTitle(orphanParentRow, 'Plan') : '';
       const kids = childrenByRoot.get(root.id) || [];
       const hasLinkedDraftForRoot = Boolean(linkedDraft && linkedDraft.parentId === root.id);
       if (kids.length === 0 && !hasLinkedDraftForRoot) {
@@ -4706,6 +4715,7 @@
       // A phone fold hides routine workers only. Keep the original family
       // count and order, including the workers that still need attention.
       if (!collapsed || opts.keepVisible) {
+        const safeRootTitle = getCanonicalSessionTitle(root, 'Plan');
         if (hasLinkedDraftForRoot) {
           linkedDraftPlaced = true;
           ordered.push(linkedDraft);
@@ -4713,7 +4723,7 @@
             isSubRow: true,
             isLinkedDraft: true,
             parentId: root.id,
-            parentTitle: String(root.title || 'Plan')
+            parentTitle: safeRootTitle
           });
         }
         for (const k of sortedKids) {
@@ -4722,7 +4732,7 @@
           metaById.set(k.id, {
             isSubRow: true,
             parentId: root.id,
-            parentTitle: String(root.title || 'Plan')
+            parentTitle: safeRootTitle
           });
         }
       } else if (hasLinkedDraftForRoot) {
@@ -4731,7 +4741,7 @@
     }
     if (linkedDraft && !linkedDraftPlaced && opts.includeOrphanLinkedDraft) {
       const pRow = rowById.get(linkedDraft.parentId);
-      const orphanParentTitle = pRow && !pRow.archived ? String(pRow.title || 'Plan') : '';
+      const orphanParentTitle = pRow && !pRow.archived ? getCanonicalSessionTitle(pRow, 'Plan') : '';
       ordered.unshift(linkedDraft);
       metaById.set(linkedDraft.id, {
         isSubRow: false,
@@ -4941,7 +4951,7 @@
       subEl.textContent = isNewDraftTarget
         ? 'Select parent plan for this new session draft'
         : targetRow
-          ? `Select parent plan for "${String(targetRow.title || 'Session').slice(0, 48)}"`
+          ? `Select parent plan for "${getCanonicalSessionTitle(targetRow, 'Session').slice(0, 48)}"`
           : 'Choose a parent plan session';
     }
     const q = String(query || '').trim().toLowerCase();
@@ -4959,7 +4969,7 @@
       const cp = resolveRowCanonicalParentId(r, rowById);
       if (cp) return false;
       if (!q) return true;
-      return `${r.title || ''} ${r.folder || ''}`.toLowerCase().includes(q);
+      return `${getCanonicalSessionTitle(r, '')} ${getSafeSessionAliases(r).join(' ')} ${r.folder || ''}`.toLowerCase().includes(q);
     });
     // Rank per Hard Rule 11: pinned / plan-owning / usage frequency + recency, never alphabetical.
     const ranked = typeof S.rankByFreq === 'function'
@@ -4991,7 +5001,7 @@
         return `<button type="button" class="link-parent-item${isCurrent ? ' is-current' : ''}" data-link-parent-pick="${S.esc(r.id)}" role="option" aria-selected="${isCurrent ? 'true' : 'false'}">
           <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
           <span class="link-parent-item-main">
-            <strong>${S.esc(r.title || 'Untitled Session')}</strong>
+            <strong dir="auto">${S.esc(getCanonicalSessionTitle(r, 'Untitled Session'))}</strong>
             ${metaParts.length ? `<small class="tabular">${S.esc(metaParts.join(' · '))}</small>` : ''}
           </span>
           ${isCurrent ? '<span class="link-parent-current-pill">Current</span>' : ''}
@@ -5112,17 +5122,239 @@
   // before the mention words, which would overlap theirs; no U+2028 / U+2029 in the edges, which `^` and `$` take for
   // line breaks: a run of them went quadratic).
   const SESSION_TITLE_MAX = 120;
+  const SESSION_TITLE_SCAN_MAX = 65536;
   const SESSION_TITLE_CONTEXT_LINE_RE = /^[ \t]*Context:[ \t]*\[([^[\]\r\n]{0,400})\]\(conversation:\/\/[^)\s]{0,200}\)[ \t]*/gim;
   const SESSION_TITLE_LINK_RE = /\[([^[\]\r\n]{0,400})\]\(conversation:\/\/[^)\s]{0,200}\)/gi;
   const SESSION_TITLE_BARE_LINK_RE = /\(conversation:\/\/[^)\s]{0,200}\)?/gi;
   const SESSION_TITLE_MENTION_LINE_RE = /^[^\S\r\n\u2028\u2029]*\[(?:Repo|File):([^[\]\r\n\u2028\u2029]{1,2000})\][^\S\r\n\u2028\u2029]*$/gm;
+  const SESSION_TITLE_WRAPPER_TAGS = [
+    'local-command-caveat',
+    'system-reminder',
+    'task-notification',
+    'agent-message',
+    'command-name',
+    'command-message',
+    'command-args',
+    'local-command-stdout',
+    'ide_opened_file',
+    'ide_selection'
+  ];
+  function stripSessionTitleTagBlocks(text, tag) {
+    const open = `<${tag}`;
+    const close = `</${tag}>`;
+    let out = '';
+    let from = 0;
+    let at = text.indexOf(open);
+    while (at >= 0) {
+      const next = text[at + open.length];
+      if (next !== '>' && next !== ' ' && next !== '\t' && next !== '\n' && next !== '\r') {
+        at = text.indexOf(open, at + open.length);
+        continue;
+      }
+      const end = text.indexOf(close, at + open.length);
+      if (end < 0) break;
+      out += `${text.slice(from, at)} `;
+      from = end + close.length;
+      at = text.indexOf(open, from);
+    }
+    return from === 0 ? text : out + text.slice(from);
+  }
+
+  const SESSION_TITLE_REDACT_MAX = 4096;
+  const SESSION_TITLE_SAFE_NAME = 'New request';
+  // A password can be any words at all, so nothing about its value is trusted: from the word "password" on, a name keeps
+  // only what is known to be ordinary wording ("password reset email", "password is broken on the login page"). Anything
+  // else after it goes to the end ("password: correct horse battery", "password swordfish", "password for staging x").
+  // One thing cannot be told apart: a value with only a space before it that starts like such wording ("password reset me").
+  // It can stay in a name on the owner's own devices; it is never sent (SESSION_TITLE_SENSITIVE_RE).
+  const SESSION_TITLE_PASSWORD_RE = new RegExp(
+    '(^|[^\\p{L}\\p{N}])(?:[\\p{L}\\p{N}_.-]{0,40}?(?:pass ?words?|pass ?phrases?|pass ?codes?|passw[o0]rd|p[a@4][s5$]{2}w[o0]rd|passwd|' +
+      'passwort|pswd|pword|pwd|mot de passe|contraseña|senha|secrets?|credentials?|creds)' +
+      '(?:(?![\\p{L}\\p{N}])|[\\p{L}\\p{N}_-]{1,20}(?= ?["\']? ?[:=：]))' +
+      '|(?:[\\p{L}\\p{N}_.-]{0,40}[_.-])?(?:pass|pw|pin|otp|cvv|cvc)(?= ?["\']? ?[:=：]| (?:is|code)(?![\\p{L}\\p{N}])| \\d))' +
+      '|()(?:пароль|كلمة السر|كلمة المرور|密码|密碼|パスワード|비밀번호)',
+    'giu'
+  );
+  const SESSION_TITLE_PASSWORD_PROSE_RE = new RegExp(
+    '^(?:[/.\\\\](?=[\\p{L}_-])|(?:重置|页面|管理|找回|修改|输入框|验证|策略|错误)|[- ]?(?:' +
+      'resets?|resetting|fields?|managers?|management|forms?|inputs?|pages?|screens?|polic(?:y|ies)|prompts?|box|changes?|validation|recovery|' +
+      'rotation|rules?|hash(?:es|ing)?|strength|generators?|dialogs?|errors?|checks?|updates?|login|protection|protected|toggle|visibility|autofill|' +
+      'requirements|length|expiry|expiration|emails?|flow|settings|storage|store|scanning|scanner|vault|handling|redaction|labels?|tests?|hints?|' +
+      'button|icon|links?|sync|sharing|encryption|creation|feature|bug|issues?|problems?|fails?|' +
+      'oublié|perdu|expiré|invalide|ne fonctionne pas|لا تعمل|' +
+      '(?:(?:is|was|are|were|gets?|keeps?) )?(?:broken|wrong|missing|invalid|incorrect|expired|required|empty|rejected|ignored|lost|forgotten|leaked|' +
+      'exposed|visible|shown|hidden|stored|hashed|saved|sent|blocked|locked|not (?:working|saved|accepted|sent|stored|shown|updated|required|found))' +
+      '(?=$|[.,;!?]| (?:on|in|when|after|at|and|or|but|by|if|because|during|again)(?![\\p{L}\\p{N}]))|' +
+      "(?:doesn['’]?t|does not|won['’]?t|can['’]?t|cannot) (?:work|save|update|match|reset)" +
+      ')(?![\\p{L}\\p{N}]))',
+    'iu'
+  );
+  // The value named first: "hunter2 is my password", "use swordfish as the admin password".
+  const SESSION_TITLE_PASSWORD_BEFORE_RE =
+    /(?:^| )(\S{1,200}) (?:is|was|as|est|=) (?:(?:my|the|our|your|his|her|their|a|an|new|old|default|current|admin|root|user|login|staging|test|mon|le) ){0,3}$/iu;
+  // Words left hanging where the rest was cut off.
+  const SESSION_TITLE_DANGLING_RE =
+    /(?:^|\s)(?:my|the|our|your|his|her|their|a|an|this|that|with|using|use|via|by|and|or|is|are|as|new|old|admin|root|user|username|for|to|set|enter|type|le|mon|avec)$/i;
+  const SESSION_TITLE_LOOSE_END_RE = /[\s,;:("'“[=?&-]+$/;
+  // A cookie header holds any number of values to the end of its line, ordinary words among them: all of it goes.
+  const SESSION_TITLE_COOKIE_RE = /(^|[^\p{L}\p{N}])[\p{L}\p{N}_.-]{0,40}?cookies?["']?(?: ?[:=：]|(?: (?:is|are|was|were))? [^\s=;]{1,200}=)/iu;
+  // Tokens and keys. A value that looks like one is taken out alone ("token abc123"). A plain word there may be the value
+  // as well ("api key is sunflower"), so it ends the name, unless it is known to be ordinary wording ("token: refresh fails").
+  const SESSION_TITLE_SECRET_NAMES =
+    '(?:api|access|private|account|auth|encryption|signing|security)[ _-]?(?:key|token)|token|bearer|authorization|cookie';
+  const SESSION_TITLE_KEY_RE = new RegExp(
+    `(^|[^\\p{L}\\p{N}])([\\p{L}\\p{N}_.-]{0,40}?(?:${SESSION_TITLE_SECRET_NAMES})s?)((?![\\p{L}\\p{N}])|[\\p{L}\\p{N}_-]{1,20}(?=["']? ?[:=：]))`,
+    'giu'
+  );
+  const SESSION_TITLE_KEY_PROSE_RE =
+    /^(?:refresh(?:es|ed|ing)?|rotation|rotat(?:es|ed|ing)|renewal|expiry|expiration|expires?|expired|validation|exchange|revocation|revoked|handling|storage|support|usage|management|manager|errors?|fail(?:s|ed|ures?)?|pages?|settings|forms?|fields?|inputs?|labels?|headers?|flow|scheme|format|auth|authentication|authorization|tokens?|jwts?|limits?|counts?|permissions?|scopes?|polic(?:y|ies)|leaks?|tests?|missing|invalid|empty|lost|broken|wrong|ignored|rejected|required|needs|should|must|for|in|on|to|from|and|or|when|after|before|with|without|per|by|via|not (?:working|saved|accepted|sent|valid|found|refreshed|used|required))(?![\p{L}\p{N}:=])/iu;
+  const SESSION_TITLE_KEY_STATE_RE =
+    /^(?:missing|invalid|expired|empty|broken|wrong|ignored|rejected|required|revoked|refreshed|rotated|lost|sent|saved|stored|cached|shown|hidden|visible|exposed|leaked|used|needed|deprecated|blocked|optional|not (?:working|saved|accepted|sent|valid|found|refreshed|used|required)|too (?:long|short|big|old))(?=$|[.,;!?]| (?:on|in|when|after|before|at|and|or|but|by|if|because|during|again|for|from)(?![\p{L}\p{N}]))/iu;
+
+  // Words that read as ordinary, by their look alone.
+  const sessionTitlePlainWord = (v) => v.length < 24 && /^(?:[A-Z]{2,5}|[A-Za-z]?[a-z]*(?:-[a-z]+){0,3})[.!?)]?$/.test(v);
+  // A value may still follow the ordinary wording: "password for staging is x", "token: refresh a1b2".
+  const sessionTitleHidesValue = (after) =>
+    /[:=：“«]| ["']| (?:is|was|est) (?!(?:not|broken|wrong|missing|invalid|slow|empty|required|ignored|lost)\b)/i.test(after) ||
+    /\p{L}\d|\d\p{L}|[!@#$%^&*]\S/u.test(after);
+  // Where a value named first starts ("sunflower is my password"), or -1.
+  function sessionTitleValueBefore(line, start) {
+    const before = line.slice(Math.max(0, start - 260), start).match(SESSION_TITLE_PASSWORD_BEFORE_RE);
+    if (!before || /^(?:what|this|that|it|which|where|here|there|how|who|why|ce|c'est)$/i.test(before[1])) return -1;
+    return start - before[0].trimStart().length;
+  }
+
+  // From where on nothing of the line may be kept: the first password, cookie header or plainly worded key; -1 for none.
+  function sessionTitleCutAt(line) {
+    const found = [];
+    const cookie = line.match(SESSION_TITLE_COOKIE_RE);
+    if (cookie) found.push(cookie.index + cookie[1].length);
+    for (const m of line.matchAll(SESSION_TITLE_PASSWORD_RE)) {
+      const start = m.index + (m[1] || '').length;
+      const before = sessionTitleValueBefore(line, start);
+      if (before >= 0) { found.push(before); break; }
+      const rest = line.slice(m.index + m[0].length);
+      if (/^[\s.,;:!?)\]"'’”-]*$/.test(rest)) continue;
+      const prose = rest.match(SESSION_TITLE_PASSWORD_PROSE_RE);
+      if (!prose || sessionTitleHidesValue(rest.slice(prose[0].length, prose[0].length + 120))) { found.push(start); break; }
+    }
+    let headerValueAt = -1;
+    for (const m of line.matchAll(SESSION_TITLE_KEY_RE)) {
+      // "tokenizer: fast mode" is another word; "tokenValue: x" and "token_2: x" are not.
+      if (/^[a-z]/.test(m[3])) continue;
+      const start = m.index + m[1].length;
+      if (start === headerValueAt) continue;
+      const before = sessionTitleValueBefore(line, start);
+      if (before >= 0) { found.push(before); break; }
+      let rest = line.slice(m.index + m[0].length);
+      // "the token for staging is x"
+      const hop = rest.match(/^ (?:for|in|on|to|from|of)(?: [^\s:=：]+){1,4}?(?= ?[:=：]| (?:is|was) )/i);
+      if (hop) rest = rest.slice(hop[0].length);
+      const sep = (rest.match(/^["']?(?: ?(?:=>|->|→|:=|==?|::?|：) ?| (?:is|was|are|est|هي)(?: ?[:=：] ?| )| [-–—] | ?\(| )/i) || [''])[0];
+      rest = rest.slice(sep.length);
+      if (!sep || /^[\s.,;:!?)\]"'’”-]*$/.test(rest)) continue;
+      const spoken = /\p{L}/u.test(sep);
+      const bare = sep === ' ';
+      const bearer = /bearer$/i.test(m[2]);
+      // "token bucket", "cookie banner", "authorization flow": without a sign between them these are just words.
+      if (bare && !bearer && !/(?:keys?|(?:api|access|private|account|auth|encryption|signing|security)[ _-]?tokens?)$/i.test(m[2])) continue;
+      // Colours and sizes, not credentials.
+      if (/^tokens$/i.test(m[2]) && /(?:^|\s)design $/i.test(line.slice(Math.max(0, start - 8), start))) continue;
+      // "Authorization: Bearer x": one unbroken value, taken out with its header below.
+      if (/^authorization$/i.test(m[2]) && /^(?:bearer|basic) [A-Za-z0-9._~+/=-]{3,}(?![^\s,;.!?)])/i.test(rest)) {
+        headerValueAt = line.length - rest.length;
+        continue;
+      }
+      const prose = /=/.test(sep) || (/authorization$/i.test(m[2]) && !spoken && !bare) ? null : rest.match(spoken ? SESSION_TITLE_KEY_STATE_RE : SESSION_TITLE_KEY_PROSE_RE);
+      if (prose && !sessionTitleHidesValue(rest.slice(prose[0].length, prose[0].length + 120))) continue;
+      const value = rest.match(/^[^\s,;]*/)[0];
+      const taken = !hop && !/[-–—→(]| .+[:=：]/.test(sep) && !sessionTitlePlainWord(value) && /^[A-Za-z0-9]/.test(value) &&
+        (!bare || (bearer ? /^[A-Za-z0-9._~+/=-]{3,}$/.test(value) : value.length >= 6 && /\d/.test(value) && /[A-Za-z]/.test(value)));
+      if (!taken) { found.push(start); break; }
+    }
+    return found.length ? Math.min(...found) : -1;
+  }
+
+  const SESSION_TITLE_ASSIGNED_SECRET_RE = new RegExp(
+    `(^|[^\\p{L}\\p{N}])([\\p{L}\\p{N}_.-]{0,40}?(?:${SESSION_TITLE_SECRET_NAMES})[\\p{L}\\p{N}_-]{0,20})["']?` +
+      `( ?(?:=>|:=|=|:|：) ?| (?:is|was|are|est|هي) | )("[^"]{0,400}"?|'[^']{0,400}'?|[^\\s,;]{1,400})`,
+    'giu'
+  );
+  const SESSION_TITLE_AUTH_HEADER_RE = /(^|[^A-Za-z0-9])(authorization ?[:=] ?)?(bearer|basic) ([A-Za-z0-9._~+/=-]{3,})/gi;
+  // What THEO itself appends to a prompt (plan-check.js, session-delivery.js): it and all after it is not the owner's.
+  const SESSION_TITLE_THEO_BLOCK_RE =
+    /\[THEO (?:planning (?:[a-f0-9]{32}\]|correction\]|[a-f0-9]{0,31}…?$)|execution\] Read |completion\] Before |automated wait review\]).*$/;
+  const SESSION_TITLE_KNOWN_TOKEN_RE =
+    /\b(?:[spr]k[-_][A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|glpat-[A-Za-z0-9_-]{12,}|xox[a-z]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{12,}|AIza[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9._-]{10,}|npm_[A-Za-z0-9]{20,}|whsec_[A-Za-z0-9]{12,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]*)?)/g;
+
+  // The text as one line, without what THEO appended to it.
+  function sessionTitleLine(value) {
+    return String(value || '').replace(/\s+/g, ' ').trim().slice(0, SESSION_TITLE_REDACT_MAX)
+      .replace(SESSION_TITLE_THEO_BLOCK_RE, '').trim();
+  }
+
+  function redactSessionTitleSecrets(value) {
+    const line = sessionTitleLine(value);
+    if (!line) return /\S/.test(String(value || '')) ? SESSION_TITLE_SAFE_NAME : '';
+    const cutAt = sessionTitleCutAt(line);
+    let safe = line;
+    if (cutAt >= 0) {
+      safe = line.slice(0, cutAt).replace(SESSION_TITLE_LOOSE_END_RE, '');
+      for (let i = 0; i < 8 && safe; i += 1) {
+        const next = safe.replace(SESSION_TITLE_DANGLING_RE, '').replace(SESSION_TITLE_LOOSE_END_RE, '');
+        if (next === safe) break;
+        safe = next;
+      }
+    }
+    // A plain word still here after a key or "Bearer" is known wording: one that might be a value ended the line above.
+    const prose = sessionTitlePlainWord;
+    // "Basic" is a common word: what follows must look encoded.
+    const encoded = (v) => v.length >= 12 && (/[\d=]/.test(v) || /[a-z][A-Z].*[a-z][A-Z]/.test(v));
+    const out = safe
+      .replace(/-----BEGIN [A-Z ]{0,40}-----.*?(?:-----END [A-Z ]{0,40}-----|$)/g, ' ')
+      .replace(/data:[A-Za-z0-9.+/-]{1,80}(?:;[A-Za-z0-9=-]{1,40}){0,4};base64,[A-Za-z0-9+/=_-]*/gi, ' ')
+      .replace(/([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/@:]{1,200}:[^\s/@]{1,200}@/gi, '$1')
+      .replace(/[?&](?:sig|signature|key|token|code|secret|auth|access_token|password)=[^&\s'"]{1,2000}/gi, '')
+      .replace(SESSION_TITLE_AUTH_HEADER_RE, (m, lead, header, scheme, v) =>
+        header || (/^basic$/i.test(scheme) ? encoded(v) : !prose(v)) ? `${lead} ` : m
+      )
+      .replace(SESSION_TITLE_ASSIGNED_SECRET_RE, (m, lead, name, sep, v) => {
+        // A model's token count ("max_tokens=4096") is a setting; "token=123456" is a code.
+        if (/(?:max|min|num|total|limit|context|input|output|prompt|completion)[ _-]?tokens$/i.test(name) && /^\d{1,7}$/.test(v)) return m;
+        if (/=/.test(sep)) return `${lead} `;
+        // "token abc123": only what cannot be a word.
+        if (sep === ' ') return v.length >= 6 && /\d/.test(v) && /\p{L}/u.test(v) ? `${lead} ` : m;
+        return prose(v.replace(/^["']|["']$/g, '')) || !/[A-Za-z0-9]/.test(v) ? m : `${lead} `;
+      })
+      .replace(SESSION_TITLE_KNOWN_TOKEN_RE, (m) => (/^[spr]k[-_][a-z_-]+$/.test(m) ? m : ' '))
+      // A long run is a key or base64 when one unbroken piece of it mixes letters and digits; a slug or a path is not.
+      .replace(/[A-Za-z0-9+/_=-]{24,}/g, (m) =>
+        !/^THEO-OK-/.test(m) && m.split(/[-_/+=]+/).some((p) => p.length >= 24 && /\d/.test(p) && /[A-Za-z]/.test(p)) ? ' ' : m
+      )
+      // A path into a private folder, and sealed private text.
+      .replace(/\S+/g, (tok) => (/(?:^|[\\/"'`(])private[\\/]|bhfpriv1:/i.test(tok) ? '' : tok));
+    if (out === line) return line;
+    const kept = out.replace(/\s+/g, ' ').replace(/ ([,;.!?])/g, '$1').replace(/([,;])[,;]+/g, '$1').trim();
+    return /[\p{L}\p{N}]/u.test(kept) ? kept : SESSION_TITLE_SAFE_NAME;
+  }
+
+  function cutSessionTitle(s, maxLen = SESSION_TITLE_MAX) {
+    const c = redactSessionTitleSecrets(s);
+    return c.length > maxLen ? `${c.slice(0, maxLen - 1)}…` : c;
+  }
 
   function sessionTitleFromPrompt(raw) {
     let text = String(raw || '');
-    if (text.length > 65536) text = text.slice(0, 65536);
+    if (!text) return '';
+    if (text.length > SESSION_TITLE_SCAN_MAX) text = text.slice(0, SESSION_TITLE_SCAN_MAX);
+    const reqAt = text.indexOf('<USER_REQUEST>');
+    const reqEnd = reqAt < 0 ? -1 : text.indexOf('</USER_REQUEST>', reqAt);
+    if (reqAt >= 0 && reqEnd > reqAt) text = text.slice(reqAt + '<USER_REQUEST>'.length, reqEnd);
+    for (const tag of SESSION_TITLE_WRAPPER_TAGS) text = stripSessionTitleTagBlocks(text, tag);
     text = text
       .replace(/\[Referenced Session Context\]:[\s\S]*$/i, ' ')
-      .replace(/\[Attached Files saved on workstation\]:[\s\S]*$/i, ' ');
+      .replace(/\[Attached Files saved on workstation\]:[\s\S]*$/i, ' ')
+      .replace(/\[Request interrupted[^[\]]{0,200}\]/gi, ' ');
     let contextWords = '';
     text = text.replace(SESSION_TITLE_CONTEXT_LINE_RE, (_m, words) => {
       if (!contextWords) contextWords = String(words || '');
@@ -5135,22 +5367,1072 @@
         if (mentionWords.length < 8) mentionWords.push(String(words || '').trim());
         return '';
       });
-    const cut = (s) => {
-      const c = String(s || '').replace(/\s+/g, ' ').trim();
-      return c.length > SESSION_TITLE_MAX ? `${c.slice(0, SESSION_TITLE_MAX - 1)}…` : c;
-    };
-    let name = cut(dropMentionLines(text));
-    // A bracket a line break split is a whole mention line once joined: dropped then too, as the PC does (it cleans a
-    // name a second time).
+    let name = cutSessionTitle(dropMentionLines(text));
     if (name) {
       const again = dropMentionLines(name);
-      if (again !== name) name = cut(again);
+      if (again !== name) name = cutSessionTitle(again);
     }
     return (
       name ||
-      cut(contextWords.replace(SESSION_TITLE_BARE_LINK_RE, ' ')) ||
-      cut(mentionWords.filter(Boolean).join(', '))
+      cutSessionTitle(contextWords.replace(SESSION_TITLE_BARE_LINK_RE, ' ')) ||
+      cutSessionTitle(mentionWords.filter(Boolean).join(', '))
     );
+  }
+
+  function hasModernTitleMeta(row) {
+    return Boolean(
+      row &&
+        typeof row === 'object' &&
+        typeof row.titleRev === 'number' &&
+        Number.isFinite(row.titleRev) &&
+        row.titleRev >= 0
+    );
+  }
+
+  function isRowTitleLocked(row) {
+    if (!row || typeof row !== 'object') return false;
+    return Boolean(
+      row.titleLocked === true ||
+        row.titleSource === 'user' ||
+        (typeof row.customTitle === 'string' && row.customTitle.trim())
+    );
+  }
+
+  function cleanSafeSessionTitle(raw, fallback = 'Untitled Session') {
+    const str = String(raw || '').trim();
+    if (!str) return fallback;
+    const cleaned = sessionTitleFromPrompt(str);
+    return cleaned || fallback;
+  }
+
+  function getCanonicalSessionTitle(row, fallback = 'Untitled Session') {
+    if (!row || typeof row !== 'object') return fallback;
+    const hasCustom = typeof row.customTitle === 'string' && row.customTitle.trim();
+    const raw = hasCustom ? row.customTitle : String(row.title || '');
+    if (!raw.trim()) return fallback;
+    if (isRowTitleLocked(row) || row.titleSource === 'generated') {
+      const safe = cutSessionTitle(
+        raw
+          .replace(/\[Referenced Session Context\]:[\s\S]*$/i, ' ')
+          .replace(/\[Attached Files saved on workstation\]:[\s\S]*$/i, ' ')
+          .replace(SESSION_TITLE_LINK_RE, '$1')
+          .replace(SESSION_TITLE_BARE_LINK_RE, ' ')
+      );
+      return safe || fallback;
+    }
+    return cleanSafeSessionTitle(raw, fallback);
+  }
+
+  function getSafeSessionAliases(row) {
+    if (!row || !Array.isArray(row.titleAliases) || row.titleAliases.length === 0) return [];
+    const currentKey = getCanonicalSessionTitle(row, '').toLowerCase();
+    const seen = new Set(currentKey ? [currentKey] : []);
+    const out = [];
+    for (const raw of row.titleAliases) {
+      if (out.length >= 5) break;
+      if (typeof raw !== 'string' || !raw.trim()) continue;
+      const clean = cleanSafeSessionTitle(raw, '');
+      if (!clean || (clean === SESSION_TITLE_SAFE_NAME && raw.trim() !== SESSION_TITLE_SAFE_NAME)) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(clean);
+    }
+    return out;
+  }
+
+  const SESSION_ACTIVITY_MAX_AGE_MS = 45000;
+  const activityFirstSeenMsById = new Map();
+  let activityExpiryTimer = 0;
+  let activityExpiryDue = 0;
+
+  function scheduleActivityExpiryRefresh(delayMs) {
+    const wait = Math.max(80, Math.min(SESSION_ACTIVITY_MAX_AGE_MS + 250, Math.ceil(delayMs) + 60));
+    // A row near expiry may render after a fresh row. Wake for the first
+    // deadline across the list and recalculate the rest on that render.
+    const due = Date.now() + wait;
+    if (activityExpiryTimer && activityExpiryDue <= due) return;
+    if (activityExpiryTimer) clearTimeout(activityExpiryTimer);
+    activityExpiryDue = due;
+    activityExpiryTimer = setTimeout(() => {
+      activityExpiryTimer = 0;
+      activityExpiryDue = 0;
+      renderIdeSidebar();
+      S.renderSessionsView?.();
+      if (S.prefs?.activeTab === 'chat') S.renderChatView?.(false);
+    }, wait);
+  }
+
+  function normalizeActivityEvidenceMs(val) {
+    const n = Number(val || 0);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return n < 1e11 ? n * 1000 : n;
+  }
+
+  function isRowHostKnownOffline(row) {
+    const devId = String(row?.deviceId || '').trim();
+    if (!devId) return false;
+    const mapped = S.fleetDevicesMap?.get?.(devId);
+    if (mapped && mapped.online === false) return true;
+    const listed = Array.isArray(S.appState?.devices)
+      ? S.appState.devices.find((d) => d && d.id === devId)
+      : null;
+    return Boolean(listed && listed.online === false);
+  }
+
+  function classifyAllowlistedToolActivity(rawTool) {
+    const raw = String(rawTool || '').trim().toLowerCase();
+    if (!raw) return '';
+    if (
+      raw.includes('browser') ||
+      raw.includes('claude-in-chrome') ||
+      raw.includes('playwright') ||
+      raw.includes('devtools')
+    ) {
+      return 'Checking browser';
+    }
+    const leaf = raw.split(/[:./]/).pop() || raw;
+    if (/^(?:ask_question|askuserquestion)$/.test(leaf)) return 'Needs your answer';
+    if (/^(?:read_file|read|view_file|view_file_outline|view_code_item|cat|notebookread)$/.test(leaf)) {
+      return 'Reading files';
+    }
+    if (/^(?:grep|grep_search|ripgrep|glob|find_by_name|list_dir|ls|file_search|codebase_search)$/.test(leaf)) {
+      return 'Searching files';
+    }
+    if (
+      /^(?:edit_file|edit|multi_edit|write_file|write|write_to_file|replace_file_content|multi_replace_file_content|notebookedit|apply_patch)$/.test(
+        leaf
+      )
+    ) {
+      return 'Editing files';
+    }
+    if (/^(?:search_web|websearch|webfetch|read_url_content|fetch)$/.test(leaf)) {
+      return 'Searching web';
+    }
+    if (/^(?:task|agent|invoke_subagent|define_subagent|manage_subagents|send_message|swarm|run_workflow)$/.test(leaf)) {
+      return 'Coordinating agents';
+    }
+    if (/^(?:todowrite|todoread|update_steps|taskcreate|taskupdate|enterplanmode|exitplanmode)$/.test(leaf)) {
+      return 'Updating plan';
+    }
+    if (/^(?:bash|run_command|shell|exec_command|execute_command|write_stdin|manage_task)$/.test(leaf)) {
+      return 'Running command';
+    }
+    return 'Using tool';
+  }
+
+  function classifyAllowlistedStatusActivity(rawLabel) {
+    const lbl = String(rawLabel || '').trim();
+    if (!lbl) return '';
+    if (/^testing\b/i.test(lbl)) return 'Running tests';
+    if (/^building\b/i.test(lbl)) return 'Building project';
+    if (/^deploying\b/i.test(lbl)) return 'Deploying changes';
+    if (/^browser\b/i.test(lbl)) return 'Checking browser';
+    if (/^reading\b/i.test(lbl)) return 'Reading files';
+    if (/^(?:editing|writing)\b/i.test(lbl)) return 'Editing files';
+    if (/^searching\b/i.test(lbl)) return 'Searching files';
+    if (/^running\b/i.test(lbl)) return 'Running command';
+    if (/^retry/i.test(lbl)) return 'Retrying';
+    return '';
+  }
+
+  function extractLiveActiveToolName(live) {
+    if (!live || typeof live !== 'object') return '';
+    if (typeof live.activeTool === 'string' && live.activeTool.trim()) return live.activeTool;
+    const steps = Array.isArray(live.toolSteps) ? live.toolSteps : [];
+    for (let i = steps.length - 1; i >= 0; i -= 1) {
+      const s = steps[i];
+      if (!s || typeof s !== 'object') continue;
+      const done = Boolean(s.done || s.completed || s.status === 'done' || s.status === 'completed' || s.state === 'done');
+      if (!done || (i === steps.length - 1 && (s.status === 'running' || s.state === 'running'))) {
+        const nm = s.name || s.toolName || s.tool || '';
+        if (typeof nm === 'string' && nm.trim()) return nm;
+      }
+    }
+    return '';
+  }
+
+  function deriveSessionActivity(row, nowMs = Date.now()) {
+    const empty = { text: '', kind: '', expiresAt: 0 };
+    if (!row || typeof row !== 'object' || row.archived || row.draft || row.id === '__new__') {
+      if (row?.id) activityFirstSeenMsById.delete(row.id);
+      return empty;
+    }
+    if (S.isSurfaceOffline?.() || isRowHostKnownOffline(row)) {
+      activityFirstSeenMsById.delete(row.id);
+      return empty;
+    }
+    const dlv = S.deliverySummary?.(row.id);
+    if (dlv?.stage === 'attention') return { text: 'Prompt not sent', kind: 'attention', expiresAt: 0 };
+    if (dlv?.stage === 'saved') return { text: 'Queued to send', kind: 'waiting', expiresAt: 0 };
+
+    const live = S.liveStreamsByThreadId?.get?.(row.id) || null;
+    const liveSt = String(live?.status || '').toLowerCase();
+    const st = String(row.status || '').toLowerCase();
+    const lbl = String(row.statusLabel || '').trim().toLowerCase();
+    const heldForInput =
+      (liveSt === 'working' && Number(live?.pendingPermissionCount || 0) > 0) ||
+      st === 'waiting' ||
+      st === 'needs_input' ||
+      getSessionPendingQuestionCount(row) > 0;
+    if (heldForInput) {
+      activityFirstSeenMsById.delete(row.id);
+      return { text: 'Needs your answer', kind: 'waiting', expiresAt: 0 };
+    }
+    if (isLimitPausedRow(row)) {
+      activityFirstSeenMsById.delete(row.id);
+      return { text: 'Paused on quota limit', kind: 'waiting', expiresAt: 0 };
+    }
+    if (st === 'failed' || st === 'error' || lbl === 'failed' || lbl === 'error' || (['failed', 'error'].includes(liveSt) && st !== 'working')) {
+      activityFirstSeenMsById.delete(row.id);
+      return { text: 'Failed', kind: 'error', expiresAt: 0 };
+    }
+    if (lbl === 'stopped' || st === 'stopped' || st === 'cancelled' || stoppedSessionsById.has(row.id)) {
+      activityFirstSeenMsById.delete(row.id);
+      return { text: 'Stopped', kind: 'idle', expiresAt: 0 };
+    }
+    const bgInfo = getSessionRunningBgInfo(row);
+    const liveTerminal = Boolean(liveSt && ['done', 'completed', 'failed', 'error', 'cancelled', 'stopped'].includes(liveSt));
+    const isWorking =
+      !liveTerminal &&
+      (st === 'working' || row.dot === 'running' || liveSt === 'working' || Boolean(bgInfo));
+    if (!isWorking) {
+      activityFirstSeenMsById.delete(row.id);
+      if (hasUnresolvedCutOff(row)) return { text: 'Interrupted', kind: 'attention', expiresAt: 0 };
+      return empty;
+    }
+
+    const liveMs = liveSt === 'working' ? Math.max(normalizeActivityEvidenceMs(live?.receivedAt), normalizeActivityEvidenceMs(live?.updatedAt)) : 0;
+    const bgList = Array.isArray(row.bgTasks) ? row.bgTasks : row.bgTask ? [row.bgTask] : [];
+    let bgMs = 0;
+    for (const t of bgList) {
+      if (t && t.state === 'running') {
+        bgMs = Math.max(bgMs, normalizeActivityEvidenceMs(t.updatedAt || t.lastOutputAt || t.startedAt));
+      }
+    }
+    const rowMs = Math.max(
+      normalizeActivityEvidenceMs(row.activityUpdatedAt),
+      normalizeActivityEvidenceMs(row.updatedAt),
+      normalizeActivityEvidenceMs(row.lastWorkedAt),
+      normalizeActivityEvidenceMs(row.at)
+    );
+    let evidenceMs = Math.max(liveMs, bgMs, rowMs);
+    if (!evidenceMs) {
+      if (!activityFirstSeenMsById.has(row.id)) activityFirstSeenMsById.set(row.id, nowMs);
+      evidenceMs = activityFirstSeenMsById.get(row.id);
+    } else {
+      activityFirstSeenMsById.set(row.id, evidenceMs);
+    }
+    const expiresAt = evidenceMs + SESSION_ACTIVITY_MAX_AGE_MS;
+    if (nowMs >= expiresAt) {
+      return empty;
+    }
+    scheduleActivityExpiryRefresh(expiresAt - nowMs);
+
+    const toolName = (liveSt === 'working' && extractLiveActiveToolName(live)) || (st === 'working' && row.activeTool) || '';
+    const toolCat = classifyAllowlistedToolActivity(toolName);
+    if (toolCat) {
+      return { text: toolCat, kind: toolCat === 'Needs your answer' ? 'waiting' : 'working', expiresAt };
+    }
+    if (bgInfo) {
+      const bgText =
+        bgInfo.leadKind === 'subagent'
+          ? 'Running subagent'
+          : bgInfo.leadKind === 'timer' || bgInfo.leadKind === 'cron'
+            ? 'Waiting on timer'
+            : 'Running background task';
+      return { text: bgText, kind: 'working', expiresAt };
+    }
+    const statusCat = classifyAllowlistedStatusActivity(row.statusLabel);
+    if (statusCat) {
+      return { text: statusCat, kind: 'working', expiresAt };
+    }
+    if (live && liveSt === 'working') {
+      if (Array.isArray(live.stepsChecklist) && live.stepsChecklist.some((s) => s && s.status === 'in_progress')) {
+        return { text: 'Working through plan', kind: 'working', expiresAt };
+      }
+      if (
+        (typeof live.textDelta === 'string' && live.textDelta.trim()) ||
+        (typeof live.fullText === 'string' && live.fullText.trim())
+      ) {
+        return { text: 'Writing reply', kind: 'working', expiresAt };
+      }
+      if (
+        (typeof live.thinkingDelta === 'string' && live.thinkingDelta.trim()) ||
+        (typeof live.fullThinking === 'string' && live.fullThinking.trim())
+      ) {
+        return { text: 'Thinking', kind: 'working', expiresAt };
+      }
+    }
+    return { text: 'Working', kind: 'working', expiresAt };
+  }
+
+  function buildSessionAccessibleLabel(row, provKey, actInfo, ageStr) {
+    const title = getCanonicalSessionTitle(row);
+    const prov = S.providerLabel?.(provKey) || provKey || '';
+    const locked = isRowTitleLocked(row) ? 'Title locked' : '';
+    const act = actInfo?.text || (row?.unread ? 'Unread' : '');
+    const folder = row?.folder ? cleanSafeSessionTitle(row.folder, '') : '';
+    return [title, prov, locked, act, folder, ageStr].filter(Boolean).join(', ');
+  }
+
+  function isCompactRowsEnabled() {
+    return Boolean(S.prefs?.compactSessionRows);
+  }
+
+  function syncCompactSidebarButton() {
+    const on = isCompactRowsEnabled();
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('compact-session-rows', on);
+    }
+    const searchBox = S.$('ide-sidebar-search')?.closest('.ide-search-wrap');
+    let btn = S.$('ide-compact-rows-btn');
+    if (!btn && searchBox) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'ide-compact-rows-btn';
+      btn.className = 'ide-link-pill ide-compact-rows-chip';
+      btn.dataset.toggleCompactRows = '1';
+      btn.innerHTML = `${S.UI_ICONS.compactRows || ''}<span class="ide-compact-rows-label">Compact</span>`;
+      searchBox.append(btn);
+    }
+    if (btn) {
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      const tip = on ? 'Compact rows on: one-line sessions' : 'Compact rows: one-line session list';
+      btn.dataset.microTip = tip;
+      btn.setAttribute('aria-label', 'Compact session rows');
+    }
+  }
+
+  function toggleCompactSessionRows(forceVal) {
+    const next = typeof forceVal === 'boolean' ? forceVal : !isCompactRowsEnabled();
+    S.prefs.compactSessionRows = next;
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('compact-session-rows', next);
+    }
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    renderIdeSidebar();
+    S.renderSessionsView?.();
+    if (S.prefs.activeTab === 'chat') S.renderChatView?.();
+    S.showToast?.(next ? 'Compact session rows enabled' : 'Expanded session rows');
+    return next;
+  }
+
+  function renderTitleLockMenuItemHtml(row, isPhoneSheet = false) {
+    if (!row || !row.id || row.id === '__new__' || row.draft) return '';
+    const id = S.esc(row.id);
+    const role = isPhoneSheet ? '' : 'role="menuitem"';
+    const locked = isRowTitleLocked(row);
+    const modern = hasModernTitleMeta(row);
+    if (locked) {
+      const dis = !modern ? ' disabled aria-disabled="true"' : '';
+      const label = modern ? 'Resume automatic naming' : 'Resume automatic naming (updated Hub required)';
+      return `<button type="button" class="ctx-menu-item" ${role} data-sess-title-act="resume" data-id="${id}"${dis}>
+        <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.unlock || S.UI_ICONS.sparkles || S.UI_ICONS.pencil}</span><span>${label}</span></span>
+      </button>`;
+    }
+    return `<button type="button" class="ctx-menu-item" ${role} data-sess-title-act="lock" data-id="${id}">
+      <span class="ctx-menu-label"><span class="ctx-menu-ico">${S.UI_ICONS.lock || S.UI_ICONS.pin}</span><span>Lock title</span></span>
+    </button>`;
+  }
+
+  function clearPendingTitleOverrideFields(id) {
+    const rec = pendingRowOverrides.get(id);
+    if (!rec) return;
+    delete rec.title;
+    delete rec.titleLocked;
+    delete rec.titleSource;
+    delete rec.titleBaseRev;
+    delete rec.titleLockBaseRev;
+    const keys = Object.keys(rec).filter((k) => k !== 'at');
+    if (keys.length === 0) pendingRowOverrides.delete(id);
+  }
+
+  async function commitSessionRename(sessionId, rawName, opts = {}) {
+    const id = S.cleanTargetThreadId ? S.cleanTargetThreadId(sessionId) : String(sessionId || '').trim();
+    if (!id || id === '__new__' || S.isPinLocked?.()) return false;
+    useHistoryRow(id);
+    const clean = cutSessionTitle(String(rawName || '').replace(/\s+/g, ' ').trim());
+    if (!clean) return false;
+    const row = (S.appState?.rows || []).find((r) => r && r.id === id) || null;
+    const baseRev = hasModernTitleMeta(row) ? row.titleRev : null;
+    if (row) {
+      row.title = clean;
+      delete row.customTitle;
+      if (baseRev !== null) {
+        row.titleLocked = true;
+        row.titleSource = 'user';
+      }
+      noteRowOverride(id, {
+        title: clean,
+        ...(baseRev !== null
+          ? { titleLocked: true, titleSource: 'user', titleBaseRev: baseRev }
+          : { titleBaseRev: null })
+      });
+      const rec = pendingRowOverrides.get(id);
+      if (rec) delete rec.titleLockBaseRev;
+      S.persistCache();
+    }
+    if (S.threadsCache?.[id]) {
+      S.threadsCache[id].title = clean;
+    }
+    renderIdeSidebar();
+    syncAndRenderEditorTabs();
+    S.renderSessionsView?.();
+    if (S.prefs.selectedThreadId === id) S.renderChatView?.();
+    S.showToast?.(opts.toastText || `Renamed to "${clean}"`);
+    try {
+      const res = await S.dispatchRemoteCommand({
+        type: 'sessionAction',
+        action: 'rename',
+        subAction: 'rename',
+        id,
+        name: clean,
+        provider: row?.provider || 'antigravity',
+        targetDeviceId: row?.deviceId || ''
+      });
+      if (res && res.ok === false) {
+        clearPendingTitleOverrideFields(id);
+        await S.syncData?.({ force: true })?.catch?.(() => {});
+        S.showToast?.(res.error || 'Could not update session title');
+        return false;
+      }
+      S.syncData?.({ force: true })?.catch?.(() => {});
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function lockSessionTitle(sessionId) {
+    const id = S.cleanTargetThreadId ? S.cleanTargetThreadId(sessionId) : String(sessionId || '').trim();
+    if (!id || id === '__new__' || S.isPinLocked?.()) return false;
+    useHistoryRow(id);
+    const row = (S.appState?.rows || []).find((r) => r && r.id === id);
+    if (!row) return false;
+    const curTitle = getCanonicalSessionTitle(row, 'Untitled Session');
+    return commitSessionRename(id, curTitle, { toastText: 'Title locked across devices' });
+  }
+
+  // Read the same direct reply envelope for the HTTP and WebSocket paths.
+  // A queue acknowledgement does not mean the PC has applied the edit.
+  async function dispatchTitleAction(cmd) {
+    const res = await S.dispatchRemoteCommand({ ...cmd, liveOnly: true });
+    if (!res?.ok) return res || { ok: false };
+    const { answered, reply } = S.readDirectPcReply(res);
+    if (!answered || reply.ok !== true) {
+      return { ok: false, error: reply.error || 'Connect to the PC and refresh the session list.' };
+    }
+    return reply;
+  }
+
+  async function resumeSessionAutoTitle(sessionId) {
+    const id = S.cleanTargetThreadId ? S.cleanTargetThreadId(sessionId) : String(sessionId || '').trim();
+    if (!id || id === '__new__' || S.isPinLocked?.()) return false;
+    useHistoryRow(id);
+    const row = (S.appState?.rows || []).find((r) => r && r.id === id);
+    if (!row) return false;
+    if (!hasModernTitleMeta(row)) {
+      S.showToast?.('Requires updated THEO Hub');
+      return false;
+    }
+    const baseRev = row.titleRev;
+    row.titleLocked = false;
+    if (row.titleSource === 'user') row.titleSource = 'prompt';
+    delete row.customTitle;
+    clearPendingTitleOverrideFields(id);
+    noteRowOverride(id, {
+      titleLocked: false,
+      titleSource: row.titleSource || 'prompt',
+      titleLockBaseRev: baseRev
+    });
+    S.persistCache();
+    renderIdeSidebar();
+    syncAndRenderEditorTabs();
+    S.renderSessionsView?.();
+    if (S.prefs.selectedThreadId === id) S.renderChatView?.();
+    try {
+      const res = await dispatchTitleAction({
+        type: 'sessionAction',
+        action: 'titleResume',
+        subAction: 'titleResume',
+        id,
+        rev: baseRev,
+        provider: row.provider || 'antigravity',
+        targetDeviceId: row.deviceId || ''
+      });
+      if (res && res.ok === false) {
+        clearPendingTitleOverrideFields(id);
+        await S.syncData?.({ force: true })?.catch?.(() => {});
+        S.showToast?.(res.error || 'Title changed before unlock completed');
+        return false;
+      }
+      S.showToast?.('Resumed automatic naming');
+      await S.syncData?.({ force: true })?.catch?.(() => {});
+      return true;
+    } catch {
+      clearPendingTitleOverrideFields(id);
+      return false;
+    }
+  }
+
+  function openSessionRenameDialog(sessionId, openerEl = null) {
+    const id = S.cleanTargetThreadId ? S.cleanTargetThreadId(sessionId) : String(sessionId || '').trim();
+    if (!id || id === '__new__' || S.isPinLocked?.()) return false;
+    useHistoryRow(id);
+    const row = (S.appState?.rows || []).find((r) => r && r.id === id);
+    if (!row) return false;
+    const prevFocus = openerEl || document.activeElement;
+    let dlg = S.$('session-rename-dialog');
+    if (!dlg) {
+      dlg = document.createElement('dialog');
+      dlg.id = 'session-rename-dialog';
+      dlg.className = 'phone-sheet title-action-dialog';
+      dlg.setAttribute('aria-labelledby', 'session-rename-dialog-title');
+      document.body.append(dlg);
+    }
+    const curTitle = getCanonicalSessionTitle(row, '');
+    dlg.innerHTML = `
+      <form method="dialog" class="title-dialog-form" data-rename-form="1">
+        <header class="title-dialog-head">
+          <h2 id="session-rename-dialog-title">Rename session</h2>
+          <button type="button" class="title-dialog-close" data-rename-cancel="1" aria-label="Cancel rename">Cancel</button>
+        </header>
+        <div class="title-dialog-body">
+          <label class="title-dialog-lbl" for="session-rename-input">Session title (locks across devices)</label>
+          <input type="text" id="session-rename-input" class="title-dialog-input" maxlength="${SESSION_TITLE_MAX}" autocomplete="off" spellcheck="false" value="${S.esc(curTitle)}" />
+        </div>
+        <footer class="title-dialog-foot">
+          <button type="button" class="ide-link-pill" data-rename-cancel="1">Cancel</button>
+          <button type="submit" class="ide-link-pill active" id="session-rename-save">Save title</button>
+        </footer>
+      </form>
+    `;
+    const input = dlg.querySelector('#session-rename-input');
+    const closeDlg = () => {
+      if (dlg.open) dlg.close();
+      dlg.remove();
+      if (prevFocus && typeof prevFocus.focus === 'function' && prevFocus.isConnected) {
+        prevFocus.focus({ preventScroll: true });
+      }
+    };
+    dlg.querySelectorAll('[data-rename-cancel]').forEach((b) => {
+      b.onclick = (ev) => {
+        ev.preventDefault();
+        closeDlg();
+      };
+    });
+    dlg.querySelector('[data-rename-form]').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const val = String(input?.value || '').replace(/\s+/g, ' ').trim();
+      closeDlg();
+      if (val && val !== curTitle) {
+        await commitSessionRename(id, val);
+      }
+    };
+    dlg.oncancel = (ev) => {
+      ev.preventDefault();
+      closeDlg();
+    };
+    if (!dlg.open) dlg.showModal();
+    input?.focus();
+    input?.select();
+    return true;
+  }
+
+  let lastTitleUndoBatch = null;
+  function getLastTitleUndoBatch() {
+    return lastTitleUndoBatch;
+  }
+
+  function collectAllKnownSessionRows() {
+    const base = Array.isArray(S.appState?.rows) ? S.appState.rows.slice() : [];
+    const seen = new Set(base.map((r) => r && r.id).filter(Boolean));
+    for (const view of historyViews.values()) {
+      if (!view?.rows) continue;
+      for (const r of view.rows.values()) {
+        if (r?.id && !seen.has(r.id)) {
+          seen.add(r.id);
+          base.push(r);
+        }
+      }
+    }
+    return base.filter((r) => r && r.id && !r.draft && r.id !== '__new__' && !String(r.id).startsWith('draft-'));
+  }
+
+  function getTitleUpgradeScope(preferredHostId = '') {
+    const rows = collectAllKnownSessionRows();
+    const fallbackHost = String(S.appState?.device?.id || '').trim();
+    const filterHost =
+      preferredHostId ||
+      (S.prefs?.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all' ? S.prefs.selectedDeviceFilter : '');
+    const hostMap = new Map();
+    for (const r of rows) {
+      const hid = String(r.deviceId || fallbackHost || '__default__').trim();
+      if (!hostMap.has(hid)) {
+        const dev = S.fleetDevicesMap?.get?.(hid);
+        hostMap.set(hid, {
+          hostId: hid === '__default__' ? '' : hid,
+          key: hid,
+          label: r.deviceName || dev?.name || (hid === '__default__' ? 'This host' : hid),
+          modern: false,
+          rows: []
+        });
+      }
+      const entry = hostMap.get(hid);
+      entry.rows.push(r);
+      if (hasModernTitleMeta(r)) entry.modern = true;
+    }
+    const isEligiblePreviewRow = (r) =>
+      hasModernTitleMeta(r) &&
+      !isRowTitleLocked(r) &&
+      r.titleSource !== 'generated' &&
+      r.status !== 'working' &&
+      r.status !== 'waiting';
+    const modernHosts = [...hostMap.values()].filter((h) => h.modern);
+    const chosen =
+      (filterHost && hostMap.get(filterHost)) ||
+      modernHosts.find((h) => h.rows.some(isEligiblePreviewRow)) ||
+      modernHosts[0] ||
+      [...hostMap.values()][0] ||
+      null;
+    if (!chosen || !chosen.modern) {
+      return {
+        supported: false,
+        modernHosts,
+        hostId: chosen?.hostId || '',
+        hostKey: chosen?.key || '',
+        hostLabel: chosen?.label || '',
+        candidates: []
+      };
+    }
+    const eligible = chosen.rows
+      .filter(isEligiblePreviewRow)
+      .sort((a, b) => (Boolean(b.archived) - Boolean(a.archived)) || (getRowLastWorkedMs(b) - getRowLastWorkedMs(a)))
+      .slice(0, 20);
+    return {
+      supported: true,
+      modernHosts,
+      hostId: chosen.hostId,
+      hostKey: chosen.key,
+      hostLabel: chosen.label,
+      candidates: eligible
+    };
+  }
+
+  function syncHistoryBarTitleControls(bar) {
+    if (!bar) return;
+    const scope = getTitleUpgradeScope();
+    let revBtn = bar.querySelector('[data-history-title-preview]');
+    if (!revBtn) {
+      revBtn = document.createElement('button');
+      revBtn.type = 'button';
+      revBtn.dataset.historyTitlePreview = '1';
+      const anchor = bar.querySelector('[data-session-storage]') || bar.querySelector('span');
+      if (anchor) anchor.after(revBtn);
+      else bar.append(revBtn);
+    }
+    revBtn.textContent = 'Review titles';
+    revBtn.disabled = !scope.supported;
+    revBtn.setAttribute('aria-disabled', scope.supported ? 'false' : 'true');
+    const tip = scope.supported
+      ? 'Preview and selectively upgrade older session titles'
+      : 'Title review requires an updated THEO Hub';
+    revBtn.dataset.microTip = tip;
+
+    let undoBtn = bar.querySelector('[data-history-title-undo]');
+    if (lastTitleUndoBatch?.batchId) {
+      if (!undoBtn) {
+        undoBtn = document.createElement('button');
+        undoBtn.type = 'button';
+        undoBtn.dataset.historyTitleUndo = '1';
+        revBtn.after(undoBtn);
+      }
+      undoBtn.hidden = false;
+      undoBtn.disabled = !scope.supported;
+      undoBtn.setAttribute('aria-disabled', scope.supported ? 'false' : 'true');
+      undoBtn.textContent = 'Undo titles';
+      undoBtn.dataset.microTip = 'Restore titles from last batch apply';
+    } else if (undoBtn) {
+      undoBtn.hidden = true;
+    }
+  }
+
+  function renderHistoryTitleBannerHtml() {
+    const scope = getTitleUpgradeScope();
+    const dis = !scope.supported ? ' disabled aria-disabled="true"' : '';
+    const note = !scope.supported
+      ? 'Updated Hub required for history title upgrades.'
+      : scope.candidates.length > 0
+        ? `${scope.candidates.length} older session${scope.candidates.length === 1 ? '' : 's'} ready for title preview.`
+        : 'All unlocked sessions on this host already have upgraded titles.';
+    const undoHtml = lastTitleUndoBatch?.batchId
+      ? `<button type="button" class="ide-link-pill" data-history-title-undo="1"${dis}>Undo last apply</button>`
+      : '';
+    return `
+      <div class="history-title-banner" role="region" aria-label="History title upgrades">
+        <span class="history-title-banner-note">${S.esc(note)}</span>
+        <div class="history-title-banner-acts">
+          <button type="button" class="ide-link-pill" data-history-title-preview="1"${dis}>Review titles</button>
+          ${undoHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  async function openHistoryTitlesReviewDialog(openerEl = null, forceHostKey = '') {
+    if (S.isPinLocked?.()) return false;
+    const scope = getTitleUpgradeScope(forceHostKey);
+    if (!scope.supported) {
+      S.showToast?.('History title review requires an updated THEO Hub');
+      return false;
+    }
+    const prevFocus = openerEl || document.activeElement;
+    let dlg = S.$('title-preview-dialog');
+    if (!dlg) {
+      dlg = document.createElement('dialog');
+      dlg.id = 'title-preview-dialog';
+      dlg.className = 'phone-sheet title-preview-dialog';
+      dlg.setAttribute('aria-labelledby', 'title-preview-dialog-title');
+      document.body.append(dlg);
+    }
+    const closeDlg = () => {
+      if (dlg.open) dlg.close();
+      dlg.remove();
+      if (prevFocus && typeof prevFocus.focus === 'function' && prevFocus.isConnected) {
+        prevFocus.focus({ preventScroll: true });
+      }
+    };
+    dlg.oncancel = (ev) => {
+      ev.preventDefault();
+      closeDlg();
+    };
+    const hostOptionsHtml =
+      scope.modernHosts.length > 1
+        ? `<label class="title-preview-host-wrap"><span>Host</span><select id="title-preview-host-select">${scope.modernHosts
+            .map(
+              (h) =>
+                `<option value="${S.esc(h.key)}"${h.key === scope.hostKey ? ' selected' : ''}>${S.esc(h.label)}</option>`
+            )
+            .join('')}</select></label>`
+        : '';
+
+    if (scope.candidates.length === 0) {
+      dlg.innerHTML = `
+        <div class="title-dialog-form">
+          <header class="title-dialog-head">
+            <h2 id="title-preview-dialog-title">Review older session titles</h2>
+            <button type="button" class="title-dialog-close" data-preview-close="1" aria-label="Close title review">Close</button>
+          </header>
+          ${hostOptionsHtml ? `<div class="title-preview-toolbar">${hostOptionsHtml}</div>` : ''}
+          <div class="title-dialog-body">
+            <p class="title-preview-empty">No unlocked prompt-named sessions need upgrading on ${S.esc(scope.hostLabel || 'this host')}.</p>
+          </div>
+          <footer class="title-dialog-foot">
+            ${lastTitleUndoBatch?.batchId ? '<button type="button" class="ide-link-pill" data-preview-undo="1">Undo last apply</button>' : ''}
+            <button type="button" class="ide-link-pill active" data-preview-close="1">Done</button>
+          </footer>
+        </div>
+      `;
+      dlg.querySelectorAll('[data-preview-close]').forEach((b) => {
+        b.onclick = () => closeDlg();
+      });
+      const uBtn = dlg.querySelector('[data-preview-undo]');
+      if (uBtn) {
+        uBtn.onclick = async () => {
+          closeDlg();
+          await undoLastTitleApplyBatch(prevFocus);
+        };
+      }
+      const hSel = dlg.querySelector('#title-preview-host-select');
+      if (hSel) {
+        hSel.onchange = () => openHistoryTitlesReviewDialog(prevFocus, hSel.value);
+      }
+      if (!dlg.open) dlg.showModal();
+      dlg.querySelector('[data-preview-close]')?.focus();
+      return true;
+    }
+
+    dlg.innerHTML = `
+      <div class="title-dialog-form">
+        <header class="title-dialog-head">
+          <h2 id="title-preview-dialog-title">Review older session titles</h2>
+          <button type="button" class="title-dialog-close" data-preview-close="1" aria-label="Close title review">Close</button>
+        </header>
+        <div class="title-dialog-body"><p class="title-preview-loading" role="status">Loading preview (up to 20 sessions)…</p></div>
+      </div>
+    `;
+    dlg.querySelector('[data-preview-close]').onclick = () => closeDlg();
+    if (!dlg.open) dlg.showModal();
+
+    const firstRow = scope.candidates[0];
+    const candidateIds = scope.candidates.map((r) => r.id).slice(0, 20);
+    let previewRes = null;
+    try {
+      previewRes = await dispatchTitleAction({
+        type: 'sessionAction',
+        action: 'titlePreview',
+        subAction: 'titlePreview',
+        id: firstRow.id,
+        ids: candidateIds,
+        provider: firstRow.provider || 'antigravity',
+        targetDeviceId: scope.hostId || ''
+      });
+    } catch (err) {
+      previewRes = { ok: false, error: err?.message || 'Preview failed' };
+    }
+    if (!dlg.isConnected || !dlg.open) return false;
+    if (!previewRes || previewRes.ok === false || !Array.isArray(previewRes.items)) {
+      dlg.innerHTML = `
+        <div class="title-dialog-form">
+          <header class="title-dialog-head">
+            <h2 id="title-preview-dialog-title">Review older session titles</h2>
+            <button type="button" class="title-dialog-close" data-preview-close="1" aria-label="Close title review">Close</button>
+          </header>
+          <div class="title-dialog-body">
+            <p class="title-preview-empty" role="alert">${S.esc(previewRes?.error || 'Could not load title preview.')}</p>
+          </div>
+          <footer class="title-dialog-foot">
+            <button type="button" class="ide-link-pill active" data-preview-close="1">Close</button>
+          </footer>
+        </div>
+      `;
+      dlg.querySelectorAll('[data-preview-close]').forEach((b) => {
+        b.onclick = () => closeDlg();
+      });
+      dlg.querySelector('[data-preview-close]')?.focus();
+      return false;
+    }
+
+    const rowById = new Map(collectAllKnownSessionRows().map((r) => [r.id, r]));
+    const items = previewRes.items
+      .filter(it => it && candidateIds.includes(it.id) && Number.isSafeInteger(it.rev) &&
+        typeof it.previewId === 'string' && it.previewId.length > 0 && it.previewId.length <= 128)
+      .slice(0, 20)
+      .map((it) => {
+        const current = cleanSafeSessionTitle(it.current || rowById.get(it.id)?.title || '', 'Untitled Session');
+        const proposed = cleanSafeSessionTitle(it.proposed || '', current);
+        const liveRow = rowById.get(it.id);
+        const staleOrLocked = Boolean(
+          liveRow && (isRowTitleLocked(liveRow) || (hasModernTitleMeta(liveRow) && liveRow.titleRev !== it.rev))
+        );
+        const changed = Boolean(proposed && proposed !== current && !staleOrLocked);
+        return { id: String(it.id), rev: it.rev, previewId: it.previewId, current, proposed, changed, staleOrLocked };
+      });
+
+    const listHtml = items.length
+      ? items
+          .map(
+            (it) => `
+          <label class="title-preview-item${it.staleOrLocked ? ' is-stale' : ''}${!it.changed ? ' is-unchanged' : ''}">
+            <input type="checkbox" class="title-preview-check" data-preview-id="${S.esc(it.id)}" value="${S.esc(it.id)}"${it.changed ? ' checked' : ''}${it.staleOrLocked || !it.proposed || it.proposed === it.current ? ' disabled' : ''} />
+            <span class="title-preview-copy">
+              <span class="title-preview-proposed" dir="auto">${S.esc(it.proposed)}</span>
+              <span class="title-preview-current" dir="auto">Was: ${S.esc(it.current)}${it.staleOrLocked ? ' · Changed or locked' : it.proposed === it.current ? ' · Unchanged' : ''}</span>
+            </span>
+          </label>
+        `
+          )
+          .join('')
+      : '<p class="title-preview-empty">No title changes suggested for these sessions.</p>';
+
+    dlg.innerHTML = `
+      <form method="dialog" class="title-dialog-form" data-preview-form="1">
+        <header class="title-dialog-head">
+          <h2 id="title-preview-dialog-title">Review older session titles</h2>
+          <button type="button" class="title-dialog-close" data-preview-close="1" aria-label="Close title review">Cancel</button>
+        </header>
+        <div class="title-preview-toolbar">
+          ${hostOptionsHtml}
+          <div class="title-preview-bulk-btns">
+            <button type="button" class="ide-link-pill" data-preview-select="all">Select all</button>
+            <button type="button" class="ide-link-pill" data-preview-select="none">Clear</button>
+          </div>
+        </div>
+        <div class="title-dialog-body title-preview-list" role="group" aria-label="Proposed session titles">
+          ${listHtml}
+        </div>
+        <footer class="title-dialog-foot">
+          ${lastTitleUndoBatch?.batchId ? '<button type="button" class="ide-link-pill" data-preview-undo="1">Undo last apply</button>' : ''}
+          <button type="button" class="ide-link-pill" data-preview-close="1">Cancel</button>
+          <button type="submit" class="ide-link-pill active" id="btn-title-preview-apply">Apply selected</button>
+        </footer>
+      </form>
+    `;
+
+    const checks = () => [...dlg.querySelectorAll('.title-preview-check:not(:disabled)')];
+    const applyBtn = dlg.querySelector('#btn-title-preview-apply');
+    const syncApplyCount = () => {
+      const selectedCount = checks().filter((c) => c.checked).length;
+      if (applyBtn) {
+        applyBtn.disabled = selectedCount === 0;
+        applyBtn.textContent = selectedCount > 0 ? `Apply selected (${selectedCount})` : 'Apply selected';
+      }
+    };
+    dlg.querySelectorAll('.title-preview-check').forEach((c) => {
+      c.onchange = syncApplyCount;
+    });
+    dlg.querySelectorAll('[data-preview-select]').forEach((b) => {
+      b.onclick = () => {
+        const want = b.dataset.previewSelect === 'all';
+        checks().forEach((c) => {
+          c.checked = want;
+        });
+        syncApplyCount();
+      };
+    });
+    dlg.querySelectorAll('[data-preview-close]').forEach((b) => {
+      b.onclick = (ev) => {
+        ev.preventDefault();
+        closeDlg();
+      };
+    });
+    const undoInDlg = dlg.querySelector('[data-preview-undo]');
+    if (undoInDlg) {
+      undoInDlg.onclick = async () => {
+        closeDlg();
+        await undoLastTitleApplyBatch(prevFocus);
+      };
+    }
+    const hostSel = dlg.querySelector('#title-preview-host-select');
+    if (hostSel) {
+      hostSel.onchange = () => openHistoryTitlesReviewDialog(prevFocus, hostSel.value);
+    }
+    syncApplyCount();
+
+    const itemById = new Map(items.map((it) => [it.id, it]));
+    dlg.querySelector('[data-preview-form]').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const chosenIds = checks().filter((c) => c.checked).map((c) => c.value);
+      const liveRowsNow = new Map(collectAllKnownSessionRows().map((r) => [r.id, r]));
+      const sendItems = [];
+      let localSkipped = 0;
+      for (const cid of chosenIds) {
+        const it = itemById.get(cid);
+        if (!it) continue;
+        const curLive = liveRowsNow.get(cid);
+        if (curLive && (isRowTitleLocked(curLive) || (hasModernTitleMeta(curLive) && curLive.titleRev !== it.rev))) {
+          localSkipped += 1;
+          continue;
+        }
+        sendItems.push({ id: it.id, rev: it.rev, title: it.proposed, previewId: it.previewId });
+      }
+      if (sendItems.length === 0) {
+        closeDlg();
+        S.showToast?.(localSkipped > 0 ? 'Skipped sessions changed or locked since preview' : 'No titles selected');
+        return;
+      }
+      if (applyBtn) {
+        applyBtn.disabled = true;
+        applyBtn.textContent = 'Applying…';
+      }
+      try {
+        const applyRes = await dispatchTitleAction({
+          type: 'sessionAction',
+          action: 'titleApply',
+          subAction: 'titleApply',
+          id: sendItems[0].id,
+          items: sendItems,
+          provider: firstRow.provider || 'antigravity',
+          targetDeviceId: scope.hostId || ''
+        });
+        if (!applyRes || applyRes.ok === false) {
+          closeDlg();
+          S.showToast?.(applyRes?.error || 'Could not apply title updates');
+          return;
+        }
+        const appliedIds = Array.isArray(applyRes.applied) ? applyRes.applied : [];
+        const skippedIds = Array.isArray(applyRes.skipped) ? applyRes.skipped : [];
+        const appliedSet = new Set(appliedIds);
+        for (const sent of sendItems) {
+          if (!appliedSet.has(sent.id)) continue;
+          const lr = (S.appState?.rows || []).find((r) => r && r.id === sent.id);
+          if (lr && !isRowTitleLocked(lr) && lr.titleRev === sent.rev) {
+            const prevClean = getCanonicalSessionTitle(lr, '');
+            lr.title = sent.title;
+            lr.titleSource = 'generated';
+            lr.titleRev = sent.rev + 1;
+            if (prevClean && prevClean !== sent.title) {
+              const prevAliases = Array.isArray(lr.titleAliases) ? lr.titleAliases : [];
+              lr.titleAliases = [prevClean, ...prevAliases.filter((a) => a !== prevClean)].slice(0, 5);
+            }
+          }
+        }
+        if (applyRes.batchId && appliedIds.length > 0) {
+          lastTitleUndoBatch = {
+            batchId: String(applyRes.batchId),
+            id: appliedIds[0] || sendItems[0].id,
+            provider: firstRow.provider || 'antigravity',
+            targetDeviceId: scope.hostId || '',
+            count: appliedIds.length
+          };
+        }
+        S.persistCache();
+        closeDlg();
+        renderIdeSidebar();
+        syncAndRenderEditorTabs();
+        S.renderSessionsView?.();
+        if (S.prefs.activeTab === 'chat') S.renderChatView?.();
+        const totalSkipped = skippedIds.length + localSkipped;
+        const msg =
+          totalSkipped > 0
+            ? `Updated ${appliedIds.length} title${appliedIds.length === 1 ? '' : 's'} (${totalSkipped} skipped)`
+            : `Updated ${appliedIds.length} session title${appliedIds.length === 1 ? '' : 's'}`;
+        S.showToast?.(
+          msg,
+          null,
+          lastTitleUndoBatch?.batchId ? { undo: () => undoLastTitleApplyBatch() } : null
+        );
+        await S.syncData?.({ force: true })?.catch?.(() => {});
+      } catch {
+        closeDlg();
+        S.showToast?.('Could not apply title updates');
+      }
+    };
+    const firstFocus = checks()[0] || dlg.querySelector('[data-preview-close]');
+    firstFocus?.focus();
+    return true;
+  }
+
+  async function undoLastTitleApplyBatch(openerEl = null) {
+    if (S.isPinLocked?.() || !lastTitleUndoBatch?.batchId) return false;
+    const batch = lastTitleUndoBatch;
+    try {
+      const res = await dispatchTitleAction({
+        type: 'sessionAction',
+        action: 'titleUndo',
+        subAction: 'titleUndo',
+        id: batch.id,
+        batchId: batch.batchId,
+        provider: batch.provider || 'antigravity',
+        targetDeviceId: batch.targetDeviceId || ''
+      });
+      if (!res || res.ok === false) {
+        S.showToast?.(res?.error || 'Could not undo title updates');
+        return false;
+      }
+      lastTitleUndoBatch = null;
+      await S.syncData?.({ force: true })?.catch?.(() => {});
+      renderIdeSidebar();
+      syncAndRenderEditorTabs();
+      S.renderSessionsView?.();
+      if (S.prefs.activeTab === 'chat') S.renderChatView?.();
+      const applied = Array.isArray(res.applied) ? res.applied.length : 0;
+      const skipped = Array.isArray(res.skipped) ? res.skipped.length : 0;
+      S.showToast?.(
+        skipped > 0
+          ? `Restored ${applied} title${applied === 1 ? '' : 's'} (${skipped} skipped)`
+          : `Restored ${applied} title${applied === 1 ? '' : 's'}`
+      );
+      if (openerEl && typeof openerEl.focus === 'function' && openerEl.isConnected) {
+        openerEl.focus({ preventScroll: true });
+      }
+      return true;
+    } catch {
+      S.showToast?.('Could not undo title updates');
+      return false;
+    }
   }
 
   function openNewLinkedSession(sessionId, fallbackProv = '') {
@@ -5342,7 +6624,7 @@
     const limMark = getSessionLimitMark(r);
     const cutMark = getSessionCutOffMark(r);
     card.innerHTML = `
-      <div class="hc-title">${S.esc(r.title || 'Untitled Session')}</div>
+      <div class="hc-title" dir="auto">${S.esc(getCanonicalSessionTitle(r, 'Untitled Session'))}</div>
       ${limMark ? `<div class="hc-meta tabular"><span>${S.esc(limMark.line)}</span></div>` : ''}
       ${cutMark ? `<div class="hc-meta tabular"><span>${S.esc(cutMark.line)}</span></div>` : ''}
       ${rcView ? `<div class="hc-meta tabular"><span>Release: ${S.esc(rcView.badgeText)} · ${S.esc(rcView.verifiedText)} · ${S.esc(rcView.nextText)}</span></div>` : isReleaseMarkWord(relMark) ? `<div class="hc-meta tabular"><span>Release line: ${S.esc(relMark.cardText || relMark.text)}</span></div>` : ''}
@@ -6195,7 +7477,10 @@
     hasDraft = false,
     subMeta = null,
     hasEndPill = false,
-    rcView = null
+    rcView = null,
+    modernMeta = false,
+    compactRows = false,
+    actInfo = null
   ) {
     const isLinkedDraft = Boolean(r.isLinkedDraft || r.id === '__new__');
     if (isLinkedDraft) {
@@ -6203,7 +7488,7 @@
       <span class="ide-dot open"></span>
       <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
       ${renderDraftMarkHtml()}
-      <span class="ide-tree-title" data-dp-key="title">${S.esc(r.title || 'New linked session')}</span>
+      <span class="ide-tree-title" dir="auto" data-dp-key="title">${S.esc(cleanSafeSessionTitle(r.title, 'New linked session'))}</span>
       ${
         subMeta?.orphanParentTitle
           ? `<span class="ide-orphan-parent-pill" data-micro-tip="${S.esc(`Linked under ${subMeta.orphanParentTitle}`)}">↳ ${S.esc(subMeta.orphanParentTitle)}</span>`
@@ -6218,6 +7503,10 @@
     const isArc = Boolean(r.archived);
     const account = isArc ? null : getSessionAccountMark(r);
     const isDesktop = S.isClaudeDesktopRow(r);
+    const isLocked = isRowTitleLocked(r);
+    const canonicalTitle = modernMeta || isLocked || r.titleSource === 'generated'
+      ? getCanonicalSessionTitle(r)
+      : cleanSafeSessionTitle(r.title, 'Untitled Session');
     const subCount = Number(subMeta?.subCount || 0);
     const subCollapsed = Boolean(subMeta?.subCollapsed);
     const subWorking = Number(subMeta?.subWorking || 0);
@@ -6229,6 +7518,10 @@
     const subToggleHtml =
       subCount > 0
         ? `<button type="button" class="ide-sub-toggle tabular${subCollapsed ? ' is-collapsed' : ''}" data-sub-toggle="${S.esc(r.id)}" aria-expanded="${!subCollapsed}" data-micro-tip="${S.esc(subCollapsed ? `Show ${subCount} linked session${subCount === 1 ? '' : 's'}` : `Hide ${subCount} linked session${subCount === 1 ? '' : 's'}`)}" aria-label="${S.esc(subCollapsed ? `Show ${subCount} linked sessions` : `Hide ${subCount} linked sessions`)}"><span class="ide-sub-chev" aria-hidden="true">${subCollapsed ? '▸' : '▾'}</span><span>${subCount}</span>${subDotsHtml}</button>`
+        : '';
+    const subLineHtml =
+      modernMeta && !compactRows
+        ? `<span class="ide-tree-sub${actInfo?.kind ? ` is-${actInfo.kind}` : ''}" data-dp-key="sub">${S.esc(actInfo?.text || '')}</span>`
         : '';
     return `
       ${
@@ -6242,9 +7535,14 @@
           ? `<span class="ide-pin-ind" aria-label="Pinned chat">${S.PIN_FILLED_SVG}</span>`
           : ''
       }
+      ${
+        isLocked && (modernMeta || r.titleLocked)
+          ? `<span class="ide-title-lock" data-dp-key="lock" aria-hidden="true" data-micro-tip="Manual title locked">${S.UI_ICONS.lock || ''}</span>`
+          : ''
+      }
       ${hasDraft ? renderDraftMarkHtml() : ''}
       ${subToggleHtml}
-      <span class="ide-tree-title" data-dp-key="title">${S.esc(r.title || 'Untitled Session')}</span>
+      <span class="ide-tree-title" dir="auto" data-dp-key="title">${S.esc(canonicalTitle)}</span>
       ${renderDeliveryPillHtml(r.id)}
       ${
         subMeta?.orphanParentTitle
@@ -6313,6 +7611,7 @@
         <button type="button" class="ide-row-act${isArc ? '' : ' is-extra'}" data-dp-key="act:archive" data-sess-act="archive" data-id="${S.esc(r.id)}" data-val="${isArc ? 'false' : 'true'}" data-micro-tip="${isArc ? 'Move to recent' : 'Move to history'}" aria-label="${isArc ? 'Move to recent' : 'Move to history'}">${isArc ? S.UI_ICONS.arrowUp : S.UI_ICONS.history}</button>
       </span>
       ${account ? '</span>' : ''}
+      ${subLineHtml}
     `;
   }
 
@@ -6375,10 +7674,25 @@
       : Boolean(
           bgInfo || rcView || relMark || limMark || cutMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
         );
-    const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}${isLinkedDraft ? ' is-linked-draft' : ''}${hasEndPill ? ' has-end-pill' : ''}`;
+    const modernMeta = !isLinkedDraft && hasModernTitleMeta(r);
+    const compactRows = isCompactRowsEnabled();
+    const isLocked = !isLinkedDraft && isRowTitleLocked(r);
+    const actInfo = modernMeta ? deriveSessionActivity(r) : null;
+    const canonicalTitle = isLinkedDraft
+      ? cleanSafeSessionTitle(r.title, 'New linked session')
+      : modernMeta || isLocked || r.titleSource === 'generated'
+        ? getCanonicalSessionTitle(r)
+        : cleanSafeSessionTitle(r.title, 'Untitled Session');
+    const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}${isLinkedDraft ? ' is-linked-draft' : ''}${hasEndPill ? ' has-end-pill' : ''}${modernMeta ? ' has-modern-title' : ''}${compactRows ? ' is-compact-row' : ''}${isLocked ? ' is-title-locked' : ''}`;
     if (rowEl.className !== desiredClass) rowEl.className = desiredClass;
     if (rowEl.getAttribute('role') !== 'button') rowEl.setAttribute('role', 'button');
     if (rowEl.getAttribute('tabindex') !== '0') rowEl.setAttribute('tabindex', '0');
+    if (!isLinkedDraft && (modernMeta || compactRows || isLocked)) {
+      const srLabel = buildSessionAccessibleLabel(r, provKey, actInfo || deriveSessionActivity(r), age);
+      if (rowEl.getAttribute('aria-label') !== srLabel) rowEl.setAttribute('aria-label', srLabel);
+    } else if (rowEl.hasAttribute('aria-label')) {
+      rowEl.removeAttribute('aria-label');
+    }
     if (rowEl.dataset.ideOpenSession !== r.id) rowEl.dataset.ideOpenSession = r.id;
     if (rowEl.dataset.sessionProv !== provKey) rowEl.dataset.sessionProv = provKey;
     const wantDrag = Boolean(!isArc && !isLinkedDraft && r.id && !String(r.id).startsWith('draft-'));
@@ -6407,7 +7721,7 @@
     // r.id leads the signature: a draft row's node adopted by its real id (keyed alias) redraws its buttons' ids.
     // Where the session's waiting prompt is (renderDeliveryPillHtml): the row redraws when that changes.
     const dlvSig = isLinkedDraft ? '' : S.deliverySummary?.(r.id)?.stage || '';
-    const sig = `${r.id}|${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${r.title || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${canCloseTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${cutSig}|${acctSig}|${inChatCount}|${subSig}|${dlvSig}`;
+    const sig = `${r.id}|${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${canonicalTitle}|${modernMeta ? 1 : 0}|${compactRows ? 1 : 0}|${isLocked ? 1 : 0}|${actInfo?.text || ''}|${actInfo?.kind || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${canCloseTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${cutSig}|${acctSig}|${inChatCount}|${subSig}|${dlvSig}`;
     // Held redraws are keyed by the row node, not the session id, so a draft row adopted by its real id never
     // leaves a draft-id redraw behind.
     if (!rowEl.__dpRowKey) rowEl.__dpRowKey = `row-inner:${++ideRowDeferSeq}`;
@@ -6437,7 +7751,10 @@
         hasDraft,
         subMeta,
         hasEndPill,
-        rcView
+        rcView,
+        modernMeta,
+        compactRows,
+        actInfo
       );
       const apply = () => {
         rowEl.dataset.rowRenderSig = sig;
@@ -7056,7 +8373,7 @@
         kind: 'waiting',
         sessionId: a.sessionId,
         provider: inboxProvKey(a.provider || row?.provider),
-        title: String(row?.title || a.title || 'Session').trim(),
+        title: row ? getCanonicalSessionTitle(row, 'Session') : cleanSafeSessionTitle(a.title, 'Session'),
         deviceId: String(a.deviceId || row?.deviceId || ''),
         at: getRowLastWorkedMs(row) || Number(a.at || a.createdAt || 0),
         prompt: 'Waiting for your reply'
@@ -7095,7 +8412,7 @@
         kind: 'approval',
         sessionId: a.sessionId,
         provider: inboxProvKey(a.provider || row?.provider),
-        title: String(row?.title || a.title || 'Session').trim(),
+        title: row ? getCanonicalSessionTitle(row, 'Session') : cleanSafeSessionTitle(a.title, 'Session'),
         deviceId: String(a.deviceId || row?.deviceId || ''),
         at: Number(a.at || a.createdAt || 0) || getRowLastWorkedMs(row),
         approval: a,
@@ -7109,7 +8426,7 @@
         kind: 'waiting',
         sessionId: r.id,
         provider: inboxProvKey(r.provider),
-        title: String(r.title || 'Session').trim(),
+        title: getCanonicalSessionTitle(r, 'Session'),
         deviceId: String(r.deviceId || ''),
         at: getRowLastWorkedMs(r),
         prompt: 'Waiting for your reply'
@@ -7860,10 +9177,12 @@
     const inField = Boolean(
       ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)
     );
-    const anyModalOpen = INBOX_MODAL_IDS.some((id) => {
-      const el = S.$(id);
-      return Boolean(el && !el.hidden);
-    });
+    const anyModalOpen =
+      Boolean(S.$('title-preview-dialog')?.open || S.$('session-rename-dialog')?.open) ||
+      INBOX_MODAL_IDS.some((id) => {
+        const el = S.$(id);
+        return Boolean(el && !el.hidden);
+      });
     const shortcutsEl = S.$('shortcuts-modal');
     const shortcutsOpen = Boolean(shortcutsEl && !shortcutsEl.hidden);
     if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -7927,10 +9246,12 @@
     );
     const onPage = !ae || ae === document.body || ae === document.documentElement;
     const inPane = Boolean(ae?.closest?.('#ide-inbox-pane'));
-    const anyModalOpen = INBOX_MODAL_IDS.some((id) => {
-      const el = S.$(id);
-      return Boolean(el && !el.hidden);
-    });
+    const anyModalOpen =
+      Boolean(S.$('title-preview-dialog')?.open || S.$('session-rename-dialog')?.open) ||
+      INBOX_MODAL_IDS.some((id) => {
+        const el = S.$(id);
+        return Boolean(el && !el.hidden);
+      });
     if (inField || anyModalOpen || !(onPage || inPane)) return false;
     const k = e.key;
     if (k === 'j' || k === 'J' || k === 'ArrowDown') {
@@ -8003,9 +9324,14 @@
       S.domPatch.runWhenPointerFree(treeEl, 'place-started-session', renderIdeSidebar);
     }
     const prevTreeScrollTop = treeEl.scrollTop;
+    const scrollHostEl = treeEl.closest('.ide-sidebar-scroll');
+    const prevHostScrollTop = scrollHostEl ? scrollHostEl.scrollTop : 0;
     treeEl.classList.toggle('is-press-held', treeHeld);
     const finishTreeScroll = () => {
-      if (treeHeld && treeEl.scrollTop !== prevTreeScrollTop) treeEl.scrollTop = prevTreeScrollTop;
+      if ((treeHeld || prevTreeScrollTop > 0) && treeEl.scrollTop !== prevTreeScrollTop) treeEl.scrollTop = prevTreeScrollTop;
+      if (scrollHostEl && prevHostScrollTop > 0 && scrollHostEl.scrollTop !== prevHostScrollTop) {
+        scrollHostEl.scrollTop = prevHostScrollTop;
+      }
       if (tabReveal?.scroll) {
         tabReveal.scroll = false;
         scrollIdeTreeRowIntoView(tabReveal.id, { block: 'center' });
@@ -8340,6 +9666,7 @@
         ? 'Smart Fold on: showing open tab chats only'
         : 'Smart Fold: hide chats not open in a tab';
     }
+    syncCompactSidebarButton();
     const visibleHostRows = hideDesktop ? rawHostRows.filter((r) => !S.isClaudeDesktopRow(r)) : rawHostRows;
     const dates = recentSections(visibleHostRows);
     const allRows = visibleHostRows.filter(r => !r.archived && (S.prefs.sidebarFilter !== 'all' || dates.get(r.id) !== 'archived'));
@@ -8517,8 +9844,9 @@
                 : task.kind === 'timer' || task.kind === 'cron'
                   ? S.UI_ICONS.timer
                   : S.UI_ICONS.terminal;
-            const titleTxt = task.subagentRole || task.summary || task.command || task.id || 'Side Agent';
-            const subTxt = `${S.getBgKindLabel(task.kind)} · ${row.title || 'Session'}`;
+            const rawTaskTitle = String(task.subagentRole || task.summary || task.command || task.id || '').trim();
+            const titleTxt = (rawTaskTitle ? redactSessionTitleSecrets(rawTaskTitle) : '') || 'Side Agent';
+            const subTxt = `${S.getBgKindLabel(task.kind)} · ${getCanonicalSessionTitle(row, 'Session')}`;
             const ageStr = task.startedAt ? shortSidebarAge(task.startedAt) : isRun ? 'live' : 'done';
             // v155.12.0 silent-task cue: a live command gone silent reads "silent 25m" (the ticker keeps the minutes)
             const silence = typeof S.silentAgeHtml === 'function' ? S.getBgTaskSilence?.(task) || null : null;
@@ -8662,7 +9990,8 @@
       }
       if (q) {
         const grpName = r.group ? groups.find((g) => g.id === r.group)?.name || '' : '';
-        const hay = `${r.title || ''} ${r.folder || ''} ${r.branch || ''} ${r.model || ''} ${r.provider || ''} ${grpName}`.toLowerCase();
+        const aliases = getSafeSessionAliases(r).join(' ');
+        const hay = `${getCanonicalSessionTitle(r, '')} ${aliases} ${r.folder || ''} ${r.branch || ''} ${r.model || ''} ${r.provider || ''} ${grpName}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -9986,8 +11315,36 @@
         }
       }
       if ('title' in rec && rec.title) {
-        if (String(r.title || '').trim() !== rec.title) {
+        const srvRev = hasModernTitleMeta(r) ? r.titleRev : null;
+        if (srvRev !== null && typeof rec.titleBaseRev === 'number' && srvRev > rec.titleBaseRev) {
+          delete rec.title;
+          delete rec.titleLocked;
+          delete rec.titleSource;
+          delete rec.titleBaseRev;
+        } else if (
+          String(r.title || '').trim() === rec.title &&
+          (!rec.titleLocked || r.titleLocked === true || srvRev === null)
+        ) {
+          delete rec.title;
+          delete rec.titleLocked;
+          delete rec.titleSource;
+          delete rec.titleBaseRev;
+        } else {
           r.title = rec.title;
+          if (typeof rec.titleLocked === 'boolean') r.titleLocked = rec.titleLocked;
+          if (rec.titleSource) r.titleSource = rec.titleSource;
+          settled = false;
+        }
+      }
+      if ('titleLockBaseRev' in rec) {
+        const srvRev = hasModernTitleMeta(r) ? r.titleRev : null;
+        if ((srvRev !== null && srvRev > rec.titleLockBaseRev) || r.titleLocked === false) {
+          delete rec.titleLocked;
+          delete rec.titleSource;
+          delete rec.titleLockBaseRev;
+        } else {
+          r.titleLocked = false;
+          if (rec.titleSource) r.titleSource = rec.titleSource;
           settled = false;
         }
       }
@@ -10975,7 +12332,28 @@
     handleEditorTabKeyup,
     noteIdeTreeClick,
     requestTabReveal,
-    scrollIdeTreeRowIntoView
+    scrollIdeTreeRowIntoView,
+    redactSessionTitleSecrets,
+    cleanSafeSessionTitle,
+    hasModernTitleMeta,
+    isRowTitleLocked,
+    getCanonicalSessionTitle,
+    getSafeSessionAliases,
+    deriveSessionActivity,
+    buildSessionAccessibleLabel,
+    isCompactRowsEnabled,
+    toggleCompactSessionRows,
+    renderTitleLockMenuItemHtml,
+    commitSessionRename,
+    lockSessionTitle,
+    resumeSessionAutoTitle,
+    openSessionRenameDialog,
+    getTitleUpgradeScope,
+    syncHistoryBarTitleControls,
+    renderHistoryTitleBannerHtml,
+    openHistoryTitlesReviewDialog,
+    undoLastTitleApplyBatch,
+    getLastTitleUndoBatch
   });
   Object.defineProperties(S, {
     activeIdeRename: { get: () => activeIdeRename, set: (v) => { activeIdeRename = v; }, enumerable: true, configurable: true },
