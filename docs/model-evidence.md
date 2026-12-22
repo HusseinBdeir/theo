@@ -4,6 +4,16 @@ In **Model guide → Model performance**, choose a host and filter by project an
 
 Expand **Early recommendations** to see each model's score, effort and number of independent assignments. A score of 50 on the benchmark scale means an even head-to-head result against the other candidates. Test pass rates appear separately.
 
+## Choosing a comparison
+
+In **Model guide / Benchmarks**, the Task menu groups three kinds of questions.
+
+- **Recommendations** compares the leading model with a peer for each general task.
+- **Workload restrictions** shows exclusions for LLM training, pretraining research and specialized AI kernels. Check support means the guide has no confirmed answer about eligibility.
+- **Published comparisons** shows every available test for the chosen kind of work. Filter by model to keep only tests that include it. Other models in those tests remain visible for comparison.
+
+Task types count menu options. Benchmark rows count published results across all models and publishers. Several rows can cover one task. The available comparisons depend on the host report. Browsing these views does not change routing or local ratings.
+
 ## Reading public results
 
 The host totals above Model results cover all projects. Check History coverage for excluded sessions. A session can supply timing or test signals without a verified quality rating. Use Session feedback to record an outcome you have checked.

@@ -4696,6 +4696,10 @@ html[data-theme="light"] .mobile-bottom-dock {
 #model-guide p { margin:10px 0; overflow-wrap:anywhere; }
 #model-guide h3 { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px; margin:18px 0 7px; font-size:var(--fs-md); color:var(--text-heading); }
 .guide-row { display:grid; grid-template-columns:32% 1fr 1fr; align-items:center; gap:12px; padding:8px 0; border-top:1px solid var(--border-subtle); font-variant-numeric:tabular-nums; }
+.guide-score { display:flex; align-items:baseline; justify-content:space-between; gap:12px; padding:8px 0; border-top:1px solid var(--border-subtle); font-variant-numeric:tabular-nums; }
+.guide-score span { overflow-wrap:anywhere; }
+.guide-score strong { flex-shrink:0; }
+.guide-score.selected { color:var(--agy); }
 .guide-row > * { min-width:0; overflow-wrap:anywhere; }
 .guide-row span { text-transform:capitalize; }
 .guide-row small { display:block; }

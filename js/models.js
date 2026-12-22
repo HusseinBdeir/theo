@@ -45,10 +45,80 @@
   const guideDate = at => at ? new Date(at * 1000).toLocaleString([], {
     month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
   }) : 'Unknown';
+  // These views describe published evidence and policy. Never feed them into
+  // routing or local session ratings, which use the seven stable task keys.
+  const testTasks = [
+    ['terminal-bench-science','Scientific research'],
+    ['terminal-bench','Terminal work'],
+    ['frontiercode','Agentic coding'],
+    ['automationbench','Workflow automation'],
+    ['agents-last-exam','Knowledge work'],
+    ['vals-index','Professional tasks'],
+    ['hle-diamond','Expert reasoning'],
+    ['graphwalks','Long-context reasoning'],
+    ['chartography','Chart interpretation'],
+    ['video-mme','Video understanding'],
+    ['osworld','Computer use'],
+    ['other','Other published tests']
+  ];
+  const workloadTasks = {
+    'llm-training':'LLM training',
+    'llm-pretraining':'LLM pretraining research',
+    'specialized-kernels':'Specialized AI kernels'
+  };
+  let testGroups = new Map();
+  function groupTests(data) {
+    const groups = new Map();
+    for (const row of data.scores) {
+      if (!Array.isArray(row)) continue;
+      const [name,values] = row;
+      if (typeof name !== 'string' || !values || typeof values !== 'object') continue;
+      const results = Object.entries(values).filter(([k,v]) =>
+        Object.hasOwn(data.models,k) && Number.isFinite(v) && v >= 0 && v <= 100);
+      if (results.length < 2) continue;
+      const key = testTasks.find(([prefix]) => name === prefix || name.startsWith(prefix+'-'))?.[0] || 'other';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push([name,results.sort((a,b) => b[1]-a[1])]);
+    }
+    return groups;
+  }
+  function testHeading(name) {
+    const test = name.replace(/-(?:openai|anthropic)$/, '').replace(/(\d)-(\d)/g, '$1.$2')
+      .replace(/-/g,' ').replace('frontiercode','FrontierCode').replace('frontierswe','FrontierSWE')
+      .replace('terminal bench','Terminal-Bench').replace(' aa',' AA').replace('osworld','OSWorld')
+      .replace('hle diamond','HLE Diamond').replace('automationbench','AutomationBench')
+      .replace('graphwalks','GraphWalks').replace('video mme','Video-MME').replace('vals index','Vals Index')
+      .replace('agents last exam',"Agents' Last Exam").replace(/^./, c => c.toUpperCase());
+    const source = name.endsWith('-anthropic') ? 'Anthropic' : name.endsWith('-openai') ? 'OpenAI' : 'Google';
+    return S.esc(test)+'<small>'+source+'</small>';
+  }
+  function guideTests(tests, out) {
+    const model = guidePeer.value;
+    const visible = tests.filter(([,rows]) => !model || rows.some(([id]) => id === model));
+    setPickerHtml(out, '<p>Compare scores within each test. Publishers can use different tools, settings and model versions.</p>' +
+      visible.map(([name,rows]) => '<section class="guide-test"><h3>'+testHeading(name)+'</h3>' +
+        rows.map(([id,value]) => '<div class="guide-score'+(id === model ? ' selected' : '')+'"><span>'+
+          S.esc(modelLabel(id))+'</span><strong>'+value+'%</strong></div>').join('')+'</section>').join(''));
+  }
+  function guideWorkload(task, out) {
+    const training = task === 'llm-training';
+    const excluded = new Set(['claude-opus-5-6', ...(training ? [] : ['claude-sonnet-5-6','claude-fable-5-2'])]);
+    const scope = training ? 'THEO excludes Opus 5.6 from LLM training by owner preference. Use the pretraining view for training from scratch.'
+      : (task === 'llm-pretraining' ? 'Covers pretraining data, tokenizers, architectures, optimizers and scaling.'
+        : 'Covers specialized AI kernels on nonstandard chips.') +
+        ' THEO excludes Opus 5.6, Sonnet 5.6 and Fable 5.2 due to provider safeguards or capability limits.';
+    const models = Object.keys(guideData.models).sort();
+    setPickerHtml(out, '<p>'+scope+'</p><p>No direct task benchmark is available. Verify provider support and account access before assignment.</p>' +
+      models.map(id => '<div class="guide-score"><span>'+S.esc(modelLabel(id))+'</span><strong>'+
+        (excluded.has(id) ? 'Excluded' : 'Check support')+'</strong></div>').join(''));
+  }
   function guideRows() {
     return guideData.tasks[guideTask.value] || [];
   }
   function guideCompare() {
+    const target = S.$('guide-result');
+    if (testGroups.has(guideTask.value)) return guideTests(testGroups.get(guideTask.value), target);
+    if (Object.hasOwn(workloadTasks, guideTask.value)) return guideWorkload(guideTask.value, target);
     const rows = guideRows();
     const winner = rows[0];
     const peer = rows.find(r => r[0] === guidePeer.value);
@@ -79,11 +149,7 @@
         : 'Task fit comes first. Head-to-head results help separate similar matches.') +
       (winner[4] ? ' The provider also highlights this use.' : '');
     const benchmark = scores.map(([name,values]) => {
-      const test = name.replace(/-(?:openai|anthropic)$/, '').replace(/(\d)-(\d)/g, '$1.$2')
-        .replace(/-/g,' ').replace('frontiercode','FrontierCode').replace('frontierswe','FrontierSWE')
-        .replace('terminal bench','Terminal-Bench').replace(' aa',' AA').replace('osworld','OSWorld');
-      const source = name.endsWith('-anthropic') ? 'Anthropic' : name.endsWith('-openai') ? 'OpenAI' : 'Google';
-      return `<div class="guide-row"><span>${S.esc(test)}<small>${source}</small></span>${items.map(([k]) =>
+      return `<div class="guide-row"><span>${testHeading(name)}</span>${items.map(([k]) =>
         `<div>${Number(values[k])}%</div>`).join('')}</div>`;
     }).join('');
     setPickerHtml(out, `<div class="guide-pair">${items.map(cell).join('')}</div>
@@ -99,6 +165,18 @@
       <p>Comparing models leaves your session and account unchanged.</p>`);
   }
   function guideSelect(preferred) {
+    const tests = testGroups.get(guideTask.value);
+    const policy = Object.hasOwn(workloadTasks, guideTask.value);
+    guidePeer.parentElement.hidden = policy;
+    S.$('guide-peer-label').textContent = tests ? 'Filter by model' : 'Compare with';
+    if (tests || policy) {
+      const ids = [...new Set((tests || []).flatMap(([,rows]) => rows.map(([id]) => id)))].sort();
+      guidePeer.disabled = policy;
+      guidePeer.replaceChildren(new Option('All tested models',''), ...ids.map(id => new Option(modelLabel(id),id)));
+      if (ids.includes(preferred)) guidePeer.value = preferred;
+      guideCompare();
+      return;
+    }
     const rows = guideRows();
     guidePeer.replaceChildren(...rows.slice(1).map(([key]) => new Option(modelLabel(key), key)));
     guidePeer.disabled = rows.length < 2;
@@ -119,13 +197,25 @@
     const names = Object.keys(data.models);
     guideData = data;
     const old = guideTask.value;
-    guideTask.replaceChildren(...tasks.map(k => new Option(guideTasks[k][0], k)));
-    if (tasks.includes(old)) guideTask.value = old;
+    testGroups = groupTests(data);
+    const group = (label,entries) => {
+      const el = document.createElement('optgroup');
+      el.label = label;
+      el.append(...entries.map(([key,title]) => new Option(title,key)));
+      return el;
+    };
+    const available = testTasks.filter(([k]) => testGroups.has(k));
+    guideTask.replaceChildren(group('Recommendations',tasks.map(k => [k,guideTasks[k][0]])),
+      group('Workload restrictions',Object.entries(workloadTasks)));
+    if (available.length) guideTask.append(group('Published comparisons',available));
+    if ([...guideTask.options].some(o => o.value === old)) guideTask.value = old;
+    const testCount = [...testGroups.values()].reduce((n,rows) => n+rows.length,0);
     const stale = Date.now() - data.at*1000 > GUIDE_MAX_AGE;
     const status = S.$('guide-status');
     status.classList.toggle('guide-warning', stale || !!data.missing.length || !!data.gaps.length);
     status.textContent = [
       stale ? 'Outdated report' : 'Checked hourly', host, guideDate(data.at), names.length + ' models',
+      guideTask.options.length + ' task types', testCount + ' benchmark rows',
       data.missing.length ? 'Unavailable: ' + data.missing.join(', ') : '',
       data.gaps.length ? 'Incomplete sources: ' + data.gaps.join(', ') : ''
     ].filter(Boolean).join(' · ');
@@ -543,6 +633,7 @@
     guide.addEventListener('close', () => {
       guideVersion++;
       guideData = null;
+      testGroups.clear();
       S.$('guide-content').hidden = true;
       S.$('guide-log').open = false;
     });
