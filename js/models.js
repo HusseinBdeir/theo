@@ -37,27 +37,26 @@
   const guidePeer = document.getElementById('guide-peer');
   let guideVersion = 0;
   let guideData = null;
-  let guideMeta = { host: '', hostId: '', limited: false };
-  const GUIDE_MAX_AGE = 2 * 60 * 60 * 1000;
-  const HOST_FACT_MAX_AGE = 120 * 1000;
-  const GUIDE_CLOCK_SKEW_MS = 5 * 60 * 1000;
+  let guideMeta = { host: '', hostId: '', live: false, limited: true };
+  const LIVE_GUIDE_MAX_AGE = 120 * 1000;
+  const HOURLY_REPORT_MAX_AGE = 2 * 60 * 60 * 1000;
+  const V2_DECISION_PROVIDERS = Object.freeze({
+    antigravity: 'Antigravity',
+    claude: 'Claude Code',
+    codex: 'Codex'
+  });
   const GUIDE_PROVIDER_OF = Object.freeze({
     antigravity: 'antigravity',
     gemini: 'antigravity',
     claude: 'claude',
     codex: 'codex'
   });
-  const GUIDE_PROVIDER_LABELS = Object.freeze({
-    antigravity: 'Antigravity',
-    gemini: 'Antigravity',
-    claude: 'Claude Code',
-    codex: 'Codex'
-  });
+  const GUIDE_PROVIDER_LABELS = Object.freeze({ ...V2_DECISION_PROVIDERS, gemini: 'Antigravity' });
   const REASON_LABELS = Object.freeze({
     quota: 'Quota exhausted on higher-ranked route',
     login: 'Account sign-in required on host',
     sign_in_required: 'Account sign-in required on host',
-    unverified: 'Live host route availability unverified',
+    unverified: 'Live host availability unverified',
     unverified_model: 'Unverified model or alias',
     restricted: 'Restricted by workload policy',
     'llm-training': 'Excluded for LLM training',
@@ -67,16 +66,16 @@
     prohibited_model: 'Prohibited by owner policy',
     pin_conflict: 'Pinned model conflicts with policy',
     effort_fallback: 'Adjusted to highest supported effort',
+    effort_highest_supported: 'Using highest supported effort',
     highest_supported_effort: 'Using highest supported effort',
     fixed_effort: 'Model runs at fixed effort',
-    role_only: 'Role-based guidance (no direct benchmark)',
+    frontier_unverified: 'Uncertain frontier tier (using Extra high)',
+    role_only: 'Role-based guidance',
+    role_only_evidence: 'Role-based guidance',
     insufficient_evidence: 'Insufficient direct benchmark evidence',
-    stale_host_facts: 'Host availability check expired (>2m old)',
-    limited_legacy_host: 'Older host without live route decisions',
-    limited_legacy_snapshot: 'Legacy snapshot without live route decisions',
+    stale_host_facts: 'Host availability check expired (>2m)',
+    limited_legacy_host: 'Limited file snapshot without live host check',
     no_verified_match: 'No verified task match',
-    reference_cost: 'Reference token cost separates strong matches',
-    head_to_head: 'Task fit and shared benchmark comparisons',
     quality_order: 'Shared quality ranking order'
   });
   function canonicalGuideProvider(raw) {
@@ -101,15 +100,15 @@
     const low = String(level || '').trim().toLowerCase();
     if (low === 'xhigh') return 'Extra high';
     if (low === 'fixed') return 'Fixed';
-    if (!low) return 'Default';
-    return low.replace(/^./, c => c.toUpperCase());
+    return low ? low.replace(/^./, c => c.toUpperCase()) : 'Default';
   }
   function formatReasonCode(code) {
     const raw = String(code || '').trim();
     if (!raw) return '';
     const low = raw.toLowerCase();
-    if (Object.hasOwn(REASON_LABELS, low)) return REASON_LABELS[low];
-    return raw.replace(/[_-]+/g, ' ').replace(/^./, c => c.toUpperCase());
+    return Object.hasOwn(REASON_LABELS, low)
+      ? REASON_LABELS[low]
+      : raw.replace(/[_-]+/g, ' ').replace(/^./, c => c.toUpperCase());
   }
   function formatReasonList(codes) {
     const seen = new Set();
@@ -125,35 +124,32 @@
   }
   function formatConfidenceLabel(conf) {
     if (typeof conf === 'number' && Number.isFinite(conf)) {
-      const pctVal = conf <= 1 ? Math.round(conf * 100) : Math.round(conf);
-      return `${pctVal}% confidence`;
+      return `${Math.round(conf <= 1 ? conf * 100 : conf)}% confidence`;
     }
-    const raw = String(conf || '').trim();
-    if (!raw) return '';
-    const low = raw.toLowerCase();
+    const low = String(conf || '').trim().toLowerCase();
+    if (!low) return '';
+    if (low === 'compared' || low === 'benchmark_and_fit') return 'Compared benchmarks';
     if (low === 'high') return 'High confidence';
     if (low === 'medium' || low === 'moderate') return 'Moderate confidence';
     if (low === 'low') return 'Low confidence';
     if (low === 'role_only' || low === 'role-only') return 'Role-based fit';
     if (low === 'insufficient' || low === 'insufficient_evidence') return 'Insufficient benchmark evidence';
-    if (low === 'benchmark_and_fit') return 'Benchmark + task fit';
-    const text = raw.replace(/[_-]+/g, ' ').replace(/^./, c => c.toUpperCase());
-    return /confidence|evidence|fit|role/i.test(text) ? text : `${text} confidence`;
+    return low.replace(/[_-]+/g, ' ').replace(/^./, c => c.toUpperCase());
+  }
+  function formatTestTitle(name) {
+    return String(name || '').replace(/-(?:openai|anthropic)$/, '').replace(/(\d)-(\d)/g, '$1.$2')
+      .replace(/[_-]+/g, ' ').replace('frontiercode', 'FrontierCode').replace('frontierswe', 'FrontierSWE')
+      .replace('terminal bench', 'Terminal-Bench').replace(' aa', ' AA').replace('osworld', 'OSWorld')
+      .replace('hle diamond', 'HLE Diamond').replace('automationbench', 'AutomationBench')
+      .replace('graphwalks', 'GraphWalks').replace('video mme', 'Video-MME').replace('vals index', 'Vals Index')
+      .replace('agents last exam', "Agents' Last Exam").replace(/^./, c => c.toUpperCase());
   }
   function formatEvidenceMetric(name) {
-    const raw = String(name || '').trim();
-    if (!raw) return '';
-    const low = raw.toLowerCase();
+    const low = String(name || '').trim().toLowerCase();
+    if (!low) return '';
     if (low === 'role_fit' || low === 'role-only' || low === 'role_only') return 'Role guidance';
     if (low === 'rates' || low === 'cost' || low === 'reference_cost') return 'Reference rates';
-    if (low === 'provider_highlight') return 'Provider guidance';
-    if (low === 'project_outcomes' || low === 'local_outcomes') return 'Verified project outcomes';
-    return raw.replace(/-(?:openai|anthropic)$/, '').replace(/(\d)-(\d)/g, '$1.$2')
-      .replace(/[_-]+/g, ' ').replace('frontiercode', 'FrontierCode').replace('frontierswe', 'FrontierSWE')
-      .replace('terminal bench', 'Terminal-Bench').replace('osworld', 'OSWorld').replace('hle diamond', 'HLE Diamond')
-      .replace('automationbench', 'AutomationBench').replace('graphwalks', 'GraphWalks').replace('video mme', 'Video-MME')
-      .replace('vals index', 'Vals Index').replace('agents last exam', "Agents' Last Exam")
-      .replace(/^./, c => c.toUpperCase());
+    return formatTestTitle(name);
   }
   const guideDate = at => at ? new Date(at * 1000).toLocaleString([], {
     month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
@@ -184,299 +180,196 @@
     'llm-pretraining': 'Applies to pretraining data, tokenizers, architectures, optimizers and scaling laws.',
     'specialized-kernels': 'Applies to specialized AI kernels targeting nonstandard accelerator chips.'
   });
-  function workloadLabelOf(key) {
-    if (Object.hasOwn(workloadTasks, key)) return workloadTasks[key];
-    return String(key || '').replace(/[_-]+/g, ' ').replace(/^./, c => c.toUpperCase());
-  }
+  const workloadLabelOf = key => Object.hasOwn(workloadTasks, key)
+    ? workloadTasks[key]
+    : String(key || '').replace(/[_-]+/g, ' ').replace(/^./, c => c.toUpperCase());
   function activeWorkloadKeys(data) {
     const keys = new Set(Object.keys(workloadTasks));
     if (data?.restrictions && typeof data.restrictions === 'object' && !Array.isArray(data.restrictions)) {
-      for (const k of Object.keys(data.restrictions)) {
-        if (k && k !== 'none') keys.add(k);
-      }
+      for (const k of Object.keys(data.restrictions)) if (k && k !== 'none') keys.add(k);
     }
     return [...keys];
   }
-  function isWorkloadKey(data, key) {
-    return Boolean(key && key !== 'none' && (Object.hasOwn(workloadTasks, key) ||
-      (data?.restrictions && typeof data.restrictions === 'object' && Object.hasOwn(data.restrictions, key))));
-  }
+  const isWorkloadKey = (data, key) => Boolean(key && key !== 'none' && (
+    Object.hasOwn(workloadTasks, key) ||
+    (data?.restrictions && typeof data.restrictions === 'object' && Object.hasOwn(data.restrictions, key))
+  ));
   let testGroups = new Map();
   function groupTests(data) {
     const groups = new Map();
     for (const row of data.scores) {
       if (!Array.isArray(row)) continue;
-      const [name,values] = row;
+      const [name, values] = row;
       if (typeof name !== 'string' || !values || typeof values !== 'object') continue;
-      const results = Object.entries(values).filter(([k,v]) =>
-        Object.hasOwn(data.models,k) && Number.isFinite(v) && v >= 0 && v <= 100);
+      const results = Object.entries(values).filter(([k, v]) =>
+        Object.hasOwn(data.models, k) && Number.isFinite(v) && v >= 0 && v <= 100);
       if (results.length < 2) continue;
-      const key = testTasks.find(([prefix]) => name === prefix || name.startsWith(prefix+'-'))?.[0] || 'other';
+      const key = testTasks.find(([prefix]) => name === prefix || name.startsWith(prefix + '-'))?.[0] || 'other';
       if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push([name,results.sort((a,b) => b[1]-a[1])]);
+      groups.get(key).push([name, results.sort((a, b) => b[1] - a[1])]);
     }
     return groups;
   }
   function testHeading(name) {
-    const test = name.replace(/-(?:openai|anthropic)$/, '').replace(/(\d)-(\d)/g, '$1.$2')
-      .replace(/-/g,' ').replace('frontiercode','FrontierCode').replace('frontierswe','FrontierSWE')
-      .replace('terminal bench','Terminal-Bench').replace(' aa',' AA').replace('osworld','OSWorld')
-      .replace('hle diamond','HLE Diamond').replace('automationbench','AutomationBench')
-      .replace('graphwalks','GraphWalks').replace('video mme','Video-MME').replace('vals index','Vals Index')
-      .replace('agents last exam',"Agents' Last Exam").replace(/^./, c => c.toUpperCase());
     const source = name.endsWith('-anthropic') ? 'Anthropic' : name.endsWith('-openai') ? 'OpenAI' : 'Google';
-    return S.esc(test)+'<small>'+source+'</small>';
+    return S.esc(formatTestTitle(name)) + '<small>' + source + '</small>';
   }
   function guideTests(tests, out) {
     const model = guidePeer.value;
-    const visible = tests.filter(([,rows]) => !model || rows.some(([id]) => id === model));
+    const visible = tests.filter(([, rows]) => !model || rows.some(([id]) => id === model));
     setPickerHtml(out, '<p>Compare scores within each test. Publishers can use different tools, settings and model versions. Benchmark winners do not automatically change task assignments.</p>' +
-      visible.map(([name,rows]) => '<section class="guide-test"><h3>'+testHeading(name)+'</h3>' +
-        rows.map(([id,value]) => '<div class="guide-score'+(id === model ? ' selected' : '')+'"><span>'+
-          S.esc(modelLabel(id))+'</span><strong>'+value+'%</strong></div>').join('')+'</section>').join(''));
+      visible.map(([name, rows]) => '<section class="guide-test"><h3>' + testHeading(name) + '</h3>' +
+        rows.map(([id, value]) => '<div class="guide-score' + (id === model ? ' selected' : '') + '"><span>' +
+          S.esc(modelLabel(id)) + '</span><strong>' + value + '%</strong></div>').join('') + '</section>').join(''));
   }
   function guideWorkload(task, out) {
-    const table = guideData?.decisionVersion === 2 && guideData.restrictions && typeof guideData.restrictions[task] === 'object'
+    const table = guideData?.decisionVersion === 2 && typeof guideData.restrictions?.[task] === 'object'
       ? guideData.restrictions[task] : null;
     const desc = Object.hasOwn(workloadDescriptions, task)
       ? workloadDescriptions[task]
       : `Workload restriction policy for ${workloadLabelOf(task)}.`;
-    const modelIds = [...new Set([...Object.keys(guideData?.models || {}), ...Object.keys(table || {})])].sort();
     const note = table
       ? 'Shared planner policy constrains any task for this workload before ranking. Verify account access before launch.'
       : 'Limited legacy snapshot — live restriction table requires an updated Hub. Verify provider policy and account access before assignment.';
-    const rowHtml = modelIds.map(id => {
+    const modelIds = [...new Set([...Object.keys(guideData?.models || {}), ...Object.keys(table || {})])].sort();
+    setPickerHtml(out, `<p>${S.esc(desc)}</p><p>${S.esc(note)}</p>` + modelIds.map(id => {
       const state = table && Object.hasOwn(table, id) ? table[id] : 'unverified';
-      const cls = state === 'excluded' ? ' is-excluded' : state === 'allowed' ? ' is-allowed' : ' is-unverified';
+      const cls = state === 'excluded' ? ' is-excluded' : state === 'allowed' ? ' is-allowed' : '';
       const word = state === 'excluded' ? 'Excluded' : state === 'allowed' ? 'Allowed' : 'Check support';
-      return `<div class="guide-score${cls}" data-restriction-model="${S.esc(id)}" data-restriction-state="${S.esc(state)}"><span>${S.esc(modelLabel(id))}</span><strong>${word}</strong></div>`;
-    }).join('');
-    setPickerHtml(out, `<p>${S.esc(desc)}</p><p>${S.esc(note)}</p>${rowHtml}`);
+      return `<div class="guide-score${cls}" data-restriction-model="${S.esc(id)}"><span>${S.esc(modelLabel(id))}</span><strong>${word}</strong></div>`;
+    }).join(''));
   }
   function resolveTaskDecisionView(data, task, meta = {}) {
     const rows = Array.isArray(data?.tasks?.[task]) ? data.tasks[task] : [];
-    const limited = Boolean(meta.limited || data?.decisionVersion !== 2);
-    const dec = data?.decisionVersion === 2 && data?.decisions && typeof data.decisions[task] === 'object'
-      ? data.decisions[task] : null;
+    const live = Boolean(meta.live && !meta.limited && data?.decisionVersion === 2);
+    const limited = !live;
+    const dec = data?.decisionVersion === 2 && typeof data?.decisions?.[task] === 'object' ? data.decisions[task] : null;
     if (dec) {
-      const hasDecisionTs = Number.isFinite(dec.decisionAtMs) && dec.decisionAtMs > 0;
-      const hostFactsStale = Boolean(hasDecisionTs && Date.now() - dec.decisionAtMs > HOST_FACT_MAX_AGE);
-      const rawCodes = Array.isArray(dec.reasonCodes) ? dec.reasonCodes.slice() : [];
-      if (limited && !rawCodes.includes('limited_legacy_host')) rawCodes.push('limited_legacy_host');
-      if (hostFactsStale && dec.bestAvailable && !rawCodes.includes('stale_host_facts')) rawCodes.push('stale_host_facts');
-      const effectiveStatus = dec.status === 'blocked'
-        ? 'blocked'
-        : (limited || hostFactsStale || dec.status === 'unverified')
-          ? 'unverified'
-          : 'ok';
-      const bestAvailable = effectiveStatus === 'ok' ? (dec.bestAvailable || null) : null;
+      const expired = live && Date.now() - dec.decisionAtMs > LIVE_GUIDE_MAX_AGE;
+      const status = dec.status === 'blocked' ? 'blocked' : (!live || expired || dec.status !== 'ok') ? 'unverified' : 'ok';
+      const codes = dec.reasonCodes.slice();
+      if (limited && !codes.includes('limited_legacy_host')) codes.push('limited_legacy_host');
+      if (expired && !codes.includes('stale_host_facts')) codes.push('stale_host_facts');
       return {
         isV2: true,
-        task,
-        host: meta.host || dec.hostId || data.hostId || 'Connected host',
+        host: meta.host || 'Connected host',
+        live,
         limited,
-        hostFactsStale,
-        decisionAtMs: hasDecisionTs ? dec.decisionAtMs : data.at * 1000,
+        expired,
         workload: dec.workload && dec.workload !== 'none' ? String(dec.workload) : '',
-        status: effectiveStatus,
+        status,
         best: dec.best || null,
-        bestAvailable,
-        reasonCodes: rawCodes,
+        bestAvailable: status === 'ok' ? dec.bestAvailable : null,
+        reasonCodes: codes,
         excluded: Array.isArray(dec.excluded) ? dec.excluded : [],
         rows
       };
     }
     const winner = rows[0];
     const hasMatch = Boolean(winner && winner[2] > 0);
-    const rawCodes = [];
-    if (!hasMatch) rawCodes.push('no_verified_match');
-    else {
-      if (task === 'quick') rawCodes.push('reference_cost');
-      else if (winner[3] <= 0) rawCodes.push('role_only');
-      else rawCodes.push('head_to_head');
-      rawCodes.push('limited_legacy_snapshot');
-    }
     return {
       isV2: false,
-      task,
       host: meta.host || 'Connected host',
+      live: false,
       limited: true,
-      hostFactsStale: false,
-      decisionAtMs: data.at * 1000,
+      expired: false,
       workload: '',
       status: hasMatch ? 'unverified' : 'blocked',
       best: hasMatch ? {
         model: winner[0],
         provider: data.models?.[winner[0]]?.provider || '',
         effort: winner[1] || 'high',
-        confidence: winner[3] > 0 ? 'benchmark_and_fit' : 'role_only',
-        evidence: winner[4] ? ['role_fit', 'provider_highlight'] : ['role_fit']
+        confidence: winner[3] > 0 ? 'compared' : 'role-only',
+        evidence: []
       } : null,
       bestAvailable: null,
-      reasonCodes: rawCodes,
+      reasonCodes: hasMatch ? ['limited_legacy_host'] : ['no_verified_match'],
       excluded: [],
       rows
     };
   }
-  function modelRestrictedWorkloads(data, modelId) {
-    if (!modelId || data?.decisionVersion !== 2 || !data.restrictions || typeof data.restrictions !== 'object') return [];
-    const out = [];
-    for (const [wKey, table] of Object.entries(data.restrictions)) {
-      if (wKey !== 'none' && table && typeof table === 'object' && table[modelId] === 'excluded') {
-        out.push(workloadLabelOf(wKey));
-      }
-    }
-    return out;
-  }
   function guideRows() {
     const rows = Array.isArray(guideData?.tasks?.[guideTask.value]) ? guideData.tasks[guideTask.value] : [];
-    const bestId = guideData?.decisionVersion === 2 ? guideData.decisions?.[guideTask.value]?.best?.model : '';
-    const excludedIds = new Set(
-      (guideData?.decisionVersion === 2 && Array.isArray(guideData.decisions?.[guideTask.value]?.excluded)
-        ? guideData.decisions[guideTask.value].excluded.map(e => e?.model)
-        : []).filter(Boolean)
-    );
+    const dec = guideData?.decisionVersion === 2 ? guideData.decisions?.[guideTask.value] : null;
+    const excludedIds = new Set((Array.isArray(dec?.excluded) ? dec.excluded.map(e => e?.model) : []).filter(Boolean));
     const filtered = rows.filter(r => Array.isArray(r) && !excludedIds.has(r[0]));
+    const bestId = dec?.best?.model || '';
     if (!bestId || !filtered.some(r => r[0] === bestId)) return filtered;
-    const head = filtered.find(r => r[0] === bestId);
-    return [head, ...filtered.filter(r => r[0] !== bestId)];
+    return [filtered.find(r => r[0] === bestId), ...filtered.filter(r => r[0] !== bestId)];
   }
-  function renderCandidateDetailsHtml(cand) {
+  function renderCandidateMeta(cand) {
     if (!cand) return '';
-    const prov = guideProviderName(cand.provider);
-    const eff = `${formatGuideEffort(cand.effort)} effort`;
-    const conf = formatConfidenceLabel(cand.confidence);
-    const evList = (Array.isArray(cand.evidence) ? cand.evidence : []).map(formatEvidenceMetric).filter(Boolean);
-    const line1 = [eff, prov].filter(Boolean).join(' · ');
-    const line2 = [conf, evList.length ? evList.slice(0, 3).join(', ') : ''].filter(Boolean).join(' · ');
+    const line1 = [`${formatGuideEffort(cand.effort)} effort`, guideProviderName(cand.provider)].filter(Boolean).join(' · ');
+    const ev = (Array.isArray(cand.evidence) ? cand.evidence : []).map(formatEvidenceMetric).filter(Boolean).slice(0, 3).join(', ');
+    const line2 = [formatConfidenceLabel(cand.confidence), ev].filter(Boolean).join(' · ');
     return `<small>${S.esc(line1)}</small>${line2 ? `<small>${S.esc(line2)}</small>` : ''}`;
   }
   function guideCompare() {
-    const target = S.$('guide-result');
-    if (testGroups.has(guideTask.value)) return guideTests(testGroups.get(guideTask.value), target);
-    if (isWorkloadKey(guideData, guideTask.value)) return guideWorkload(guideTask.value, target);
+    const out = S.$('guide-result');
+    if (testGroups.has(guideTask.value)) return guideTests(testGroups.get(guideTask.value), out);
+    if (isWorkloadKey(guideData, guideTask.value)) return guideWorkload(guideTask.value, out);
     const taskKey = guideTask.value;
     const view = resolveTaskDecisionView(guideData, taskKey, guideMeta);
     const rows = guideRows();
-    const out = S.$('guide-result');
     if (!view.isV2 && !view.best) {
       out.textContent = 'No verified task match. Check the provider list before choosing.';
       return;
     }
     const label = k => S.esc(modelLabel(k));
     const reasons = formatReasonList(view.reasonCodes);
+    const availReasons = formatReasonList(view.reasonCodes.filter(c => c.toLowerCase() !== 'quality_order'));
     const sameRoute = Boolean(
       view.best && view.bestAvailable &&
       view.best.model === view.bestAvailable.model &&
-      String(view.best.effort || '').toLowerCase() === String(view.bestAvailable.effort || '').toLowerCase()
+      view.best.effort.toLowerCase() === view.bestAvailable.effort.toLowerCase()
     );
-
     const bestCard = view.best
-      ? `<div class="guide-model is-best" data-guide-slot="best" data-model="${S.esc(view.best.model)}" data-effort="${S.esc(view.best.effort)}">
-          <span>Best for the work</span>
-          <strong>${label(view.best.model)}</strong>
-          ${renderCandidateDetailsHtml(view.best)}
-        </div>`
-      : `<div class="guide-model is-blocked" data-guide-slot="best">
-          <span>Best for the work · Blocked</span>
-          <strong>No eligible model</strong>
-          <small class="guide-delta">${S.esc(reasons.join(' · ') || 'No policy-eligible model for this request.')}</small>
-        </div>`;
-
+      ? `<div class="guide-model" data-guide-slot="best"><span>Best for the work</span><strong>${label(view.best.model)}</strong>${renderCandidateMeta(view.best)}</div>`
+      : `<div class="guide-model is-blocked" data-guide-slot="best"><span>Best for the work · Blocked</span><strong>No eligible model</strong><small>${S.esc(reasons.join(' · ') || 'No policy-eligible model.')}</small></div>`;
     let availCard = '';
     if (view.status === 'ok' && view.bestAvailable) {
-      const availReasons = formatReasonList(view.reasonCodes.filter(c => !['quality_order', 'head_to_head', 'reference_cost', 'role_only'].includes(String(c).toLowerCase())));
-      let delta = `Available now on ${view.host}.`;
-      if (!sameRoute && view.best) {
-        const why = availReasons.join('; ') || reasons.join('; ') || 'Account availability constraint';
-        delta = view.bestAvailable.model !== view.best.model
-          ? `Changed from ${modelLabel(view.best.model)} (${formatGuideEffort(view.best.effort)}): ${why}.`
-          : `Adjusted from ${formatGuideEffort(view.best.effort)} to ${formatGuideEffort(view.bestAvailable.effort)} effort: ${why}.`;
-      } else if (availReasons.length) {
-        delta = `${delta} ${availReasons.join('; ')}.`;
-      }
-      availCard = `<div class="guide-model ${sameRoute ? 'is-available' : 'is-changed'}" data-guide-slot="available" data-model="${S.esc(view.bestAvailable.model)}" data-effort="${S.esc(view.bestAvailable.effort)}">
-        <span>${sameRoute ? 'Best available · Matches best' : 'Best available · Availability change'}</span>
-        <strong>${label(view.bestAvailable.model)}</strong>
-        ${renderCandidateDetailsHtml(view.bestAvailable)}
-        <small class="guide-delta">${S.esc(delta)}</small>
-      </div>`;
+      const why = availReasons.join('; ') || 'Account constraint';
+      const delta = sameRoute
+        ? `Available now on ${view.host}.${availReasons.length ? ' ' + availReasons.join('; ') + '.' : ''}`
+        : `Changed from ${modelLabel(view.best.model)} (${formatGuideEffort(view.best.effort)}): ${why}.`;
+      availCard = `<div class="guide-model ${sameRoute ? 'is-available' : 'is-changed'}" data-guide-slot="available"><span>${sameRoute ? 'Best available · Matches best' : 'Best available · Availability change'}</span><strong>${label(view.bestAvailable.model)}</strong>${renderCandidateMeta(view.bestAvailable)}<small>${S.esc(delta)}</small></div>`;
     } else if (view.status === 'blocked') {
-      availCard = `<div class="guide-model is-blocked" data-guide-slot="available">
-        <span>Best available · Blocked</span>
-        <strong>No eligible route</strong>
-        <small class="guide-delta">${S.esc(reasons.join(' · ') || 'Blocked by policy or host constraints.')}</small>
-      </div>`;
+      availCard = `<div class="guide-model is-blocked" data-guide-slot="available"><span>Best available · Blocked</span><strong>No eligible route</strong><small>${S.esc(reasons.join(' · ') || 'Blocked by workload policy.')}</small></div>`;
     } else {
-      const whyUnverified = view.limited
-        ? 'Limited legacy host — upgrade Hub for live account availability.'
-        : view.hostFactsStale
-          ? 'Host availability check expired (>2m old) — reload to recheck.'
-          : (reasons.join(' · ') || 'Live host account availability was not supplied.');
-      availCard = `<div class="guide-model is-unverified" data-guide-slot="available">
-        <span>Best available · Unverified</span>
-        <strong>Availability unverified</strong>
-        <small class="guide-delta">${S.esc(whyUnverified)}</small>
-      </div>`;
+      const why = view.limited
+        ? 'Limited file snapshot — live host availability was not checked.'
+        : view.expired
+          ? 'Host availability check expired (>2m) — reload to refresh.'
+          : (reasons.join(' · ') || 'Live host availability was not supplied.');
+      availCard = `<div class="guide-model is-unverified" data-guide-slot="available"><span>Best available · Unverified</span><strong>Availability unverified</strong><small>${S.esc(why)}</small></div>`;
     }
-
     const primaryKey = view.best?.model || rows[0]?.[0] || '';
     const peerRow = rows.find(r => r[0] === guidePeer.value && r[0] !== primaryKey) || null;
     const peerKey = peerRow ? peerRow[0] : (view.bestAvailable && view.bestAvailable.model !== primaryKey ? view.bestAvailable.model : '');
-    const peerEffort = peerRow ? peerRow[1] : (view.bestAvailable && view.bestAvailable.model === peerKey ? view.bestAvailable.effort : '');
-    const peerCardHtml = peerRow && (!view.bestAvailable || peerRow[0] !== view.bestAvailable.model)
-      ? `<div class="guide-model guide-peer-card" data-guide-slot="peer" data-model="${S.esc(peerRow[0])}">
-          <span>Compared alternative</span>
-          <strong>${label(peerRow[0])}</strong>
-          <small>${S.esc(formatGuideEffort(peerEffort))} effort</small>
-        </div>`
-      : '';
-
-    const compareKeys = [primaryKey, peerKey].filter((k, idx, arr) => k && Object.hasOwn(guideData.models, k) && arr.indexOf(k) === idx);
+    const compareKeys = [primaryKey, peerKey].filter((k, i, a) => k && Object.hasOwn(guideData.models, k) && a.indexOf(k) === i);
     const price = n => Number.isFinite(n) ? '$' + Number(n.toFixed(3)) : '—';
     const rates = compareKeys.map(k => guideData.models[k]?.rates);
-    const prices = compareKeys.length ? ['Input','Output'].map((heading,i) => {
+    const prices = compareKeys.length ? ['Input', 'Output'].map((heading, i) => {
       const values = rates.map(r => r?.[i]);
       const max = Math.max(0, ...values.filter(Number.isFinite));
       return `<div class="guide-row"><span>${heading}</span>${values.map(v =>
-        `<div>${price(v)}<i style="width:${max && Number.isFinite(v) ? Math.max(1,100*v/max) : 0}%"></i></div>`).join('')}</div>`;
+        `<div>${price(v)}<i style="width:${max && Number.isFinite(v) ? Math.max(1, 100 * v / max) : 0}%"></i></div>`).join('')}</div>`;
     }).join('') : '';
-
     const scores = compareKeys.length === 2
       ? guideData.scores.filter(([, values]) => values && compareKeys.every(k => Number.isFinite(values[k])))
       : [];
-    const benchmark = scores.map(([name,values]) =>
-      `<div class="guide-row"><span>${testHeading(name)}</span>${compareKeys.map(k =>
-        `<div>${Number(values[k])}%</div>`).join('')}</div>`).join('');
-
-    const workloadBanner = view.workload
-      ? `<p><b>Active workload:</b> ${S.esc(workloadLabelOf(view.workload))}.</p>`
-      : '';
-    const restrictionNotes = compareKeys
-      .map(k => [k, modelRestrictedWorkloads(guideData, k)])
-      .filter(([, list]) => list.length > 0)
-      .map(([k, list]) => `<p><b>${label(k)}</b> &middot; Excluded in workload policy: ${S.esc(list.join(', '))}.</p>`)
-      .join('');
-    const excludedHtml = view.excluded.length
-      ? `<details class="guide-excluded"${view.status === 'blocked' ? ' open' : ''}>
-          <summary>Excluded options (${view.excluded.length})</summary>
-          ${view.excluded.map(ex => `<div class="guide-score is-excluded"><span>${label(ex.model)}</span><strong>${S.esc(formatReasonCode(ex.reason))}</strong></div>`).join('')}
-        </details>`
-      : '';
-
+    const benchmark = scores.map(([name, values]) =>
+      `<div class="guide-row"><span>${testHeading(name)}</span>${compareKeys.map(k => `<div>${Number(values[k])}%</div>`).join('')}</div>`).join('');
     const winnerTuple = rows.find(r => r[0] === primaryKey) || rows[0];
-    const reasonSummary = reasons.length
+    const summary = reasons.length
       ? reasons.join('. ') + '.'
-      : (taskKey === 'quick'
-        ? 'Reference cost comes first among strong task matches.'
-        : (winnerTuple && winnerTuple[3] <= 0)
-          ? 'Task fit determines this recommendation.'
-          : 'Task fit comes first. Shared evidence separates similar matches.');
-
-    setPickerHtml(out, `<div class="guide-pair" data-decision-status="${S.esc(view.status)}" data-reason-codes="${S.esc(view.reasonCodes.join(','))}">${bestCard}${availCard}</div>
-      ${peerCardHtml}
-      <p><b>${S.esc(guideTasks[taskKey]?.[1] || taskKey)}.</b> ${S.esc(reasonSummary)}${winnerTuple?.[4] ? ' The provider also highlights this use.' : ''}</p>
-      ${workloadBanner}${restrictionNotes}${excludedHtml}
+      : (taskKey === 'quick' ? 'Reference cost comes first among strong task matches.' : 'Task fit comes first. Shared evidence separates similar matches.');
+    const excludedHtml = view.excluded.length
+      ? `<details class="guide-excluded"${view.status === 'blocked' ? ' open' : ''}><summary>Excluded options (${view.excluded.length})</summary>${view.excluded.map(ex => `<div class="guide-score is-excluded"><span>${label(ex.model)}</span><strong>${S.esc(formatReasonCode(ex.reason))}</strong></div>`).join('')}</details>`
+      : '';
+    setPickerHtml(out, `<div class="guide-pair">${bestCard}${availCard}</div>
+      <p><b>${S.esc(guideTasks[taskKey]?.[1] || taskKey)}.</b> ${S.esc(summary)}${winnerTuple?.[4] ? ' The provider also highlights this use.' : ''}</p>
+      ${view.workload ? `<p><b>Active workload:</b> ${S.esc(workloadLabelOf(view.workload))}.</p>` : ''}${excludedHtml}
       ${compareKeys.length ? `<h3>API prices <small>USD per million tokens</small></h3>
         <div class="guide-row guide-labels"><span>Tokens</span>${compareKeys.map(k => `<div>${label(k)}</div>`).join('')}</div>
         ${prices}<p>Reference rates only. Subscription limits and available quota can differ.</p>` : ''}
@@ -491,214 +384,159 @@
     guidePeer.parentElement.hidden = policy;
     S.$('guide-peer-label').textContent = tests ? 'Filter by model' : 'Compare with';
     if (tests || policy) {
-      const ids = [...new Set((tests || []).flatMap(([,rows]) => rows.map(([id]) => id)))].sort();
+      const ids = [...new Set((tests || []).flatMap(([, rows]) => rows.map(([id]) => id)))].sort();
       guidePeer.disabled = policy;
-      guidePeer.replaceChildren(new Option('All tested models',''), ...ids.map(id => new Option(modelLabel(id),id)));
+      guidePeer.replaceChildren(new Option('All tested models', ''), ...ids.map(id => new Option(modelLabel(id), id)));
       if (ids.includes(preferred)) guidePeer.value = preferred;
       guideCompare();
       return;
     }
-    const rows = guideRows();
-    const peers = rows.slice(1);
+    const peers = guideRows().slice(1);
     guidePeer.replaceChildren(...peers.map(([key]) => new Option(modelLabel(key), key)));
     guidePeer.disabled = peers.length < 1;
     if (guidePeer.disabled) guidePeer.add(new Option('No alternative', ''));
     if (preferred && peers.some(r => r[0] === preferred)) guidePeer.value = preferred;
     guideCompare();
   }
-  function validDecisionCandidate(cand) {
+  function validDecisionCandidate(cand, live) {
     if (cand === null) return true;
     if (!cand || typeof cand !== 'object' || Array.isArray(cand)) return false;
     if (typeof cand.model !== 'string' || !cand.model.trim()) return false;
     if (typeof cand.effort !== 'string' || !cand.effort.trim()) return false;
-    if (cand.provider !== undefined && typeof cand.provider !== 'string') return false;
+    if (live) {
+      if (typeof cand.provider !== 'string' || !Object.hasOwn(V2_DECISION_PROVIDERS, cand.provider)) return false;
+    } else if (cand.provider !== undefined && (typeof cand.provider !== 'string' || !Object.hasOwn(GUIDE_PROVIDER_OF, cand.provider))) {
+      return false;
+    }
     if (cand.evidence !== undefined && (!Array.isArray(cand.evidence) || !cand.evidence.every(e => typeof e === 'string'))) return false;
     return true;
   }
-  function validateGuideSnapshot(data, expectedHostId = '') {
-    if (!data || typeof data !== 'object' || Array.isArray(data)) {
-      const err = new Error('Malformed guide payload');
-      err.kind = 'malformed';
-      throw err;
-    }
-    if (data.version !== 1 || !Number.isFinite(data.at) || data.at <= 0 || !Array.isArray(data.scores) ||
+  function validateGuideSnapshot(data, expectedHostId = '', live = false) {
+    const fail = (kind, msg, extra) => { throw Object.assign(new Error(msg), { kind, ...extra }); };
+    if (!data || typeof data !== 'object' || Array.isArray(data) ||
+        data.version !== 1 || !Number.isFinite(data.at) || data.at <= 0 || !Array.isArray(data.scores) ||
         !data.models || typeof data.models !== 'object' || Array.isArray(data.models) ||
         !data.tasks || typeof data.tasks !== 'object' || Array.isArray(data.tasks)) {
-      const err = new Error('Malformed guide schema');
-      err.kind = 'malformed';
-      throw err;
+      fail('malformed', 'Malformed guide schema');
     }
     const ageMs = Date.now() - data.at * 1000;
-    if (ageMs < -GUIDE_CLOCK_SKEW_MS) {
-      const err = new Error('Future guide timestamp');
-      err.kind = 'malformed';
-      throw err;
-    }
-    if (ageMs > GUIDE_MAX_AGE) {
-      const err = new Error('Stale guide snapshot');
-      err.kind = 'stale';
-      err.at = data.at;
-      throw err;
-    }
-    if (typeof data.hostId === 'string' && data.hostId.trim() && expectedHostId && data.hostId.trim() !== expectedHostId) {
-      const err = new Error('Guide host mismatch');
-      err.kind = 'malformed';
-      throw err;
-    }
+    if (ageMs < -LIVE_GUIDE_MAX_AGE) fail('malformed', 'Future guide timestamp');
+    if (ageMs > (live ? LIVE_GUIDE_MAX_AGE : HOURLY_REPORT_MAX_AGE)) fail('stale', 'Stale guide snapshot', { at: data.at });
     for (const rows of Object.values(data.tasks)) {
-      if (!Array.isArray(rows)) {
-        const err = new Error('Malformed task rows');
-        err.kind = 'malformed';
-        throw err;
-      }
-      for (const row of rows) {
-        if (!Array.isArray(row) || typeof row[0] !== 'string' || !Object.hasOwn(data.models, row[0])) {
-          const err = new Error('Task references unknown model');
-          err.kind = 'malformed';
-          throw err;
-        }
+      if (!Array.isArray(rows) || !rows.every(r => Array.isArray(r) && typeof r[0] === 'string' && Object.hasOwn(data.models, r[0]))) {
+        fail('malformed', 'Malformed task rows');
       }
     }
-    if (data.decisionVersion !== undefined) {
+    if (live) {
+      if (!expectedHostId) fail('malformed', 'Missing target host for live guide');
+      if (data.decisionVersion !== 2 || !data.decisions || typeof data.decisions !== 'object' || Array.isArray(data.decisions) ||
+          !Object.keys(data.decisions).length || !data.restrictions || typeof data.restrictions !== 'object' || Array.isArray(data.restrictions)) {
+        fail('malformed', 'Live guide requires v2 decisions and restrictions');
+      }
+      if (data.hostId != null && (typeof data.hostId !== 'string' || data.hostId.trim() !== expectedHostId)) {
+        fail('malformed', 'Guide host mismatch');
+      }
+      for (const k of Object.keys(data.tasks)) {
+        if (Object.hasOwn(guideTasks, k) && !Object.hasOwn(data.decisions, k)) fail('malformed', 'Missing task decision');
+      }
+    }
+    if (live || data.decisionVersion !== undefined) {
       if (data.decisionVersion !== 2 || !data.decisions || typeof data.decisions !== 'object' || Array.isArray(data.decisions)) {
-        const err = new Error('Malformed v2 decisions');
-        err.kind = 'malformed';
-        throw err;
+        fail('malformed', 'Malformed v2 decisions');
       }
       for (const [taskKey, dec] of Object.entries(data.decisions)) {
-        if (!dec || typeof dec !== 'object' || Array.isArray(dec)) {
-          const err = new Error('Malformed decision entry');
-          err.kind = 'malformed';
-          throw err;
+        if (!dec || typeof dec !== 'object' || Array.isArray(dec) ||
+            dec.schemaVersion !== 2 || dec.policyVersion !== 1 || dec.task !== taskKey ||
+            !Object.hasOwn(dec, 'hostId') || (dec.hostId !== null && (typeof dec.hostId !== 'string' || !dec.hostId.trim())) ||
+            !Number.isFinite(dec.decisionAtMs) || dec.decisionAtMs <= 0 ||
+            !Object.hasOwn(dec, 'best') || !validDecisionCandidate(dec.best, live) ||
+            !Object.hasOwn(dec, 'bestAvailable') || !validDecisionCandidate(dec.bestAvailable, live) ||
+            !Array.isArray(dec.reasonCodes) || !dec.reasonCodes.every(c => typeof c === 'string') ||
+            !['ok', 'blocked', 'unverified'].includes(dec.status)) {
+          fail('malformed', 'Invalid v2 decision entry');
         }
-        if (dec.schemaVersion !== undefined && dec.schemaVersion !== 2) {
-          const err = new Error('Unsupported decision schemaVersion');
-          err.kind = 'malformed';
-          throw err;
-        }
-        if (dec.task !== undefined && dec.task !== taskKey) {
-          const err = new Error('Decision task mismatch');
-          err.kind = 'malformed';
-          throw err;
-        }
-        if (!['ok', 'blocked', 'unverified'].includes(dec.status)) {
-          const err = new Error('Invalid decision status');
-          err.kind = 'malformed';
-          throw err;
-        }
-        if (typeof dec.hostId === 'string' && dec.hostId.trim() && expectedHostId && dec.hostId.trim() !== expectedHostId) {
-          const err = new Error('Decision hostId mismatch');
-          err.kind = 'malformed';
-          throw err;
-        }
-        if (dec.decisionAtMs !== undefined && dec.decisionAtMs !== null) {
-          if (!Number.isFinite(dec.decisionAtMs) || dec.decisionAtMs <= 0 || Date.now() - dec.decisionAtMs < -GUIDE_CLOCK_SKEW_MS) {
-            const err = new Error('Invalid decisionAtMs');
-            err.kind = 'malformed';
-            throw err;
+        const decAge = Date.now() - dec.decisionAtMs;
+        if (decAge < -LIVE_GUIDE_MAX_AGE) fail('malformed', 'Future decisionAtMs');
+        if (live && decAge > LIVE_GUIDE_MAX_AGE) fail('stale', 'Stale live decision', { at: Math.floor(dec.decisionAtMs / 1000) });
+        if (dec.status === 'ok') {
+          if (!dec.best || !dec.bestAvailable || typeof dec.hostId !== 'string' || !dec.hostId.trim()) {
+            fail('malformed', 'status ok requires candidates and hostId');
           }
-        }
-        if (!validDecisionCandidate(dec.best ?? null) || !validDecisionCandidate(dec.bestAvailable ?? null)) {
-          const err = new Error('Invalid decision candidate');
-          err.kind = 'malformed';
-          throw err;
-        }
-        if (dec.status === 'blocked' && dec.bestAvailable !== null && dec.bestAvailable !== undefined) {
-          const err = new Error('Blocked decision cannot authorize bestAvailable');
-          err.kind = 'malformed';
-          throw err;
-        }
-        if (dec.reasonCodes !== undefined && (!Array.isArray(dec.reasonCodes) || !dec.reasonCodes.every(c => typeof c === 'string'))) {
-          const err = new Error('Invalid reasonCodes');
-          err.kind = 'malformed';
-          throw err;
+          if (live && dec.hostId.trim() !== expectedHostId) fail('malformed', 'Decision host mismatch');
+        } else {
+          if (dec.bestAvailable !== null) fail('malformed', 'Non-ok decision has bestAvailable');
+          if (live && dec.hostId !== null && dec.hostId.trim() !== expectedHostId) fail('malformed', 'Decision host mismatch');
         }
         if (dec.excluded !== undefined && (!Array.isArray(dec.excluded) ||
             !dec.excluded.every(e => e && typeof e === 'object' && typeof e.model === 'string' && typeof e.reason === 'string'))) {
-          const err = new Error('Invalid excluded array');
-          err.kind = 'malformed';
-          throw err;
+          fail('malformed', 'Invalid excluded list');
         }
       }
       if (data.restrictions !== undefined) {
         if (!data.restrictions || typeof data.restrictions !== 'object' || Array.isArray(data.restrictions)) {
-          const err = new Error('Malformed restrictions table');
-          err.kind = 'malformed';
-          throw err;
+          fail('malformed', 'Malformed restrictions');
         }
         for (const table of Object.values(data.restrictions)) {
-          if (!table || typeof table !== 'object' || Array.isArray(table)) {
-            const err = new Error('Malformed workload restriction entry');
-            err.kind = 'malformed';
-            throw err;
-          }
-          for (const state of Object.values(table)) {
-            if (!['allowed', 'excluded', 'unverified'].includes(state)) {
-              const err = new Error('Invalid restriction state');
-              err.kind = 'malformed';
-              throw err;
-            }
+          if (!table || typeof table !== 'object' || Array.isArray(table) ||
+              !Object.values(table).every(v => ['allowed', 'excluded', 'unverified'].includes(v))) {
+            fail('malformed', 'Invalid restriction entry');
           }
         }
       }
     }
     const tasks = Object.keys(guideTasks).filter(k =>
       (Array.isArray(data.tasks[k]) && data.tasks[k].length > 0) ||
-      (data.decisionVersion === 2 && data.decisions && typeof data.decisions[k] === 'object')
+      (data.decisionVersion === 2 && typeof data.decisions?.[k] === 'object')
     );
-    if (!tasks.length) {
-      const err = new Error('Guide contains no supported tasks');
-      err.kind = 'malformed';
-      throw err;
-    }
+    if (!tasks.length) fail('malformed', 'No supported tasks');
     return tasks;
   }
   function guideShow(found) {
-    const { data, host, hostId = '', limited = false } = found;
-    const tasks = validateGuideSnapshot(data, hostId);
-    const names = Object.keys(data.models);
+    const live = Boolean(found.live && !found.limited);
+    const { data, host, hostId = '' } = found;
+    const tasks = validateGuideSnapshot(data, hostId, live);
     guideData = data;
-    guideMeta = { host, hostId, limited: Boolean(limited || data.decisionVersion !== 2) };
+    guideMeta = { host, hostId, live, limited: !live };
     const old = guideTask.value;
     testGroups = groupTests(data);
-    const group = (label,entries) => {
+    const group = (label, entries) => {
       const el = document.createElement('optgroup');
       el.label = label;
-      el.append(...entries.map(([key,title]) => new Option(title,key)));
+      el.append(...entries.map(([key, title]) => new Option(title, key)));
       return el;
     };
     const available = testTasks.filter(([k]) => testGroups.has(k));
-    const workloads = activeWorkloadKeys(data).map(k => [k, workloadLabelOf(k)]);
-    guideTask.replaceChildren(group('Recommendations',tasks.map(k => [k,guideTasks[k][0]])),
-      group('Workload restrictions',workloads));
-    if (available.length) guideTask.append(group('Published comparisons',available));
+    guideTask.replaceChildren(
+      group('Recommendations', tasks.map(k => [k, guideTasks[k][0]])),
+      group('Workload restrictions', activeWorkloadKeys(data).map(k => [k, workloadLabelOf(k)]))
+    );
+    if (available.length) guideTask.append(group('Published comparisons', available));
     if ([...guideTask.options].some(o => o.value === old)) guideTask.value = old;
-    const testCount = [...testGroups.values()].reduce((n,rows) => n+rows.length,0);
+    const testCount = [...testGroups.values()].reduce((n, rows) => n + rows.length, 0);
     const missing = Array.isArray(data.missing) ? data.missing : [];
     const gaps = Array.isArray(data.gaps) ? data.gaps : [];
     const status = S.$('guide-status');
-    status.classList.toggle('guide-warning', guideMeta.limited || !!missing.length || !!gaps.length);
+    status.classList.toggle('guide-warning', !live || !!missing.length || !!gaps.length);
     status.textContent = [
-      guideMeta.limited ? 'Limited (legacy host)' : 'Live guide',
+      live ? 'Live guide' : 'Limited (legacy host)',
       host,
       guideDate(data.at),
-      names.length + ' models',
+      Object.keys(data.models).length + ' models',
       guideTask.options.length + ' task types',
       testCount + ' benchmark rows',
       missing.length ? 'Unavailable: ' + missing.join(', ') : '',
       gaps.length ? 'Incomplete sources: ' + gaps.join(', ') : ''
     ].filter(Boolean).join(' · ');
-    const log = S.$('guide-log').querySelector('div');
-    const rawChanges = Array.isArray(data.changes) ? data.changes : [];
+    const firstDec = data.decisionVersion === 2 && data.decisions ? Object.values(data.decisions)[0] : null;
+    const revLine = [
+      (data.catalogRevision || firstDec?.catalogRevision) && `Catalog rev ${data.catalogRevision || firstDec.catalogRevision}`,
+      (data.evidenceRevision || firstDec?.evidenceRevision) && `Evidence rev ${data.evidenceRevision || firstDec.evidenceRevision}`
+    ].filter(Boolean).join(' · ');
     const checked = data.checked && typeof data.checked === 'object' ? data.checked : {};
-    const changes = rawChanges.slice().reverse().map(c =>
+    const changes = (Array.isArray(data.changes) ? data.changes : []).slice().reverse().map(c =>
       `<p><b>${S.esc(guideDate(c.at))}</b> ${S.esc([c.added?.length && 'Available: ' + c.added.map(modelLabel).join(', '),
         c.absent?.length && 'No longer visible: ' + c.absent.map(modelLabel).join(', ')].filter(Boolean).join(' · '))}</p>`).join('');
-    const revLine = [
-      data.catalogRevision && `Catalog rev ${data.catalogRevision}`,
-      data.evidenceRevision && `Evidence rev ${data.evidenceRevision}`
-    ].filter(Boolean).join(' · ');
-    setPickerHtml(log, `${revLine ? `<p><b>${S.esc(revLine)}</b></p>` : ''}${changes}<p>Provider catalogs are checked hourly. Prices and Google tests refresh daily. Release comparisons use published snapshots.</p>
+    setPickerHtml(S.$('guide-log').querySelector('div'), `${revLine ? `<p><b>${S.esc(revLine)}</b></p>` : ''}${changes}<p>Provider catalogs are checked hourly. Prices and Google tests refresh daily. Release comparisons use published snapshots.</p>
       <p><a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer">Google rates</a> · ${guideDate(checked.google)}<br>
       <a href="https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json" target="_blank" rel="noopener noreferrer">LiteLLM rates</a> · ${guideDate(checked.rates)}<br>
       <a href="https://deepmind.google/models/gemini/" target="_blank" rel="noopener noreferrer">Google tests</a> · ${guideDate(checked.tests)}<br>
@@ -707,10 +545,10 @@
     guideSelect(guidePeer.value);
     S.$('guide-content').hidden = false;
   }
-  function cleanGuideHostId(val) {
+  const cleanGuideHostId = val => {
     const s = String(val || '').trim();
     return s && s !== 'all' && s !== 'auto' ? s : '';
-  }
+  };
   function resolveGuideTarget(transport = S) {
     const prefs = transport?.prefs;
     const state = transport?.appState;
@@ -722,185 +560,99 @@
     const local = transport?.localWsDevice;
     const localId = cleanGuideHostId(local?.id);
     const stateDev = state?.device;
-    const explicitId =
-      cleanGuideHostId(prefs?.selectedDeviceFilter) ||
-      (isDraft
-        ? cleanGuideHostId(prefs?.composerTargetDevice || prefs?.phoneDraftDeviceId)
-        : cleanGuideHostId(row?.deviceId));
-    const id =
-      explicitId ||
-      (transport?.connMode === 'local' && localId) ||
-      cleanGuideHostId(stateDev?.id) ||
-      cleanGuideHostId(onlineFleet[0]?.id);
+    const explicitId = cleanGuideHostId(prefs?.selectedDeviceFilter) ||
+      (isDraft ? cleanGuideHostId(prefs?.composerTargetDevice || prefs?.phoneDraftDeviceId) : cleanGuideHostId(row?.deviceId));
+    const id = explicitId || (transport?.connMode === 'local' && localId) ||
+      cleanGuideHostId(stateDev?.id) || cleanGuideHostId(onlineFleet[0]?.id);
     const matched = id
       ? fleet.find(d => d && d.id === id) || (localId === id ? local : (stateDev?.id === id ? stateDev : null))
       : (local || stateDev || null);
     const canLocal = Boolean(
-      transport?.connMode === 'local' &&
-      transport?.localBridgeBase &&
-      typeof transport?.authFetchLocal === 'function' &&
-      (!id || !localId || localId === id)
+      transport?.connMode === 'local' && transport?.localBridgeBase &&
+      typeof transport?.authFetchLocal === 'function' && (!id || !localId || localId === id)
     );
     const knownOffline = Boolean(explicitId && matched && matched.online === false && !canLocal);
     const canWs = Boolean(
-      !knownOffline &&
-      transport?.edgeWsAuthed &&
-      transport?.edgeWs?.readyState === 1 &&
-      typeof transport?.sendWsRpc === 'function' &&
-      id
+      !knownOffline && transport?.edgeWsAuthed && transport?.edgeWs?.readyState === 1 &&
+      typeof transport?.sendWsRpc === 'function' && id
     );
-    return {
-      id,
-      name: matched?.name || (canLocal ? 'Local host' : 'Connected host'),
-      canLocal,
-      canWs,
-      knownOffline
-    };
+    return { id, name: matched?.name || (canLocal ? 'Local host' : 'Connected host'), canLocal, canWs, knownOffline };
   }
   async function fetchGuide(transport) {
     const target = resolveGuideTarget(transport);
-    if (target.knownOffline) {
-      const err = new Error('Selected host is offline');
-      err.kind = 'offline';
-      err.host = target.name;
-      throw err;
-    }
+    const fail = (kind, msg, extra) => { throw Object.assign(new Error(msg), { kind, host: target.name, ...extra }); };
+    if (target.knownOffline) fail('offline', 'Selected host is offline');
     const legacyCmd = { type: 'getFilePreview', path: 'Reports/theo-models/current.json', workspaceId: 'theo-memory' };
-    const parseLegacy = (result) => {
+    const parseLegacy = result => {
       if (!result?.ok || result.truncated || typeof result.content !== 'string') {
-        const err = new Error('Legacy report unavailable');
-        err.kind = result?.truncated ? 'malformed' : 'unavailable';
-        err.host = target.name;
-        throw err;
+        fail(result?.truncated ? 'malformed' : 'unavailable', 'Legacy report unavailable');
       }
       let data;
-      try {
-        data = JSON.parse(result.content);
-      } catch {
-        const err = new Error('Invalid JSON in legacy report');
-        err.kind = 'malformed';
-        err.host = target.name;
-        throw err;
-      }
-      validateGuideSnapshot(data, target.id);
-      return { data, host: target.name, hostId: target.id, limited: true };
+      try { data = JSON.parse(result.content); } catch { fail('malformed', 'Invalid JSON in legacy report'); }
+      validateGuideSnapshot(data, target.id, false);
+      return { data, host: target.name, hostId: target.id, live: false, limited: true };
     };
-    const parseV2 = (payload) => {
+    const parseLive = payload => {
       if (!payload || typeof payload !== 'object' || !payload.ok || !payload.guide || typeof payload.guide !== 'object') {
-        const err = new Error('Guide endpoint error');
-        err.kind = payload?.ok === false ? 'unavailable' : 'malformed';
-        err.host = target.name;
-        throw err;
+        fail(payload?.ok === false ? 'unavailable' : 'malformed', 'Guide endpoint error');
       }
-      validateGuideSnapshot(payload.guide, target.id);
-      return {
-        data: payload.guide,
-        host: target.name,
-        hostId: target.id || String(payload.guide.hostId || ''),
-        limited: payload.guide.decisionVersion !== 2
-      };
+      validateGuideSnapshot(payload.guide, target.id, true);
+      return { data: payload.guide, host: target.name, hostId: target.id, live: true, limited: false };
     };
     if (target.canLocal) {
-      let tryLegacyLocal = false;
+      let tryLegacy = false;
       try {
         const res = await transport.authFetchLocal(transport.localBridgeBase + '/api/model-guide', {
-          cache: 'no-store',
-          signal: AbortSignal.timeout(35000)
+          cache: 'no-store', signal: AbortSignal.timeout(35000)
         });
         if (res.ok) {
           let payload;
-          try {
-            payload = await res.json();
-          } catch {
-            const err = new Error('Invalid JSON from /api/model-guide');
-            err.kind = 'malformed';
-            err.host = target.name;
-            throw err;
-          }
-          if (payload && typeof payload === 'object' && 'guide' in payload) {
-            return parseV2(payload);
-          }
+          try { payload = await res.json(); } catch { fail('malformed', 'Invalid JSON from /api/model-guide'); }
+          if (payload && typeof payload === 'object' && 'guide' in payload) return parseLive(payload);
           if (payload && typeof payload === 'object' && payload.ok === false && !('content' in payload)) {
-            const err = new Error('Local model guide returned ok:false');
-            err.kind = 'unavailable';
-            err.host = target.name;
-            throw err;
+            fail('unavailable', 'Local model guide returned ok:false');
           }
-          if (payload && typeof payload === 'object' && 'content' in payload) {
-            tryLegacyLocal = true;
-          } else {
-            const err = new Error('Unexpected response from /api/model-guide');
-            err.kind = 'malformed';
-            err.host = target.name;
-            throw err;
-          }
+          if (payload && typeof payload === 'object' && 'content' in payload) tryLegacy = true;
+          else fail('malformed', 'Unexpected response from /api/model-guide');
         } else if (res.status === 404 || res.status === 405 || res.status === 501) {
-          tryLegacyLocal = true;
+          tryLegacy = true;
         }
       } catch (err) {
-        if (err?.kind === 'stale' || err?.kind === 'malformed' || err?.kind === 'unavailable') {
-          if (!target.canWs || err.kind !== 'unavailable') throw err;
-        }
+        if (err?.kind === 'stale' || err?.kind === 'malformed') throw err;
+        if (err?.kind === 'unavailable' && !target.canWs) throw err;
       }
-      if (tryLegacyLocal) {
+      if (tryLegacy) {
         const query = new URLSearchParams({ path: legacyCmd.path, workspaceId: legacyCmd.workspaceId });
         const res = await transport.authFetchLocal(transport.localBridgeBase + '/api/file-preview?' + query, {
-          cache: 'no-store',
-          signal: AbortSignal.timeout(35000)
+          cache: 'no-store', signal: AbortSignal.timeout(35000)
         });
         if (res.ok) {
           let body;
-          try {
-            body = await res.json();
-          } catch {
-            const err = new Error('Invalid JSON from /api/file-preview');
-            err.kind = 'malformed';
-            err.host = target.name;
-            throw err;
-          }
+          try { body = await res.json(); } catch { fail('malformed', 'Invalid JSON from /api/file-preview'); }
           return parseLegacy(body);
         }
       }
     }
     if (target.canWs) {
-      let tryLegacyWs = false;
       const rpc = await transport.sendWsRpc(
         transport.edgeWs,
         { type: 'rpc_cmd', targetDeviceId: target.id, cmd: { type: 'getModelGuide' } },
         35000
       );
       const payload = rpc?.result !== undefined ? rpc.result : rpc;
-      if (payload && typeof payload === 'object' && 'guide' in payload) {
-        return parseV2(payload);
-      }
+      if (payload && typeof payload === 'object' && 'guide' in payload) return parseLive(payload);
       if (payload && typeof payload === 'object' && payload.ok === false) {
-        const unsupported = Boolean(
-          payload.unsupported ||
-          /unknown|unsupported|unrecognized|not implemented|no handler/i.test(String(payload.error || ''))
-        );
-        if (!unsupported) {
-          const err = new Error('Remote getModelGuide returned ok:false');
-          err.kind = 'unavailable';
-          err.host = target.name;
-          throw err;
-        }
-        tryLegacyWs = true;
-      } else if (!payload || typeof payload !== 'object' || Object.keys(payload).length === 0 || 'content' in payload) {
-        tryLegacyWs = true;
-      } else {
-        const err = new Error('Malformed getModelGuide RPC response');
-        err.kind = 'malformed';
-        err.host = target.name;
-        throw err;
+        const unsupported = Boolean(payload.unsupported || /unknown|unsupported|unrecognized|not implemented|no handler/i.test(String(payload.error || '')));
+        if (!unsupported) fail('unavailable', 'Remote getModelGuide returned ok:false');
+      } else if (payload && typeof payload === 'object' && Object.keys(payload).length > 0 && !('content' in payload)) {
+        fail('malformed', 'Malformed getModelGuide RPC response');
       }
-      if (tryLegacyWs) {
-        const legacyRpc = await transport.sendWsRpc(
-          transport.edgeWs,
-          { type: 'rpc_cmd', targetDeviceId: target.id, cmd: legacyCmd },
-          35000
-        );
-        return parseLegacy(legacyRpc?.result !== undefined ? legacyRpc.result : legacyRpc);
-      }
+      const legacyRpc = await transport.sendWsRpc(
+        transport.edgeWs,
+        { type: 'rpc_cmd', targetDeviceId: target.id, cmd: legacyCmd },
+        35000
+      );
+      return parseLegacy(legacyRpc?.result !== undefined ? legacyRpc.result : legacyRpc);
     }
     return null;
   }
@@ -912,13 +664,13 @@
   let rankingRequest = null;
   function rankingScope() {
     const base = S.connMode === 'local' ? (S.localBridgeBase || 'local') : (S.edgeWs ? 'edge' : 'standby');
-    const hostId = resolveGuideTarget(S)?.id || '';
-    return `${base}|${hostId}`;
+    return `${base}|${resolveGuideTarget(S)?.id || ''}`;
   }
   function freshRanking() {
     if (!ranking || ranking.scope !== rankingScope()) return null;
-    const age = Date.now() - ranking.at * 1000;
-    return age >= -GUIDE_CLOCK_SKEW_MS && age <= GUIDE_MAX_AGE ? ranking : null;
+    const maxAge = ranking.live ? LIVE_GUIDE_MAX_AGE : HOURLY_REPORT_MAX_AGE;
+    const age = Date.now() - ranking.atMs;
+    return age >= -LIVE_GUIDE_MAX_AGE && age <= maxAge ? ranking : null;
   }
   function clearRankingForScope(scope) {
     if (ranking && (!scope || ranking.scope === scope)) {
@@ -926,34 +678,35 @@
       if (S.$('model-picker-popover')?.hidden === false) refreshOpenPickerAndRecommendUi();
     }
   }
-  function applyRanking(found, scope) {
+  function applyRanking(found, scope, force = false) {
     const data = found?.data;
+    const live = Boolean(found?.live && !found?.limited);
     const sameHost = !found?.hostId || !ranking?.hostId || found.hostId === ranking.hostId;
-    if (!data || scope !== rankingScope() || (freshRanking() && sameHost && data.at < ranking.at)) return;
-    const taskKeys = validateGuideSnapshot(data, found.hostId || '');
+    if (!data || scope !== rankingScope()) return;
+    if (!force && freshRanking() && sameHost && (!live || ranking.live) && data.at < ranking.at) return;
+    const taskKeys = validateGuideSnapshot(data, found.hostId || '', live);
     const tasks = {};
     for (const key of taskKeys) {
       const excludedIds = new Set(
         (data.decisionVersion === 2 && Array.isArray(data.decisions?.[key]?.excluded)
-          ? data.decisions[key].excluded.map(e => e?.model)
-          : []).filter(Boolean)
+          ? data.decisions[key].excluded.map(e => e?.model) : []).filter(Boolean)
       );
-      const rows = Array.isArray(data.tasks[key]) ? data.tasks[key] : [];
-      tasks[key] = rows
-        .filter(([id,,fit]) => (fit === 1 || fit === 2) && !excludedIds.has(id))
+      tasks[key] = (Array.isArray(data.tasks[key]) ? data.tasks[key] : [])
+        .filter(([id, , fit]) => (fit === 1 || fit === 2) && !excludedIds.has(id))
         .map(([id, effort]) => ({
-          id,
-          effort: String(effort || ''),
-          provider: canonicalGuideProvider(data.models[id]?.provider)
+          id, effort: String(effort || ''), provider: canonicalGuideProvider(data.models[id]?.provider)
         }));
     }
+    const decTimes = live ? Object.values(data.decisions || {}).map(d => d?.decisionAtMs).filter(Number.isFinite) : [];
     ranking = {
       scope,
       at: data.at,
+      atMs: Math.min(data.at * 1000, ...decTimes),
       data,
       host: found.host || 'Connected host',
-      hostId: found.hostId || String(data.hostId || ''),
-      limited: Boolean(found.limited || data.decisionVersion !== 2),
+      hostId: found.hostId || '',
+      live,
+      limited: !live,
       tasks,
       readAt: Date.now()
     };
@@ -961,52 +714,37 @@
   }
   function renderPickerDecisionHtml(report, taskKey) {
     if (!report?.data || !taskKey || !Object.hasOwn(guideTasks, taskKey)) return '';
-    const view = resolveTaskDecisionView(report.data, taskKey, {
-      host: report.host,
-      limited: report.limited
-    });
-    const reasons = formatReasonList(view.reasonCodes);
-    const nonRoutineReasons = formatReasonList(
-      view.reasonCodes.filter(c => !['quality_order', 'head_to_head', 'reference_cost', 'role_only'].includes(String(c).toLowerCase()))
-    );
-    const conf = view.best ? formatConfidenceLabel(view.best.confidence) : '';
-    const headParts = [
+    const view = resolveTaskDecisionView(report.data, taskKey, report);
+    const reasons = formatReasonList(view.reasonCodes.filter(c => c.toLowerCase() !== 'quality_order'));
+    const head = [
       guideTasks[taskKey][0],
       view.host,
       view.limited ? 'Limited legacy host' : `Checked ${guideDate(report.at)}`,
-      conf
-    ].filter(Boolean);
-    const sameRoute = Boolean(
-      view.best && view.bestAvailable &&
-      view.best.model === view.bestAvailable.model &&
-      String(view.best.effort || '').toLowerCase() === String(view.bestAvailable.effort || '').toLowerCase()
-    );
+      view.best ? formatConfidenceLabel(view.best.confidence) : ''
+    ].filter(Boolean).join(' · ');
     let routeHtml = '';
     if (!view.best) {
-      routeHtml = `<span class="picker-avail-blocked"><strong>No eligible model</strong> &middot; ${S.esc(reasons.join('; ') || 'Blocked by policy')}</span>`;
+      routeHtml = `<span class="is-err"><strong>No eligible model</strong> &middot; ${S.esc(reasons.join('; ') || 'Blocked by policy')}</span>`;
     } else {
       const bestText = `Best: <strong>${S.esc(modelLabel(view.best.model))}</strong> (${S.esc(formatGuideEffort(view.best.effort))})`;
+      const same = Boolean(view.bestAvailable && view.best.model === view.bestAvailable.model &&
+        view.best.effort.toLowerCase() === view.bestAvailable.effort.toLowerCase());
       if (view.status === 'ok' && view.bestAvailable) {
-        if (sameRoute) {
-          routeHtml = `${bestText} &middot; <span class="picker-avail-ok">Best available matches</span>`;
-        } else {
-          const why = nonRoutineReasons.join('; ') || reasons.join('; ') || 'Availability constraint';
-          routeHtml = `${bestText} &middot; <span class="picker-avail-changed">Best available: <strong>${S.esc(modelLabel(view.bestAvailable.model))}</strong> (${S.esc(formatGuideEffort(view.bestAvailable.effort))}) &middot; ${S.esc(why)}</span>`;
-        }
+        routeHtml = same
+          ? `${bestText} &middot; <span class="is-ok">Best available matches</span>`
+          : `${bestText} &middot; <span class="is-warn">Best available: <strong>${S.esc(modelLabel(view.bestAvailable.model))}</strong> (${S.esc(formatGuideEffort(view.bestAvailable.effort))}) &middot; ${S.esc(reasons.join('; ') || 'Account constraint')}</span>`;
       } else if (view.status === 'blocked') {
-        routeHtml = `${bestText} &middot; <span class="picker-avail-blocked">Blocked &middot; ${S.esc(reasons.join('; ') || 'Policy constraint')}</span>`;
+        routeHtml = `${bestText} &middot; <span class="is-err">Blocked &middot; ${S.esc(reasons.join('; ') || 'Policy constraint')}</span>`;
       } else {
-        const whyUnv = view.limited ? 'Older host' : view.hostFactsStale ? 'Host check expired' : (nonRoutineReasons.join('; ') || 'Live facts unavailable');
-        routeHtml = `${bestText} &middot; <span class="picker-avail-unverified">Availability unverified (${S.esc(whyUnv)})</span>`;
+        const why = view.limited ? 'limited host snapshot' : view.expired ? 'host check expired' : (reasons.join('; ') || 'live facts unavailable');
+        routeHtml = `${bestText} &middot; <span class="is-warn">Availability unverified (${S.esc(why)})</span>`;
       }
     }
-    const extraParts = [];
-    if (view.workload) extraParts.push(`Workload: ${workloadLabelOf(view.workload)}`);
-    if (view.excluded.length) {
-      const sample = view.excluded.slice(0, 2).map(e => `${modelLabel(e.model)} (${formatReasonCode(e.reason)})`).join(', ');
-      extraParts.push(`Excluded: ${sample}${view.excluded.length > 2 ? ` +${view.excluded.length - 2} more` : ''}`);
-    }
-    return `<div>${S.esc(headParts.join(' · '))}</div><div>${routeHtml}</div>${extraParts.length ? `<div>${S.esc(extraParts.join(' · '))}</div>` : ''}`;
+    const extras = [
+      view.workload && `Workload: ${workloadLabelOf(view.workload)}`,
+      view.excluded.length && `Excluded: ${view.excluded.slice(0, 2).map(e => `${modelLabel(e.model)} (${formatReasonCode(e.reason)})`).join(', ')}${view.excluded.length > 2 ? ` +${view.excluded.length - 2} more` : ''}`
+    ].filter(Boolean);
+    return `<div>${S.esc(head)}</div><div>${routeHtml}</div>${extras.length ? `<div>${S.esc(extras.join(' · '))}</div>` : ''}`;
   }
   function inferPickerTask() {
     const text = String(S.$('composer-input')?.value || '').slice(0,4000);
@@ -1022,10 +760,10 @@
   function preparePickerRanking() {
     if (!pickerTask) return;
     pickerTask.value = inferPickerTask();
-    const live = Boolean((S.connMode === 'local' && S.localBridgeBase) || (S.edgeWsAuthed && S.edgeWs?.readyState === 1));
+    const target = resolveGuideTarget(S);
     const scope = rankingScope();
-    if (!live || !scope || rankingRequest?.scope === scope) return;
-    if (freshRanking() && Date.now() - ranking.readAt < 5 * 60 * 1000) return;
+    if ((!target.canLocal && !target.canWs) || !scope || rankingRequest?.scope === scope) return;
+    if (freshRanking() && Date.now() - ranking.readAt < LIVE_GUIDE_MAX_AGE) return;
     const request = {scope};
     rankingRequest = request;
     fetchGuide(S).then(found => {
@@ -1066,7 +804,7 @@
       if (transport === S && resolveGuideTarget(S).id !== boundHostId) return;
       if (found) {
         guideShow(found);
-        applyRanking(found, scope);
+        applyRanking(found, scope, true);
         return;
       }
     } catch (err) {
@@ -1381,7 +1119,7 @@
     guide.addEventListener('close', () => {
       guideVersion++;
       guideData = null;
-      guideMeta = { host: '', hostId: '', limited: false };
+      guideMeta = { host: '', hostId: '', live: false, limited: true };
       testGroups.clear();
       S.$('guide-content').hidden = true;
       S.$('guide-log').open = false;

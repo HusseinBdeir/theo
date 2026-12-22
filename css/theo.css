@@ -4638,7 +4638,7 @@ html[data-theme="light"] .mobile-bottom-dock {
 }
 
 #model-guide {
-  width: min(620px, calc(100vw - 24px));
+  width: min(600px, calc(100vw - 24px));
   max-width: none;
   margin: auto;
   padding: 0;
@@ -4692,21 +4692,17 @@ html.ios-standalone #model-guide[open] { max-height: calc(100vh - var(--ios-pwa-
 .guide-selectors, .guide-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:14px; }
 .guide-selectors label, .guide-model { min-width:0; overflow-wrap:anywhere; }
 .guide-model { padding:12px; border:1px solid var(--border-subtle); border-radius:var(--r-lg); background:var(--bg-elevated); }
-.guide-model.is-best { background:var(--agy-soft); border-color:var(--agy); }
+.guide-model:first-child { background:var(--agy-soft); border-color:var(--agy); }
 .guide-model.is-available { background:var(--emerald-soft); border-color:var(--emerald); }
 .guide-model.is-changed, .guide-model.is-unverified { background:var(--amber-soft); border-color:var(--amber); }
 .guide-model.is-blocked { background:var(--crimson-soft); border-color:var(--crimson); }
 .guide-model span { display:block; font-size:var(--fs-xs); color:var(--text-secondary); font-weight:600; }
-.guide-model.is-best span { color:var(--agy); }
+.guide-model:first-child span { color:var(--agy); }
 .guide-model.is-available span { color:var(--emerald); }
 .guide-model.is-changed span, .guide-model.is-unverified span { color:var(--amber); }
 .guide-model.is-blocked span { color:var(--crimson); }
 .guide-model strong { display:block; font-size:var(--fs-lg); color:var(--text-heading); margin:4px 0; }
-.guide-model small { display:block; margin-top:3px; line-height:1.35; }
-.guide-model .guide-delta { color:var(--text-primary); margin-top:5px; }
-.guide-peer-card { margin-top:10px; }
-.guide-excluded { margin-top:12px; border:1px solid var(--border-subtle); border-radius:var(--r-md); padding:0 12px; }
-.guide-excluded summary { cursor:pointer; padding:9px 0; font-size:var(--fs-sm); font-weight:600; color:var(--text-heading); }
+.guide-model small { display:block; margin-top:3px; }
 #model-guide p { margin:10px 0; overflow-wrap:anywhere; }
 #model-guide h3 { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px; margin:18px 0 7px; font-size:var(--fs-md); color:var(--text-heading); }
 .guide-row { display:grid; grid-template-columns:32% 1fr 1fr; align-items:center; gap:12px; padding:8px 0; border-top:1px solid var(--border-subtle); font-variant-numeric:tabular-nums; }
@@ -4716,7 +4712,6 @@ html.ios-standalone #model-guide[open] { max-height: calc(100vh - var(--ios-pwa-
 .guide-score.selected { color:var(--agy); }
 .guide-score.is-excluded strong { color:var(--crimson); }
 .guide-score.is-allowed strong { color:var(--emerald); }
-.guide-score.is-unverified strong { color:var(--amber); }
 .guide-row > * { min-width:0; overflow-wrap:anywhere; }
 .guide-row span { text-transform:capitalize; }
 .guide-row small { display:block; }
@@ -4724,15 +4719,15 @@ html.ios-standalone #model-guide[open] { max-height: calc(100vh - var(--ios-pwa-
 .guide-row i:only-child { max-width:100%; }
 .guide-row div:nth-child(3) i { background:var(--text-muted); }
 .guide-labels { font-size:var(--fs-sm); color:var(--text-secondary); }
-#guide-log { border-top:1px solid var(--border-subtle); margin-top:14px; padding-top:12px; }
-#guide-log summary { cursor:pointer; font-weight:600; }
+#guide-log, .guide-excluded { border-top:1px solid var(--border-subtle); margin-top:14px; padding-top:12px; }
+#guide-log summary, .guide-excluded summary { cursor:pointer; font-weight:600; }
 #guide-log a { color:var(--steel); text-decoration:underline; }
 @media (max-width:640px), (pointer:coarse) {
   #model-guide button, #model-guide select { min-height:44px; }
   #guide-close { min-width:44px; min-height:44px; }
   #model-guide select { font-size:var(--fs-xl); padding:6px 8px; }
 }
-@media (max-width:640px) {
+@media(max-width:640px) {
   #model-guide { width:calc(100vw - 16px); }
   #model-guide .guide-scroll { padding:12px; }
   #model-guide header { padding:8px 12px; }
@@ -4746,11 +4741,6 @@ html.ios-standalone #model-guide[open] { max-height: calc(100vh - var(--ios-pwa-
   .guide-pair { grid-template-columns:minmax(0,1fr); gap:8px; }
   .guide-row { grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 10px; }
   .guide-row > span:first-child { grid-column:1 / -1; color:var(--text-heading); font-weight:600; }
-}
-@media (orientation:landscape) and (max-height:540px) {
-  #model-guide header { padding:6px 12px; }
-  #model-guide .guide-switch { padding:6px 12px 0; }
-  #model-guide .guide-scroll { padding:10px 12px 12px; }
 }
 
 .conn-modal-body {
@@ -13540,18 +13530,12 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 
 #picker-ranking:not([hidden]) {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 4px 8px;
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-}
-
-.picker-ranking-bar {
-  display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 8px;
+  padding: 4px 8px;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
 }
 
 #picker-task {
@@ -13566,43 +13550,23 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 }
 
 @media (max-width: 768px), (pointer: coarse) {
-  #picker-task {
-    min-height: 44px;
-    font-size: var(--fs-xl);
-    padding: 0 8px;
-  }
+  #picker-task { min-height: 44px; font-size: var(--fs-xl); padding: 0 8px; }
 }
 
-.picker-decision:not([hidden]) {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 7px 9px;
+#picker-decision:not([hidden]) {
+  flex: 1 0 100%;
+  padding: 6px 8px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-md);
   background: var(--bg-ink);
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
-.picker-decision strong {
-  color: var(--text-heading);
-}
-
-.picker-decision .picker-avail-ok {
-  color: var(--emerald);
-}
-
-.picker-decision .picker-avail-changed,
-.picker-decision .picker-avail-unverified {
-  color: var(--amber);
-}
-
-.picker-decision .picker-avail-blocked {
-  color: var(--crimson);
-}
+#picker-decision strong { color: var(--text-heading); }
+#picker-decision .is-ok { color: var(--emerald); }
+#picker-decision .is-warn { color: var(--amber); }
+#picker-decision .is-err { color: var(--crimson); }
 
 .vs-model-group-hdr[data-model-group="matches"] {
   color: var(--brass);

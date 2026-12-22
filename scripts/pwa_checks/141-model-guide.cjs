@@ -28,16 +28,18 @@ module.exports = {
       const beforePrefs = localStorage.getItem('theo_remote_prefs_v1');
       const beforeDrafts = localStorage.getItem('theo_composer_drafts_v1');
 
-      const nowSec = Math.floor(Date.now() / 1000);
       const nowMs = Date.now();
+      const nowSec = nowMs / 1000;
+      const desk = { id: 'desk-141', name: 'Desk 141', online: true };
+      const withHost = (guide, hostId, decisionAtMs = nowMs - 5000) => ({
+        ...guide,
+        decisions: Object.fromEntries(
+          Object.entries(guide.decisions).map(([k, d]) => [k, { ...d, hostId, decisionAtMs }])
+        )
+      });
       const v2Guide = {
         version: 1,
-        decisionVersion: 2,
-        policyVersion: 1,
-        hostId: 'desk-141',
-        catalogRevision: 'sample-a',
-        evidenceRevision: 'sample-e',
-        at: nowSec - 30,
+        at: nowSec - 15,
         missing: [],
         gaps: [],
         checked: { google: nowSec - 60, rates: nowSec - 60, tests: nowSec - 60 },
@@ -60,54 +62,61 @@ module.exports = {
           reason: [['gpt-6.3-astra', 'xhigh', 2, 2, true], ['claude-opus-5-6', 'xhigh', 2, 1, true]],
           review: []
         },
+        decisionVersion: 2,
         decisions: {
           systems: {
             schemaVersion: 2, policyVersion: 1, task: 'systems', decisionAtMs: nowMs - 5000,
             workload: 'none', hostId: 'desk-141', catalogRevision: 'sample-a', evidenceRevision: 'sample-e',
             status: 'ok',
-            best: { model: 'claude-opus-5-6', provider: 'claude', effort: 'xhigh', confidence: 'high', evidence: ['frontiercode-2-0-main-anthropic'] },
-            bestAvailable: { model: 'claude-opus-5-6', provider: 'claude', effort: 'xhigh', confidence: 'high', evidence: ['frontiercode-2-0-main-anthropic'] },
-            reasonCodes: ['quality_order'], excluded: []
+            best: { model: 'claude-opus-5-6', provider: 'claude', effort: 'xhigh', confidence: 'compared', evidence: ['frontiercode-2-0-main-anthropic'] },
+            bestAvailable: { model: 'claude-opus-5-6', provider: 'claude', effort: 'xhigh', confidence: 'compared', evidence: ['frontiercode-2-0-main-anthropic'] },
+            reasonCodes: [], excluded: []
           },
           code: {
             schemaVersion: 2, policyVersion: 1, task: 'code', decisionAtMs: nowMs - 5000,
-            workload: 'llm-training', hostId: 'desk-141', status: 'ok',
-            best: { model: 'gpt-6.3-astra', provider: 'codex', effort: 'high', confidence: 'high', evidence: ['frontiercode-2-0-main-anthropic'] },
-            bestAvailable: { model: 'gpt-6.3-astra', provider: 'codex', effort: 'high', confidence: 'high', evidence: ['frontiercode-2-0-main-anthropic'] },
-            reasonCodes: ['highest_supported_effort'],
+            workload: 'llm-training', hostId: 'desk-141', catalogRevision: 'sample-a', evidenceRevision: 'sample-e',
+            status: 'ok',
+            best: { model: 'gpt-6.3-astra', provider: 'codex', effort: 'high', confidence: 'compared', evidence: ['frontiercode-2-0-main-anthropic'] },
+            bestAvailable: { model: 'gpt-6.3-astra', provider: 'codex', effort: 'high', confidence: 'compared', evidence: ['frontiercode-2-0-main-anthropic'] },
+            reasonCodes: ['effort_highest_supported'],
             excluded: [{ model: 'claude-opus-5-6', reason: 'llm-training' }]
           },
           visual: {
             schemaVersion: 2, policyVersion: 1, task: 'visual', decisionAtMs: nowMs - 5000,
-            workload: 'none', hostId: 'desk-141', status: 'ok',
-            best: { model: 'gpt-6.1-terra', provider: 'codex', effort: 'xhigh', confidence: 'medium', evidence: ['osworld-verified-anthropic'] },
-            bestAvailable: { model: 'gpt-6.1-terra', provider: 'codex', effort: 'xhigh', confidence: 'medium', evidence: ['osworld-verified-anthropic'] },
-            reasonCodes: [], excluded: []
+            workload: 'none', hostId: 'desk-141', catalogRevision: 'sample-a', evidenceRevision: 'sample-e',
+            status: 'ok',
+            best: { model: 'gpt-6.1-terra', provider: 'codex', effort: 'xhigh', confidence: 'compared', evidence: ['osworld-verified-anthropic'] },
+            bestAvailable: { model: 'gpt-6.1-terra', provider: 'codex', effort: 'xhigh', confidence: 'compared', evidence: ['osworld-verified-anthropic'] },
+            reasonCodes: ['frontier_unverified'], excluded: []
           },
           ui: {
             schemaVersion: 2, policyVersion: 1, task: 'ui', decisionAtMs: nowMs - 5000,
-            workload: 'none', hostId: 'desk-141', status: 'ok',
-            best: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high', confidence: 'role_only', evidence: ['role_fit'] },
-            bestAvailable: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high', confidence: 'role_only', evidence: ['role_fit'] },
-            reasonCodes: ['role_only'], excluded: []
+            workload: 'none', hostId: 'desk-141', catalogRevision: 'sample-a', evidenceRevision: 'sample-e',
+            status: 'ok',
+            best: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high', confidence: 'role-only', evidence: [] },
+            bestAvailable: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high', confidence: 'role-only', evidence: [] },
+            reasonCodes: ['effort_highest_supported', 'role_only_evidence'], excluded: []
           },
           quick: {
             schemaVersion: 2, policyVersion: 1, task: 'quick', decisionAtMs: nowMs - 5000,
-            workload: 'none', hostId: 'desk-141', status: 'ok',
-            best: { model: 'gpt-7-luna', provider: 'codex', effort: 'xhigh', confidence: 'high', evidence: ['rates'] },
-            bestAvailable: { model: 'gemini-4-hydrogen', provider: 'antigravity', effort: 'xhigh', confidence: 'high', evidence: ['rates'] },
+            workload: 'none', hostId: 'desk-141', catalogRevision: 'sample-a', evidenceRevision: 'sample-e',
+            status: 'ok',
+            best: { model: 'gpt-7-luna', provider: 'codex', effort: 'xhigh', confidence: 'role-only', evidence: ['rates'] },
+            bestAvailable: { model: 'gemini-4-hydrogen', provider: 'antigravity', effort: 'xhigh', confidence: 'role-only', evidence: ['rates'] },
             reasonCodes: ['quota'], excluded: []
           },
           reason: {
             schemaVersion: 2, policyVersion: 1, task: 'reason', decisionAtMs: nowMs - 5000,
-            workload: 'none', hostId: 'desk-141', status: 'unverified',
-            best: { model: 'gpt-6.3-astra', provider: 'codex', effort: 'xhigh', confidence: 'high', evidence: ['hle-diamond-anthropic'] },
+            workload: 'none', hostId: null, catalogRevision: 'sample-a', evidenceRevision: 'sample-e',
+            status: 'unverified',
+            best: { model: 'gpt-6.3-astra', provider: 'codex', effort: 'xhigh', confidence: 'compared', evidence: ['hle-diamond-anthropic'] },
             bestAvailable: null,
             reasonCodes: ['unverified'], excluded: []
           },
           review: {
             schemaVersion: 2, policyVersion: 1, task: 'review', decisionAtMs: nowMs - 5000,
-            workload: 'specialized-kernels', hostId: 'desk-141', status: 'blocked',
+            workload: 'specialized-kernels', hostId: 'desk-141', catalogRevision: 'sample-a', evidenceRevision: 'sample-e',
+            status: 'blocked',
             best: null, bestAvailable: null,
             reasonCodes: ['restricted'],
             excluded: [{ model: 'claude-opus-5-6', reason: 'restricted' }]
@@ -137,9 +146,9 @@ module.exports = {
         ]
       };
 
-      const v1Legacy = {
+      const v1Hourly = {
         version: 1,
-        at: nowSec - 20,
+        at: nowSec - 2400,
         missing: [],
         gaps: [],
         checked: {},
@@ -156,6 +165,16 @@ module.exports = {
       };
 
       const select = (el, key) => { el.value = key; el.dispatchEvent(new Event('change')); };
+      const localLive = (guidePayload, device = desk) => ({
+        connMode: 'local',
+        localBridgeBase: location.origin,
+        localWsDevice: device,
+        authFetchLocal: async (url, init) => {
+          if (String(url).includes('sentinel') || init?.body) throw new Error('Draft leaked');
+          return new Response(JSON.stringify({ ok: true, guide: guidePayload }));
+        }
+      });
+
       const check = {};
       try {
         if (pickerPop.hidden) $('composer-model-btn').click();
@@ -167,7 +186,7 @@ module.exports = {
         await read({
           connMode: 'local',
           localBridgeBase: location.origin,
-          localWsDevice: { id: 'desk-141', name: 'Desk 141', online: true },
+          localWsDevice: desk,
           authFetchLocal: async (url, init) => {
             requestedUrl = String(url);
             if (requestedUrl.includes('sentinel') || init?.body) throw new Error('Draft leaked');
@@ -179,6 +198,7 @@ module.exports = {
         check.v2Status = $('guide-status').textContent.includes('Live guide') &&
           $('guide-status').textContent.includes('Desk 141') &&
           !$('guide-status').textContent.includes('Limited') &&
+          $('guide-log').textContent.includes('Catalog rev sample-a') &&
           !dialog.querySelector('img');
 
         // 2. Visible v2 Two-Output answers in #model-guide across tasks, restrictions & benchmarks
@@ -186,7 +206,7 @@ module.exports = {
         const sysBest = dialog.querySelector('[data-guide-slot="best"]')?.textContent || '';
         const sysAvail = dialog.querySelector('[data-guide-slot="available"]')?.textContent || '';
         check.v2Systems = sysBest.includes('Claude Opus 5.6') && sysBest.includes('Extra high effort') &&
-          sysBest.includes('High confidence') && sysAvail.includes('Matches best') &&
+          sysBest.includes('Compared benchmarks') && sysAvail.includes('Matches best') &&
           sysAvail.includes('Available now on Desk 141') &&
           $('guide-result').textContent.includes('GPT-6.3 Astra') &&
           $('guide-result').textContent.includes('90%');
@@ -273,7 +293,8 @@ module.exports = {
 
         // 4. Remote WS getModelGuide binds strictly to intended host (never Promise.any across other online PCs)
         const wsTargets = [];
-        const boundGuide = { ...v2Guide, hostId: 'pc-b', decisions: { ...v2Guide.decisions, quick: { ...v2Guide.decisions.quick, hostId: 'pc-b' }, systems: { ...v2Guide.decisions.systems, hostId: 'pc-b' }, code: { ...v2Guide.decisions.code, hostId: 'pc-b' }, visual: { ...v2Guide.decisions.visual, hostId: 'pc-b' }, ui: { ...v2Guide.decisions.ui, hostId: 'pc-b' }, reason: { ...v2Guide.decisions.reason, hostId: 'pc-b' }, review: { ...v2Guide.decisions.review, hostId: 'pc-b' } } };
+        const boundGuide = withHost(v2Guide, 'pc-b');
+        boundGuide.decisions.reason = { ...boundGuide.decisions.reason, hostId: null };
         await read({
           prefs: { selectedDeviceFilter: 'pc-b' },
           edgeWsAuthed: true,
@@ -290,8 +311,38 @@ module.exports = {
         check.wsHostBound = wsTargets.length === 1 && wsTargets[0][0] === 'pc-b' &&
           wsTargets[0][1] === 'getModelGuide' && $('guide-status').textContent.includes('Bound Desk');
 
-        // 5. Legacy older-host fallback (404 / unsupported getModelGuide -> file-preview labeled Limited)
-        let legacyPreviewPath = '';
+        // 5. Limited file-preview NEVER renders verified live availability even when file has decisionVersion:2 & status:ok
+        let v2FilePreviewPath = '';
+        await read({
+          connMode: 'local',
+          localBridgeBase: location.origin,
+          localWsDevice: desk,
+          authFetchLocal: async url => {
+            const u = new URL(url);
+            if (u.pathname === '/api/model-guide') return new Response('Not Found', { status: 404 });
+            v2FilePreviewPath = u.searchParams.get('path') || '';
+            return new Response(JSON.stringify({ ok: true, content: JSON.stringify(v2Guide) }));
+          }
+        });
+        select(task, 'systems');
+        select(pickerTask, 'systems');
+        const limitedV2AvailEl = dialog.querySelector('[data-guide-slot="available"]');
+        const limitedV2AvailTxt = limitedV2AvailEl?.textContent || '';
+        const limitedV2PickerTxt = pickerDec?.textContent || '';
+        check.limitedV2NeverVerified = v2FilePreviewPath === 'Reports/theo-models/current.json' &&
+          $('guide-status').textContent.includes('Limited (legacy host)') &&
+          limitedV2AvailEl.classList.contains('is-unverified') &&
+          !limitedV2AvailEl.classList.contains('is-available') &&
+          !limitedV2AvailEl.classList.contains('is-changed') &&
+          limitedV2AvailTxt.includes('Availability unverified') &&
+          !limitedV2AvailTxt.includes('Available now') &&
+          !limitedV2AvailTxt.includes('Matches best') &&
+          $('picker-rank-status').textContent.includes('Limited') &&
+          limitedV2PickerTxt.includes('Availability unverified') &&
+          !limitedV2PickerTxt.includes('Best available matches') &&
+          !pickerDec.querySelector('.is-ok');
+
+        // 6. Legacy v1 hourly report fallback (40m old: >120s, <2h) accepted ONLY on limited file-preview
         await read({
           connMode: 'local',
           localBridgeBase: location.origin,
@@ -299,69 +350,93 @@ module.exports = {
           authFetchLocal: async url => {
             const u = new URL(url);
             if (u.pathname === '/api/model-guide') return new Response('Not Found', { status: 404 });
-            legacyPreviewPath = u.searchParams.get('path') || '';
-            return new Response(JSON.stringify({ ok: true, content: JSON.stringify(v1Legacy) }));
+            return new Response(JSON.stringify({ ok: true, content: JSON.stringify(v1Hourly) }));
           }
         });
         select(task, 'ui');
-        const legacyAvail = dialog.querySelector('[data-guide-slot="available"]')?.textContent || '';
-        check.legacyFallback = legacyPreviewPath === 'Reports/theo-models/current.json' &&
-          $('guide-status').textContent.includes('Limited (legacy host)') &&
+        check.legacyHourlyFallback = $('guide-status').textContent.includes('Limited (legacy host)') &&
           $('guide-status').textContent.includes('Older Desk') &&
           dialog.querySelector('[data-guide-slot="best"]').textContent.includes('Gemini 9 Test') &&
-          legacyAvail.includes('Availability unverified') &&
-          $('picker-rank-status').textContent.includes('Limited');
+          dialog.querySelector('[data-guide-slot="available"]').textContent.includes('Availability unverified');
 
-        // 6. Expired (>120s) host availability facts downgrade bestAvailable to unverified
-        const expiredFactsGuide = {
-          ...v2Guide,
-          at: nowSec - 10,
-          decisions: {
-            ...v2Guide.decisions,
-            systems: { ...v2Guide.decisions.systems, decisionAtMs: nowMs - 180000 }
-          }
+        // 7. Match Hub freshness: 120s for live route (both load validation and picker cache TTL), 2h ONLY for hourly report
+        const nearExpiryMs = Date.now() - 119250;
+        const nearExpiryGuide = {
+          ...withHost(v2Guide, 'desk-141', nearExpiryMs),
+          at: nearExpiryMs / 1000
         };
-        await read({
-          connMode: 'local',
-          localBridgeBase: location.origin,
-          localWsDevice: { id: 'desk-141', name: 'Desk 141', online: true },
-          authFetchLocal: async () => new Response(JSON.stringify({ ok: true, guide: expiredFactsGuide }))
-        });
-        select(task, 'systems');
-        check.staleHostFacts = dialog.querySelector('[data-guide-slot="available"]').textContent.includes('Availability unverified') &&
-          dialog.querySelector('[data-guide-slot="available"]').textContent.includes('expired');
+        nearExpiryGuide.decisions.reason = { ...nearExpiryGuide.decisions.reason, hostId: null };
+        await read(localLive(nearExpiryGuide));
+        const liveBefore120s = !$('guide-content').hidden && !pickerRank.hidden;
+        await new Promise(r => setTimeout(r, 900));
+        select(pickerTask, 'systems');
+        const expiredAfter120s = pickerRank.hidden && pickerDec.hidden;
 
-        // 7. Reject stale (>2h) snapshot, malformed v2 payload, wrong hostId, and offline/ok:false
-        await read({
-          connMode: 'local',
-          localBridgeBase: location.origin,
-          authFetchLocal: async () => new Response(JSON.stringify({ ok: true, guide: { ...v2Guide, at: nowSec - 10000 } }))
-        });
-        const staleRejected = $('guide-content').hidden && pickerRank.hidden &&
-          $('guide-status').textContent.includes('Outdated');
+        await read(localLive({ ...v2Guide, at: Date.now() / 1000 - 130 }));
+        const liveAtOver120sRejected = $('guide-content').hidden && $('guide-status').textContent.includes('Outdated');
+
+        const staleDecGuide = withHost(v2Guide, 'desk-141', Date.now() - 130000);
+        staleDecGuide.at = Date.now() / 1000 - 5;
+        await read(localLive(staleDecGuide));
+        const liveDecOver120sRejected = $('guide-content').hidden && $('guide-status').textContent.includes('Outdated');
 
         await read({
           connMode: 'local',
           localBridgeBase: location.origin,
-          authFetchLocal: async () => new Response(JSON.stringify({ ok: true, guide: { ...v2Guide, decisions: 'bad' } }))
+          localWsDevice: desk,
+          authFetchLocal: async url => {
+            const u = new URL(url);
+            if (u.pathname === '/api/model-guide') return new Response('Not Found', { status: 404 });
+            return new Response(JSON.stringify({ ok: true, content: JSON.stringify({ ...v1Hourly, at: Date.now() / 1000 - 7500 }) }));
+          }
         });
-        const malformedRejected = $('guide-content').hidden && pickerRank.hidden &&
-          $('guide-status').textContent.includes('Invalid');
+        const hourlyOver2hRejected = $('guide-content').hidden && $('guide-status').textContent.includes('Outdated');
+        check.freshnessRules = Boolean(liveBefore120s && expiredAfter120s && liveAtOver120sRejected && liveDecOver120sRejected && hourlyOver2hRejected);
 
-        await read({
-          prefs: { selectedDeviceFilter: 'pc-b' },
-          edgeWsAuthed: true,
-          edgeWs: { readyState: 1 },
-          getUnifiedFleetDevices: () => [{ id: 'pc-b', online: true, name: 'Bound Desk' }],
-          sendWsRpc: async () => ({ result: { ok: true, guide: { ...v2Guide, hostId: 'pc-other' } } })
-        });
-        const wrongHostRejected = $('guide-content').hidden && $('guide-status').textContent.includes('Invalid');
+        // 8. Live path requires explicit v2 fields and rejects status:ok with missing candidate, wrong host, or missing host
+        const freshV2 = () => {
+          const ts = Date.now();
+          const g = withHost({ ...v2Guide, at: ts / 1000 }, 'desk-141', ts - 1000);
+          g.decisions.reason = { ...g.decisions.reason, hostId: null };
+          return g;
+        };
+        const expectMalformed = async (transport) => {
+          await read(transport);
+          return $('guide-content').hidden && pickerRank.hidden && $('guide-status').textContent.includes('Invalid');
+        };
+        const liveV1Rejected = await expectMalformed(localLive({ ...v1Hourly, at: Date.now() / 1000 - 5 }));
+
+        const missingPolicyVer = freshV2();
+        delete missingPolicyVer.decisions.systems.policyVersion;
+        const noPolicyRejected = await expectMalformed(localLive(missingPolicyVer));
+
+        const okNullAvail = freshV2();
+        okNullAvail.decisions.systems = { ...okNullAvail.decisions.systems, bestAvailable: null };
+        const okMissingAvailRejected = await expectMalformed(localLive(okNullAvail));
+
+        const okNullBest = freshV2();
+        okNullBest.decisions.systems = { ...okNullBest.decisions.systems, best: null };
+        const okMissingBestRejected = await expectMalformed(localLive(okNullBest));
+
+        const okNullHost = freshV2();
+        okNullHost.decisions.systems = { ...okNullHost.decisions.systems, hostId: null };
+        const okMissingDecHostRejected = await expectMalformed(localLive(okNullHost));
+
+        const okMissingClientHostRejected = await expectMalformed(localLive(freshV2(), null));
+
+        const okWrongHost = freshV2();
+        okWrongHost.decisions.systems = { ...okWrongHost.decisions.systems, hostId: 'pc-other' };
+        const okWrongHostRejected = await expectMalformed(localLive(okWrongHost));
 
         await read({});
         const offlineRejected = $('guide-content').hidden && $('guide-status').textContent.includes('No report');
-        check.rejections = Boolean(staleRejected && malformedRejected && wrongHostRejected && offlineRejected);
 
-        // 8. Non-mutation of draft, model, account, and storage
+        check.strictLiveV2 = Boolean(
+          liveV1Rejected && noPolicyRejected && okMissingAvailRejected && okMissingBestRejected &&
+          okMissingDecHostRejected && okMissingClientHostRejected && okWrongHostRejected && offlineRejected
+        );
+
+        // 9. Non-mutation of draft, model, account, and storage
         check.draftPreserved = composer.value === sentinelDraft &&
           ($('composer-model-label')?.textContent || '') === beforeModel &&
           ($('composer-account-btn')?.textContent || '') === beforeAcct &&
@@ -383,8 +458,8 @@ module.exports = {
     for (const k of [
       'open', 'v2Endpoint', 'v2Status', 'v2Systems', 'v2QuickQuota', 'v2CodeExcluded',
       'v2VisualUi', 'v2UnverifiedBlocked', 'v2Restrictions', 'v2Benchmarks',
-      'pickerShared', 'responsiveLayout', 'wsHostBound', 'legacyFallback',
-      'staleHostFacts', 'rejections', 'draftPreserved'
+      'pickerShared', 'responsiveLayout', 'wsHostBound', 'limitedV2NeverVerified',
+      'legacyHourlyFallback', 'freshnessRules', 'strictLiveV2', 'draftPreserved'
     ]) {
       assert.strictEqual(result[k], true, '#141 model guide ' + k + ': ' + JSON.stringify(result));
     }
