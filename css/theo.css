@@ -15065,8 +15065,6 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
     scroll-padding-block: 8px;
   }
   .bw-thread[open]::details-content { padding-top: 8px; }
-  .bw-thread > summary::after { transform: rotate(225deg); margin-bottom: -3px; }
-  .bw-thread[open] > summary::after { transform: rotate(45deg); margin-bottom: 3px; }
   .bw-clearable + .bw-btn { top: auto; bottom: 0; }
 }
 .bw-thread .bw-job { background: transparent; border: none; padding: 0 3px; }

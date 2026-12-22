@@ -255,6 +255,13 @@ async function exercise(cdp, phone) {
     await showReview('');
     const toggleY = () => js(`$q('${strip} summary').getBoundingClientRect().top`);
     const openY = await toggleY();
+    // The bottom and right borders form the chevron. Track where their corner points.
+    const pointsUp = () => js(`(() => {
+      const style = getComputedStyle($q('${strip} summary'), '::after');
+      const rotation = new DOMMatrix(style.transform);
+      return rotation.b + rotation.d < 0;
+    })()`);
+    assert.equal(await pointsUp(), true, 'open arrow points up at the findings');
     assert.ok(await js(`$q('${strip} .bw-job').getBoundingClientRect().top`) < openY);
     // Keep the task and status visible in both states.
     assert.match(await text(strip + ' summary'), /Public page check\s*Waiting/);
@@ -265,6 +272,7 @@ async function exercise(cdp, phone) {
     await activate(`${strip} [data-bw-act="keep"]`);
     assert.deepEqual(await js(`[$q('${strip} .bw-thread').open, $q('${strip}').hidden, document.activeElement.tagName]`), [false, false, 'SUMMARY']);
     assert.ok(Math.abs(await toggleY() - openY) < 1, 'folding leaves the title in place');
+    assert.equal(await pointsUp(), false, 'folded arrow points down');
     assert.equal(await js(`$q('${strip} [data-bw-act="keep"]').checkVisibility()`), false);
     assert.match(await text(strip + ' summary'), /Public page check\s*Waiting\s*ISABI is measuring release speed/);
     await js('setWork(work.jobs)');
