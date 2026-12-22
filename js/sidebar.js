@@ -6604,7 +6604,7 @@
       });
       return true;
     }
-    enterNewSessionMode(effectiveProv, {
+    enterNewSessionMode(prov, {
       parentId: rootId,
       sourceId: effectiveSourceId,
       linkedMode: '',
