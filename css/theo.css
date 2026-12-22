@@ -4239,7 +4239,7 @@ html[data-theme="dark"] .composer-send-btn.is-ready {
 
 @media (max-width: 480px) {
   /* On a phone the amber bar and amber idle time already mark the folder; give the branch the room. */
-  .uw-stale-pill {
+  .uw-stale-pill:not(.uw-ahead) {
     display: none;
   }
 }
@@ -6957,6 +6957,13 @@ html[data-theme="dark"] .toast-cta {
 .bg-stop-task-btn {
   color: var(--crimson);
   border-color: var(--crimson-line);
+}
+
+.bg-stop-all-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
 }
 
 .bg-stop-all-btn:hover,
@@ -10797,7 +10804,11 @@ h1, h2, h3, .page-title, .section-title, .hero-headline {
   margin-bottom: 4px;
 }
 
+/* One column as wide as the widest line, so every row reaches across it: a row's highlight and its quote button keep
+   their place while the code is scrolled sideways. */
 .insp-code-surface {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
   border-radius: var(--r-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-obsidian);
@@ -13244,7 +13255,22 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 }
 
 /* 5. Code Quote-Line Button & Workbench Inspector Panels */
+/* Over the line number, in the same cell: a third item in the row's two columns pushed the code onto a line of its own.
+   It stays at the left edge while a long line is scrolled sideways. */
+.insp-code-row > .insp-ln,
+.insp-code-row > .insp-quote-line-btn {
+  grid-area: 1 / 1;
+}
+
+.insp-code-row > .insp-code-txt {
+  grid-area: 1 / 2;
+}
+
 .insp-quote-line-btn {
+  position: sticky;
+  left: 2px;
+  justify-self: start;
+  z-index: 1;
   opacity: 0;
   padding: 0 4px;
   height: 16px;
@@ -13264,6 +13290,22 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 .insp-code-row.is-hl .insp-quote-line-btn,
 .insp-diff-line:hover .insp-quote-line-btn {
   opacity: 1;
+}
+
+/* No hover on a touch screen: a tap on a line offers its reference, and a hidden button takes no tap. */
+@media (hover: none) {
+  .insp-code-row:not(.is-quote) .insp-quote-line-btn {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .insp-code-row.is-quote .insp-quote-line-btn {
+    align-self: center;
+    min-width: 44px;
+    height: 32px;
+    margin-block: -8px;
+    opacity: 1;
+    font-size: var(--fs-sm);
+  }
 }
 
 .insp-quote-line-btn:hover {
@@ -30687,4 +30729,31 @@ html.compact-session-rows .session-card .sess-title,
   padding: 10px 14px;
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-plate);
+}
+
+/* The PC and the phone show the same facts. Notices, a waiting sign-in and Hide Desktop live in the sidebar; Accounts &
+   usage and the session list carry them where the sidebar is not on screen. */
+@media (min-width: 1025px) {
+  html:not(.sidebar-collapsed):not(.phone-home) :is(.pulse-host-notice, #pulse-pending-login-slot, #btn-sess-hide-desktop) {
+    display: none !important;
+  }
+}
+#pulse-pending-login-slot { margin: 0 0 10px; }
+#pulse-pending-login-slot .ide-pending-login-banner { gap: 8px; padding: 12px; }
+#pulse-pending-login-slot :is(.ide-pending-login-head, .ide-pending-login-copy) { font-size: var(--fs-md); }
+#pulse-pending-login-slot .ide-pending-login-acts button { min-height: 44px; padding-inline: 14px; }
+.sess-hide-desktop-btn.active { color: var(--brass); border-color: var(--brass-line); }
+
+/* Why a change was left out or is waiting: a tip on the PC, text where there is no hover. */
+.ide-rl-why { display: none; }
+@media (hover: none), (max-width: 1024px) {
+  .ide-rl-why {
+    display: block;
+    margin-top: 2px;
+    font-size: var(--fs-xs);
+    line-height: 1.35;
+    color: var(--text-secondary);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
