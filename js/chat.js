@@ -15511,7 +15511,7 @@
     if (!strip) return;
     if (S.isPinLocked?.()) {
       strip.hidden = true;
-      strip.innerHTML = '';
+      strip.replaceChildren();
       lastLinkedModeStripSig = '';
       return;
     }
@@ -15533,7 +15533,7 @@
       const { rootId, rootRow, sourceId, sourceRow, explicitMode, isPlanLink, hasCapability, blockReason } = planState;
       if (!isPlanLink) {
         strip.hidden = true;
-        strip.innerHTML = '';
+        strip.replaceChildren();
         strip.removeAttribute('data-tone');
         strip.removeAttribute('data-linked-mode');
         strip.removeAttribute('data-linked-source');
@@ -15604,7 +15604,7 @@
     const activeId = String(S.cleanTargetThreadId?.(S.prefs.selectedThreadId) || '').trim();
     if (!activeId || !isAnswerOnlyLinkedChat(activeId)) {
       strip.hidden = true;
-      strip.innerHTML = '';
+      strip.replaceChildren();
       strip.removeAttribute('data-tone');
       strip.removeAttribute('data-linked-mode');
       strip.removeAttribute('data-linked-source');
