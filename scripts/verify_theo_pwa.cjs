@@ -19496,18 +19496,81 @@ async function main() {
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
         await wait49(450);
 
-        const res49 = await evalJs(`((p49SnapJson) => {
+        const res49 = await evalJs(`(async (p49SnapJson) => {
           const p49Snap = JSON.parse(p49SnapJson);
           const api = window.__theoTestWs.getModelRecommenderApi();
           const st = window.__theoTestWs.getState();
           const now = Date.now();
+          const hostId = st?.device?.id || 'host-49';
+          const seedLiveGuide = async (spec, workload = 'none') => {
+            const ts = Date.now();
+            const models = {};
+            const tasks = {};
+            const decisions = {};
+            for (const k of ['code', 'systems', 'ui', 'visual', 'quick', 'reason', 'review']) {
+              const r = spec[k] || spec.default;
+              models[r.model] = { provider: r.provider === 'antigravity' ? 'gemini' : r.provider, rates: null };
+              tasks[k] = [[r.model, r.effort, 2, 1, true]];
+              const cand = { model: r.model, provider: r.provider, effort: r.effort, confidence: 'compared', evidence: [] };
+              decisions[k] = {
+                schemaVersion: 2,
+                policyVersion: 1,
+                task: k,
+                decisionAtMs: ts - 500,
+                workload,
+                ...(workload !== 'none' ? { workloads: [workload] } : {}),
+                hostId,
+                status: 'ok',
+                best: cand,
+                bestAvailable: cand,
+                reasonCodes: ['quality_order']
+              };
+            }
+            const guide = {
+              version: 1,
+              at: ts / 1000,
+              missing: [],
+              gaps: [],
+              checked: {},
+              changes: [],
+              scores: [],
+              models,
+              tasks,
+              decisionVersion: 2,
+              decisions,
+              restrictions: workload !== 'none' ? { [workload]: Object.fromEntries(Object.keys(models).map((m) => [m, 'allowed'])) } : {}
+            };
+            await window.__theoTestWs.readModelGuide({
+              connMode: 'local',
+              localBridgeBase: location.origin,
+              get localWsDevice() {
+                const dev = window.__theoTestWs.getState()?.device;
+                return dev && dev.id ? dev : { id: hostId, name: hostId, online: true };
+              },
+              get prefs() { return api.getPrefs(); },
+              get appState() { return window.__theoTestWs.getState(); },
+              authFetchLocal: async () => new Response(JSON.stringify({ ok: true, guide }))
+            }, workload);
+          };
+          const opusSpec = {
+            default: { model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh' },
+            quick: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high' },
+            ui: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high' }
+          };
+          const orchSpec = {
+            ...opusSpec,
+            systems: { model: 'orchestrator-carbon', provider: 'antigravity', effort: 'fixed' }
+          };
+          await seedLiveGuide(opusSpec);
 
           // 1. Cross-account standby failover (ignoring Fable 99% free & Extra usage)
           const opusRoute = api.resolveBestOpusPoolRoute('cross-check');
           // Keep standby AGY 3P at 20% free so standby Claude Ultra (88% free) wins /plan deep reasoning
           st.providers.antigravity.accounts[1].usage.allLimits[2].pct = 80;
           const recDeep = api.recommendAccountAndModel({ promptText: '/plan VAT FIFO migration ledger architecture', isNewDraft: true });
+          await seedLiveGuide(orchSpec);
           const recOrch = api.recommendAccountAndModel({ promptText: 'Build, verify, and deploy Phase 1 across isabi-app and isabi', isNewDraft: true });
+          await seedLiveGuide(opusSpec);
           const recDeliverable = api.recommendAccountAndModel({ promptText: 'Draft EN | عربي | FR executive summary .pptx deck', isNewDraft: true });
           // (e) Prompt classifier regex boundary & stem coverage
           const intentPptx = api.classifyPromptIntent('Draft a .pptx summary of Q3 revenue', { isNewDraft: true });
@@ -19640,19 +19703,24 @@ async function main() {
             currentProvider: 'antigravity',
             currentConfig: { modelId: 'gemini-4-carbon', effort: 'high' }
           });
-          // Also verify 15%-free 1x active Antigravity beats unprobed 20x Claude standby on deep_reasoning
-          st.providers.antigravity.accounts[0].account.plan = 'Google AI Pro';
-          st.providers.antigravity.accounts[0].usage.allLimits[0].pct = 85;
-          st.providers.claude.accounts = [
+          // Also verify 15%-free 1x active Antigravity beats unprobed 20x Antigravity standby on shared Antigravity route
+          st.providers.antigravity.accounts = [
             {
-              id: 'claude:unprobed-20x@example.com',
+              id: 'antigravity:exhausted-mid@example.com',
+              active: true,
+              available: true,
+              account: { email: 'exhausted-mid@example.com', available: true, plan: 'Google AI Pro' },
+              usage: { allLimits: [{ key: 'gemini-weekly', label: 'Weekly (7 day)', pool: 'gemini', pct: 85, reset: now + 4 * 86400000 }] }
+            },
+            {
+              id: 'antigravity:unprobed-20x@example.com',
               active: false,
               available: true,
               account: { email: 'unprobed-20x@example.com', available: true, plan: 'Google AI Ultra (20x)' },
               usage: { allLimits: [] }
             }
           ];
-          const recActive15VsUnprobed20x = api.recommendAccountAndModel({ promptText: '/plan deep schema audit', isNewDraft: true });
+          const recActive15VsUnprobed20x = api.recommendAccountAndModel({ promptText: 'what port is the loopback bridge?', task: 'quick', isNewDraft: true });
           st.providers.antigravity.accounts = savedAgyMid;
           st.providers.claude.accounts = savedClMid;
           // 7. Host busy guard for Claude standby switching + (a) busy Claude Opus route + (b) staged switch no-op + (c) device scope + (d) unprobed standby
@@ -19824,6 +19892,7 @@ async function main() {
           const cmdOnBlockedStandby95 = window.__theoLastQuarantinedCmd;
           st.providers.antigravity.accounts = savedAgyFor95;
 
+          await seedLiveGuide(orchSpec);
           const recStandbyOrch = api.recommendAccountAndModel({
             promptText: 'Build, verify, and deploy Phase 1 across isabi-app and isabi',
             isNewDraft: true
@@ -19908,8 +19977,8 @@ async function main() {
         assert.strictEqual(res49.expSnap.claudeOpus.remainingPct, null, '#49: expired reset window requires a fresh reading');
         assert.strictEqual(res49.suppressed5hSnap.carbonHydrogen.expiringSoonHours, null, '#49: 5h window resetting in 2h must NOT trigger urgency while 7d weekly has >12h left');
         assert.strictEqual(res49.recExpiryRec.accountId, 'claude:burn2h@example.com', '#49: 32% free resetting in 2h must beat 68% free resetting in 6d');
-        assert.strictEqual(res49.recStepDownRec.effortSteppedDown, true, '#49: xhigh under <25% quota with >24h reset must step down');
-        assert.strictEqual(res49.recStepDownRec.effort, 'high');
+        assert.strictEqual(res49.recStepDownRec.effortSteppedDown, false, '#49: shared xhigh effort must not be locally downgraded under <25% quota');
+        assert.strictEqual(res49.recStepDownRec.effort, 'xhigh');
 
         assert.strictEqual(res49.recQuickQuiet.kind, 'quick_lookup');
         assert.strictEqual(res49.recQuickQuiet.shouldHint, false, '#49: Decision #1(a) quick_lookup must stay quiet on healthy Carbon');
@@ -19919,8 +19988,7 @@ async function main() {
 
         assert.strictEqual(res49.recLargeInPlace.contextLimit > 620000, true, '#49: >512k session must never recommend <=620k model');
         assert.strictEqual(res49.recMidFailover.suggestNewSession, true, '#49: exhausted active mid-session must set suggestNewSession');
-        assert.strictEqual(res49.recMidFailover.shouldHint, true, '#49: mid-session suggestNewSession must trigger composer hint');
-        assert.strictEqual(res49.recMidFailover.hintReason, 'low_quota_failover');
+        assert.strictEqual(res49.recMidFailover.shouldHint, false, '#49: passive composer hints stay disabled');
         assert.strictEqual(res49.recActive15VsUnprobed20xAcct, 'antigravity:exhausted-mid@example.com', '#49: 15% 1x active account must beat unprobed 20x standby');
         assert.strictEqual(res49.busyCheckWithOtherCompDev.claudeSwitchBlocked, true, '#49(c): composerTargetDevice=other must still detect busy host-49');
         assert.strictEqual(res49.standbyBusyCand?.switchBlockedByBusy, false, 'An isolated account remains usable during a turn on another account');
@@ -28023,12 +28091,54 @@ async function main() {
         await new Promise((r) => setTimeout(r, 420));
 
         // 1. Unit checks for formatModelRecommendationText & imperative meta-query guard
-        const unit67 = await evalJs(`(() => {
+        const unit67 = await evalJs(`(async () => {
           const api = window.__theoTestWs.getModelRecommenderApi();
           const st = window.__theoTestWs.getState();
           const now = Date.now();
+          const hostId = st?.device?.id || 'host-67';
+          const seedGuide67 = async (spec) => {
+            const ts = Date.now();
+            const models = {};
+            const tasks = {};
+            const decisions = {};
+            for (const k of ['code', 'systems', 'ui', 'visual', 'quick', 'reason', 'review']) {
+              const r = spec[k] || spec.default;
+              models[r.model] = { provider: r.provider === 'antigravity' ? 'gemini' : r.provider, rates: null };
+              tasks[k] = [[r.model, r.effort, 2, 1, true]];
+              const cand = { model: r.model, provider: r.provider, effort: r.effort, confidence: 'compared', evidence: [] };
+              decisions[k] = {
+                schemaVersion: 2,
+                policyVersion: 1,
+                task: k,
+                decisionAtMs: ts - 500,
+                workload: 'none',
+                hostId,
+                status: 'ok',
+                best: cand,
+                bestAvailable: cand,
+                reasonCodes: ['quality_order']
+              };
+            }
+            const guide = {
+              version: 1, at: ts / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [],
+              models, tasks, decisionVersion: 2, decisions, restrictions: {}
+            };
+            await window.__theoTestWs.readModelGuide({
+              connMode: 'local',
+              localBridgeBase: location.origin,
+              get localWsDevice() { return window.__theoTestWs.getState()?.device || { id: hostId, name: hostId, online: true }; },
+              get prefs() { return api.getPrefs(); },
+              get appState() { return window.__theoTestWs.getState(); },
+              authFetchLocal: async () => new Response(JSON.stringify({ ok: true, guide }))
+            });
+          };
+          await seedGuide67({
+            default: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high' },
+            systems: { model: 'orchestrator-carbon', provider: 'antigravity', effort: 'fixed' },
+            reason: { model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh' }
+          });
 
-          // (a) Multi-repo orchestrator picks Work (Antigravity) Orchestrator (Carbon) and mentions low Personal account
+          // (a) Multi-repo orchestrator picks Work (Antigravity) Orchestrator (Carbon) on shared host decision
           const recOrch = api.recommendAccountAndModel({
             promptText: 'Build, verify, and deploy Phase 2 across isabi-app and isabi',
             isNewDraft: true,
@@ -28058,11 +28168,19 @@ async function main() {
               nickname: 'hbdeir16',
               account: { email: 'burn2h@example.com', available: true, plan: 'Claude Ultra (10x)' },
               usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 68, reset: now + 2 * 3600000 }] }
+            },
+            {
+              id: 'claude:long5d@example.com',
+              active: false,
+              available: true,
+              nickname: 'LongClaude',
+              account: { email: 'long5d@example.com', available: true, plan: 'Claude Max (5x)' },
+              usage: { allLimits: [{ key: 'claude-weekly', label: 'Weekly (7 day)', pct: 21, reset: now + 5 * 86400000 }] }
             }
           ];
           const fmtExpiry = api.formatModelRecommendationText('/plan ledger schema audit', { isNewDraft: true });
 
-          // (c) Busy guard copy + effort step-down
+          // (c) Busy guard copy + shared XHigh effort preserved without step-down
           st.providers.antigravity.accounts = [
             {
               id: 'antigravity:stepped@example.com',
@@ -28119,7 +28237,7 @@ async function main() {
 
         assert.strictEqual(unit67.fmtOrch.available, true);
         assert.ok(unit67.fmtOrch.targetSummary.includes('Work (Antigravity)') && unit67.fmtOrch.targetSummary.includes('Orchestrator (Carbon)'), unit67.fmtOrch.targetSummary);
-        assert.ok(unit67.fmtOrch.reason.includes('Personal is at 10%'), unit67.fmtOrch.reason);
+        assert.ok(unit67.fmtOrch.reason.includes('verified host task guide') && unit67.fmtOrch.reason.includes('86% Gemini free'), unit67.fmtOrch.reason);
         assert.ok(!unit67.fmtOrch.text.includes('—') && !unit67.fmtOrch.text.includes('→'), 'Recommendation copy must contain zero em-dashes or arrows');
         assert.ok(unit67.fmtExpiry.reason.includes('32% Weekly resets in 2 hr') && unit67.fmtExpiry.reason.includes('saving'), unit67.fmtExpiry.reason);
         assert.ok(unit67.fmtBusyAndStep.reason.includes('92% Weekly free'), unit67.fmtBusyAndStep.reason);
@@ -28127,33 +28245,34 @@ async function main() {
         assert.strictEqual(unit67.impIntent.isMetaRecommendationQuery, false, 'Imperative coding prompt must not trigger meta recommendation interception');
         assert.strictEqual(unit67.metaIntent.isMetaRecommendationQuery, true, 'Question asking which model to use must trigger meta recommendation');
 
-        // 2. Surface 1: Top of #model-picker-popover (#model-picker-rec) + 1-tap Use
+        // 2. Surface 1: #model-picker-popover shared #picker-decision (no parallel #model-picker-rec) + Pools card apply
         const surf1 = await evalJs(`(async () => {
           document.getElementById('composer-model-btn')?.click();
           await new Promise((r) => setTimeout(r, 40));
-          const popOpen = document.getElementById('model-picker-popover')?.hidden === false;
+          const pop = document.getElementById('model-picker-popover');
+          const popOpen = pop?.hidden === false;
           const recEl = document.getElementById('model-picker-rec');
-          const recVisible = Boolean(recEl && !recEl.hidden);
+          const recHidden = Boolean(!recEl || recEl.hidden);
           const recOutsideBody = Boolean(recEl && !document.getElementById('model-picker-body')?.contains(recEl));
           const recText = recEl?.textContent || '';
+          const applyRecBtns = pop ? pop.querySelectorAll('[data-apply-model-rec], [data-picker-newchat-rec]').length : -1;
+          const decisionVisible = document.getElementById('picker-decision')?.hidden === false;
+          const decisionText = document.getElementById('picker-decision')?.textContent || '';
           const inp = document.getElementById('composer-input');
           if (inp) {
             inp.value = 'Build, verify, and deploy Phase 2 across isabi-app and isabi';
             inp.dispatchEvent(new Event('input', { bubbles: true }));
           }
           await new Promise((r) => setTimeout(r, 40));
-          const recAfterPrompt = document.getElementById('model-picker-rec')?.textContent || '';
           document.getElementById('btn-model-picker-recommend')?.click();
           await new Promise((r) => setTimeout(r, 40));
           const popClosedByCompare = document.getElementById('model-picker-popover')?.hidden === true;
           const cardOpenedByCompare = document.getElementById('composer-recommend-card')?.hidden === false;
-          document.querySelector('#composer-recommend-card [data-rec-card-dismiss]')?.click();
-          document.getElementById('composer-model-btn')?.click();
-          await new Promise((r) => setTimeout(r, 40));
+          const cardText = document.getElementById('composer-recommend-card')?.textContent || '';
           window.__theoLastQuarantinedCmd = null;
-          document.querySelector('#model-picker-rec [data-apply-model-rec]')?.click();
+          document.querySelector('#composer-recommend-card [data-rec-card-apply="primary"]')?.click();
           await new Promise((r) => setTimeout(r, 40));
-          const popClosedAfterUse = document.getElementById('model-picker-popover')?.hidden === true;
+          const cardClosedAfterUse = document.getElementById('composer-recommend-card')?.hidden === true;
           const labelAfterUse = document.getElementById('composer-model-label')?.textContent?.trim() || '';
           const cmdSwitch = window.__theoLastQuarantinedCmd;
           if (inp) {
@@ -28162,29 +28281,69 @@ async function main() {
           }
           return {
             popOpen,
-            recVisible,
+            recHidden,
             recOutsideBody,
             recText,
-            recAfterPrompt,
+            applyRecBtns,
+            decisionVisible,
+            decisionText,
             popClosedByCompare,
             cardOpenedByCompare,
-            popClosedAfterUse,
+            cardText,
+            cardClosedAfterUse,
             labelAfterUse,
             cmdSwitch
           };
         })()`);
         assert.strictEqual(surf1.popOpen, true);
-        assert.strictEqual(surf1.recVisible, true, '#model-picker-rec must be visible at top of model picker');
+        assert.strictEqual(surf1.recHidden, true, '#model-picker-rec parallel account suggestion must remain hidden');
+        assert.strictEqual(surf1.recText, '', '#model-picker-rec must stay empty');
+        assert.strictEqual(surf1.applyRecBtns, 0, 'Picker must not render parallel local recommendation apply buttons');
         assert.strictEqual(surf1.recOutsideBody, true, '#model-picker-rec must stay sibling above #model-picker-body');
-        assert.ok(surf1.recAfterPrompt.includes('Work (Antigravity)') && surf1.recAfterPrompt.includes('Orchestrator (Carbon)'), surf1.recAfterPrompt);
+        assert.strictEqual(surf1.decisionVisible, true, '#picker-decision must show shared host decision');
+        assert.ok(surf1.decisionText.includes('Best for task:'), surf1.decisionText);
         assert.strictEqual(surf1.popClosedByCompare, true, 'Compare button must close model picker popover');
         assert.strictEqual(surf1.cardOpenedByCompare, true, 'Compare button must open #composer-recommend-card');
-        assert.strictEqual(surf1.popClosedAfterUse, true, 'Clicking Use in #model-picker-rec must close popover');
+        assert.ok(surf1.cardText.includes('Work (Antigravity)') && surf1.cardText.includes('Orchestrator (Carbon)'), surf1.cardText);
+        assert.strictEqual(surf1.cardClosedAfterUse, true, 'Applying shared recommendation in #composer-recommend-card must close card');
         assert.strictEqual(surf1.labelAfterUse, 'Orchestrator (Carbon)', `Expected Orchestrator (Carbon), got ${surf1.labelAfterUse}`);
         assert.strictEqual(surf1.cmdSwitch, null, 'A recommendation must not switch the login');
 
         // 3. Surface 2: /recommend interception, Launchpad Recommend chip, natural-language question interception + Send as prompt, XSS escaping
         const surf2 = await evalJs(`(async () => {
+          const api67 = window.__theoTestWs.getModelRecommenderApi();
+          const hostId67 = window.__theoTestWs.getState()?.device?.id || 'host-67';
+          const ts67 = Date.now();
+          const spec67 = {
+            default: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high' },
+            systems: { model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh' },
+            reason: { model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh' },
+            review: { model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh' }
+          };
+          const models67 = {};
+          const tasks67 = {};
+          const decisions67 = {};
+          for (const k of ['code', 'systems', 'ui', 'visual', 'quick', 'reason', 'review']) {
+            const r = spec67[k] || spec67.default;
+            models67[r.model] = { provider: r.provider === 'antigravity' ? 'gemini' : r.provider, rates: null };
+            tasks67[k] = [[r.model, r.effort, 2, 1, true]];
+            const cand = { model: r.model, provider: r.provider, effort: r.effort, confidence: 'compared', evidence: [] };
+            decisions67[k] = {
+              schemaVersion: 2, policyVersion: 1, task: k, decisionAtMs: ts67 - 500,
+              workload: 'none', hostId: hostId67, status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order']
+            };
+          }
+          await window.__theoTestWs.readModelGuide({
+            connMode: 'local',
+            localBridgeBase: location.origin,
+            get localWsDevice() { return window.__theoTestWs.getState()?.device || { id: hostId67, name: hostId67, online: true }; },
+            get prefs() { return api67.getPrefs(); },
+            get appState() { return window.__theoTestWs.getState(); },
+            authFetchLocal: async () => new Response(JSON.stringify({
+              ok: true,
+              guide: { version: 1, at: ts67 / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [], models: models67, tasks: tasks67, decisionVersion: 2, decisions: decisions67, restrictions: {} }
+            }))
+          });
           window.__theoLastQuarantinedCmd = null;
           window.__xss67 = 0;
           const inp = document.getElementById('composer-input');
@@ -28390,6 +28549,38 @@ async function main() {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 568, deviceScaleFactor: 2, mobile: true }, sessionId);
         const surf3Mobile = await evalJs(`(async () => {
           const st = window.__theoTestWs.getState();
+          const api67m = window.__theoTestWs.getModelRecommenderApi();
+          const hostId67m = st?.device?.id || 'host-67';
+          const ts67m = Date.now();
+          const spec67m = {
+            default: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high' },
+            systems: { model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh' },
+            reason: { model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh' }
+          };
+          const models67m = {};
+          const tasks67m = {};
+          const decisions67m = {};
+          for (const k of ['code', 'systems', 'ui', 'visual', 'quick', 'reason', 'review']) {
+            const r = spec67m[k] || spec67m.default;
+            models67m[r.model] = { provider: r.provider === 'antigravity' ? 'gemini' : r.provider, rates: null };
+            tasks67m[k] = [[r.model, r.effort, 2, 1, true]];
+            const cand = { model: r.model, provider: r.provider, effort: r.effort, confidence: 'compared', evidence: [] };
+            decisions67m[k] = {
+              schemaVersion: 2, policyVersion: 1, task: k, decisionAtMs: ts67m - 500,
+              workload: 'none', hostId: hostId67m, status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order']
+            };
+          }
+          await window.__theoTestWs.readModelGuide({
+            connMode: 'local',
+            localBridgeBase: location.origin,
+            get localWsDevice() { return window.__theoTestWs.getState()?.device || { id: hostId67m, name: hostId67m, online: true }; },
+            get prefs() { return api67m.getPrefs(); },
+            get appState() { return window.__theoTestWs.getState(); },
+            authFetchLocal: async () => new Response(JSON.stringify({
+              ok: true,
+              guide: { version: 1, at: ts67m / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [], models: models67m, tasks: tasks67m, decisionVersion: 2, decisions: decisions67m, restrictions: {} }
+            }))
+          });
           for (const acct of st?.providers?.antigravity?.accounts || []) {
             for (const bar of acct?.usage?.allLimits || []) bar.pct = 92;
           }
@@ -28401,7 +28592,7 @@ async function main() {
           const quietForPlan = !document.getElementById('composer-mismatch-strip') && document.getElementById('composer-recommend-card').hidden;
           const overflow320Draft = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
 
-          // Check 320x568 #model-picker-rec + #composer-recommend-card + [data-rec-card-apply="inplace"] (Use here)
+          // Check 320x568 picker + #composer-recommend-card (no invented cross-provider Use here fallback)
           document.getElementById('composer-model-btn')?.click();
           await new Promise((r) => setTimeout(r, 40));
           const overflow320PickerRec = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
@@ -28409,17 +28600,10 @@ async function main() {
           await new Promise((r) => setTimeout(r, 40));
           const overflow320Card = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
           const hasUseHereBtn = Boolean(document.querySelector('#composer-recommend-card [data-rec-card-apply="inplace"]'));
-          document.querySelector('#composer-recommend-card [data-rec-card-apply="inplace"]')?.click();
-          await new Promise((r) => setTimeout(r, 40));
-          const stayedInPlaceAfterUseHere = window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === 'p67-mid-agy';
+          document.querySelector('#composer-recommend-card [data-rec-card-dismiss]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
 
           // Reopen the manual card for PIN protection and New Chat draft carry.
-          window.__theoTestWs.getModelRecommenderApi().setSessionModelConfig({
-            provider: 'antigravity',
-            modelId: 'gemini-3.8-flash',
-            effort: 'low',
-            persistProviderDefault: false
-          });
           inp.value = draftText + ' v2';
           inp.dispatchEvent(new Event('input', { bubbles: true }));
           await new Promise((r) => setTimeout(r, 340));
@@ -28449,7 +28633,6 @@ async function main() {
             overflow320PickerRec,
             overflow320Card,
             hasUseHereBtn,
-            stayedInPlaceAfterUseHere,
             stillOldThreadWhenPin,
             afterApplyThread,
             carriedDraftText,
@@ -28460,10 +28643,9 @@ async function main() {
         })()`);
         assert.strictEqual(surf3Mobile.quietForPlan, true);
         assert.strictEqual(surf3Mobile.overflow320Draft, 0, '320x568 while typing must have 0px horizontal overflow');
-        assert.strictEqual(surf3Mobile.overflow320PickerRec, 0, '320x568 with #model-picker-rec must have 0px horizontal overflow');
+        assert.strictEqual(surf3Mobile.overflow320PickerRec, 0, '320x568 with #model-picker-popover must have 0px horizontal overflow');
         assert.strictEqual(surf3Mobile.overflow320Card, 0, '320x568 with #composer-recommend-card must have 0px horizontal overflow');
-        assert.strictEqual(surf3Mobile.hasUseHereBtn, true, 'Use here button must render when cross-provider New Chat is suggested');
-        assert.strictEqual(surf3Mobile.stayedInPlaceAfterUseHere, true, 'Use here must keep active session instead of opening __new__');
+        assert.strictEqual(surf3Mobile.hasUseHereBtn, false, 'Must not invent a parallel local in-place model when shared route is cross-provider');
         assert.strictEqual(surf3Mobile.stillOldThreadWhenPin, true, 'PIN lock must block manual New Chat');
         assert.strictEqual(surf3Mobile.afterApplyThread, '__new__', 'Exhausted mid-session recommendation must open __new__ when cross-provider wins');
         assert.strictEqual(surf3Mobile.carriedDraftText, '/plan VAT FIFO migration ledger architecture audit v2', 'New Chat switch must carry typed draft text');
@@ -29110,6 +29292,36 @@ async function main() {
           await new Promise((r) => setTimeout(r, 20));
 
           // 3. Inline Probe now inside #composer-recommend-card
+          {
+            const api70 = window.__theoTestWs.getModelRecommenderApi();
+            const hostId70 = window.__theoTestWs.getState()?.device?.id || 'host-70';
+            const ts70 = Date.now();
+            const cand70 = { model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh', confidence: 'compared', evidence: [] };
+            const decisions70 = {};
+            const tasks70 = {};
+            for (const k of ['code', 'systems', 'ui', 'visual', 'quick', 'reason', 'review']) {
+              tasks70[k] = [['claude-opus-5-5', 'xhigh', 2, 1, true]];
+              decisions70[k] = {
+                schemaVersion: 2, policyVersion: 1, task: k, decisionAtMs: ts70 - 500,
+                workload: 'none', hostId: hostId70, status: 'ok', best: cand70, bestAvailable: cand70, reasonCodes: ['quality_order']
+              };
+            }
+            await window.__theoTestWs.readModelGuide({
+              connMode: 'local',
+              localBridgeBase: location.origin,
+              get localWsDevice() { return window.__theoTestWs.getState()?.device || { id: hostId70, name: hostId70, online: true }; },
+              get prefs() { return api70.getPrefs(); },
+              get appState() { return window.__theoTestWs.getState(); },
+              authFetchLocal: async () => new Response(JSON.stringify({
+                ok: true,
+                guide: {
+                  version: 1, at: ts70 / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [],
+                  models: { 'claude-opus-5-5': { provider: 'claude', rates: null } },
+                  tasks: tasks70, decisionVersion: 2, decisions: decisions70, restrictions: {}
+                }
+              }))
+            });
+          }
           const inp = document.getElementById('composer-input');
           inp.value = '/recommend /plan VAT FIFO ledger migration audit';
           inp.dispatchEvent(new Event('input', { bubbles: true }));
@@ -29501,12 +29713,46 @@ async function main() {
         await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
         await new Promise((r) => setTimeout(r, 550));
 
-        // 1 & 2. 3-way classification, overpowered quick-lookup hint, and >512k active-session context floor + fallback honesty
-        const logic71 = await evalJs(`(() => {
+        // 1 & 2. Shared host decisions, quiet quick-lookup, and >512k active-session context floor + fallback guards
+        const logic71 = await evalJs(`(async () => {
           const api = window.__theoTestWs.getModelRecommenderApi();
           const st = window.__theoTestWs.getState();
+          const hostId = st?.device?.id || 'host-71';
+          const seedGuide71 = async (spec) => {
+            const ts = Date.now();
+            const models = {};
+            const tasks = {};
+            const decisions = {};
+            for (const k of ['code', 'systems', 'ui', 'visual', 'quick', 'reason', 'review']) {
+              const r = spec[k] || spec.default;
+              models[r.model] = { provider: r.provider === 'antigravity' ? 'gemini' : r.provider, rates: null };
+              tasks[k] = [[r.model, r.effort, 2, 1, true]];
+              const cand = { model: r.model, provider: r.provider, effort: r.effort, confidence: 'compared', evidence: [] };
+              decisions[k] = {
+                schemaVersion: 2, policyVersion: 1, task: k, decisionAtMs: ts - 500,
+                workload: 'none', hostId, status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order']
+              };
+            }
+            await window.__theoTestWs.readModelGuide({
+              connMode: 'local',
+              localBridgeBase: location.origin,
+              get localWsDevice() { return window.__theoTestWs.getState()?.device || { id: hostId, name: hostId, online: true }; },
+              get prefs() { return api.getPrefs(); },
+              get appState() { return window.__theoTestWs.getState(); },
+              authFetchLocal: async () => new Response(JSON.stringify({
+                ok: true,
+                guide: { version: 1, at: ts / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [], models, tasks, decisionVersion: 2, decisions, restrictions: {} }
+              }))
+            });
+          };
+          await seedGuide71({
+            default: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high' },
+            systems: { model: 'orchestrator-carbon', provider: 'antigravity', effort: 'fixed' },
+            reason: { model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh' },
+            quick: { model: 'gemini-3.8-flash', provider: 'antigravity', effort: 'low' }
+          });
 
-          // Give Work healthy 88% Gemini 5h during 3-way prompt classification, then restore 18% (· 42m) for UI layout check
+          // Give Work healthy 88% Gemini 5h during shared task classification, then restore 18% (· 42m) for UI layout check
           const workAcct = st.providers.antigravity.accounts[0];
           const gem5h = workAcct.usage.allLimits.find((b) => b.key === 'gemini-5h');
           const prevGem5hPct = gem5h.pct;
@@ -29530,7 +29776,7 @@ async function main() {
           });
           tpBar.pct = prevTpPct;
 
-          // Quick lookup with Opus XHigh at 28% left -> recommends Flash Low & raises overpowered_quick_lookup hint
+          // Quick lookup consumes shared quick decision (Flash Low) without passive composer hints
           gem5h.pct = 12;
           const origCl = st.providers.claude.accounts;
           st.providers.claude.accounts = [
@@ -29553,8 +29799,18 @@ async function main() {
           st.providers.claude.accounts = origCl;
           gem5h.pct = prevGem5hPct;
 
-          // >512k context floor: 620k active Antigravity session -> marks 512k models contextTooSmall, picks 840k 3P in place
+          // >512k context floor: 620k active Antigravity session marks 512k shared candidate contextTooSmall, accepts 840k 3P
           const row620 = st.rows.find((r) => r.id === 'p71-ctx-620k');
+          await seedGuide71({ default: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high' } });
+          const rec620Carbon = api.recommendAccountAndModel({
+            promptText: 'continue reviewing the diff',
+            activeRow: row620,
+            isNewDraft: false,
+            currentProvider: 'antigravity',
+            currentConfig: { modelId: 'gemini-4-carbon', effort: 'high' }
+          });
+          const carbonCand620 = rec620Carbon.candidates.find((c) => c.provider === 'antigravity' && c.modelId === 'gemini-4-carbon');
+          await seedGuide71({ default: { model: 'claude-opus-5-5', provider: 'antigravity', effort: 'high' } });
           const rec620 = api.recommendAccountAndModel({
             promptText: 'continue reviewing the diff',
             activeRow: row620,
@@ -29562,12 +29818,18 @@ async function main() {
             currentProvider: 'antigravity',
             currentConfig: { modelId: 'gemini-4-carbon', effort: 'high' }
           });
-          const fmt620 = api.formatModelRecommendationText(rec620);
-          const carbonCand620 = rec620.candidates.find((c) => c.provider === 'antigravity' && c.modelId === 'gemini-4-carbon');
-          const orchCand620 = rec620.candidates.find((c) => c.provider === 'antigravity' && c.modelId === 'orchestrator-carbon');
 
-          // 860k active session -> 840k 3P also contextTooSmall, suggests 1M Claude New Chat
+          // 860k active session -> 840k 3P also contextTooSmall, while 1M Claude shared route suggests New Chat
           const row860 = st.rows.find((r) => r.id === 'p71-ctx-860k');
+          const rec860Agy3p = api.recommendAccountAndModel({
+            promptText: 'continue reviewing the diff',
+            activeRow: row860,
+            isNewDraft: false,
+            currentProvider: 'antigravity',
+            currentConfig: { modelId: 'claude-opus-5.5', effort: 'high' }
+          });
+          const agy3pCand860 = rec860Agy3p.candidates.find((c) => c.provider === 'antigravity' && c.subPoolKey === 'thirdParty');
+          await seedGuide71({ default: { model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh' } });
           const rec860 = api.recommendAccountAndModel({
             promptText: 'continue reviewing the diff',
             activeRow: row860,
@@ -29575,10 +29837,8 @@ async function main() {
             currentProvider: 'antigravity',
             currentConfig: { modelId: 'claude-opus-5.5', effort: 'high' }
           });
-          const fmt860 = api.formatModelRecommendationText(rec860);
-          const agy3pCand860 = rec860.candidates.find((c) => c.provider === 'antigravity' && c.subPoolKey === 'thirdParty');
 
-          // Fallback honesty when Claude is at failover limit and AGY catalog only has 512k models
+          // Failover-limit (99%), exhausted (98%), and unprobed standby Claude must keep suggestNewSession: false
           const origAgyCat = st.antigravityModelCatalog;
           const origClAccts2 = st.providers.claude.accounts;
           api.ingestLiveAntigravityCatalog({
@@ -29605,9 +29865,7 @@ async function main() {
             currentProvider: 'antigravity',
             currentConfig: { modelId: 'gemini-4-carbon', effort: 'high' }
           });
-          const fmtFallback512 = api.formatModelRecommendationText(recFallback512);
 
-          // Exhausted cross-provider (pct: 98 -> remainingPct: 2, below 99% failover limit) must keep suggestNewSession: false
           st.providers.claude.accounts = [
             {
               id: 'claude:exhausted71@example.com',
@@ -29626,7 +29884,6 @@ async function main() {
             currentConfig: { modelId: 'gemini-4-carbon', effort: 'high' }
           });
 
-          // Unprobed standby cross-provider when AGY 512k is exhausted -> suggestNewSession: false
           api.ingestLiveAntigravityCatalog({
             updatedAt: Date.now() + 2500,
             activeDefaultModelId: 'MODEL_PLACEHOLDER_M427',
@@ -29652,16 +29909,6 @@ async function main() {
             currentConfig: { modelId: 'gemini-4-carbon', effort: 'high' }
           });
 
-          // 460k near-ceiling active session -> "460k+ context nears 512k window" instead of false "exceeds"
-          const recNear512 = api.recommendAccountAndModel({
-            promptText: 'continue audit',
-            activeRow: { ...row620, usedTokens: 460000 },
-            isNewDraft: false,
-            currentProvider: 'antigravity',
-            currentConfig: { modelId: 'gemini-4-carbon', effort: 'high' }
-          });
-          const fmtNear512 = api.formatModelRecommendationText(recNear512);
-
           st.providers.claude.accounts = origClAccts2;
           api.ingestLiveAntigravityCatalog({ ...origAgyCat, updatedAt: Date.now() + 3000 });
 
@@ -29675,28 +29922,19 @@ async function main() {
             recQuickModel: recQuick.recommended?.modelId,
             recQuickEffortPicked: recQuick.recommended?.effort,
             recQuickHint: recQuick.shouldHintInComposer,
-            recQuickHintReason: recQuick.hintReason,
             fmtQuickBadge: fmtQuick.intentBadge,
-            fmtQuickCompact: fmtQuick.compactHintText,
-            fmtQuickText: fmtQuick.text,
             carbonTooSmall620: carbonCand620?.contextTooSmall,
             carbonPenalty620: carbonCand620?.breakdown?.contextPenalty,
-            orchTooSmall620: orchCand620?.contextTooSmall,
+            carbon620Recommended: rec620Carbon.recommended,
             rec620Model: rec620.recommended?.modelId,
             rec620CtxLim: rec620.recommended?.contextLimit,
-            rec620Hint: rec620.shouldHintInComposer,
-            rec620HintReason: rec620.hintReason,
-            fmt620Fit: fmt620.fitPhrase,
             agy3pTooSmall860: agy3pCand860?.contextTooSmall,
             rec860SuggestNew: rec860.suggestNewSession,
             rec860WinProv: rec860.crossAccountRecommendation?.provider,
             rec860WinCtx: rec860.crossAccountRecommendation?.contextLimit,
-            fmt860Fit: fmt860.fitPhrase,
             suggestNewFallback512: recFallback512.suggestNewSession,
-            fmtFallback512Fit: fmtFallback512.fitPhrase,
             suggestNewExhausted512: recExhausted512.suggestNewSession,
-            suggestNewUnprobed512: recUnprobed512.suggestNewSession,
-            fmtNear512Fit: fmtNear512.fitPhrase
+            suggestNewUnprobed512: recUnprobed512.suggestNewSession
           };
         })()`);
 
@@ -29708,37 +29946,22 @@ async function main() {
         assert.strictEqual(logic71.recQuickEffort, 'low');
         assert.strictEqual(logic71.recQuickModel, 'gemini-3.8-flash');
         assert.strictEqual(logic71.recQuickEffortPicked, 'low');
-        assert.strictEqual(logic71.recQuickHint, true);
-        assert.strictEqual(logic71.recQuickHintReason, 'overpowered_quick_lookup');
-        assert.strictEqual(logic71.fmtQuickBadge, 'Quick');
-        assert.ok(logic71.fmtQuickCompact.startsWith('Save weekly pool:'), logic71.fmtQuickCompact);
-        assert.ok(logic71.fmtQuickText.includes('quick lookup conserves frontier weekly quota'), logic71.fmtQuickText);
+        assert.strictEqual(logic71.recQuickHint, false, 'Passive composer hints stay off');
+        assert.strictEqual(logic71.fmtQuickBadge, 'Quick tasks');
 
         assert.strictEqual(logic71.carbonTooSmall620, true);
         assert.strictEqual(logic71.carbonPenalty620, -80);
-        assert.strictEqual(logic71.orchTooSmall620, true);
+        assert.strictEqual(logic71.carbon620Recommended, null, '512k shared candidate must not be recommended for 620k active session');
         assert.strictEqual(logic71.rec620Model, 'claude-opus-5.5');
         assert.strictEqual(logic71.rec620CtxLim, 840000);
-        assert.strictEqual(logic71.rec620Hint, true);
-        assert.strictEqual(logic71.rec620HintReason, 'context_headroom');
-        assert.strictEqual(logic71.fmt620Fit, '620k+ context fits 840k 3P window');
 
         assert.strictEqual(logic71.agy3pTooSmall860, true);
         assert.strictEqual(logic71.rec860SuggestNew, true);
         assert.strictEqual(logic71.rec860WinProv, 'claude');
         assert.strictEqual(logic71.rec860WinCtx, 1000000);
-        assert.strictEqual(logic71.fmt860Fit, '860k+ context fits 1M Claude window');
         assert.strictEqual(logic71.suggestNewFallback512, false, 'Must not suggest New Chat on failover-limit Claude account');
-        assert.ok(
-          logic71.fmtFallback512Fit.includes('exceeds 512k window') && !logic71.fmtFallback512Fit.includes('840k 3P'),
-          `512k fallback must report exceeds 512k window, got "${logic71.fmtFallback512Fit}"`
-        );
         assert.strictEqual(logic71.suggestNewExhausted512, false, 'Must not suggest New Chat on exhausted Claude account');
         assert.strictEqual(logic71.suggestNewUnprobed512, false, 'Must not suggest New Chat on unprobed standby Claude account');
-        assert.ok(
-          logic71.fmtNear512Fit.includes('460k+ context nears 512k window'),
-          `460k near-ceiling must report nears 512k window, got "${logic71.fmtNear512Fit}"`
-        );
 
         // 3. 390x844 (.ios-standalone) & 320x568 phone layout gate with Unprobed + Probe now + · 42m reset micro-tag
         for (const vp of [
@@ -34427,19 +34650,64 @@ async function main() {
           if (ok) break;
         }
 
-        // Part A: Improvement #1 recommender calibration
-        const recAudit80 = await evalJs(`(() => {
+        // Part A: Shared host decision consumption, no local effort step-down, workload draft guard, and zero Argon
+        const recAudit80 = await evalJs(`(async () => {
           const api = window.__theoTestWs.getModelRecommenderApi();
-          const clAccts = window.__theoTestWs.getState().providers.claude.accounts;
-          const agyAccts = window.__theoTestWs.getState().providers.antigravity.accounts;
+          const st = window.__theoTestWs.getState();
+          const clAccts = st.providers.claude.accounts;
+          const hostId = st?.device?.id || 'host-80';
+          const noGuideCount = (api.recommendAccountAndModel({
+            promptText: 'Refactor shared ledger helper across chat modules',
+            isNewDraft: true
+          }).candidates || []).length;
 
-          // 1. Opus 5.5 keeps xhigh across all 5 intensive intents at healthy quota (64%), steps down only <25%
+          const seedGuide80 = async (spec, workload = 'none', restrictions = {}) => {
+            const ts = Date.now();
+            const models = { 'claude-opus-5-5': { provider: 'claude', rates: null }, 'gemini-4-carbon': { provider: 'gemini', rates: null }, 'orchestrator-carbon': { provider: 'gemini', rates: null } };
+            const tasks = {};
+            const decisions = {};
+            for (const k of ['code', 'systems', 'ui', 'visual', 'quick', 'reason', 'review']) {
+              const r = spec[k] || spec.default;
+              models[r.model] = { provider: r.provider === 'antigravity' ? 'gemini' : r.provider, rates: null };
+              tasks[k] = [[r.model, r.effort, 2, 1, true]];
+              const cand = { model: r.model, provider: r.provider, effort: r.effort, confidence: 'compared', evidence: [] };
+              decisions[k] = {
+                schemaVersion: 2, policyVersion: 1, task: k, decisionAtMs: ts - 500,
+                workload, ...(workload !== 'none' ? { workloads: [workload] } : {}),
+                hostId, status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order']
+              };
+            }
+            await window.__theoTestWs.readModelGuide({
+              connMode: 'local',
+              localBridgeBase: location.origin,
+              get localWsDevice() { return window.__theoTestWs.getState()?.device || { id: hostId, name: hostId, online: true }; },
+              get prefs() { return api.getPrefs(); },
+              get appState() { return window.__theoTestWs.getState(); },
+              authFetchLocal: async () => new Response(JSON.stringify({
+                ok: true,
+                guide: { version: 1, at: ts / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [], models, tasks, decisionVersion: 2, decisions, restrictions }
+              }))
+            }, workload);
+          };
+
+          await seedGuide80(
+            { default: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high' } },
+            'llm-training',
+            { 'llm-training': { 'claude-opus-5-5': 'excluded', 'gemini-4-carbon': 'allowed' } }
+          );
+          await seedGuide80({
+            default: { model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh' },
+            ui: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high' },
+            quick: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high' }
+          });
+
+          // 1. Opus 5.5 keeps shared xhigh across all 5 intensive intents at 64% AND at <25% remaining quota (no local step-down)
           const intentsForOpus = {
             general_coding: 'Refactor shared ledger helper across chat modules',
             large_context: '1M context codebase audit across the whole monorepo',
             deliverable_trilingual: 'Create trilingual executive pack board deck EN | عربي | FR .docx',
             deep_reasoning: '/plan Double-entry VAT CoA schema migration architecture audit',
-            visual_browser_ui: 'Debug localhost:8080 mobile layout CSS overflow and screenshot alignment'
+            visual_browser_ui: 'Debug localhost:8080 mobile screen screenshot alignment'
           };
           const opusHealthy = {};
           for (const [k, promptText] of Object.entries(intentsForOpus)) {
@@ -34453,8 +34721,6 @@ async function main() {
             opusHealthy[k] = clCand ? clCand.effort : '';
           }
 
-          // pct is USED%: 82 used => 18% remaining (<25%), so xhigh steps down to high when reset >3h;
-          // when reset is <=3h (burnImminent), xhigh stays xhigh; 36 used => 64% remaining
           clAccts[0].usage.allLimits[0].pct = 82;
           const rStep = api.recommendAccountAndModel({
             promptText: 'Refactor shared ledger helper across chat modules',
@@ -34475,18 +34741,22 @@ async function main() {
           clAccts[0].usage.allLimits[0].reset = origReset80;
           clAccts[0].usage.allLimits[0].pct = 36;
 
-          // 2. Direct Carbon High beats Hydrogen, Argon, Orchestrator on deep_reasoning, visual_browser_ui, general_coding, and 512k large_context
-          const agyDeep = api.recommendAccountAndModel({ promptText: '/plan Double-entry schema architecture audit', isNewDraft: true });
-          const agyVisual = api.recommendAccountAndModel({ promptText: 'Fix responsive CSS overflow on localhost:8080 mobile layout', isNewDraft: true });
-          const agyGeneral = api.recommendAccountAndModel({ promptText: 'Implement new billing validation helper', isNewDraft: true });
-          const agyLarge512 = api.recommendAccountAndModel({ promptText: 'Whole-monorepo audit over 1M context', isNewDraft: true });
-          const pickAgyScores = (r) => {
-            const m = {};
-            for (const c of (r.candidates || []).filter((x) => x.provider === 'antigravity')) {
-              m[c.modelId] = Math.max(m[c.modelId] ?? -999, c.breakdown?.capabilityScore ?? -999);
-            }
-            return m;
-          };
+          // 2. Unscoped training draft suppresses recommendation; explicit llm-training workload uses shared Carbon High; zero Argon anywhere
+          const rUnscopedTrain = api.recommendAccountAndModel({
+            promptText: 'Fine tune Llama 3 on support tickets',
+            isNewDraft: true
+          });
+          const rScopedTrain = api.recommendAccountAndModel({
+            promptText: 'Fine tune Llama 3 on support tickets',
+            workload: 'llm-training',
+            isNewDraft: true
+          });
+          const allEmittedModels = [
+            ...(rStep.candidates || []),
+            ...(rUnscopedTrain.candidates || []),
+            ...(rScopedTrain.candidates || [])
+          ].map((c) => c.modelId);
+          const hasProhibitedArgon = allEmittedModels.some((id) => /argon/i.test(id));
 
           // 3. Single-phase prompts stay direct (not orchestrator), multi-repo still orchestrator
           const cPhase2 = api.classifyPromptIntent('Commence Phase 2: Sidebar UI cards', {});
@@ -34494,17 +34764,23 @@ async function main() {
           const cBuildDeploy = api.classifyPromptIntent('Build and deploy the toolbar fix', {});
           const rSinglePhase = api.recommendAccountAndModel({ promptText: 'Commence Phase 2: Sidebar UI cards', isNewDraft: true });
           const cMultiRepo = api.classifyPromptIntent('Build, verify, and deploy across theo-hub and theo', {});
+          await seedGuide80({
+            default: { model: 'gemini-4-carbon', provider: 'antigravity', effort: 'high' },
+            systems: { model: 'orchestrator-carbon', provider: 'antigravity', effort: 'fixed' }
+          });
           const rMultiRepo = api.recommendAccountAndModel({ promptText: 'Build, verify, and deploy across theo-hub and theo', isNewDraft: true });
 
           return {
+            noGuideCount,
             opusHealthy,
             opusSteppedEffort: opusSteppedCand?.effort || '',
             opusSteppedDown: Boolean(opusSteppedCand?.effortSteppedDown),
             opusBurnImmEffort: opusBurnImmCand?.effort || '',
-            deepScores: pickAgyScores(agyDeep),
-            visualScores: pickAgyScores(agyVisual),
-            generalScores: pickAgyScores(agyGeneral),
-            largeScores: pickAgyScores(agyLarge512),
+            unscopedRequiresScope: Boolean(rUnscopedTrain.requiresWorkloadScope),
+            unscopedRecommended: rUnscopedTrain.recommended,
+            scopedTrainWinner: rScopedTrain.recommended?.modelId || '',
+            scopedTrainEffort: rScopedTrain.recommended?.effort || '',
+            hasProhibitedArgon,
             cPhase2: cPhase2.kind,
             cImpl3: cImpl3.kind,
             cBuildDeploy: cBuildDeploy.kind,
@@ -34514,6 +34790,7 @@ async function main() {
           };
         })()`);
 
+        assert.strictEqual(recAudit80.noGuideCount, 0, 'Must not run a parallel local recommender without verified live guide');
         assert.deepStrictEqual(
           recAudit80.opusHealthy,
           {
@@ -34523,19 +34800,16 @@ async function main() {
             deep_reasoning: 'xhigh',
             visual_browser_ui: 'xhigh'
           },
-          `Opus 5.5 must stay xhigh across all 5 intensive intents at >=25% quota: ${JSON.stringify(recAudit80.opusHealthy)}`
+          `Opus 5.5 must stay xhigh across all 5 intensive intents: ${JSON.stringify(recAudit80.opusHealthy)}`
         );
-        assert.strictEqual(recAudit80.opusSteppedEffort, 'high');
-        assert.strictEqual(recAudit80.opusSteppedDown, true);
-        assert.strictEqual(recAudit80.opusBurnImmEffort, 'xhigh', 'Opus 5.5 <25% quota resetting within <=3h must retain xhigh');
-        assert.ok(recAudit80.deepScores['gemini-4-carbon'] > recAudit80.deepScores['gemini-4-hydrogen'], JSON.stringify(recAudit80.deepScores));
-        assert.ok(recAudit80.deepScores['gemini-4-hydrogen'] > recAudit80.deepScores['gemini-4-argon'], JSON.stringify(recAudit80.deepScores));
-        assert.ok(recAudit80.deepScores['gemini-4-carbon'] > recAudit80.deepScores['orchestrator-carbon'], JSON.stringify(recAudit80.deepScores));
-        assert.ok(recAudit80.visualScores['gemini-4-carbon'] > recAudit80.visualScores['orchestrator-carbon'], JSON.stringify(recAudit80.visualScores));
-        assert.ok(recAudit80.generalScores['gemini-4-carbon'] > recAudit80.generalScores['orchestrator-carbon'], JSON.stringify(recAudit80.generalScores));
-        assert.ok(recAudit80.largeScores['gemini-4-carbon'] > recAudit80.largeScores['gemini-4-hydrogen'], JSON.stringify(recAudit80.largeScores));
-        assert.ok(recAudit80.largeScores['gemini-4-carbon'] > recAudit80.largeScores['gemini-4-argon'], JSON.stringify(recAudit80.largeScores));
-        assert.ok(recAudit80.largeScores['gemini-4-carbon'] > recAudit80.largeScores['orchestrator-carbon'], JSON.stringify(recAudit80.largeScores));
+        assert.strictEqual(recAudit80.opusSteppedEffort, 'xhigh', 'Shared XHigh effort must not locally downgrade under <25% quota');
+        assert.strictEqual(recAudit80.opusSteppedDown, false);
+        assert.strictEqual(recAudit80.opusBurnImmEffort, 'xhigh');
+        assert.strictEqual(recAudit80.unscopedRequiresScope, true, 'Unscoped training prompt must require explicit workload scope');
+        assert.strictEqual(recAudit80.unscopedRecommended, null, 'Unscoped training prompt must suppress actionable recommendation');
+        assert.strictEqual(recAudit80.scopedTrainWinner, 'gemini-4-carbon');
+        assert.strictEqual(recAudit80.scopedTrainEffort, 'high');
+        assert.strictEqual(recAudit80.hasProhibitedArgon, false, 'Prohibited Gemini Argon must never appear in recommendations');
         assert.strictEqual(recAudit80.cPhase2, 'general_coding');
         assert.strictEqual(recAudit80.cImpl3, 'general_coding');
         assert.strictEqual(recAudit80.cBuildDeploy, 'general_coding');

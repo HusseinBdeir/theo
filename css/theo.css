@@ -4690,6 +4690,7 @@ html.ios-standalone #model-guide[open] { max-height: calc(100vh - var(--ios-pwa-
 #guide-status::before { content:""; background:var(--steel); width:7px; height:7px; border-radius:50%; display:inline-block; margin-right:7px; }
 #guide-status.guide-warning::before { background:var(--brass); }
 .guide-selectors, .guide-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:14px; }
+#guide-public .guide-selectors { grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); }
 .guide-selectors label, .guide-model { min-width:0; overflow-wrap:anywhere; }
 .guide-model { padding:12px; border:1px solid var(--border-subtle); border-radius:var(--r-lg); background:var(--bg-elevated); }
 .guide-model:first-child { background:var(--agy-soft); border-color:var(--agy); }
@@ -4731,7 +4732,7 @@ html.ios-standalone #model-guide[open] { max-height: calc(100vh - var(--ios-pwa-
   #model-guide { width:calc(100vw - 16px); }
   #model-guide .guide-scroll { padding:12px; }
   #model-guide header { padding:8px 12px; }
-  .guide-selectors { grid-template-columns:minmax(0,1fr); gap:8px; }
+  #guide-public .guide-selectors, .guide-selectors { grid-template-columns:minmax(0,1fr); gap:8px; }
   .guide-model { padding:10px; }
   .guide-row { gap:7px; font-size:var(--fs-sm); }
   [data-model-guide].vs-model-compare-btn { min-height:30px; }
@@ -13538,9 +13539,10 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   font-size: var(--fs-xs);
 }
 
-#picker-task {
+#picker-task, #picker-workload {
   min-height: 32px;
   min-width: 0;
+  max-width: 100%;
   padding: 0 6px;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-md);
@@ -13550,7 +13552,7 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 }
 
 @media (max-width: 768px), (pointer: coarse) {
-  #picker-task { min-height: 44px; font-size: var(--fs-xl); padding: 0 8px; }
+  #picker-task, #picker-workload { min-height: 44px; font-size: var(--fs-xl); padding: 0 8px; }
 }
 
 #picker-decision:not([hidden]) {

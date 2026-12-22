@@ -305,12 +305,50 @@ module.exports = {
       );
       assert.deepStrictEqual(agyPick.chips['Gemini 4 Carbon'], ['Low', 'High'], 'Carbon keeps its own thinking chips');
 
-      // 4. The Compare / Recommend candidates name only models the picker shows.
-      const recNames = await evalJs(`(() => {
-        const rec = window.__theoTestWs.getModelRecommenderApi().recommendAccountAndModel({ promptText: 'Refactor the sync module across files', attachments: [] });
-        return Array.from(new Set((rec?.candidates || []).map((c) => c.provider + ':' + c.modelLabel)));
+      // 4. Shared recommendation & pool comparison rows name only models the newest-version picker shows.
+      const recCheck = await evalJs(`(async () => {
+        const api = window.__theoTestWs.getModelRecommenderApi();
+        const readGuide = window.__theoTestWs.readModelGuide;
+        const noGuide = api.recommendAccountAndModel({ promptText: 'Refactor the sync module across files', attachments: [] });
+        const mkGuide = (modelId) => {
+          const ts = Date.now();
+          const cand = { model: modelId, provider: 'claude', effort: 'high', confidence: 'compared', evidence: [] };
+          return {
+            version: 1, at: ts / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [],
+            models: { [modelId]: { provider: 'claude', rates: null } },
+            tasks: { code: [[modelId, 'high', 2, 1, true]] },
+            decisionVersion: 2,
+            decisions: {
+              code: {
+                schemaVersion: 2, policyVersion: 1, task: 'code', decisionAtMs: ts - 1000,
+                workload: 'none', hostId: 'host-119', status: 'ok', best: cand, bestAvailable: cand, reasonCodes: []
+              }
+            },
+            restrictions: {}
+          };
+        };
+        const liveHost = { id: 'host-119', name: 'Host119', online: true };
+        await readGuide({
+          connMode: 'local', localBridgeBase: location.origin, localWsDevice: liveHost,
+          authFetchLocal: async () => new Response(JSON.stringify({ ok: true, guide: mkGuide('claude-opus-4-6') }))
+        });
+        const hiddenOld = api.recommendAccountAndModel({ promptText: 'Refactor the sync module across files', attachments: [] });
+        await readGuide({
+          connMode: 'local', localBridgeBase: location.origin, localWsDevice: liveHost,
+          authFetchLocal: async () => new Response(JSON.stringify({ ok: true, guide: mkGuide('claude-opus-5-5') }))
+        });
+        const newestRec = api.recommendAccountAndModel({ promptText: 'Refactor the sync module across files', attachments: [] });
+        const fmt = api.formatModelRecommendationText(newestRec);
+        return {
+          noGuideCount: (noGuide?.candidates || []).length,
+          hiddenOldCount: (hiddenOld?.candidates || []).length,
+          recNames: Array.from(new Set((newestRec?.candidates || []).map((c) => c.provider + ':' + c.modelLabel))),
+          poolNames: Array.from(new Set((fmt?.accountComparisons || []).map((c) => c.provider + ':' + c.modelLabel)))
+        };
       })()`);
-      assert.ok(recNames.length >= 4, `recommendation candidates: ${JSON.stringify(recNames)}`);
+      assert.strictEqual(recCheck.noGuideCount, 0, `no local scoring without live guide: ${JSON.stringify(recCheck)}`);
+      assert.strictEqual(recCheck.hiddenOldCount, 0, `hidden older model must not match picker candidates: ${JSON.stringify(recCheck)}`);
+      assert.deepStrictEqual(recCheck.recNames, ['claude:Claude Opus 5.5'], `the newest Opus is the shared candidate: ${JSON.stringify(recCheck)}`);
       for (const old of [
         'antigravity:Gemini 3.5 Carbon',
         'antigravity:Gemini 3 Flash',
@@ -321,10 +359,8 @@ module.exports = {
         'claude:Claude Sonnet 4.6',
         'claude:Claude Haiku 4.5'
       ]) {
-        assert.ok(!recNames.includes(old), `a candidate names a version the picker hides (${old}): ${JSON.stringify(recNames)}`);
+        assert.ok(!recCheck.poolNames.includes(old), `a pool comparison names a version the picker hides (${old}): ${JSON.stringify(recCheck)}`);
       }
-      assert.ok(recNames.includes('claude:Claude Opus 5.5'), `the newest Opus is a candidate: ${JSON.stringify(recNames)}`);
-      assert.ok(recNames.includes('antigravity:Claude Sonnet 4.6 (Thinking)'), 'the newest Sonnet Antigravity offers stays a candidate');
 
       // 5. A chat already on an older version keeps it.
       await seedAndLoad({ ...basePrefs, selectedThreadId: 'p119-old-opus', composerMode: 'reply', lastReplyThreadId: 'p119-old-opus' });
