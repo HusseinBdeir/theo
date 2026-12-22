@@ -6626,7 +6626,7 @@
       ...(hasUserContent
         ? {}
         : {
-            prefillPrompt: `${linkedContextLine(rootRow)}\n\n`,
+            prefillPrompt: `${linkedContextLine({ id: rootId, title: rootRow?.title })}\n\n`,
             ...(hasUnlinkedUserContent ? { replacePrefill: false, prefillPosition: 'prefix' } : {})
           })
     });

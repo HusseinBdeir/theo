@@ -1191,6 +1191,17 @@ test('Contract v1 linked session questions', async (t) => {
     } finally { await page.close(); }
   });
 
+  await t.test('an ordinary child still cites its parent when the list omits the parent row', async () => {
+    const { js, wait, page } = await openSynthAppPage(browser.cdp, { phone: false, width: 1366, height: 768 });
+    try {
+      await js('window.__synthHub.rows.find(r => r.id === "child-b").parentId = "unlisted-root"; window.__pushHubState()');
+      await wait('window.__theoTestWs.getState().rows.find(r => r.id === "child-b")?.parentId === "unlisted-root"', 'partial list');
+      await js('window.__theoTestWs.openNewLinkedSession("child-b", "claude")');
+      assert.equal(await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().newSessionParentId'), 'unlisted-root');
+      assert.match(await js('document.getElementById("composer-input").value'), /\(conversation:\/\/unlisted-root\)/);
+    } finally { await page.close(); }
+  });
+
   await t.test('desktop: shared child-a scenario, reload follow-up, idempotent replay, entry points, rejections, older Hub, rollback and legacy workers', async () => {
     const view = await openSynthAppPage(browser.cdp, { phone: false, width: 1366, height: 768 });
     const { js, wait, reload, setComposerText, submitComposer, assertLayout, page } = view;
