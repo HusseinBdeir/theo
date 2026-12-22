@@ -161,8 +161,8 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
           quick: [['gpt-6-luna', 'xhigh', 2, 0, true], ['gemini-helium', 'xhigh', 1, 0, true]],
           code: [['claude-opus-5-6', 'xhigh', 2, 1, true], ['gpt-6-luna', 'xhigh', 1, 0, false]],
           systems: [['claude-opus-5-6', 'xhigh', 2, 1, true]],
-          ui: [['gemini-helium', 'xhigh', 1, 0, true]],
-          visual: [['gemini-helium', 'xhigh', 1, 0, true]],
+          ui: [['claude-opus-5-6', 'xhigh', 2, 1, true], ['gemini-helium', 'xhigh', 1, 0, true]],
+          visual: [['claude-opus-5-6', 'xhigh', 2, 1, true], ['gemini-helium', 'xhigh', 1, 0, true]],
           reason: [['claude-opus-5-6', 'xhigh', 2, 1, true]],
           review: [['claude-opus-5-6', 'xhigh', 2, 1, true]]
         },
@@ -400,7 +400,7 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
 
     // Focus the keyboard bridge button and press Enter via CDP key events
     await evaluate(`document.querySelector('[data-guide-evidence="gpt-6-luna"]').focus()`);
-    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13 });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await evaluate(`new Promise(r => setTimeout(r, 50))`);
 
@@ -431,11 +431,11 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
     const tryCardText = await evaluate(`document.querySelector('[data-model-card="gemini-helium"]').textContent`);
     assert.match(tryCardText, /Available to try/);
     assert.match(tryCardText, /at least 15 independent assignments per model/);
-    assert.doesNotMatch(tryCardText, /0%|0 s/);
+    assert.doesNotMatch(tryCardText, /\b0%|\b0 s\b/);
 
     // 3. Keyboard drill into supporting sessions -> verify suggestions are NOT auto-selected & op:'label' works without rating
     await evaluate(`document.querySelector('[data-control="inspect-model"][data-model="gpt-6-luna"]').focus()`);
-    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13 });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await evaluate(`new Promise(r => setTimeout(r, 40))`);
     assert.equal(await evaluate(`document.activeElement?.id`), 'eval-sessions');
@@ -513,7 +513,7 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
     // Empty evidence card (707 sessions, 0 verified) shows '—' and never fabricates 0% or 0 s
     const emptyCardText = await evaluate(`document.querySelector('[data-model-card="gemini-4-carbon"]').textContent`);
     assert.match(emptyCardText, /707 sessions · 0 verified/);
-    assert.doesNotMatch(emptyCardText, /0%|0 s/);
+    assert.doesNotMatch(emptyCardText, /\b0%|\b0 s\b/);
 
     // Temporarily unavailable + contradictory fast-failure model stays in Models in use with safeguard warning
     const contraCard = await evaluate(`(() => {
