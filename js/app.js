@@ -5137,12 +5137,11 @@
           if (leftInbox || S.isNewSessionMode() || prefs.selectedThreadId !== '__home__' || prefs.activeTab !== 'chat') openHomeTab();
           return;
         }
+        S.requestTabReveal(tid);
         if (!S.isNewSessionMode() && prefs.selectedThreadId === tid && prefs.activeTab === 'chat') {
           markNotificationsCheckedForSession(tid);
-          if (leftInbox) {
-            S.renderChatView(false);
-            S.renderIdeSidebar();
-          }
+          if (leftInbox) S.renderChatView(false);
+          S.renderIdeSidebar();
           return;
         }
         if (S.isSplitViewLayoutActive?.() && (prefs.splitLeftThreadId === tid || prefs.splitRightThreadId === tid)) {
@@ -7371,6 +7370,7 @@
             recentResumeUntil = 0;
             S.ensureEditorTabOpen(pick.id);
             assignSelectedThreadPrefs(pick.id);
+            S.requestTabReveal(pick.id);
             saveJson(STORAGE_KEYS.PREFS, prefs);
             markNotificationsCheckedForSession(pick.id);
             if (prefs.activeTab !== 'chat') switchTab('chat');

@@ -21,6 +21,10 @@ An open session shows **Live** when it has a recorded release and work has settl
 
 Typing a draft leaves the chat box free of automatic model suggestions. In Antigravity and Claude Code, open the model picker or use `/recommend` to compare models on demand.
 
+## Finding the active tab
+
+Select a session tab on desktop to reveal its sidebar row, even if you already have that tab selected. THEO temporarily expands its date section or group and any folded parent. Switching tabs restores your saved folds. Search and filters still apply.
+
 ## Previous 7 days
 
 Desktop and phone show the rest of the rolling seven days after Today and Yesterday. When the live update fills up, THEO automatically loads the remaining sessions from the connected PC in pages of 50. An offline copy can be incomplete. Use History for older or archived sessions. Run `node --test test/recent-tail.test.cjs` to check paging and live updates.

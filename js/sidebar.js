@@ -1079,6 +1079,7 @@
     if (!opts.skipMru) noteActiveEditorTabMru(clean);
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     S.markNotificationsCheckedForSession?.(clean);
+    requestTabReveal(clean);
     if (S.prefs.activeTab !== 'chat') S.switchTab('chat');
     else {
       S.renderChatView?.(true);
@@ -2879,6 +2880,13 @@
   function noteIdeTreeClick() {
     lastIdeTreeClickAt = Date.now();
   }
+  // A tab selection opens only its path in the desktop tree. Keep this out of
+  // saved folds, and scroll just once so live updates never chase the selection.
+  let tabReveal = null;
+  function requestTabReveal(id) {
+    tabReveal = { id, scroll: true, group: '', parent: '' };
+  }
+
   function scrollIdeTreeRowIntoView(sessionId, opts = {}) {
     const cleanSid = String(sessionId || '').trim();
     const treeEl = S.$('ide-sidebar-tree');
@@ -2891,7 +2899,8 @@
         if (String(S.prefs?.selectedThreadId || '').trim() !== cleanSid) return;
       }
       const rowEl = treeEl.querySelector(`.ide-tree-row[data-ide-open-session="${CSS.escape(cleanSid)}"]`);
-      rowEl?.scrollIntoView?.({ block });
+      const target = rowEl || treeEl.querySelector(`[data-local-tab="${CSS.escape(cleanSid)}"]`);
+      target?.scrollIntoView?.({ block });
     };
     if (S.domPatch?.isPointerHeldWithin?.(treeEl)) {
       S.domPatch.runWhenPointerFree(treeEl, 'tree-keep-in-view', () => doScroll(true));
@@ -2953,6 +2962,7 @@
   function toggleSessionGroupCollapsed(groupAct, gId) {
     if (!groupAct || !gId) return;
     const inMobileSess = Boolean(groupAct.closest('#sessions-full-list'));
+    if (!inMobileSess && tabReveal?.group === gId) tabReveal = null;
     const activeQuery = inMobileSess
       ? (S.$('sess-search-input')?.value || '').trim()
       : (S.$('ide-sidebar-search')?.value || '').trim();
@@ -4661,7 +4671,10 @@
         }
         for (const k of sortedKids) fullOrderIds.push(k.id);
       }
-      const collapsed = kids.length > 0 && !opts.forceExpand && isParentSubSessionsCollapsed(root.id);
+      const reveal = opts.tabReveal;
+      const showChild = reveal && !reveal.parentFolded && kids.some(k => k.id === reveal.id);
+      if (showChild) reveal.parent = root.id;
+      const collapsed = kids.length > 0 && !opts.forceExpand && !showChild && isParentSubSessionsCollapsed(root.id);
       let subWorking = 0;
       let subInput = 0;
       let subUnread = 0;
@@ -5195,7 +5208,10 @@
     if (subToggleBtn && subToggleBtn.dataset.subToggle) {
       e.preventDefault();
       e.stopPropagation();
-      toggleParentSubSessions(subToggleBtn.dataset.subToggle);
+      const pid = subToggleBtn.dataset.subToggle;
+      const revealed = tabReveal?.parent === pid && !tabReveal.parentFolded && subToggleBtn.closest('#ide-sidebar-tree');
+      if (revealed) tabReveal.parentFolded = true;
+      toggleParentSubSessions(pid, revealed ? true : null);
       return true;
     }
     if (e.target.closest('#link-parent-close') || e.target === S.$('link-parent-modal')) {
@@ -7981,8 +7997,12 @@
     }
     const prevTreeScrollTop = treeEl.scrollTop;
     treeEl.classList.toggle('is-press-held', treeHeld);
-    const restoreHeldTreeScroll = () => {
+    const finishTreeScroll = () => {
       if (treeHeld && treeEl.scrollTop !== prevTreeScrollTop) treeEl.scrollTop = prevTreeScrollTop;
+      if (tabReveal?.scroll) {
+        tabReveal.scroll = false;
+        scrollIdeTreeRowIntoView(tabReveal.id, { block: 'center' });
+      }
     };
 
     // 1. Accounts & Usage compact VS Code Hub cards + Pending Login + Exception Host Health Cards
@@ -8379,6 +8399,7 @@
     // 3B. Background tasks (Upgrade Plan Phase 2): one status-bar item with a count; a click opens the same list as a
     // popover (#ide-sec-bgtasks, body #ide-sidebar-bgtasks). Pinning a session's tasks still narrows the list.
     const curSelected = isNewSessionMode() ? '__new__' : String(S.prefs.selectedThreadId || '');
+    if (tabReveal && tabReveal.id !== curSelected) tabReveal = null;
     if (secBgTasksEl && sidebarBgEl) {
       let pinnedRow = S.prefs.pinnedBgSessionId
         ? allRows.find((r) => r.id === S.prefs.pinnedBgSessionId)
@@ -8745,7 +8766,7 @@
           : ''
       });
       S.reconcileIdeMicroTip();
-      restoreHeldTreeScroll();
+      finishTreeScroll();
       return;
     }
 
@@ -8799,6 +8820,7 @@
           ? `<button type="button" class="ide-group-act-btn" data-group-act="move-down" data-group-id="${S.esc(g.id)}" data-micro-tip="Move group down (Alt+Down)" aria-label="Move ${S.esc(g.name || 'group')} down">${S.UI_ICONS.arrowDown}</button>`
           : '';
         const orgGrp = organizeSectionRowsOneLevel(gItems, {
+          tabReveal,
           forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive,
           freezeOrder: isIdeTreeFrozen(),
           linkedDraftRow: linkedDraftGroupKey === g.id ? linkedDraftRow : null,
@@ -8828,6 +8850,7 @@
         const { key, name, linked, collapsed } = section;
         const items = applyFrozenIdeOrder(key, section.items, false);
         const org = organizeSectionRowsOneLevel(items, {
+          tabReveal,
           forceExpand: activeFilter || smartFoldActive, freezeOrder: isIdeTreeFrozen(),
           linkedDraftRow: linked, includeOrphanLinkedDraft: Boolean(linked && linkedDraftAllowOrphan)
         });
@@ -8841,9 +8864,16 @@
         if (key === 'recent:pinned') groupSpecs.unshift(spec);
         else groupSpecs.push(spec);
       }
+      if (tabReveal) {
+        const group = groupSpecs.find(spec => spec.items.some(r => r.id === tabReveal.id));
+        if (group) {
+          tabReveal.group = group.key;
+          group.collapsed = false;
+        }
+      }
       reconcileIdeTreeDOM(treeEl, groupSpecs, null, curSelected, null, { localTabs });
       S.reconcileIdeMicroTip();
-      restoreHeldTreeScroll();
+      finishTreeScroll();
       return;
     }
 
@@ -8864,7 +8894,7 @@
         : ''
     });
     S.reconcileIdeMicroTip();
-    restoreHeldTreeScroll();
+    finishTreeScroll();
     });
   }
 
@@ -10934,6 +10964,7 @@
     handleEditorTabKeydown,
     handleEditorTabKeyup,
     noteIdeTreeClick,
+    requestTabReveal,
     scrollIdeTreeRowIntoView
   });
   Object.defineProperties(S, {

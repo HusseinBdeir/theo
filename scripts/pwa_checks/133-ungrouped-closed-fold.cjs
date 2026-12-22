@@ -228,6 +228,54 @@ module.exports = {
       const zeroClosedHasFold = await evalJs(`Boolean(document.querySelector('#sessions-full-list [data-session-group="recent:week"]'))`);
       assert.strictEqual(zeroClosedHasFold, false, '#133 omits date fold when zero closed idle rows exist');
 
+      // Desktop tab navigation reveals just the selected path, including a folded linked child.
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, sessionId);
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 760, deviceScaleFactor: 1, mobile: false }, sessionId);
+      srv.mockStatePayload = { ...snap, generatedAt: Date.now() };
+      await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
+      await sleep(100);
+      const prefs = {
+        activeTab:'chat', composerMode:'reply', selectedThreadId:id(1), openEditorTabs:[1,11,14,15].map(id),
+        collapsedSessionGroups:{'recent:week':true,grp133:true}, collapsedParentSessions:{[id(13)]:true},
+        smartFoldGroups:false, sidebarFilter:'all', sidebarCollapsed:false
+      };
+      const cache = { state:snap, snapshot:snap, threads, updatedAt:Date.now() };
+      await evalJs(`(() => {
+        sessionStorage.removeItem('theo_pinned_nav_v1');
+        localStorage.setItem('theo_remote_prefs_v1',JSON.stringify(${JSON.stringify(prefs)}));
+        localStorage.setItem('theo_remote_cache_v3',JSON.stringify(${JSON.stringify(cache)}));
+      })()`);
+      await cdp.send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` }, sessionId);
+      const tab = n => `#ide-editor-tabs [data-editor-tab-id="${id(n)}"]`;
+      const ready = Date.now() + 6000;
+      while (Date.now() < ready && !(await evalJs(`!!document.querySelector('${tab(14)}')`).catch(() => false))) await sleep(80);
+      const click = async selector => {
+        await evalJs(`document.querySelector('${selector}').click()`);
+        await sleep(120);
+      };
+      const visible = n => evalJs(`(() => {
+        const tree = document.getElementById('ide-sidebar-tree');
+        const row = tree.querySelector('.ide-tree-row.active[data-ide-open-session="${id(n)}"]');
+        const r = row?.getBoundingClientRect(), t = tree.getBoundingClientRect();
+        return !!r && r.height > 0 && r.top >= t.top - 1 && r.bottom <= t.bottom + 1;
+      })()`);
+      const week = '#ide-sidebar-tree .ide-tree-group-btn[data-group-id="recent:week"]';
+      const expanded = () => evalJs(`document.querySelector('${week}').getAttribute('aria-expanded')`);
+      assert.equal(await expanded(),'false');
+      await click(tab(11));
+      assert.ok(await visible(11),'#133 selecting an old tab reveals and scrolls to its row');
+      await click(week);
+      assert.equal(await expanded(),'false');
+      await click(tab(11));
+      assert.ok(await visible(11),'#133 clicking the current tab reveals it again');
+      await click(tab(14));
+      assert.ok(await visible(14),'#133 reveals folded child');
+      await click(tab(15));
+      assert.ok(await visible(15),'#133 reveals named group');
+      assert.equal(await expanded(),'false');
+      const saved = await evalJs("JSON.parse(localStorage.getItem('theo_remote_prefs_v1'))");
+      assert.ok(saved.collapsedSessionGroups.grp133 && saved.collapsedSessionGroups['recent:week'] && saved.collapsedParentSessions[id(13)]);
+
       console.log('[PASS] Adversarial #133: date sections, family placement, local folds and filter bypass');
     } finally {
       srv.mockStatePayload = prevState;
