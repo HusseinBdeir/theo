@@ -30274,3 +30274,26 @@ html[data-theme="light"].phone-home #sessions-full-list .sess-bgtask-pill.is-run
 html[data-theme="light"].phone-home #sessions-full-list .sess-bgtask-pill.is-silent .sess-bgtask-pill-txt {
   color:color-mix(in srgb,var(--amber) 55%,var(--text-heading));
 }
+
+/* A single task or worker button can sit beside both lines of a crowded row, so eight complete rows fit at 390 px.
+   Requests, several controls and the count of workers waiting for an answer keep the full supporting line. */
+.phone-home #sessions-full-list .session-card { padding-block:5px 6px; }
+.phone-home #sessions-full-list .session-card:has(> .sess-sub-row > :is(.sess-bgtask-pill,.sess-sub-toggle):nth-child(2):last-child) {
+  grid-template-columns:minmax(0,1fr) auto auto;
+}
+.phone-home #sessions-full-list .session-card:has(> .sess-sub-row > :is(.sess-bgtask-pill,.sess-sub-toggle):nth-child(2):last-child) .sess-right { grid-column:3; }
+.phone-home #sessions-full-list .session-card:has(> .sess-sub-row > :is(.sess-bgtask-pill,.sess-sub-toggle):nth-child(2):last-child) .sess-sub-row { display:contents; }
+.phone-home #sessions-full-list .session-card:has(> .sess-sub-row > :is(.sess-bgtask-pill,.sess-sub-toggle):nth-child(2):last-child) .sess-meta-text {
+  grid-row:2; grid-column:1; padding-inline-start:15px; min-width:0;
+}
+.phone-home #sessions-full-list .session-card:has(> .sess-sub-row > :is(.sess-bgtask-pill,.sess-sub-toggle):nth-child(2):last-child) :is(.sess-bgtask-pill,.sess-sub-toggle) {
+  grid-row:1 / span 2; grid-column:2; max-width:min(32vw,10em); margin:0; min-width:44px;
+}
+.phone-home #sessions-full-list .session-card:has(> .sess-sub-row > :is(.sess-bgtask-pill,.sess-sub-toggle):nth-child(2):last-child) .sess-bgtask-pill.is-silent { max-width:12em; }
+
+/* Every Stop on a phone, and the task controls beside it, is a full 44 px target: the Tasks panel, the live strip
+   above the composer, Jobs and a worker card in the conversation. A stop on its way is shown as busy. */
+.phone-home :is(#bg-tasks-popover, #chat-live-bgtasks, #phone-jobs, #view-chat .vs-subagents-stack) :is(button[data-bg-act], .bg-popover-head-btns > button, .pulse-bgtask-btns > button) {
+  min-width:44px; min-height:44px;
+}
+[data-bg-act^="stop"][aria-busy="true"] { opacity:.6; cursor:progress; }

@@ -4853,14 +4853,91 @@
     return peek && peek.at ? peek : null;
   }
 
+  // A stop is final only when the PC running the task answers that it stopped it. A refusal, a timeout, a missing
+  // live link or a bare acknowledgement leaves the task as it was and says which. On a phone the command goes over a
+  // live link or not at all, so it can never wait in a queue and stop work later.
+  function bgStopOutcome(res, subAction) {
+    if (res && res.ok !== false && res.mode === 'quarantined') return { ok: true };
+    const { reply, answered } = S.readDirectPcReply ? S.readDirectPcReply(res) : { reply: {}, answered: false };
+    if (res && res.ok !== false && answered && reply?.ok === true && reply.subAction === subAction) return { ok: true };
+    if (!res || res.ok === false) {
+      if (res?.timedOut) return { ok: false, unconfirmed: true };
+      if (res?.mode === 'no_live_link') return { ok: false, unreachable: true };
+      return { ok: false, error: String(reply?.error || res?.error || '').trim().replace(/\.$/, '') };
+    }
+    return { ok: false, unconfirmed: true, queued: res.mode === 'cloud' || Boolean(reply?.queued) };
+  }
+
+  function bgStopFailureText(outcome, what) {
+    if (outcome.unreachable) return `Could not reach the PC to stop ${what}. Nothing was queued. Reconnect, refresh the task list and try again.`;
+    if (outcome.queued) return `The stop of ${what} is queued for the PC. It shows as stopped once the PC confirms.`;
+    if (outcome.unconfirmed) return `The PC has not confirmed the stop of ${what}. Refresh the task list to check before trying again.`;
+    return `Could not stop ${what}${outcome.error ? `: ${outcome.error}` : ''}. It is still listed as running.`;
+  }
+
+  // While a stop is on its way, its buttons cannot be pressed again. A redraw may bring them back; the shared guard in
+  // app.js still refuses a second stop for the same conversation until this one is answered.
+  function markBgStopBusy(sessionId, taskId, busy) {
+    const ids = new Set([taskId, String(taskId || '').split('/').pop()].filter(Boolean));
+    const sel = busy ? '[data-bg-act^="stop"][data-sess-id]' : '[data-stop-busy]';
+    for (const b of document.querySelectorAll(sel)) {
+      if (b.dataset.sessId !== sessionId) continue;
+      if (busy) {
+        if (taskId && (b.dataset.bgAct !== 'stop-task' || !ids.has(b.dataset.taskId))) continue;
+        b.disabled = true;
+        b.dataset.stopBusy = '1';
+        b.setAttribute('aria-busy', 'true');
+      } else {
+        b.disabled = false;
+        delete b.dataset.stopBusy;
+        b.removeAttribute('aria-busy');
+      }
+    }
+  }
+
+  function bgTaskLabel(row, taskId) {
+    const shortId = String(taskId).split('/').pop();
+    const lists = [row?.bgTasks, row?.backgroundTasks, S.threadsCache[row?.id]?.backgroundTasks];
+    const task = lists.flatMap((l) => (Array.isArray(l) ? l : [])).find((t) => t && (t.id === taskId || t.fullId === taskId || t.id === shortId));
+    const name = String(task?.summary || '').trim();
+    return name ? `"${name.length > 60 ? `${name.slice(0, 59)}…` : name}"` : `background task ${shortId || taskId}`;
+  }
+
   async function cancelSingleBgTask(sessionId, taskId, provider = '') {
     if (!sessionId || !taskId) return;
-    const now = Date.now();
-    S.locallyCancelledBgTasks.set(`${sessionId}:${taskId}`, now);
     const shortId = String(taskId).split('/').pop();
-    if (shortId) S.locallyCancelledBgTasks.set(`${sessionId}:${shortId}`, now);
     const row = (S.appState?.rows || []).find((r) => r.id === sessionId);
-    for (const list of [row?.bgTasks, row?.backgroundTasks]) {
+    const what = bgTaskLabel(row, taskId);
+    markBgStopBusy(sessionId, taskId, true);
+    let res = null;
+    try {
+      res = await S.dispatchRemoteCommand({
+        type: 'sessionAction',
+        action: 'cancelBgTask',
+        subAction: 'cancelBgTask',
+        id: sessionId,
+        sessionId,
+        taskId,
+        provider: provider || row?.provider || 'antigravity',
+        ...(row?.deviceId ? { targetDeviceId: row.deviceId } : {}),
+        ...(S.isPhoneHome?.() ? { liveOnly: true } : {})
+      });
+    } catch (err) {
+      res = { ok: false, error: String(err?.message || '') };
+    } finally {
+      markBgStopBusy(sessionId, taskId, false);
+    }
+    const outcome = bgStopOutcome(res, 'cancelBgTask');
+    if (!outcome.ok) {
+      S.showToast(bgStopFailureText(outcome, what));
+      return;
+    }
+    // The rows may have been replaced while the PC answered: mark the stopped task on the current ones.
+    const now = Date.now();
+    const cur = (S.appState?.rows || []).find((r) => r.id === sessionId) || row;
+    S.locallyCancelledBgTasks.set(`${sessionId}:${taskId}`, now);
+    if (shortId) S.locallyCancelledBgTasks.set(`${sessionId}:${shortId}`, now);
+    for (const list of [cur?.bgTasks, cur?.backgroundTasks]) {
       if (!Array.isArray(list)) continue;
       for (const t of list) {
         if (t && (t.id === taskId || t.fullId === taskId || t.id === shortId)) {
@@ -4868,12 +4945,12 @@
         }
       }
     }
-    if (row) {
+    if (cur) {
       const mergedList = [
-        ...(Array.isArray(row.bgTasks) ? row.bgTasks : []),
-        ...(Array.isArray(row.backgroundTasks) ? row.backgroundTasks : [])
+        ...(Array.isArray(cur.bgTasks) ? cur.bgTasks : []),
+        ...(Array.isArray(cur.backgroundTasks) ? cur.backgroundTasks : [])
       ];
-      row.bgRunningCount = mergedList.filter((t) => t && t.state === 'running').length;
+      cur.bgRunningCount = mergedList.filter((t) => t && t.state === 'running').length;
     }
     const td = S.threadsCache[sessionId];
     if (td && Array.isArray(td.backgroundTasks)) {
@@ -4885,24 +4962,41 @@
     }
     S.persistCache();
     S.renderAll();
-    await S.dispatchRemoteCommand({
-      type: 'sessionAction',
-      action: 'cancelBgTask',
-      subAction: 'cancelBgTask',
-      id: sessionId,
-      sessionId,
-      taskId,
-      provider: provider || row?.provider || 'antigravity'
-    });
-    S.showToast(`Stopped background task ${shortId || taskId}`);
+    S.showToast(`Stopped ${what}`);
   }
 
   async function cancelAllSessionBgTasks(sessionId, provider = '') {
     if (!sessionId) return;
-    const now = Date.now();
     const row = (S.appState?.rows || []).find((r) => r.id === sessionId);
+    const title = String(row?.title || '').trim();
+    const what = `the running tasks in ${title ? `"${title.length > 60 ? `${title.slice(0, 59)}…` : title}"` : 'this conversation'}`;
+    markBgStopBusy(sessionId, null, true);
+    let res = null;
+    try {
+      res = await S.dispatchRemoteCommand({
+        type: 'sessionAction',
+        action: 'cancelAllBgTasks',
+        subAction: 'cancelAllBgTasks',
+        id: sessionId,
+        sessionId,
+        provider: provider || row?.provider || 'antigravity',
+        ...(row?.deviceId ? { targetDeviceId: row.deviceId } : {}),
+        ...(S.isPhoneHome?.() ? { liveOnly: true } : {})
+      });
+    } catch (err) {
+      res = { ok: false, error: String(err?.message || '') };
+    } finally {
+      markBgStopBusy(sessionId, null, false);
+    }
+    const outcome = bgStopOutcome(res, 'cancelAllBgTasks');
+    if (!outcome.ok) {
+      S.showToast(bgStopFailureText(outcome, what));
+      return;
+    }
+    const now = Date.now();
+    const cur = (S.appState?.rows || []).find((r) => r.id === sessionId) || row;
     const td = S.threadsCache[sessionId];
-    for (const list of [row?.bgTasks, row?.backgroundTasks, td?.backgroundTasks]) {
+    for (const list of [cur?.bgTasks, cur?.backgroundTasks, td?.backgroundTasks]) {
       if (!Array.isArray(list)) continue;
       for (const t of list) {
         if (t && t.state === 'running') {
@@ -4912,18 +5006,10 @@
         }
       }
     }
-    if (row) row.bgRunningCount = 0;
+    if (cur) cur.bgRunningCount = 0;
     S.persistCache();
     S.renderAll();
-    await S.dispatchRemoteCommand({
-      type: 'sessionAction',
-      action: 'cancelAllBgTasks',
-      subAction: 'cancelAllBgTasks',
-      id: sessionId,
-      sessionId,
-      provider: provider || row?.provider || 'antigravity'
-    });
-    S.showToast('Stopped all running background tasks');
+    S.showToast(`Stopped ${what}`);
   }
 
   function renderPulseBgTasksSection() {
