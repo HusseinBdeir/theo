@@ -28333,17 +28333,24 @@ async function main() {
               workload: 'none', hostId: hostId67, status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order']
             };
           }
-          await window.__theoTestWs.readModelGuide({
-            connMode: 'local',
-            localBridgeBase: location.origin,
-            get localWsDevice() { return window.__theoTestWs.getState()?.device || { id: hostId67, name: hostId67, online: true }; },
-            get prefs() { return api67.getPrefs(); },
-            get appState() { return window.__theoTestWs.getState(); },
-            authFetchLocal: async () => new Response(JSON.stringify({
-              ok: true,
-              guide: { version: 1, at: ts67 / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [], models: models67, tasks: tasks67, decisionVersion: 2, decisions: decisions67, restrictions: {} }
-            }))
-          });
+          const seedSurf2Guide = async () => {
+            const tsNow = Date.now();
+            const refreshedDecisions = Object.fromEntries(
+              Object.entries(decisions67).map(([k, d]) => [k, { ...d, decisionAtMs: tsNow - 500 }])
+            );
+            await window.__theoTestWs.readModelGuide({
+              connMode: 'local',
+              localBridgeBase: location.origin,
+              get localWsDevice() { return window.__theoTestWs.getState()?.device || { id: hostId67, name: hostId67, online: true }; },
+              get prefs() { return api67.getPrefs(); },
+              get appState() { return window.__theoTestWs.getState(); },
+              authFetchLocal: async () => new Response(JSON.stringify({
+                ok: true,
+                guide: { version: 1, at: tsNow / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [], models: models67, tasks: tasks67, decisionVersion: 2, decisions: refreshedDecisions, restrictions: {} }
+              }))
+            });
+          };
+          await seedSurf2Guide();
           window.__theoLastQuarantinedCmd = null;
           window.__xss67 = 0;
           const inp = document.getElementById('composer-input');
@@ -28455,6 +28462,59 @@ async function main() {
           const cmdPaletteOpenedCard = Boolean(cardEl && !cardEl.hidden);
           document.querySelector('#composer-recommend-card [data-rec-card-dismiss]')?.click();
 
+          // Revalidate cached lastComposerRecResult & applyModelRecommendation provenance before applying:
+          // (a) Previously offered suggestion & pointer-deferred lastComposerRecResult must not overwrite a manual model choice
+          inp.value = '/recommend /plan VAT ledger migration architecture audit';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 35));
+          const cachedBeforeManual = api67.recommendAccountAndModel({ promptText: inp.value });
+          document.getElementById('composer-model-btn')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          cardEl?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+          document.querySelector('#model-picker-body [data-select-model-combo="claude-sonnet-5-5:medium"]')?.click();
+          const manualPillBeforeStaleClick = document.getElementById('composer-model-label')?.textContent?.trim() || '';
+          window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+          document.querySelector('#composer-recommend-card [data-rec-card-apply="primary"]')?.click();
+          const staleSelectionToast =
+            Array.from(document.querySelectorAll('#toast-stack .toast')).pop()?.textContent || '';
+          const directStaleApply = api67.applyModelRecommendation(cachedBeforeManual);
+          await new Promise((r) => setTimeout(r, 30));
+          const manualPillPreservedOnStaleApply =
+            (document.getElementById('composer-model-label')?.textContent?.trim() || '') === manualPillBeforeStaleClick &&
+            /Sonnet/i.test(manualPillBeforeStaleClick) &&
+            directStaleApply?.applied === false &&
+            directStaleApply?.staleRecommendation === true &&
+            directStaleApply?.staleReason === 'selection_changed';
+
+          // (b) Stale cached recommendation rejected after silent draft mutation to unscoped training work, and after host offline
+          inp.value = '/recommend /plan VAT ledger migration architecture audit';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 35));
+          inp.value = 'Fine tune Llama 3 on VAT ledger support tickets';
+          document.querySelector('#composer-recommend-card [data-rec-card-apply="primary"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const pillPreservedOnStaleDraft =
+            (document.getElementById('composer-model-label')?.textContent?.trim() || '') === manualPillBeforeStaleClick &&
+            Boolean(cardEl && !cardEl.hidden && /Workload Required/i.test(cardEl.textContent || ''));
+
+          inp.value = '/recommend /plan VAT ledger migration architecture audit';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('chat-composer-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 35));
+          const stOfflineCheck = window.__theoTestWs.getState();
+          if (stOfflineCheck?.device) stOfflineCheck.device.online = false;
+          if (Array.isArray(stOfflineCheck?.devices) && stOfflineCheck.devices[0]) stOfflineCheck.devices[0].online = false;
+          document.querySelector('#composer-recommend-card [data-rec-card-apply="primary"]')?.click();
+          await new Promise((r) => setTimeout(r, 30));
+          const pillPreservedOnHostOffline =
+            (document.getElementById('composer-model-label')?.textContent?.trim() || '') === manualPillBeforeStaleClick;
+          if (stOfflineCheck?.device) stOfflineCheck.device.online = true;
+          if (Array.isArray(stOfflineCheck?.devices) && stOfflineCheck.devices[0]) stOfflineCheck.devices[0].online = true;
+          await seedSurf2Guide();
+          document.querySelector('#composer-recommend-card [data-rec-card-dismiss]')?.click();
+
           // Now verify "Send as prompt" escape hatch actually dispatches
           inp.value = 'which model should I use for this VAT migration?';
           inp.dispatchEvent(new Event('input', { bubbles: true }));
@@ -28485,6 +28545,10 @@ async function main() {
             closedAfterHealthyAcctPick,
             cmdOnHealthyPick,
             cmdPaletteOpenedCard,
+            manualPillPreservedOnStaleApply,
+            staleSelectionToast,
+            pillPreservedOnStaleDraft,
+            pillPreservedOnHostOffline,
             cmdAfterSendAnyway
           };
         })()`);
@@ -28507,6 +28571,10 @@ async function main() {
         assert.strictEqual(surf2.closedAfterHealthyAcctPick, true);
         assert.strictEqual(surf2.cmdOnHealthyPick, null);
         assert.strictEqual(surf2.cmdPaletteOpenedCard, true, 'Command Palette Recommend item must open #composer-recommend-card');
+        assert.strictEqual(surf2.manualPillPreservedOnStaleApply, true, 'Stale cached recommendation must preserve manual model choice');
+        assert.ok(/Recommendation expired or context changed/.test(surf2.staleSelectionToast), surf2.staleSelectionToast);
+        assert.strictEqual(surf2.pillPreservedOnStaleDraft, true, 'Stale cached recommendation must reject after draft shift to unscoped restricted work');
+        assert.strictEqual(surf2.pillPreservedOnHostOffline, true, 'Stale cached recommendation must reject after host goes offline');
         assert.strictEqual(surf2.cmdAfterSendAnyway?.type, 'send', 'Send as prompt must dispatch the prompt');
 
         // Typing must leave model recommendations closed, including the former mismatch triggers.
@@ -28986,26 +29054,75 @@ async function main() {
             inp.value = '/plan VAT FIFO ledger architecture audit';
             inp.dispatchEvent(new Event('input', { bubbles: true }));
           }
+          const api = window.__theoTestWs.getModelRecommenderApi();
+          const ts69 = Date.now();
+          const models69 = {
+            'gemini-4-carbon': { provider: 'gemini', rates: null },
+            'claude-opus-5-5': { provider: 'claude', rates: null }
+          };
+          const tasks69 = {};
+          const decisions69 = {};
+          for (const k of ['code', 'systems', 'ui', 'visual', 'quick', 'reason', 'review']) {
+            const useClaude = k === 'systems' || k === 'reason';
+            const m = useClaude ? 'claude-opus-5-5' : 'gemini-4-carbon';
+            const p = useClaude ? 'claude' : 'antigravity';
+            const eff = useClaude ? 'xhigh' : 'high';
+            tasks69[k] = [[m, eff, 2, 1, true]];
+            const cand = { model: m, provider: p, effort: eff, confidence: 'compared', evidence: [] };
+            decisions69[k] = {
+              schemaVersion: 2,
+              policyVersion: 1,
+              task: k,
+              decisionAtMs: ts69 - 500,
+              workload: 'none',
+              hostId: 'host-69',
+              status: 'ok',
+              best: cand,
+              bestAvailable: cand,
+              reasonCodes: ['quality_order']
+            };
+          }
+          await window.__theoTestWs.readModelGuide({
+            connMode: 'local',
+            localBridgeBase: location.origin,
+            get localWsDevice() { return window.__theoTestWs.getState()?.device || { id: 'host-69', name: 'Workstation', online: true }; },
+            get prefs() { return api.getPrefs(); },
+            get appState() { return window.__theoTestWs.getState(); },
+            authFetchLocal: async () => new Response(JSON.stringify({
+              ok: true,
+              guide: {
+                version: 1, at: ts69 / 1000, missing: [], gaps: [], checked: {}, changes: [], scores: [],
+                models: models69, tasks: tasks69, decisionVersion: 2, decisions: decisions69, restrictions: {}
+              }
+            }))
+          });
           document.getElementById('composer-model-btn')?.click();
           await new Promise((r) => setTimeout(r, 45));
 
           const existingStatusText = document.querySelector('#model-picker-accounts .vs-model-session-acct-txt')?.textContent?.trim() || '';
-          const newChatRecText = document.querySelector('#model-picker-accounts [data-picker-newchat-rec]')?.textContent?.trim() || '';
+          const noParallelPickerNewChatBtn = !document.querySelector('#model-picker-accounts [data-picker-newchat-rec]');
 
-          // PIN lock negative guard on account pill, newchat rec, and family btn
+          // PIN lock negative guard on account pill and family btn inside #model-picker-popover
           const pinOverlay = document.getElementById('pin-overlay');
           if (pinOverlay) pinOverlay.hidden = false;
           const beforePinPill = document.getElementById('composer-model-label')?.textContent?.trim() || '';
           document.querySelector('#model-picker-accounts [data-picker-select-account="antigravity:work69@example.com"]')?.click();
           document.querySelector('#model-picker-body .vs-model-family-btn[data-select-ai-model="gemini-4-hydrogen"]')?.click();
-          document.querySelector('#model-picker-accounts [data-picker-newchat-rec]')?.click();
+          await new Promise((r) => setTimeout(r, 25));
+          if (pinOverlay) pinOverlay.hidden = true;
+
+          // Open shared recommendation card via Pools button -> test PIN lock on New Chat -> apply New Chat carrying draft
+          document.getElementById('btn-model-picker-recommend')?.click();
+          await new Promise((r) => setTimeout(r, 35));
+          const sharedNewChatLabel = document.querySelector('#composer-recommend-card [data-rec-card-apply="primary"]')?.textContent?.trim() || '';
+          if (pinOverlay) pinOverlay.hidden = false;
+          document.querySelector('#composer-recommend-card [data-rec-card-apply="primary"]')?.click();
           await new Promise((r) => setTimeout(r, 25));
           const afterPinThread = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '';
           const afterPinPill = document.getElementById('composer-model-label')?.textContent?.trim() || '';
           if (pinOverlay) pinOverlay.hidden = true;
 
-          // Click + New chat on ... -> switches to __new__ and carries draft
-          document.querySelector('#model-picker-accounts [data-picker-newchat-rec]')?.click();
+          document.querySelector('#composer-recommend-card [data-rec-card-apply="primary"]')?.click();
           await new Promise((r) => setTimeout(r, 45));
           const afterRecNewThread = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').selectedThreadId || '';
           const afterRecDraft = document.getElementById('composer-input')?.value || '';
@@ -29048,7 +29165,6 @@ async function main() {
           st.rows = st.rows.filter((r) => r.id !== 'p69-busy-cl');
 
           // Low-headroom tie-break in resolveBestOpusPoolRoute (both <8% -> higher % wins)
-          const api = window.__theoTestWs.getModelRecommenderApi();
           const savedAgy = st.providers.antigravity.accounts;
           const savedCl = st.providers.claude.accounts;
           st.providers.antigravity.accounts = [{ id: 'a-tie', active: true, available: true, account: { email: 'a@example.com', plan: 'Google AI Pro' }, usage: { allLimits: [{ key: '3p-weekly', pool: '3p', pct: 97, reset: Date.now() + 86400000 }] } }];
@@ -29070,7 +29186,8 @@ async function main() {
 
           return {
             existingStatusText,
-            newChatRecText,
+            noParallelPickerNewChatBtn,
+            sharedNewChatLabel,
             afterPinThread,
             beforePinPill,
             afterPinPill,
@@ -29086,7 +29203,8 @@ async function main() {
         })()`);
 
         assert.ok(p69ExistingAndGuards.existingStatusText.includes('Personal · AGY · Gemini 18% left'), p69ExistingAndGuards.existingStatusText);
-        assert.ok(p69ExistingAndGuards.newChatRecText.startsWith('+ New chat on hb22 · Claude'), p69ExistingAndGuards.newChatRecText);
+        assert.strictEqual(p69ExistingAndGuards.noParallelPickerNewChatBtn, true, 'Parallel local picker recommendation button must not render');
+        assert.strictEqual(p69ExistingAndGuards.sharedNewChatLabel, 'New Chat', p69ExistingAndGuards.sharedNewChatLabel);
         assert.strictEqual(p69ExistingAndGuards.afterPinThread, 'p69-existing-agy');
         assert.strictEqual(p69ExistingAndGuards.afterPinPill, p69ExistingAndGuards.beforePinPill);
         assert.strictEqual(p69ExistingAndGuards.afterRecNewThread, '__new__');

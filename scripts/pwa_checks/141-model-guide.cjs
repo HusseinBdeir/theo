@@ -222,15 +222,35 @@ module.exports = {
           const s = String(url);
           requestedUrls.push(s);
           const u = new URL(s);
-          if (s.includes('sentinel') || /Llama|tickets|inference/i.test(s) || init?.body) {
+          const method = String(init?.method || 'GET').toUpperCase();
+          if (method !== 'GET' || init?.body != null || u.origin !== location.origin) {
+            throw new Error('Invalid method, origin, or body on guide fetch: ' + method + ' ' + s);
+          }
+          if (s.includes('sentinel') || /Llama|tickets|inference/i.test(s)) {
             throw new Error('Draft leaked to guide');
           }
           if (u.pathname === '/api/model-guide') {
-            for (const [k, v] of u.searchParams.entries()) {
-              if (k !== 'workload' || !['none', 'llm-training', 'llm-pretraining', 'specialized-kernels'].includes(v)) {
-                throw new Error('Unexpected query parameter on /api/model-guide: ' + k + '=' + v);
-              }
+            const keys = [...u.searchParams.keys()];
+            if (keys.length > 1 || (keys.length === 1 && keys[0] !== 'workload')) {
+              throw new Error('Unexpected query parameters on /api/model-guide: ' + u.search);
             }
+            const qWl = u.searchParams.get('workload');
+            if (qWl !== null && !['llm-training', 'llm-pretraining', 'specialized-kernels'].includes(qWl)) {
+              throw new Error('Unpermitted workload parameter on /api/model-guide: ' + qWl);
+            }
+            const expectedHref = qWl === null
+              ? location.origin + '/api/model-guide'
+              : location.origin + '/api/model-guide?workload=' + qWl;
+            if (u.href !== expectedHref) {
+              throw new Error('Non-canonical /api/model-guide URL: ' + u.href);
+            }
+          } else if (u.pathname === '/api/file-preview') {
+            const expectedLegacy = location.origin + '/api/file-preview?path=Reports%2Ftheo-models%2Fcurrent.json&workspaceId=theo-memory';
+            if (u.href !== expectedLegacy) {
+              throw new Error('Unexpected /api/file-preview URL: ' + u.href);
+            }
+          } else {
+            throw new Error('Unexpected guide endpoint: ' + u.pathname);
           }
           if (responder) return responder(u, init);
           const wl = u.searchParams.get('workload') || 'none';
@@ -549,6 +569,81 @@ module.exports = {
           okMissingDecHostRejected && okMissingClientHostRejected && okWrongHostRejected && offlineRejected
         );
 
+        // 8.5. Revalidate recommendation provenance against current host, scope, draft/selection, and fresh shared choice
+        const st141 = window.__theoTestWs.getState();
+        const savedProvs141 = st141 ? st141.providers : undefined;
+        try {
+          if (st141 && !api.getSignedInProviderAccounts('antigravity').length) {
+            st141.providers = {
+              ...(st141.providers || {}),
+              antigravity: {
+                active: true,
+                available: true,
+                account: { email: 'prov141@example.com', available: true, plan: 'Google AI Pro' },
+                accounts: [{
+                  id: 'antigravity:prov141@example.com',
+                  active: true,
+                  available: true,
+                  account: { email: 'prov141@example.com', available: true, plan: 'Google AI Pro' },
+                  usage: { allLimits: [{ key: 'gemini-weekly', pool: 'gemini', pct: 20, reset: Date.now() + 86400000 }] }
+                }]
+              }
+            };
+          }
+          desk.online = true;
+          await read(transportForDesk(desk), 'none');
+          composer.value = 'Redesign UI layout — sentinel 141';
+          const offeredUi = api.recommendAccountAndModel({ promptText: composer.value });
+          const hasOffered = Boolean(offeredUi.recommended && offeredUi.provenance?.hostId === 'desk-141');
+
+          // (a) Draft mutation invalidates cached recommendation
+          composer.value = 'Fine tune Llama 3 on support tickets — sentinel 141';
+          const rejDraft = api.applyModelRecommendation(offeredUi);
+          composer.value = 'Redesign UI layout — sentinel 141';
+
+          // (b) Workload scope change invalidates cached recommendation
+          select(pickerWl, 'llm-training');
+          const rejScope = api.applyModelRecommendation(offeredUi);
+          select(pickerWl, '');
+
+          // (c) Host going offline invalidates cached recommendation
+          desk.online = false;
+          const rejOffline = api.applyModelRecommendation(offeredUi);
+          desk.online = true;
+
+          // (d) Underlying guide refreshing to a different bestAvailable invalidates previously offered suggestion
+          await read(transportForDesk(desk), 'none');
+          const offeredUi2 = api.recommendAccountAndModel({ promptText: composer.value });
+          const shiftedGuide = freshNone();
+          shiftedGuide.decisions.ui = {
+            ...shiftedGuide.decisions.ui,
+            bestAvailable: { model: 'gemini-4-hydrogen', provider: 'antigravity', effort: 'xhigh', confidence: 'role-only', evidence: [] }
+          };
+          await read(transportForDesk(desk, () => new Response(JSON.stringify({ ok: true, guide: shiftedGuide }))), 'none');
+          const rejShifted = api.applyModelRecommendation(offeredUi2);
+
+          // (e) Underlying guide expiring (>120s) invalidates previously offered suggestion
+          const expGuide = withHost(v2NoneGuide, 'desk-141', Date.now() - 119350);
+          await read(transportForDesk(desk, () => new Response(JSON.stringify({ ok: true, guide: expGuide }))), 'none');
+          const offeredNearExp = api.recommendAccountAndModel({ promptText: composer.value });
+          await new Promise(r => setTimeout(r, 750));
+          const rejExpired = api.applyModelRecommendation(offeredNearExp);
+
+          check.staleProvenanceGuard = Boolean(
+            hasOffered &&
+            rejDraft?.applied === false && rejDraft?.staleRecommendation === true && rejDraft?.staleReason === 'draft_changed' &&
+            rejScope?.applied === false && rejScope?.staleRecommendation === true && rejScope?.staleReason === 'scope_changed' &&
+            rejOffline?.applied === false && rejOffline?.staleRecommendation === true && rejOffline?.staleReason === 'host_offline' &&
+            rejShifted?.applied === false && rejShifted?.staleRecommendation === true && rejShifted?.staleReason === 'shared_choice_changed' &&
+            rejExpired?.applied === false && rejExpired?.staleRecommendation === true && rejExpired?.staleReason === 'guide_expired'
+          );
+        } finally {
+          desk.online = true;
+          select(pickerWl, '');
+          composer.value = sentinelDraft;
+          if (st141) st141.providers = savedProvs141;
+        }
+
         // 9. Non-mutation of draft, model, account, and storage
         check.draftPreserved = composer.value === sentinelDraft &&
           ($('composer-model-label')?.textContent || '') === beforeModel &&
@@ -573,7 +668,8 @@ module.exports = {
       'open', 'v2Endpoint', 'v2Status', 'noParallelPickerEngine', 'v2Systems', 'v2QuickQuota',
       'v2VisualUiReason', 'v2ScopedWorkloads', 'v2Restrictions', 'v2Benchmarks',
       'pickerShared', 'responsiveLayout', 'trainingDraftGuard', 'wsHostAndOffline',
-      'limitedV2NeverVerified', 'legacyHourlyFallback', 'freshnessRules', 'strictLiveV2', 'draftPreserved'
+      'limitedV2NeverVerified', 'legacyHourlyFallback', 'freshnessRules', 'strictLiveV2',
+      'staleProvenanceGuard', 'draftPreserved'
     ]) {
       assert.strictEqual(result[k], true, '#141 model guide ' + k + ': ' + JSON.stringify(result));
     }

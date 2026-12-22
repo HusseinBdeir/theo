@@ -1302,7 +1302,14 @@
     initPerformance();
     if (S.isHeadlessBrowser) S.testModelGuide = readGuide;
     guideTask.onchange = () => guideSelect();
-    if (guideWorkloadSel) guideWorkloadSel.onchange = () => readGuide(S, guideWorkloadSel.value);
+    if (guideWorkloadSel) {
+      guideWorkloadSel.onchange = () => {
+        const chosen = normalizeWorkloadScope(guideWorkloadSel.value, '');
+        pickerWorkloadChoice = { draftText: String(S.$('composer-input')?.value || '').trim(), workload: chosen };
+        if (pickerWorkload) pickerWorkload.value = effectivePickerWorkload();
+        readGuide(S, guideWorkloadSel.value);
+      };
+    }
     guidePeer.onchange = guideCompare;
   }
   // What a provider name means to this app (the same rule as theo-hub compat/provider-capabilities.cjs).
@@ -4699,7 +4706,16 @@
           expiringSoonHours: pool.expiringSoonHours,
           switchBlockedByBusy,
           switchDeferredByBusy,
-          switchMode: isStandby ? (startsInOwnFolder ? 'own_folder' : 'stage_on_send') : 'none'
+          switchMode: isStandby ? (startsInOwnFolder ? 'own_folder' : 'stage_on_send') : 'none',
+          ...(rec?.offerContext
+            ? {
+                poolOfferContext: Object.freeze({
+                  context: rec.offerContext,
+                  hadSharedProvenance: Boolean(rec.provenance),
+                  sharedProvenance: rec.provenance || null
+                })
+              }
+            : {})
         });
       }
     }
@@ -7304,11 +7320,99 @@
     return catalog.find((m) => norm(m.id) === target || norm(m.cliModel) === target) || null;
   }
 
+  function buildAttachmentProvenanceSig(list) {
+    if (!Array.isArray(list) || !list.length) return '';
+    return list
+      .map((a) => {
+        if (!a || typeof a !== 'object') return '?';
+        return `${String(a.kind || '')}:${String(a.name || '')}:${Number(a.size || 0)}:${String(a.repo || a.id || '')}`;
+      })
+      .join('|');
+  }
+
+  function captureRecommendationContextSig() {
+    const domDraft = String(S.$('composer-input')?.value || '');
+    const attachmentsSig = buildAttachmentProvenanceSig(S.composerAttachments);
+    const curIsNew = typeof S.isNewSessionMode === 'function' ? Boolean(S.isNewSessionMode()) : isDraftOrHomeComposer();
+    const tid = String(S.prefs?.selectedThreadId || '').trim();
+    const activeRow = !curIsNew && tid ? (S.appState?.rows || []).find((r) => r && r.id === tid) || null : null;
+    const composerMode = String(S.prefs?.composerMode || '').trim();
+    const curProv = curIsNew
+      ? S.sessionProviderOf(S.newSessionProviderOfMode(composerMode) || 'antigravity')
+      : S.liveProviderOf(activeRow?.provider);
+    const curCfg = curProv && curProv !== REFUSED_PROVIDER
+      ? getEffectiveSessionModelConfig(activeRow, curProv, curIsNew)
+      : null;
+    const draftOv = S.newDraftModelOverride;
+    const draftOvSig = draftOv && typeof draftOv === 'object'
+      ? `${draftOv.provider || ''}:${draftOv.modelId || ''}:${draftOv.customModel || ''}:${draftOv.effort || ''}:${draftOv.autoPrestaged ? '' : (draftOv.accountId || '')}`
+      : '';
+    const threadCfg = !curIsNew && tid ? S.prefs?.threadModelConfig?.[tid] : null;
+    const threadCfgSig = threadCfg && typeof threadCfg === 'object'
+      ? `${threadCfg.provider || ''}:${threadCfg.modelId || ''}:${threadCfg.customModel || ''}:${threadCfg.effort || ''}:${threadCfg.accountId || ''}`
+      : '';
+    const selModels = S.prefs?.selectedModelByProvider || {};
+    const selEffs = S.prefs?.selectedThinkingEffort || {};
+    const expModels = S.prefs?.modelSelectionExplicit || {};
+    const expEffs = S.prefs?.effortSelectionExplicit || {};
+    const defaultsSig = ACCOUNT_PROVIDERS
+      .map((p) => `${p}=${selModels[p] || ''}:${selEffs[p] || ''}:${expModels[p] ? 1 : 0}:${expEffs[p] ? 1 : 0}`)
+      .join(',');
+    const selectionSig = [
+      curIsNew ? 'new' : 'existing',
+      tid,
+      composerMode,
+      String(S.activeOpusRouteWorkload || ''),
+      curProv || '',
+      curCfg?.modelId || '',
+      curCfg?.customModel || '',
+      curCfg?.effort || '',
+      draftOvSig,
+      threadCfgSig,
+      defaultsSig
+    ].join('|');
+
+    const tr = currentRankingTransport();
+    const trTarget = resolveGuideTarget(tr);
+    const sTarget = tr === S ? trTarget : resolveGuideTarget(S);
+    const ctxDev = getContextualProviders({ surface: 'composer' });
+    const deviceContextSig = [
+      cleanGuideHostId(S.prefs?.selectedDeviceFilter),
+      cleanGuideHostId(S.prefs?.composerTargetDevice),
+      cleanGuideHostId(S.prefs?.phoneDraftDeviceId),
+      cleanGuideHostId(activeRow?.deviceId),
+      cleanGuideHostId(trTarget?.id),
+      cleanGuideHostId(sTarget?.id),
+      cleanGuideHostId(ctxDev?.deviceId)
+    ].join('|');
+
+    const workloadChoiceSig = `${pickerWorkloadChoice.workload || ''}|${pickerWorkloadChoice.draftText || ''}`;
+    const hostOffline = Boolean(
+      trTarget?.knownOffline ||
+      sTarget?.knownOffline ||
+      (ctxDev?.deviceId && isDeviceKnownOffline(ctxDev.deviceId)) ||
+      (trTarget?.id && isDeviceKnownOffline(trTarget.id)) ||
+      (sTarget?.id && isDeviceKnownOffline(sTarget.id))
+    );
+
+    return Object.freeze({
+      domDraft,
+      attachmentsSig,
+      selectionSig,
+      deviceContextSig,
+      workloadChoiceSig,
+      targetHostId: cleanGuideHostId(trTarget?.id) || cleanGuideHostId(sTarget?.id) || cleanGuideHostId(ctxDev?.deviceId),
+      hostOffline
+    });
+  }
+
   // Consume ONLY verified live shared bestAvailable + effort from the bound host.
   // Never score or rank models locally, never downgrade effort on low quota, and never authorize an unscoped restricted draft.
   function scoreRegisteredAccountPools(intentOrPrompt = '', options = {}) {
     const nowMs = Number(options.nowMs || Date.now());
     const promptText = typeof intentOrPrompt === 'string' ? intentOrPrompt : String(options.promptText || '');
+    const offerContext = captureRecommendationContextSig();
+    const usedLiveComposerDraft = promptText === offerContext.domDraft;
     const activeRow =
       options.activeRow !== undefined
         ? options.activeRow
@@ -7356,6 +7460,7 @@
 
     const candidates = [];
     let sharedEffort = '';
+    let provenance = null;
     if (shared && Object.hasOwn(VALID_DECISION_EFFORTS, shared.effort)) {
       const sharedProv = canonicalGuideProvider(shared.provider);
       const modelEntry = matchSharedModelInCatalog(sharedProv, shared.model);
@@ -7371,6 +7476,25 @@
         sharedEffort = shared.effort;
         const chosenEffort = isFixed || modelEntry.isOrchestrator ? '' : shared.effort;
         const chosenEffortLabel = modelEntry.isOrchestrator ? 'Auto' : (isFixed ? 'Fixed' : formatEffortWord(shared.effort));
+        provenance = Object.freeze({
+          version: 1,
+          offeredAtMs: nowMs,
+          hostId: String(report?.hostId || '').trim(),
+          requestedHostId,
+          workload,
+          explicitWorkload: explicitWorkload || '',
+          explicitWorkloadOpt: options.workload !== undefined,
+          explicitTaskOpt: Boolean(options.task && Object.hasOwn(guideTasks, options.task)),
+          taskKey,
+          promptText,
+          usedLiveComposerDraft,
+          sharedProvider: sharedProv,
+          sharedModel: String(shared.model || ''),
+          sharedEffort: String(shared.effort || ''),
+          targetModelId: modelEntry.id,
+          targetEffort: chosenEffort,
+          context: offerContext
+        });
         const acctScope = requestedHostId ? { deviceId: requestedHostId } : {};
         const isCodexProv = /*parity:provider_account_vault*/ S.providerOfFeature(sharedProv, 'provider_account_vault') === 'codex';
         const accts = isCodexProv
@@ -7467,6 +7591,7 @@
             switchDeferredByBusy,
             switchMode,
             score,
+            provenance,
             breakdown: {
               capabilityScore: 0,
               quotaScore,
@@ -7498,7 +7623,9 @@
       workload,
       requiresWorkloadScope,
       decisionStatus,
-      sharedEffort
+      sharedEffort,
+      provenance,
+      offerContext
     };
   }
 
@@ -7518,7 +7645,9 @@
       workload,
       requiresWorkloadScope,
       decisionStatus,
-      sharedEffort
+      sharedEffort,
+      provenance,
+      offerContext
     } = scored;
 
     const feasible = candidates.filter((c) => !c.exhausted && !c.atFailoverLimit && !c.contextTooSmall && !c.switchBlockedByBusy);
@@ -7618,6 +7747,8 @@
       requiresWorkloadScope,
       decisionStatus,
       sharedEffort,
+      provenance,
+      offerContext,
       elapsedMs: +(t1 - t0).toFixed(2)
     };
   }
@@ -7829,10 +7960,154 @@
     return innerRes || rawRes || { ok: true };
   }
 
+  function buildStaleRecommendationResult(target, staleReason) {
+    S.syncComposerRecommendationUi?.();
+    return {
+      applied: false,
+      staleRecommendation: true,
+      staleReason,
+      target: target || null,
+      config: null,
+      switchedAccountImmediately: false,
+      accountSwitchBlockedReason: 'stale',
+      stagedAccountId: '',
+      openedNewSession: false
+    };
+  }
+
+  function verifyLiveSharedGuideProvenance(prov) {
+    if (!prov || typeof prov !== 'object' || prov.version !== 1) return 'missing_provenance';
+    const boundHostId = cleanGuideHostId(prov.hostId);
+    if (!boundHostId) return 'missing_host';
+    if (prov.requestedHostId && prov.requestedHostId !== boundHostId) return 'host_mismatch';
+    if (isDeviceKnownOffline(boundHostId)) return 'host_offline';
+    if (detectRestrictedDraftSignal(prov.promptText) && !prov.explicitWorkload) {
+      return 'unscoped_restricted_draft';
+    }
+
+    const ctxNow = captureRecommendationContextSig();
+    if (ctxNow.hostOffline) return 'host_offline';
+    if (!prov.context || typeof prov.context !== 'object') return 'missing_context';
+    if (ctxNow.deviceContextSig !== prov.context.deviceContextSig) return 'host_changed';
+    if (ctxNow.domDraft !== prov.context.domDraft || ctxNow.attachmentsSig !== prov.context.attachmentsSig) {
+      return 'draft_changed';
+    }
+    if (ctxNow.workloadChoiceSig !== prov.context.workloadChoiceSig) return 'scope_changed';
+    if (ctxNow.selectionSig !== prov.context.selectionSig) return 'selection_changed';
+
+    if (prov.usedLiveComposerDraft) {
+      const liveExplicitWl = prov.explicitWorkloadOpt ? prov.explicitWorkload : activeExplicitWorkloadForDraft(ctxNow.domDraft);
+      if (detectRestrictedDraftSignal(ctxNow.domDraft) && !liveExplicitWl) {
+        return 'unscoped_restricted_draft';
+      }
+      const liveWl = liveExplicitWl || 'none';
+      if (liveWl !== prov.workload) return 'scope_changed';
+      const liveTask = prov.explicitTaskOpt ? prov.taskKey : inferTaskKeyFromPrompt(ctxNow.domDraft, S.composerAttachments);
+      if (liveTask !== prov.taskKey) return 'scope_changed';
+    }
+
+    const freshReport = freshRanking(prov.workload, boundHostId);
+    if (!freshReport || !freshReport.live || freshReport.limited || freshReport.hostId !== boundHostId) {
+      return 'guide_expired';
+    }
+    const tr = freshReport.transport || S;
+    const trTarget = resolveGuideTarget(tr);
+    if (!trTarget?.id || trTarget.id !== boundHostId || trTarget.knownOffline || !isGuideHostLive(tr, boundHostId)) {
+      return 'host_offline';
+    }
+    if (tr !== S && resolveGuideTarget(S).knownOffline) {
+      return 'host_offline';
+    }
+
+    const freshView = resolveTaskDecisionView(freshReport.data, prov.taskKey, freshReport);
+    if (
+      !freshView ||
+      !freshView.live ||
+      freshView.limited ||
+      freshView.offline ||
+      freshView.expired ||
+      freshView.status !== 'ok' ||
+      !freshView.bestAvailable
+    ) {
+      return 'guide_not_ok';
+    }
+    if ((freshView.workload || 'none') !== prov.workload) {
+      return 'workload_mismatch';
+    }
+    const freshShared = freshView.bestAvailable;
+    if (
+      canonicalGuideProvider(freshShared.provider) !== prov.sharedProvider ||
+      String(freshShared.model || '') !== prov.sharedModel ||
+      String(freshShared.effort || '') !== prov.sharedEffort
+    ) {
+      return 'shared_choice_changed';
+    }
+    return '';
+  }
+
+  function revalidateAppliedRecommendation(recOrResult, target, isWrapper, opts = {}) {
+    const isOfferedCandidate = Boolean(
+      isWrapper ||
+        target?.provenance ||
+        ('breakdown' in target && 'subPoolKey' in target && 'eligibleSwitchTarget' in target)
+    );
+    if (isOfferedCandidate) {
+      const prov = target?.provenance || (isWrapper ? recOrResult?.provenance : null);
+      const reason = verifyLiveSharedGuideProvenance(prov);
+      if (reason) return reason;
+      const freshModelEntry = matchSharedModelInCatalog(prov.sharedProvider, prov.sharedModel);
+      const isFixed = prov.sharedEffort === 'fixed';
+      const expectedEffort = isFixed || freshModelEntry?.isOrchestrator ? '' : prov.sharedEffort;
+      if (
+        !freshModelEntry ||
+        S.liveProviderOf(target.provider) !== prov.sharedProvider ||
+        target.modelId !== prov.targetModelId ||
+        target.modelId !== freshModelEntry.id ||
+        String(target.effort || '') !== prov.targetEffort ||
+        String(target.effort || '') !== expectedEffort
+      ) {
+        return 'target_mismatch';
+      }
+      if (target.accountId) {
+        const acctScope = prov.requestedHostId ? { deviceId: prov.requestedHostId } : {};
+        const liveAcct = getSignedInProviderAccounts(prov.sharedProvider, acctScope).find((a) => a.id === target.accountId) || null;
+        if (!liveAcct || liveAcct.eligible === false) return 'account_unavailable';
+      }
+      return '';
+    }
+
+    if (target?.poolOfferContext) {
+      const pctx = target.poolOfferContext;
+      const ctxNow = captureRecommendationContextSig();
+      if (ctxNow.hostOffline) return 'host_offline';
+      if (!pctx.context || typeof pctx.context !== 'object') return 'missing_context';
+      if (ctxNow.deviceContextSig !== pctx.context.deviceContextSig) return 'host_changed';
+      if (ctxNow.domDraft !== pctx.context.domDraft || ctxNow.attachmentsSig !== pctx.context.attachmentsSig) {
+        return 'draft_changed';
+      }
+      if (ctxNow.workloadChoiceSig !== pctx.context.workloadChoiceSig) return 'scope_changed';
+      if (ctxNow.selectionSig !== pctx.context.selectionSig) return 'selection_changed';
+      if (pctx.hadSharedProvenance) {
+        const sharedReason = verifyLiveSharedGuideProvenance(pctx.sharedProvenance);
+        if (sharedReason) return sharedReason;
+      }
+      return '';
+    }
+
+    if (opts?.requireAccountSwitch && opts?.carryDraft) {
+      return 'missing_provenance';
+    }
+    return '';
+  }
+
   function applyModelRecommendation(recOrResult, opts = {}) {
     if (typeof S.isPinLocked === 'function' && S.isPinLocked()) return null;
-    if (!recOrResult) return null;
-    const isWrapper = Boolean(recOrResult.recommended || recOrResult.crossAccountRecommendation);
+    if (!recOrResult || typeof recOrResult !== 'object') return null;
+    const isWrapper = Boolean(
+      'recommended' in recOrResult ||
+        'crossAccountRecommendation' in recOrResult ||
+        Array.isArray(recOrResult.candidates)
+    );
     const target = isWrapper
       ? opts.preferNewSession && recOrResult.crossAccountRecommendation
         ? recOrResult.crossAccountRecommendation
@@ -7842,7 +8117,13 @@
       : recOrResult;
     if (!target || !target.modelId) return null;
 
+    const staleReason = revalidateAppliedRecommendation(recOrResult, target, isWrapper, opts);
+    if (staleReason) {
+      return buildStaleRecommendationResult(target, staleReason);
+    }
+
     const cleanProv = S.liveProviderOf(target.provider);
+    if (cleanProv === REFUSED_PROVIDER) return null;
     const curIsNew = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
     const activeRow = !curIsNew
       ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
@@ -7952,6 +8233,7 @@
     if (!applied) return '';
     if (!applied.applied) {
       const r = applied.accountSwitchBlockedReason;
+      if (r === 'stale') return 'Recommendation expired or context changed; refreshed current status';
       if (r === 'limit') return 'Cannot switch: standby account is at failover limit';
       if (r === 'unprobed') return 'Cannot switch: standby quota unprobed (tap Probe now first)';
       if (r === 'busy') return 'Cannot switch standby account while another chat is running';
