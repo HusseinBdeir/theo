@@ -566,7 +566,7 @@
         const testNames = peerEntry.shared.map(formatTestTitle).filter(Boolean);
         whyParts.push(
           `Both models share the same ${taskTitleLow} fit level.`,
-          `The ranking uses a higher benchmark average for ${bestShort}. ${testNames.length ? 'Shared tests include ' + testNames.join(', ') + '.' : 'Models without a score receive a neutral value.'}`
+          `The ranking uses a higher benchmark average for ${bestShort}. ${testNames.length ? 'Shared tests include ' + testNames.join(', ') + '.' : 'There is no direct test for this pair. Scores can come from other comparisons, with a neutral value for a missing score.'}`
         );
       } else if (peerEntry.decisive === 'net') {
         whyParts.push(`Both models share the same fit level and reference rates. ${bestShort} leads ${peerShort} on net head-to-head benchmark results.`);
@@ -578,7 +578,7 @@
       } else if (peerEntry.decisive === 'rate_coverage') {
         whyParts.push(`Both models share the same ${taskTitleLow} fit level. ${bestShort} has published reference rates while ${peerShort} has no verified rate.`);
       } else if (peerEntry.decisive === 'family') {
-        whyParts.push(`Both models tie on fit${taskKey === 'quick' ? ' and reference rates' : ' and shared benchmarks'}. Preset ${taskTitleLow} family priority selected ${bestShort} over ${peerShort}.`);
+        whyParts.push(`Both models tie on fit${taskKey === 'quick' ? ' and reference rates' : ' and benchmark score'}. Preset ${taskTitleLow} family priority selected ${bestShort} over ${peerShort}.`);
       } else if (peerEntry.decisive === 'version') {
         whyParts.push(`Both models tie on fit, evidence and reference rates. Newer release version order selected ${bestShort} over ${peerShort}.`);
       } else {
@@ -591,7 +591,8 @@
           const decIdx = exp.order.indexOf(peerEntry.decisive);
           const priceIdx = exp.order.indexOf('price4to1');
           if (peerEntry.decisive === 'fit' || (decIdx >= 0 && priceIdx > decIdx)) {
-            whyParts.push('Price breaks ties within a fit level. It did not decide this comparison.');
+            whyParts.push(taskKey === 'quick' ? 'Price breaks ties within a fit level. It did not decide this comparison.'
+              : 'Benchmark scores and preset family priority come before price. Price did not decide this comparison.');
           }
         }
       }
@@ -748,7 +749,7 @@
     if (peerOnly) {
       const existingPeerSlot = out.querySelector?.('#guide-peer-slot');
       const existingTopSlot = out.querySelector?.('#guide-top-slot');
-      if (existingPeerSlot && existingTopSlot && existingTopSlot.dataset?.task === taskKey) {
+      if (existingPeerSlot && existingTopSlot && existingTopSlot.dataset?.task === taskKey && existingTopSlot.dataset.status === view.status) {
         setPickerHtml(existingPeerSlot, renderGuidePeerSectionHtml(taskKey, view, rows));
         return;
       }
@@ -793,7 +794,7 @@
       ? `<details class="guide-excluded"${view.status === 'blocked' ? ' open' : ''}><summary>Excluded options (${view.excluded.length})</summary>${view.excluded.map(ex => `<div class="guide-score is-excluded"><span>${label(ex.model)}</span><strong>${S.esc(enumReasonProse(ex.reason, 'Excluded by policy'))}</strong></div>`).join('')}</details>`
       : '';
     const topHtml = `${cardsHtml}${view.workload ? `<p><b>Active workload:</b> ${S.esc(workloadLabelOf(view.workload))}.</p>` : ''}${skippedHtml}${excludedHtml}`;
-    setPickerHtml(out, `<div id="guide-top-slot" data-task="${S.esc(taskKey)}">${topHtml}</div><div id="guide-peer-slot">${renderGuidePeerSectionHtml(taskKey, view, rows)}</div>`);
+    setPickerHtml(out, `<div id="guide-top-slot" data-status="${S.esc(view.status)}" data-task="${S.esc(taskKey)}">${topHtml}</div><div id="guide-peer-slot">${renderGuidePeerSectionHtml(taskKey, view, rows)}</div>`);
   }
   function guideSelect(preferred) {
     const tests = testGroups.get(guideTask.value);
@@ -1859,7 +1860,7 @@
         <div class="eval-actions">
           <button type="button" data-label-act="save">Save labels</button>
         </div>
-        <p>Outages, changed scope and quota issues are excluded from scoring.</p>
+        <p>Interruptions, outages, changed scope and quota issues are excluded from scoring.</p>
         <div class="eval-actions">${Object.entries(ratings).map(([k,title]) =>
           `<button type="button" data-feedback="${k}" aria-pressed="${k===value}">${title}</button>`).join('')}
           ${value ? '<button type="button" data-feedback="undo">Undo rating</button>' : ''}
@@ -1965,6 +1966,16 @@
       const trendText = describeCanonicalTrend(details);
       const metric = (name, value) => `<div><small>${esc(name)}</small>${esc(value)}</div>`;
       const acceptedStr = Number.isFinite(m.accepted) && m.acceptedN > 0 ? `${Math.round(m.accepted)}/${m.acceptedN}` : '—';
+      const method = value => typeof value === 'string' ? value.replace(/-v[0-9]+$/, '').replaceAll('-', ' ') : '';
+      const activity = m.activity || {};
+      const observation = [
+        activity.msN > 0 && 'Median duration ' + formatSampleDuration(activity.medianMs,activity.msN) + ' · ' + method(activity.msMethod),
+        activity.tokensN > 0 && compact(activity.tokens) + ' tokens (' + activity.tokensN + ') · ' + method(activity.tokenMethod)
+      ].filter(Boolean).join('. ');
+      const measurement = [
+        m.msN > 0 && method(m.msMethod), m.tokensN > 0 && method(m.tokenMethod)
+      ].filter(Boolean).join(' · ');
+      const incomplete = (m.acceptedN > 0 && m.accepted < m.acceptedN) || (m.firstPassN > 0 && m.firstPass < m.firstPassN);
       const corrStr = formatSampleCount(m.corrections, m.correctionsN);
       const regStr = formatSampleCount(m.defects, m.defectsN);
       const tokStr = Number.isFinite(m.tokens) && m.tokens > 0 && Number.isSafeInteger(m.tokensN) && m.tokensN > 0
@@ -1984,23 +1995,26 @@
       const routeMeta = [provList.join(', '), effList.length && `Efforts: ${effList.join(', ')}`].filter(Boolean).join(' · ');
       return `<details data-model-card="${esc(m.model)}" data-model-group="${esc(group)}"${historyAttr}><summary>
         <div class="eval-card-head"><span class="eval-card-title">${esc(title)}</span><span class="eval-pill${pillClass}">${esc(pillText)}</span></div>
-        <small>${esc(lastUsedStr)} · ${esc(total)} ${total === 1 ? 'session' : 'sessions'} · ${esc(verified)} verified${m.firstPassN ? ' · First pass ' + esc(firstPassStr) : ''}${m.msN ? ' · Median ' + esc(medianStr) : ''}</small>
+        <small>${esc(lastUsedStr)} · ${esc(total)} ${total === 1 ? 'session' : 'sessions'} · ${esc(verified)} verified${m.acceptedN ? ' · Accepted ' + esc(acceptedStr) : ''}${m.firstPassN ? ' · First pass ' + esc(firstPassStr) : ''}${m.msN ? ' · Accepted median ' + esc(medianStr) : ''}</small>
         </summary>
         ${routeMeta ? `<p><small>${esc(routeMeta)} · ${esc(confText)}</small></p>` : `<p><small>${esc(confText)}</small></p>`}
-        ${m.defects > 0 && m.defectsN > 0 ? '<div class="eval-safeguard" role="note">Regressions were recorded. Check the affected assignments before comparing completion times.</div>' : ''}
+        ${m.defects > 0 && m.defectsN > 0 ? '<div class="eval-safeguard" role="note">Regressions were recorded. Check the affected assignments before comparing completion times.</div>' :
+          incomplete ? '<div class="eval-safeguard" role="note">Some assignments needed changes or were unsuccessful. Review the outcomes before comparing times.</div>' : ''}
         ${group === 'history' ? `<p><small>Scores remain attached to ${esc(title)} and never transfer to newer models.</small></p>` : ''}
         ${group === 'unknown' ? `<p><small>Refresh the provider list to check availability.</small></p>` : ''}
         <div class="eval-metrics eval-metrics-v2">
           ${metric('Verified', `${verified}/${total} (${roots} independent)`)}
           ${metric('Accepted', acceptedStr)}
           ${metric('First pass', firstPassStr)}
-          ${metric('Median time', medianStr)}
+          ${metric('Accepted median', medianStr)}
           ${metric('Corrections', corrStr)}
           ${metric('Regressions', regStr)}
-          ${metric('Tokens', tokStr)}
+          ${metric('Accepted tokens', tokStr)}
           ${metric('Subscription', subStr)}
           ${extraMetrics}
         </div>
+        ${measurement ? `<p><small>Accepted work · ${esc(measurement)}</small></p>` : ''}
+        ${observation ? `<p><small>All activity includes any unsuccessful or unverified sessions. ${esc(observation)}.</small></p>` : ''}
         <p><small>Prior-period trend · ${esc(trendText)}</small></p>
         ${m.detailsTotal > details.length ? `<p>Showing ${details.length} of ${esc(m.detailsTotal)} groups. Narrow the filters to see more.</p>` : ''}
         ${details.length ? `<div class="eval-strata">${details.map(renderStratumDetail).join('')}</div>` : '<p><small>No matching assignments yet.</small></p>'}
@@ -2231,8 +2245,22 @@
       try {
         if (change) await request(bound, change);
         if (seq !== version) return;
-        const data = await request(bound, buildReadQuery(bound));
+        let data = await request(bound, buildReadQuery(bound));
         if (seq !== version) return;
+        if (focus?.modelCard && task.value && data.performance?.version === 2 &&
+            !data.performance.models.some(m => m.model === focus.modelCard && (m.total || m.group === 'try'))) {
+          // If this task has no sessions, open the model's full history.
+          task.value = '';
+          const query = { ...buildReadQuery(bound), model: focus.modelCard, days: 90 };
+          days = 90;
+          syncDaysButtons();
+          data = await request(bound, query);
+          if (seq !== version) return;
+          if (modelSel) {
+            modelSel.add(new Option(modelLabel(focus.modelCard),focus.modelCard));
+            modelSel.value = focus.modelCard;
+          }
+        }
         render(data);
         status.textContent = [change && 'Saved',bound.name,'Private to this host'].filter(Boolean).join(' · ');
         content.hidden = false;

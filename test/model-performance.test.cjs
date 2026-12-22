@@ -230,11 +230,12 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
             {
               model: 'gpt-6-luna', group: 'current', available: true, lastAt: nowMs - 3600000,
               providers: ['codex'], efforts: ['xhigh'], total: 2, verified: 1, roots: 1,
-              accepted: 1, firstPass: 1, firstPassN: 1, defects: null, defectsN: 0,
-              corrections: 0, correctionsN: 1, medianMs: 38000, msN: 2,
+              accepted: 1, acceptedN: 1, firstPass: 1, firstPassN: 1, defects: null, defectsN: 0,
+              corrections: 0, correctionsN: 1, medianMs: 38000, msN: 1, msMethod: 'completed-turn-duration-v1', tokenMethod: 'thread-total-v1',
+              activity: {medianMs: 20000, msN: 2, msMethod: 'completed-turn-duration-v1'},
               firstMs: 1400, firstMsN: 2, activeMs: 18000, activeMsN: 2,
               retries: 1, retriesN: 2, repairs: null, repairsN: 0,
-              tokens: 14200, tokensN: 2, subscription: 2, subscriptionN: 1, subscriptionUnit: 'requests',
+              tokens: 14200, tokensN: 1, subscription: 2, subscriptionN: 1, subscriptionUnit: 'requests',
               details: [{
                 project: 'project-111122223333', task: 'quick', complexity: 'low', provider: 'codex',
                 model: 'gpt-6-luna', effort: 'xhigh', total: 2, verified: 1, roots: 1,
@@ -275,7 +276,7 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
           {
             model: 'claude-opus-5-6', group: 'current', available: false, reason: 'quota', lastAt: nowMs - 5400000,
             providers: ['claude'], efforts: ['xhigh'], total: 18, verified: 15, roots: 15,
-            accepted: 7, firstPass: 5, firstPassN: 15, defects: 3, defectsN: 15,
+            accepted: 7, acceptedN: 15, firstPass: 5, firstPassN: 15, defects: 3, defectsN: 15,
             corrections: 8, correctionsN: 15, medianMs: 19000, msN: 15,
             tokens: 420000, tokensN: 18, subscription: null, subscriptionN: 0, subscriptionUnit: null,
             details: [{
@@ -426,7 +427,10 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
     const lunaCardText = await evaluate(`document.querySelector('[data-model-card="gpt-6-luna"]').textContent`);
     assert.match(lunaCardText, /THEO PWA/);
     assert.match(lunaCardText, /First pass 1\/1 \(100%\)/);
-    assert.match(lunaCardText, /Median 38 s \(2\)/);
+    assert.match(lunaCardText, /Accepted 1\/1/);
+    assert.match(lunaCardText, /Accepted median 38 s \(1\)/);
+    assert.match(lunaCardText, /completed turn duration · thread total/);
+    assert.match(lunaCardText, /All activity includes/);
     assert.match(lunaCardText, /First response1\.4 s \(2\)/);
     assert.match(lunaCardText, /Active work18 s \(2\)/);
     assert.match(lunaCardText, /2 requests \(1\)/);

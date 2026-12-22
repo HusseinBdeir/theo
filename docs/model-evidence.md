@@ -36,6 +36,8 @@ Task types count menu options. Benchmark rows count published results across all
 
 Changing **Compare with** leaves the recommendation in place. For Quick tasks the preset match comes first. When matches tie, THEO compares reference rates using four input tokens per output token. A missing rate stays unknown. Published prices do not measure subscription usage, response time or quality.
 
+The offline audit requires complete measurements across independent assignments. It treats an efficiency difference as meaningful only if the lower end of a 95% bootstrap interval shows at least a 5% saving. This preview has no effect on live selection.
+
 For example, Luna has a preset Quick tasks preference and Helium has provider speed guidance. With those inputs, task fit decides the comparison even if the rates reverse. A coding benchmark cannot establish which one finishes routine work faster.
 
 ## Reading public results
@@ -66,9 +68,9 @@ For example, three independent assignments with only inferred tests give 10% × 
 
 The hourly local scan matches recognized test commands to recorded tool results. An observed test command gives an initial coding label. Unknown difficulty stays unknown. A later recognized edit clears the latest observed check. The first test signal stays separate. Missing or truncated summaries may leave a run unscored. Only derived fields enter the evaluation database. No commands, transcripts or test logs are copied into it.
 
-Suggestions are display-only. The first rubric uses the type and number of edited files. It can suggest UI, systems or code for a clear pattern of file types, and review for repeated inspections without edits. One or two implementation and test files suggest low difficulty, three through seven medium and eight or more high. Mixed or weak signals can leave a field blank. Confirm or correct the labels in **Session feedback** independently of a quality rating. Exclusions remove the session from scoring. The current session can be rated once it has been imported. **Privacy and routing** controls collection, ranking and project history.
+Suggestions are display-only. The first rubric uses the type and number of edited files. It can suggest UI, systems or code for a clear pattern of file types, and review for repeated inspections without edits. One or two implementation and test files suggest low difficulty, three through seven medium and eight or more high. Mixed or weak signals can leave a field blank. Confirm or correct the labels in **Session feedback** independently of a quality rating. Undo rating preserves saved labels. Setting a task to Unclassified or a difficulty to Unknown clears that label. Interrupted work and other exclusions stay out of scoring. The current session can be rated once it has been imported. **Privacy and routing** controls collection, ranking and project history.
 
-Time to first response, estimated active time and completion time cover different intervals. The active estimate ignores long gaps. Compare the same measurement methods and check how many sessions had measurements. A faster failed run earns no efficiency advantage. Subscription figures require a direct meter for the assignment. A shared balance change and a published API price both leave that field unknown.
+Time to first response, estimated active time and completion time cover different intervals. The active estimate ignores long gaps. The accepted median and accepted tokens include only successful work without recorded errors, interruptions or regressions. The expanded card lists the measurement methods and separate activity figures that can include failures and unverified sessions. Compare matching methods and sample sizes. Subscription figures require a direct meter for the assignment. A shared balance change and a published API price both leave that field unknown.
 
 ## Local integrations
 
