@@ -611,7 +611,12 @@ module.exports = {
         };
       });
       await tap('#composer-send-btn');
-      await wait('shown147(q147("#chat-stream [data-delivery-message]"))', 'queued delivery');
+      // The phone renders Sending before the mocked delivery resolves.
+      // Keep the final text and exact command assertions independent of the wait.
+      await wait(`(() => {
+        const status = q147('#chat-stream [data-delivery-message]');
+        return shown147(status) && status.innerText.trim() !== 'Sending';
+      })()`, 'queued delivery');
       const status = await text('#chat-stream [data-delivery-message]');
       assert.match(status, /saved on this device|queued/i);
       assert.doesNotMatch(status, /\bsent\b/i);
