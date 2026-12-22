@@ -3135,6 +3135,7 @@
   // opts.stored: the relay's saved copy of this PC's list (recordWsFullState); every other caller brings a live one.
   function ingestIncomingHostState(st, sourceDeviceId = '', opts = {}) {
     if (!st || typeof st !== 'object') return;
+    st = withRecentTail(st, sourceDeviceId, opts);
     if (st.antigravityModelCatalog) {
       S.ingestLiveAntigravityCatalog(st.antigravityModelCatalog);
       S.syncDefaultModelPrefsIfAuto('antigravity');
@@ -4213,6 +4214,65 @@
       return true;
     }
     return Boolean(wsBaselineBySocket.get(localWs)?.has(cleanId));
+  }
+
+  // Keep extra rows outside the socket baseline. The relay's patches only
+  // describe the compact frame, so a new revision must replace the whole tail.
+  const recentTails = new Map();
+  function withRecentTail(snapshot, deviceId, opts) {
+    const revision = snapshot.recentTail;
+    const ws = edgeWs;
+    if (!deviceId || !revision || !ws || ws.readyState !== 1 || !edgeWsAuthed) {
+      if (!opts.stored) recentTails.delete(deviceId);
+      return snapshot;
+    }
+    let entry = recentTails.get(deviceId);
+    if (entry?.revision !== revision || entry.ws !== ws) {
+      entry = { revision, ws };
+      recentTails.set(deviceId, entry);
+    }
+    if (entry.rows) {
+      const rows = snapshot.rows || [];
+      const known = new Set(rows.map(r => r.id));
+      return { ...snapshot, rows: rows.concat(entry.rows.filter(r => !known.has(r.id))) };
+    }
+    entry.latest = { snapshot, opts };
+    if (!entry.pending && !(entry.retryAt > Date.now())) {
+      entry.pending = true;
+      loadRecentTail(deviceId, entry).catch(() => {
+        // A newer live frame starts its own request. Retry transient failures
+        // on a subsequent heartbeat without flooding an offline PC.
+        entry.pending = false;
+        entry.retryAt = Date.now() + 5000;
+      });
+    }
+    return snapshot;
+  }
+
+  async function loadRecentTail(deviceId, entry) {
+    const { revision, ws } = entry;
+    const rows = [];
+    const current = () => recentTails.get(deviceId) === entry && ws === edgeWs &&
+      ws.readyState === 1 && !isLocalWsAuthoritativeForDevice(deviceId);
+    while (current()) {
+      const rpc = await sendWsRpc(ws, { type: 'rpc_cmd', targetDeviceId: deviceId,
+        cmd: { type: 'searchSessions', recentTail: revision, offset: rows.length } }, 6000);
+      if (!current()) return;
+      const page = rpc?.result || rpc;
+      if (rpc?.cached || !page?.ok || page.recentTail !== revision || page.offset !== rows.length ||
+          !Array.isArray(page.results) || !page.results.length || page.results.length > 50 ||
+          page.results.some(r => !r?.id || r.archived || r.remotePeer || (r.deviceId && r.deviceId !== deviceId))) {
+        throw Error('Recent sessions unavailable');
+      }
+      rows.push(...page.results);
+      if (!page.more) {
+        entry.rows = rows;
+        const { snapshot, opts } = entry.latest;
+        delete entry.latest;
+        ingestIncomingHostState(snapshot, deviceId, opts);
+        return;
+      }
+    }
   }
 
   // opts.saved: the relay's saved copy of a PC's list (`cached: true` on the frame or the answer): the PC's last

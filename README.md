@@ -17,6 +17,10 @@ An open session shows **Live** when it has a recorded release and work has settl
 
 Typing a draft leaves the chat box free of automatic model suggestions. In Antigravity and Claude Code, open the model picker or use `/recommend` to compare models on demand.
 
+## Previous 7 days
+
+Desktop and phone show the rest of the rolling seven days after Today and Yesterday. When the live update fills up, THEO automatically loads the remaining sessions from the connected PC in pages of 50. An offline copy can be incomplete. Use History for older or archived sessions. Run `node --test test/recent-tail.test.cjs` to check paging and live updates.
+
 ## Reading session activity
 
 The line above the composer follows the selected session. Green means the assistant is working. Blue marks background work. The timer shows elapsed time when the start is known, and the update age shows when THEO last observed activity. A quiet operation can still be running.
