@@ -25,8 +25,15 @@ module.exports = {
       { id: 'u149-' + i, role: 'user', text: 'Review section ' + i },
       { id: 'a149-' + i, role: 'assistant', text: 'Section ' + i + '. ' + 'The previous paragraph stays in place. '.repeat(3) }
     ]).flat();
-    // The same conversation with one reply that names a file.
-    const reader = messages.map((m, i) => i === 9 ? { ...m, text: m.text + ' The change is in [report.js](' + files[0] + ').' } : m);
+    // The same conversation with one reply that names a file, and one more whose change has a diff.
+    const changed = 'src/changed.js';
+    const reader = messages.map((m, i) => i === 9 ? { ...m, text: m.text + ' The change is in [report.js](' + files[0] +
+      ') and [changed.js](' + changed + ').' } : m);
+    // A second computer that is away, and two accounts of which the active one has used its week.
+    const desk = { id: 'pc149-desk', name: 'Desk', local: false, online: false, lastSeen: now - 3600000 };
+    const account = (name, pct, active) => ({ id: 'claude:' + name + '@example.com', provider: 'claude', active, available: true,
+      account: { email: name + '@example.com', available: true },
+      usage: { at: now, limits: [{ key: 'weekly', label: 'Weekly', pct }] } });
     const tasks = [{ id: 'past149', state: 'completed', kind: 'bash', summary: 'Old report' },
       { id: 'live149', state: 'running', kind: 'bash', summary: 'Build index', startedAt: now - 10000 }];
     const keys = ['theo_composer_drafts_v1', 'theo_remote_prefs_v1', 'theo_remote_cache_v3',
@@ -97,7 +104,7 @@ module.exports = {
       };
     }
     async function boot(width = 390, height = 844, mode = 'sessions') {
-      const chat = mode !== 'sessions';
+      const chat = mode !== 'sessions' && mode !== 'fleet';
       const data = structuredClone(rows);
       const ws = mode === 'empty' ? { ...workspace, modifiedFiles: [] } : workspace;
       if (mode === 'multiple') data[0].bgTasks = [...tasks, { ...tasks[1], id: 'other149', summary: 'Check index' }];
@@ -113,6 +120,12 @@ module.exports = {
       const snap = srv.mockStatePayload = { ok: true, generatedAt: now, device: { ...pc, role: 'host' },
         devices: [pc], rows: data, workspaces: [ws], groups: [], approvals: [],
         providers: { claude: { signedIn: true, models: ['Claude Opus 5.5'], account: { email: 'test149@example.com' } } } };
+      if (mode === 'fleet') {
+        Object.assign(data[2], { deviceId: desk.id, deviceName: desk.name });
+        snap.devices = [pc, desk];
+        snap.providers.claude = { ...snap.providers.claude, account: { email: 'limit149@example.com', available: true },
+          accounts: [account('limit149', 100, true), account('spare149', 20, false)] };
+      }
       const threads = { [id]: { ...data[0], messages: mode === 'reader' ? reader : messages } };
       if (!chat) threads[data[3].id] = { ...data[3], messages: [], cloudSend: { state: 'failed', started: now,
         message: { id: 'lost149', role: 'user', text: 'Keep draft' }, cmdId: 'local149', text: 'Failed' } };
@@ -550,9 +563,207 @@ module.exports = {
         }
       }
     }
+    // Wave 4 (docs/theo-mobile-next.md): the tools from a phone. A reply's changed file opens over the conversation
+    // at full width, shows its diff and goes back to the line it was opened from. A file that cannot be shown, a
+    // deleted one and a very long path each say what they are and offer nothing that needs the file.
+    const fits = () => page(() => {
+      const r = q149('#ide-inspector-pane').getBoundingClientRect();
+      return [Math.round(r.left), Math.round(innerWidth - r.right), r.top >= 0 && r.bottom <= innerHeight + 1,
+        document.documentElement.scrollWidth - innerWidth];
+    });
+    const shut = '!visible149(q149("#ide-inspector-pane"))';
+    async function phoneFiles() {
+      await boot(390, 844, 'reader');
+      await page(path => {
+        const stub = window.fetch;
+        window.fetch = (url, options) => {
+          const u = new URL(url.url || url, location.href);
+          return u.pathname === '/api/file-preview' && u.searchParams.get('path') === path
+            ? Promise.resolve(Response.json({ ok: true, relPath: path, content: 'const after149 = 2;',
+              gitDiff: '@@ -1 +1 @@\n-const before149 = 1;\n+const after149 = 2;' }))
+            : stub(url, options);
+        };
+      }, changed);
+      const chip = '#chat-stream [data-preview-file$="' + changed + '"]';
+      await page(s => q149(s).scrollIntoView({ block: 'center', behavior: 'instant' }), chip);
+      await sleep(200);
+      const line = () => page(s => [q149(s).getBoundingClientRect().top, q149('#chat-stream').scrollTop, q149('#phone-thread').dataset.thread], chip);
+      const before = await line();
+      const returned = async label => {
+        const after = await line();
+        assert.ok(Math.abs(after[0] - before[0]) <= 1 && Math.abs(after[1] - before[1]) <= 1 && after[2] === id,
+          '#149 ' + label + ' returns to the line it was opened from ' + JSON.stringify([before, after]));
+      };
+      await click(chip);
+      await wait('visible149(q149("#ide-inspector-pane")) && q149("#ide-inspector-body").innerText.includes("after149")', 'the changed file');
+      assert.deepStrictEqual([await fits(), await text(pathLabel)], [[0, 0, true, 0], changed], '#149 a phone preview spans the screen and names its file');
+      if (!await evalJs('q149("#ide-inspector-body").innerText.includes("before149")')) await click(pane + ' [data-insp-view-mode="diff"]');
+      await wait('q149("#ide-inspector-body").innerText.includes("before149")', 'the diff of the changed file');
+      await click('#view-chat [data-phone-back]', true);
+      await wait(shut, 'Back leaves the diff');
+      await returned('Back from a diff');
+
+      // Files from the session menu: a file with no preview, then a path too long for one line.
+      await click('#btn-chat-more', true);
+      await click('#btn-chat-more-files', true);
+      await wait('visible149(q149("#ide-inspector-pane")) && all149("#ide-inspector-body [data-preview-file]").length >= 5', 'Files from the session menu');
+      await reveal(pick(2));
+      await click(pick(2));
+      await wait('visible149(q149("#ide-inspector-body [data-ui-state-act]"))', 'what to do about a missing preview');
+      assert.strictEqual(await text(pathLabel), files[2]);
+      assert.match(await text(body), /preview unavailable/i);
+      assert.match(await text(body + ' [data-ui-state-act]'), /retry|reconnect/i);
+      assert.deepStrictEqual(await actions(unavailable + ', [data-insp-copy-code]'), [], '#149 a phone offers nothing that needs the unreadable file');
+      await reveal(pick(3));
+      await click(pick(3));
+      await wait('q149(' + JSON.stringify(pathLabel) + ').innerText.trim() === ' + JSON.stringify(files[3]), 'the long path');
+      assert.ok(await page(s => {
+        const el = q149(s), r = el.getBoundingClientRect(), a = q149('#ide-inspector-pane').getBoundingClientRect();
+        return visible149(el) && r.left >= a.left && r.right <= a.right + 1 && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+      }, pathLabel), '#149 a long multilingual path is whole on a phone');
+      assert.deepStrictEqual(await fits(), [0, 0, true, 0]);
+
+      // Git on the same sheet: a deleted file with its diff, then one with none left to show.
+      await click(pane + ' ' + view('git'), true);
+      await reveal(pick(1));
+      await click(pick(1));
+      await wait('q149("#ide-inspector-body").innerText.includes("removed149")', 'the diff of a deleted file');
+      assert.strictEqual(await text(pathLabel), files[1]);
+      assert.deepStrictEqual(await actions(unavailable), []);
+      await click(pane + ' ' + view('git'), true);
+      await reveal(pick(4));
+      await click(pick(4));
+      await wait('visible149(q149("#ide-inspector-body [data-studio-cap-refresh]"))', 'a deleted file with no diff');
+      assert.strictEqual(await text(pathLabel), files[4]);
+      assert.match(await text(body), /file deleted/i);
+      assert.deepStrictEqual(await actions(unavailable + ', [data-insp-copy-code]'), []);
+      assert.deepStrictEqual(await fits(), [0, 0, true, 0]);
+      await click('#btn-close-inspector', true);
+      await wait(shut, 'Close leaves Git');
+      await returned('Close from Git');
+    }
+
+    // The right task is stopped only after a question that names it. Tasks may open as their own panel or in the
+    // Files sheet: the controls are found by what they do. With none running there is no Tasks entry (phoneNoTasks).
+    async function phoneTasks() {
+      await boot(390, 844, 'multiple');
+      await click('#btn-chat-more', true);
+      assert.match(await text('#phone-tasks'), /\b2\b/, '#149 the session menu counts the running tasks');
+      await click('#phone-tasks', true);
+      const stops = 'all149(\'[data-bg-act="stop-task"]\').filter(b => !b.closest("#chat-live-bgtasks"))';
+      await wait(stops + '.length === 2', 'Tasks from the session menu');
+      const panel = await page(() => {
+        const stop = id => all149('[data-bg-act="stop-task"][data-task-id="' + id + '"]').filter(b => !b.closest('#chat-live-bgtasks'));
+        const list = stop('live149')[0].closest('[id]');
+        const box = el => { const p = point149(el); return [Math.round(p.width), Math.round(p.height), p.hit, p.touch]; };
+        const labels = list.innerText;
+        return { once: ['live149', 'other149'].map(id => stop(id).length), targets: ['live149', 'other149'].map(id => box(stop(id)[0])),
+          lead: labels.indexOf('Build index') >= 0 && labels.indexOf('Check index') > 0 && (labels.indexOf('Old report') < 0 || labels.indexOf('Check index') < labels.indexOf('Old report')),
+          overflow: document.documentElement.scrollWidth - innerWidth };
+      });
+      console.log('#149 phone tasks', JSON.stringify(panel));
+      assert.deepStrictEqual([panel.once, panel.lead, panel.overflow], [[1, 1], true, 0], '#149 each running task once, ahead of finished ones');
+      assert.ok(panel.targets.every(t => t[2]), '#149 each Stop is reachable ' + JSON.stringify(panel.targets));
+      // Press the second task's Stop and decline. The question names that task and this conversation, and nothing is sent.
+      const at = await page(() => {
+        const p = point149(all149('[data-bg-act="stop-task"][data-task-id="other149"]').find(b => !b.closest('#chat-live-bgtasks')));
+        return [p.x, p.y];
+      });
+      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at[0], y: at[1] }] });
+      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await sleep(300);
+      const asked = await evalJs('confirmations149');
+      assert.strictEqual(asked.length, 1, '#149 one question before a task is stopped. Sent without one: ' + JSON.stringify(await evalJs('actions149')));
+      assert.ok(/Stop.*Check index.*Prepare browser plan/i.test(asked[0]) && !/Build index/.test(asked[0]), '#149 the question names the task pressed: ' + asked[0]);
+      assert.strictEqual(await evalJs(stops + '.length'), 2, '#149 declining stops nothing');
+      assert.deepStrictEqual(await evalJs('actions149'), [], '#149 a declined stop never reaches transport');
+      assert.ok(panel.targets.every(t => t[3]), '#149 each Stop is a 44px touch target on a phone ' + JSON.stringify(panel.targets));
+    }
+
+    async function phoneNoTasks() {
+      await boot(390, 844, 'empty');
+      await click('#btn-chat-more', true);
+      assert.ok(!await visible('#phone-tasks'), '#149 no Tasks entry with nothing running');
+      await click('#btn-chat-more-files', true);
+      await wait('visible149(q149("#ide-inspector-pane"))', 'Files with a clean workspace');
+      await click(pane + ' ' + view('tasks'), true);
+      assert.match(await text(body), /no background tasks|offline/i);
+      assert.deepStrictEqual(await evalJs('all149("[data-bg-act=\\"stop-task\\"], [data-bg-act=\\"stop-session-all\\"]").length'), 0, '#149 nothing to stop');
+      await click(pane + ' ' + view('git'), true);
+      assert.match(await text(body), /clean|refresh|reconnect/i);
+      assert.deepStrictEqual(await actions('[data-git-prompt-action]'), []);
+    }
+
+    // One computer is away and the account in use has spent its week. A phone says which, without sending anything.
+    async function accountsAndComputers() {
+      await boot(390, 844, 'fleet');
+      assert.match(await text(card(2) + ' .phone-state'), /offline/i, '#149 a conversation on a computer that is away says so');
+      await click(card(2) + ' [data-sess-ctx-menu]', true);
+      assert.match(await text('#ide-context-menu .ctx-sheet-meta'), /Desk.*Offline|Offline.*Desk/i, '#149 one tap names the computer that is away');
+      await key('Escape', 27);
+      await click('#phone-top-menu', true);
+      await click('#phone-menu-settings', true);
+      await wait('visible149(q149("#settings-summary"))', 'Settings');
+      const summary = await text('#settings-summary');
+      console.log('#149 accounts and computers', JSON.stringify(summary.replace(/\s+/g, ' ')));
+      assert.ok(/limit149/.test(summary) && /limit/i.test(summary.replace(/limit149/g, '')), '#149 the account in use is named as at its limit: ' + summary);
+      assert.match(summary, /1 more account|spare149/i, '#149 another account is offered');
+      assert.match(summary, /\b1\b[^.]*\b2\b[^.]*computers?[^.]*online|\b1\b[^.]*online/i, '#149 one of two computers is online');
+      await evalJs('history.back()');
+      await wait('visible149(q149("#view-sessions.active"))', 'Back from Settings');
+      await click('#phone-top-menu', true);
+      await click('#phone-menu-accounts', true);
+      await wait('visible149(q149("#pulse-quota-grid")) && q149("#pulse-quota-grid").innerText.includes("spare149")', 'Accounts and usage');
+      const usage = await page(() => ({ accounts: q149('#pulse-quota-grid').innerText.replace(/\s+/g, ' '),
+        computers: q149('#pulse-fleet-strip').innerText.replace(/\s+/g, ' '), overflow: document.documentElement.scrollWidth - innerWidth }));
+      assert.ok(/limit149[^%]*100%/.test(usage.accounts) && /spare149[^%]*20%/.test(usage.accounts), '#149 each account with its own usage: ' + usage.accounts);
+      assert.ok(/Studio/.test(usage.computers) && /Desk/.test(usage.computers) && usage.overflow === 0, '#149 both computers listed, nothing off screen: ' + usage.computers);
+    }
+
+    // The tools at every size: phones, a phone on its side, a tablet and a desktop. Each row is printed for the record.
+    async function toolMatrix() {
+      const sizes = [[320, 640], [375, 812], [390, 844], [430, 932], [440, 956], [844, 390], [768, 1024], [1440, 900]];
+      const bad = [];
+      for (const [width, height] of sizes) {
+        await boot(width, height, 'inspector');
+        const phone = await evalJs('document.documentElement.classList.contains("phone-home")');
+        const touch = phone || width === 768;
+        await send('Emulation.setTouchEmulationEnabled', { enabled: touch, maxTouchPoints: 5 });
+        if (phone) {
+          await click('#btn-chat-more', true);
+          await click('#btn-chat-more-files', true);
+        } else await click('#btn-toggle-inspector');
+        await wait('visible149(q149("#ide-inspector-pane")) && all149("#ide-inspector-body [data-preview-file]").length >= 5', 'Files at ' + width);
+        await reveal(pick(3));
+        await click(pick(3));
+        await wait('q149(' + JSON.stringify(pathLabel) + ').innerText.trim() === ' + JSON.stringify(files[3]), 'long path at ' + width);
+        const measure = () => page(() => {
+          const pane = q149('#ide-inspector-pane'), r = pane.getBoundingClientRect();
+          const target = el => { const p = point149(el); return p ? [Math.round(p.width), Math.round(p.height), p.hit, p.touch] : null; };
+          const label = q149('#ide-inspector-subbar .insp-sub-path-txt');
+          return { pane: [r.left, r.top, r.right, r.bottom].map(Math.round), inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1,
+            overflow: document.documentElement.scrollWidth - innerWidth,
+            tabs: all149('#ide-inspector-pane [data-insp-tab]').map(target), close: target(q149('#btn-close-inspector')),
+            path: !label || !visible149(label) ? null : label.scrollWidth <= label.clientWidth + 1 && label.scrollHeight <= label.clientHeight + 1 &&
+              label.getBoundingClientRect().left >= r.left && label.getBoundingClientRect().right <= r.right + 1 };
+        });
+        const filesView = await measure();
+        await click(pane + ' ' + view('tasks'), phone);
+        await wait('all149("#ide-inspector-pane [data-bg-act=\\"stop-task\\"]").length === 1', 'Tasks at ' + width);
+        await reveal(pane + ' [data-bg-act="stop-task"]');
+        const stop = await page(() => { const p = point149(q149('#ide-inspector-pane [data-bg-act="stop-task"]')); return [Math.round(p.width), Math.round(p.height), p.hit, p.touch]; });
+        const row = { size: width + 'x' + height, layout: phone ? 'phone' : width === 768 ? 'tablet' : 'desktop', touch, ...filesView, stop };
+        console.log('#149 tool matrix', JSON.stringify(row));
+        // A phone layout needs 44px targets. A tablet's and a desktop's sizes are recorded, not required here.
+        const need = t => t && t[2] && (!phone || t[3]);
+        const ok = row.inside && row.overflow === 0 && row.path === true && row.tabs.length === 3 && row.tabs.every(need) && need(row.close) && need(row.stop);
+        if (!ok) bad.push(row.size);
+      }
+      assert.deepStrictEqual(bad, [], '#149 Files, Git and Tasks fit and can be pressed at every size');
+    }
     try {
       const errors = [];
-      for (const test of [sessions, themes, largeText, menus, navigation, reading, readingHolds, previews, git, taskList]) {
+      for (const test of [sessions, themes, largeText, menus, navigation, reading, readingHolds, previews, git, taskList, phoneFiles, phoneNoTasks, phoneTasks, accountsAndComputers, toolMatrix]) {
         try {
           await test();
           assert.deepStrictEqual(await evalJs('actions149'), [], '#149 fixture actions');
