@@ -88,6 +88,10 @@ module.exports = {
           Math.min(b.width, b.height) >= 44 && el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2))];
       }).sort();
       T.pending = () => window.__theoTestWs.getState().approvals.map(a => a.approvalId).sort();
+      // Everything a tap can open over the list: a sheet, the row menu or a conversation.
+      T.surfaces = () => [...Array.from(document.querySelectorAll('dialog[open]'), d => d.id || d.className),
+        ...(T.visible(T.q('#ide-context-menu')) ? ['ide-context-menu'] : []),
+        ...(T.visible(T.q('#view-chat.active')) ? ['chat ' + (T.q('#phone-thread').dataset.thread || '')] : [])];
       T.said = () => [T.q('#toast-stack')?.innerText || '', T.q('#phone-review').open ? T.q('#phone-review').innerText : '',
         ...JSON.parse(sessionStorage.getItem('theo_toast_history_v1') || '[]').map(t => t.text || '')].join('\n');
       // The mock dispatcher. Nothing reaches a transport. Every command is recorded.
@@ -130,7 +134,8 @@ module.exports = {
         keys.forEach(key => localStorage.removeItem(key));
         if (alerts.length) localStorage.setItem('theo_remote_notifications_v1', JSON.stringify(alerts));
         localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ activeTab: 'sessions', themeUserSet: true, theme: 'light',
-          sound: false, customBridgeUrl: location.origin, cloudUrl: location.origin + '/store', cloudKey: 'fixture153', openEditorTabs: [], ...prefs }));
+          sound: false, customBridgeUrl: location.origin, cloudUrl: location.origin + '/store', cloudKey: 'fixture-153',
+          openEditorTabs: [], ...prefs }));
         localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
       }, snap, threads, prefs, alerts, keys);
       await send('Page.navigate', { url: baseUrl + '/?nosse=1&allowprobe=1' });
@@ -186,9 +191,16 @@ module.exports = {
       assert.deepStrictEqual(shown.decisions, proof, '#153 the sheet offers this request and no other');
       assert.match(shown.text, /Replace preview\.pdf in Atlas with the new export/);
       assert.ok(!shown.focus, '#153 opening Review does not rest focus on a decision');
-      await tap('#phone-review [data-phone-close]');
-      assert.ok(!(await sheet()).open);
-      assert.deepStrictEqual(await evalJs('t153.pending()'), ['ask153', 'ask153b'], '#153 dismissing leaves both requests waiting');
+      // Close, Escape and the phone's Back each dismiss the sheet and decide nothing.
+      const leave = { Close: () => tap('#phone-review [data-phone-close]'), Back: () => evalJs('history.back()'),
+        Escape: async () => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); } };
+      for (const [how, dismiss] of Object.entries(leave)) {
+        if (!(await sheet()).open) await reach('proof153');
+        await dismiss();
+        await sleep(350);
+        assert.ok(!(await sheet()).open && await evalJs('t153.visible(t153.q("#view-sessions.active"))'), '#153 ' + how + ' dismisses Review and stays on Sessions');
+        assert.deepStrictEqual(await evalJs('t153.pending()'), ['ask153', 'ask153b'], '#153 ' + how + ' leaves both requests waiting');
+      }
       assert.strictEqual(await count(), '2');
       await quiet('reading and dismissing a request');
     }
@@ -196,11 +208,13 @@ module.exports = {
     async function closedFamilyShowsWaitingWorker() {
       await boot();
       const home = await page(() => {
-        const toggle = t153.q('[data-sub-toggle="launch153"]');
+        const toggle = t153.q('#sessions-full-list [data-sub-toggle="launch153"]');
         const worker = t153.rows('proof153');
+        const side = el => { const r = el.getBoundingClientRect(); return Math.round(Math.min(r.width, r.height)); };
         return { expanded: toggle?.getAttribute('aria-expanded'), toggle: toggle ? t153.name(toggle) : '',
           worker: worker.map(el => [t153.shown(el), el.innerText.replace(/\s+/g, ' ')]),
-          review: t153.reviews('proof153').map(t153.name), done: t153.rows('checks153').length };
+          review: t153.reviews('proof153').map(t153.name), done: t153.rows('checks153').length,
+          touch: [toggle, ...t153.reviews('proof153')].filter(Boolean).map(side) };
       });
       assert.strictEqual(home.expanded, 'false', '#153 the family starts closed');
       assert.ok(/\b3\b/.test(home.toggle) && /worker|linked|session/i.test(home.toggle), '#153 the parent names its worker count: ' + home.toggle);
@@ -210,6 +224,7 @@ module.exports = {
       assert.strictEqual(home.done, 0, '#153 a finished worker stays inside the closed family');
       assert.strictEqual(home.review.length, 1, '#153 one Review for the request');
       assert.match(home.review[0], /^review\b/i);
+      assert.ok(home.touch.every(side => side >= 44), '#153 the worker toggle and Review are 44px touch targets: ' + home.touch);
       await reach('proof153');
       assert.strictEqual(taps, 1, '#153 one tap from home to the request of a closed family');
       assert.deepStrictEqual((await sheet()).decisions, proof);
@@ -358,10 +373,18 @@ module.exports = {
     }
 
     async function refreshDuringPress() {
-      // A newer request lands above the pressed Review while the finger is down.
-      await boot();
-      if (!await evalJs('!!t153.review("proof153")')) await tap('[data-phone-status="needs_input"]');
-      const arrive = async extra => {
+      // The finger goes down, the PC's refresh arrives, the finger lifts. On a phone the tap's click follows the
+      // lift a moment later and goes to whatever is under the finger by then. The page's own events model that
+      // gap here: a real touch leaves it to the browser, and the order then varies from run to run.
+      const pressAndRefresh = async (target, extra) => {
+        const p = await point(target, true);
+        assert.ok(p?.hit, '#153 reachable before the refresh ' + JSON.stringify(target));
+        const finger = { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: p.x, clientY: p.y };
+        await page(finger => {
+          const el = document.elementFromPoint(finger.clientX, finger.clientY);
+          t153.finger = { ...finger, el };
+          el.dispatchEvent(new PointerEvent('pointerdown', finger));
+        }, finger);
         const next = state();
         next.rows.unshift(...extra.rows);
         next.approvals.unshift(...(extra.approvals || []));
@@ -371,36 +394,39 @@ module.exports = {
           Object.assign(test.getState(), { approvals: next.approvals, rows: next.rows });
           test.renderAll();
         }, next);
+        await sleep(150);
+        return page(async () => {
+          const { el, ...finger } = t153.finger;
+          (el.isConnected ? el : document).dispatchEvent(new PointerEvent('pointerup', finger));
+          await new Promise(done => setTimeout(done, 40));
+          const under = document.elementFromPoint(finger.clientX, finger.clientY);
+          under?.click();
+          await new Promise(done => setTimeout(done, 500));
+          return under?.closest('[data-session-id]')?.dataset.sessionId || '';
+        });
       };
-      const urgent = { rows: [row('urgent153', 'Wipe build cache', 0, waiting)],
-        approvals: [ask('ask153u', 'urgent153', 'Wipe build cache', 'Delete every cached Atlas build', 0)] };
-      let p = await point(['review', 'proof153'], true);
-      assert.ok(p?.hit, '#153 Review is reachable before the refresh');
-      await touch('touchStart', p);
-      await arrive(urgent);
-      await sleep(150);
-      await touch('touchEnd', p);
-      await sleep(450);
+      const surfaces = () => evalJs('t153.surfaces()');
+
+      // A newer request lands above the pressed Review.
+      await boot();
+      if (!await evalJs('!!t153.review("proof153")')) await tap('[data-phone-status="needs_input"]');
+      let under = await pressAndRefresh(['review', 'proof153'], { rows: [row('urgent153', 'Wipe build cache', 0, waiting)],
+        approvals: [ask('ask153u', 'urgent153', 'Wipe build cache', 'Delete every cached Atlas build', 0)] });
       const opened = await sheet();
-      assert.ok(!opened.open || opened.decisions.every(d => d[2] === 'ask153'),
-        '#153 a press on one Review never opens another request after a refresh: ' + JSON.stringify(opened.decisions));
-      assert.ok(await evalJs('t153.q("#phone-thread").dataset.thread || ""') !== 'urgent153', '#153 the press never opens the newer session');
+      let over = await surfaces();
+      assert.ok(over.every(s => s === 'phone-review') && (!opened.open || JSON.stringify(opened.decisions) === JSON.stringify(proof)),
+        '#153 a press on Review opens that request or nothing after a refresh. It landed on ' + under + ' and opened ' + JSON.stringify([over, opened.decisions]));
       if (opened.open) await tap('#phone-review [data-phone-close]');
-      assert.strictEqual(await count(), '3', '#153 the refresh adds its request and drops none');
-      assert.ok(await evalJs('t153.pending().join() === "ask153,ask153b,ask153u"'));
+      assert.strictEqual(await count(), '3', '#153 the held refresh is drawn after the press and drops no request');
+      assert.deepStrictEqual(await evalJs('t153.pending()'), ['ask153', 'ask153b', 'ask153u']);
       await quiet('a refresh under a press on Review');
 
-      // A newer conversation lands above the pressed row while the finger is down.
+      // Two newer conversations land above the pressed row.
       await boot();
-      p = await point(['title', 'exportC153'], true);
-      assert.ok(p?.hit, '#153 the row is reachable before the refresh');
-      await touch('touchStart', p);
-      await arrive({ rows: [row('newest153', 'Fresh arrival', 0), row('newer153', 'Second arrival', 0)] });
-      await sleep(150);
-      await touch('touchEnd', p);
-      await sleep(600);
-      const thread = await evalJs('t153.visible(t153.q("#view-chat.active")) ? t153.q("#phone-thread").dataset.thread : ""');
-      assert.ok(thread === '' || thread === 'exportC153', '#153 a press on one conversation never opens another after a refresh, opened ' + thread);
+      under = await pressAndRefresh(['title', 'exportC153'], { rows: [row('newest153', 'Fresh arrival', 0), row('newer153', 'Second arrival', 0)] });
+      over = await surfaces();
+      assert.ok(!over.length || over.join() === 'chat exportC153',
+        '#153 a press on one conversation opens it or nothing after a refresh. It landed on ' + under + ' and opened ' + JSON.stringify(over));
       assert.deepStrictEqual((await sent()).filter(c => c[0] === 'approve'), []);
     }
 

@@ -30103,3 +30103,20 @@ html[data-theme="light"].phone-home :is(#phone-scope #phone-waiting:not(:empty),
 .phone-home:dir(rtl) #sessions-full-list .sess-pin-glyph { left:auto; inset-inline-start:-15px; }
 .phone-home:dir(rtl) #sessions-full-list .session-group-toggle { padding-left:0; padding-inline-start:8px; }
 .phone-home:dir(rtl) .session-group-block.collapsed .group-chevron { transform:scaleX(-1); }
+
+/* Give live tasks a full touch target and leave room for the session status.
+   Isolate mixed-direction labels so a truncated summary keeps its leading count. */
+.phone-home #sessions-full-list .sess-bgtask-pill {
+  height:auto; min-height:44px; margin-block:-2px -6px; max-width:55%;
+  font-size:var(--fs-sm); direction:ltr;
+}
+.phone-home #sessions-full-list .sess-bgtask-pill-txt { color:var(--text-primary); }
+.phone-home #sessions-full-list .phone-state { unicode-bidi:plaintext; }
+.phone-home #phone-review .btn-approve { color:var(--bg-obsidian); }
+.phone-home #phone-review .btn-reject { color:color-mix(in srgb,var(--crimson) 55%,var(--text-heading)); }
+html[data-theme="light"].phone-home #sessions-full-list .sess-bgtask-pill.is-running .sess-bgtask-pill-txt {
+  color:color-mix(in srgb,var(--emerald) 55%,var(--text-heading));
+}
+html[data-theme="light"].phone-home #sessions-full-list .sess-bgtask-pill.is-silent .sess-bgtask-pill-txt {
+  color:color-mix(in srgb,var(--amber) 55%,var(--text-heading));
+}

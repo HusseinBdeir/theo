@@ -177,7 +177,7 @@
     for (const h of held) {
       if (h.overlay) {
         const el = S.$(h.overlay);
-        if (el && el.hidden) continue;
+        if (el && (el.hidden || (h.overlay === 'phone-review' && !el.open))) continue;
         if (h.overlay === 'notif-modal') {
           if (panelPushed) continue;
           panelPushed = true;
@@ -478,13 +478,13 @@
   // it (its popstate swallowed). Still current but the tab changed without an entry of its own (a row's session, a
   // push opened while the panel was up, All push settings): it becomes the new place's entry, so Back goes to where
   // the panel was opened, never out of the app. Not current: the navigation pushed its own entry; leave history be.
-  function settleNotifHistoryAfterNav() {
+  function settleNotifHistoryAfterNav(overlay = 'notif-modal') {
     try {
       // A step back already on its way takes the panel's entry away; when it lands, a held reopen of a panel that is
       // closed again is dropped and a tab changed meanwhile gets its entry (finishNotifHistoryStep).
       if (notifHistoryStepPending) return;
       const st = history.state;
-      if (!st || st.overlay !== 'notif-modal') return;
+      if (!st || st.overlay !== overlay) return;
       const tab = S.prefs.activeTab || 'pulse';
       if (st.theoTab === tab) {
         startNotifHistoryStep();
@@ -6999,6 +6999,7 @@
     };
     review.addEventListener('close', () => {
       if (review.open) return;
+      settleNotifHistoryAfterNav('phone-review');
       body.replaceChildren();
       reviewing = null;
     });
@@ -7251,6 +7252,7 @@
             'Submit sends your answer to this session.'].filter(Boolean).join(' · ');
         body.replaceChildren(context, card);
         review.showModal();
+        S.pushUiHistoryState('phone-review');
         body.scrollTop = 0;
         return;
       }
@@ -7701,7 +7703,7 @@
     const sessBgLead = sessBgSilence?.task || sessBgRunningTasks[0];
     const bgPillHtml =
       sessBgRunning > 0
-        ? `<button type="button" class="sess-bgtask-pill tabular is-running${sessBgSilence ? ' is-silent' : ''}" data-open-bgtasks="${S.esc(r.id || '')}" data-session-prov="${provKey}" aria-label="${sessBgSilence ? `Inspect running background tasks, one silent for ${S.esc(sessBgSilence.age)}` : 'Inspect running background tasks'}">${getBgKindSvg(sessBgLead?.kind || 'task')}<span class="sess-bgtask-pill-txt">${sessBgRunning} live${sessBgSilence ? ` · silent ${silentAgeHtml(sessBgSilence)}` : ''}${sessBgLead?.summary ? ` · ${S.esc(sessBgLead.summary)}` : ''}</span></button>`
+        ? `<button type="button" class="sess-bgtask-pill tabular is-running${sessBgSilence ? ' is-silent' : ''}" data-open-bgtasks="${S.esc(r.id || '')}" data-session-prov="${provKey}" aria-label="${sessBgSilence ? `Inspect running background tasks, one silent for ${S.esc(sessBgSilence.age)}` : 'Inspect running background tasks'}">${getBgKindSvg(sessBgLead?.kind || 'task')}<span class="sess-bgtask-pill-txt">${sessBgRunning} live${sessBgSilence ? ` · silent ${silentAgeHtml(sessBgSilence)}` : ''}${sessBgLead?.summary && (!phone || sessBgLead.summary !== r.title) ? ` · ${S.esc(sessBgLead.summary)}` : ''}</span></button>`
         : '';
     const fleetCount = phone ? 0 : typeof S.getUnifiedFleetDevices === 'function'
       ? S.getUnifiedFleetDevices().length

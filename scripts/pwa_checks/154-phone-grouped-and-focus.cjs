@@ -129,7 +129,8 @@ module.exports = {
         sessionStorage.removeItem('theo_toast_history_v1');
         keys.forEach(key => localStorage.removeItem(key));
         localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({ activeTab: 'sessions', themeUserSet: true, theme: 'light',
-          sound: false, customBridgeUrl: location.origin, openEditorTabs: [], selectedThreadId: 'last154', lastReplyThreadId: 'last154' }));
+          sound: false, customBridgeUrl: location.origin, cloudUrl: location.origin + '/store', cloudKey: 'fixture-154',
+          openEditorTabs: [], selectedThreadId: 'last154', lastReplyThreadId: 'last154' }));
         localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
       }, snap, threads, keys);
       await send('Page.navigate', { url: baseUrl + '/?nosse=1&allowprobe=1' });
@@ -354,9 +355,33 @@ module.exports = {
       await quiet('opening a conversation from Focus and coming back');
     }
 
+    async function fitsEveryPhoneWidth() {
+      // A long right-to-left title on the request must not push Review or the layout switch off the screen.
+      const long = state();
+      long.rows.find(r => r.id === 'review154').title = 'مراجعة خطة النشر الطويلة قبل التسليم 日本語 ' + 'Atlas '.repeat(12);
+      await boot(long);
+      for (const layout of ['Grouped', 'Focus']) {
+        if (layout === 'Focus') await choose('Focus');
+        for (const [width, height] of [[320, 640], [375, 812], [390, 844], [430, 932]]) {
+          await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
+          await sleep(300);
+          const fit = await page(() => {
+            const box = el => { const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), Math.round(Math.min(r.width, r.height))]; };
+            return { overflow: document.documentElement.scrollWidth - innerWidth, row: box(t154.rows('review154')[0]),
+              controls: [t154.control('Grouped'), t154.control('Focus'), t154.review('review154')].map(el => t154.visible(el) ? box(el) : null) };
+          });
+          assert.ok(fit.overflow <= 0 && fit.row[0] >= 0 && fit.row[1] <= width &&
+            fit.controls.every(c => c && c[0] >= 0 && c[1] <= width && c[2] >= 44), '#154 ' + layout + ' fits ' + width + 'px ' + JSON.stringify(fit));
+        }
+        await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+        await sleep(300);
+      }
+      await quiet('resizing');
+    }
+
     try {
       const failed = [];
-      for (const test of [groupedByDefault, layoutKeepsProject, unreadAcrossProjects, countsFollowThePc, backToTheSameRow, backInFocus]) {
+      for (const test of [groupedByDefault, layoutKeepsProject, unreadAcrossProjects, countsFollowThePc, backToTheSameRow, backInFocus, fitsEveryPhoneWidth]) {
         try {
           await test();
         } catch (err) {
