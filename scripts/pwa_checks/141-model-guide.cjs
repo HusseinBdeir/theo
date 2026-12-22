@@ -683,25 +683,42 @@ module.exports = {
           okMissingDecHostRejected && okMissingClientHostRejected && okWrongHostRejected && offlineRejected
         );
 
-        // 8.5. Revalidate recommendation provenance against current host, scope, draft/selection, and fresh shared choice
+        // 8.5. Revalidate recommendation provenance against current host, scope, draft/selection, fresh shared choice, and live catalog effort support
         const st141 = window.__theoTestWs.getState();
         const savedProvs141 = st141 ? st141.providers : undefined;
+        const savedClCat141 = st141?.claudeModelCatalog;
         try {
-          if (st141 && !api.getSignedInProviderAccounts('antigravity').length) {
+          if (st141) {
             st141.providers = {
               ...(st141.providers || {}),
-              antigravity: {
-                active: true,
-                available: true,
-                account: { email: 'prov141@example.com', available: true, plan: 'Google AI Pro' },
-                accounts: [{
-                  id: 'antigravity:prov141@example.com',
+              ...(api.getSignedInProviderAccounts('antigravity').length ? {} : {
+                antigravity: {
                   active: true,
                   available: true,
                   account: { email: 'prov141@example.com', available: true, plan: 'Google AI Pro' },
-                  usage: { allLimits: [{ key: 'gemini-weekly', pool: 'gemini', pct: 20, reset: Date.now() + 86400000 }] }
-                }]
-              }
+                  accounts: [{
+                    id: 'antigravity:prov141@example.com',
+                    active: true,
+                    available: true,
+                    account: { email: 'prov141@example.com', available: true, plan: 'Google AI Pro' },
+                    usage: { allLimits: [{ key: 'gemini-weekly', pool: 'gemini', pct: 20, reset: Date.now() + 86400000 }] }
+                  }]
+                }
+              }),
+              ...(api.getSignedInProviderAccounts('claude').length ? {} : {
+                claude: {
+                  active: true,
+                  available: true,
+                  account: { email: 'cl141@example.com', available: true, plan: 'Claude Max' },
+                  accounts: [{
+                    id: 'claude:cl141@example.com',
+                    active: true,
+                    available: true,
+                    account: { email: 'cl141@example.com', available: true, plan: 'Claude Max' },
+                    usage: { allLimits: [{ key: 'claude-weekly', pct: 25, reset: Date.now() + 86400000 }] }
+                  }]
+                }
+              })
             };
           }
           desk.online = true;
@@ -740,25 +757,85 @@ module.exports = {
           await read(transportForDesk(desk, () => new Response(JSON.stringify({ ok: true, guide: shiftedGuide }))), 'none');
           const rejShifted = api.applyModelRecommendation(offeredUi2);
 
-          // (e) Underlying guide expiring (>120s) invalidates previously offered suggestion
+          // (e) Stale catalog: XHigh offered, then effective catalog drops XHigh for same modelId -> must reject instead of retargeting to High
+          api.ingestLiveClaudeCatalog({
+            updatedAt: Date.now() + 1000,
+            activeDefaultModelId: 'claude-opus-5-6',
+            models: [
+              { modelId: 'claude-opus-5-6', label: 'Claude Opus 5.6', family: 'opus', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'xhigh', inClientPicker: true },
+              { modelId: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', family: 'haiku', supportsThinking: false, efforts: ['fixed'], inClientPicker: true }
+            ]
+          });
+          await read(transportForDesk(desk), 'none');
+          composer.value = 'Systems architecture migration — sentinel 141';
+          const offeredXHigh = api.recommendAccountAndModel({ promptText: composer.value });
+          const xhighWasOffered = offeredXHigh.recommended?.modelId === 'claude-opus-5-6' && offeredXHigh.recommended?.effort === 'xhigh';
+          api.ingestLiveClaudeCatalog({
+            updatedAt: Date.now() + 2000,
+            activeDefaultModelId: 'claude-opus-5-6',
+            models: [
+              { modelId: 'claude-opus-5-6', label: 'Claude Opus 5.6', family: 'opus', efforts: ['low', 'medium', 'high'], supportsXHigh: false, defaultEffort: 'high', inClientPicker: true },
+              { modelId: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', family: 'haiku', supportsThinking: false, efforts: ['fixed'], inClientPicker: true }
+            ]
+          });
+          const rejDroppedXHigh = api.applyModelRecommendation(offeredXHigh);
+          const rejDirectDroppedXHigh = api.applyModelRecommendation({
+            provider: 'claude', accountId: 'claude:cl141@example.com', modelId: 'claude-opus-5-6', effort: 'xhigh'
+          });
+          const rejProvSpecificEffort = api.applyModelRecommendation({
+            provider: 'claude', accountId: 'claude:cl141@example.com', modelId: 'claude-opus-5-6', effort: 'max'
+          });
+
+          // Fixed-effort suggestion rejected if catalog changes model to require thinking effort
+          const haikuFixedGuide = freshNone();
+          haikuFixedGuide.decisions.quick = {
+            ...haikuFixedGuide.decisions.quick,
+            best: { model: 'claude-haiku-5-5', provider: 'claude', effort: 'fixed', confidence: 'role-only', evidence: ['rates'] },
+            bestAvailable: { model: 'claude-haiku-5-5', provider: 'claude', effort: 'fixed', confidence: 'role-only', evidence: ['rates'] },
+            reasonCodes: ['fixed_effort']
+          };
+          await read(transportForDesk(desk, () => new Response(JSON.stringify({ ok: true, guide: haikuFixedGuide }))), 'none');
+          const offeredFixed = api.recommendAccountAndModel({ promptText: composer.value, task: 'quick' });
+          const fixedWasOffered = offeredFixed.recommended?.modelId === 'claude-haiku-5-5' && offeredFixed.recommended?.effort === '';
+          api.ingestLiveClaudeCatalog({
+            updatedAt: Date.now() + 3000,
+            activeDefaultModelId: 'claude-opus-5-6',
+            models: [
+              { modelId: 'claude-opus-5-6', label: 'Claude Opus 5.6', family: 'opus', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'xhigh', inClientPicker: true },
+              { modelId: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', family: 'haiku', supportsThinking: true, efforts: ['low', 'medium', 'high'], inClientPicker: true }
+            ]
+          });
+          const rejFlippedFixed = api.applyModelRecommendation(offeredFixed);
+
+          // (f) Underlying guide expiring (>120s) invalidates previously offered suggestion
           const expGuide = withHost(v2NoneGuide, 'desk-141', Date.now() - 119350);
           await read(transportForDesk(desk, () => new Response(JSON.stringify({ ok: true, guide: expGuide }))), 'none');
+          composer.value = 'Redesign UI layout — sentinel 141';
           const offeredNearExp = api.recommendAccountAndModel({ promptText: composer.value });
           await new Promise(r => setTimeout(r, 750));
           const rejExpired = api.applyModelRecommendation(offeredNearExp);
 
           check.staleProvenanceGuard = Boolean(
-            hasOffered &&
+            hasOffered && xhighWasOffered && fixedWasOffered &&
             rejDraft?.applied === false && rejDraft?.staleRecommendation === true && rejDraft?.staleReason === 'draft_changed' &&
             rejScope?.applied === false && rejScope?.staleRecommendation === true && rejScope?.staleReason === 'scope_changed' &&
             rejOffline?.applied === false && rejOffline?.staleRecommendation === true && rejOffline?.staleReason === 'host_offline' &&
             rejShifted?.applied === false && rejShifted?.staleRecommendation === true && rejShifted?.staleReason === 'shared_choice_changed' &&
+            rejDroppedXHigh?.applied === false && rejDroppedXHigh?.staleRecommendation === true && rejDroppedXHigh?.staleReason === 'catalog_effort_unsupported' &&
+            rejDirectDroppedXHigh?.applied === false && rejDirectDroppedXHigh?.staleRecommendation === true && rejDirectDroppedXHigh?.staleReason === 'catalog_effort_unsupported' &&
+            rejProvSpecificEffort?.applied === false && rejProvSpecificEffort?.staleRecommendation === true && rejProvSpecificEffort?.staleReason === 'catalog_effort_unsupported' &&
+            rejFlippedFixed?.applied === false && rejFlippedFixed?.staleRecommendation === true && rejFlippedFixed?.staleReason === 'catalog_effort_unsupported' &&
             rejExpired?.applied === false && rejExpired?.staleRecommendation === true && rejExpired?.staleReason === 'guide_expired'
           );
         } finally {
           desk.online = true;
           select(pickerWl, '');
           composer.value = sentinelDraft;
+          api.ingestLiveClaudeCatalog(
+            savedClCat141 && Array.isArray(savedClCat141.models)
+              ? { ...savedClCat141, updatedAt: Date.now() + 5000 }
+              : { updatedAt: Date.now() + 5000, models: [] }
+          );
           if (st141) st141.providers = savedProvs141;
         }
 

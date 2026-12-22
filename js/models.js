@@ -2487,7 +2487,7 @@
         const effList = m.supportsThinking === false
           ? []
           : Array.isArray(m.efforts) && m.efforts.length
-            ? m.efforts
+            ? m.efforts.filter((e) => e !== 'fixed' && e !== 'none')
             : ['low', 'medium', 'high'];
         return {
           id: m.modelId,
@@ -7402,6 +7402,44 @@
     };
   }
 
+  function doesCatalogEntrySupportExactEffort(modelEntry, rawEffort) {
+    if (!modelEntry || typeof modelEntry !== 'object') return false;
+    const eff = String(rawEffort ?? '').trim().toLowerCase();
+    const rawEffs = Array.isArray(modelEntry.efforts)
+      ? modelEntry.efforts.map((e) => String(e || '').trim().toLowerCase()).filter(Boolean)
+      : null;
+    const nonFixedEffs = rawEffs ? rawEffs.filter((e) => e !== 'fixed' && e !== 'none') : null;
+    const isFixedOnlyEntry = Boolean(
+      modelEntry.isOrchestrator ||
+        modelEntry.supportsEffort === false ||
+        modelEntry.liveCatalogEntry?.supportsThinking === false ||
+        (rawEffs !== null && nonFixedEffs.length === 0)
+    );
+    if (!eff || eff === 'fixed') {
+      return isFixedOnlyEntry;
+    }
+    if (isFixedOnlyEntry) return false;
+    if (!RANKED_DECISION_EFFORTS.includes(eff)) {
+      return false;
+    }
+    const allowed = nonFixedEffs && nonFixedEffs.length ? nonFixedEffs : ['low', 'medium', 'high'];
+    if (!allowed.includes(eff)) return false;
+    if (
+      eff === 'xhigh' &&
+      modelEntry.liveCatalogEntry &&
+      Object.hasOwn(modelEntry.liveCatalogEntry, 'supportsXHigh') &&
+      modelEntry.liveCatalogEntry.supportsXHigh === false &&
+      !(Array.isArray(modelEntry.liveCatalogEntry.efforts) && modelEntry.liveCatalogEntry.efforts.includes('xhigh'))
+    ) {
+      return false;
+    }
+    const tierMap = modelEntry.effortModelIds;
+    if (tierMap && typeof tierMap === 'object' && Object.keys(tierMap).length > 0 && !tierMap[eff]) {
+      return false;
+    }
+    return true;
+  }
+
   function matchSharedModelInCatalog(provKey, sharedModelId) {
     const cleanProv = canonicalGuideProvider(provKey);
     if (!cleanProv || !sharedModelId) return null;
@@ -7553,17 +7591,11 @@
     const candidates = [];
     let sharedEffort = '';
     let provenance = null;
-    if (shared && Object.hasOwn(VALID_DECISION_EFFORTS, shared.effort)) {
+    if (shared && Object.hasOwn(KNOWN_DECISION_EFFORTS, shared.effort)) {
       const sharedProv = canonicalGuideProvider(shared.provider);
       const modelEntry = matchSharedModelInCatalog(sharedProv, shared.model);
       const isFixed = shared.effort === 'fixed';
-      const supportsSharedEffort = Boolean(
-        modelEntry && (
-          isFixed ||
-          (modelEntry.supportsEffort !== false &&
-            (!Array.isArray(modelEntry.efforts) || !modelEntry.efforts.length || modelEntry.efforts.includes(shared.effort)))
-        )
-      );
+      const supportsSharedEffort = doesCatalogEntrySupportExactEffort(modelEntry, shared.effort);
       if (modelEntry && supportsSharedEffort) {
         sharedEffort = shared.effort;
         const chosenEffort = isFixed || modelEntry.isOrchestrator ? '' : shared.effort;
@@ -8147,9 +8179,15 @@
     );
     if (isOfferedCandidate) {
       const prov = target?.provenance || (isWrapper ? recOrResult?.provenance : null);
+      const freshModelEntry =
+        prov?.version === 1 && prov.sharedProvider && prov.sharedModel
+          ? matchSharedModelInCatalog(prov.sharedProvider, prov.sharedModel)
+          : null;
+      if (prov?.version === 1 && (!freshModelEntry || !doesCatalogEntrySupportExactEffort(freshModelEntry, prov.sharedEffort))) {
+        return 'catalog_effort_unsupported';
+      }
       const reason = verifyLiveSharedGuideProvenance(prov);
       if (reason) return reason;
-      const freshModelEntry = matchSharedModelInCatalog(prov.sharedProvider, prov.sharedModel);
       const isFixed = prov.sharedEffort === 'fixed';
       const expectedEffort = isFixed || freshModelEntry?.isOrchestrator ? '' : prov.sharedEffort;
       if (
@@ -8185,6 +8223,14 @@
         const sharedReason = verifyLiveSharedGuideProvenance(pctx.sharedProvenance);
         if (sharedReason) return sharedReason;
       }
+      const poolProv = S.liveProviderOf(target.provider);
+      const poolCat = poolProv !== REFUSED_PROVIDER
+        ? getEffectiveModelCatalog(poolProv).filter((m) => m && m.liveCatalogEntry?.inClientPicker !== false)
+        : [];
+      const poolEntry = latestModelVersionsOnly(poolCat).find((m) => m.id === target.modelId) || null;
+      if (!poolEntry || !doesCatalogEntrySupportExactEffort(poolEntry, target.effort || 'fixed')) {
+        return 'catalog_effort_unsupported';
+      }
       return '';
     }
 
@@ -8218,6 +8264,21 @@
 
     const cleanProv = S.liveProviderOf(target.provider);
     if (cleanProv === REFUSED_PROVIDER) return null;
+    const liveCatalog = getEffectiveModelCatalog(cleanProv);
+    const currentModelEntry =
+      liveCatalog.find((m) => m && m.id === target.modelId && m.liveCatalogEntry?.inClientPicker !== false) ||
+      (!isWrapper && !target.provenance && !target.poolOfferContext && !liveCatalog.some((m) => m && m.id === target.modelId)
+        ? resolveScopedModelEntry(cleanProv, target.modelId, liveCatalog)
+        : null);
+    const hasExplicitTargetEffort = Object.hasOwn(target, 'effort') && target.effort !== undefined && target.effort !== null;
+    const requestedEffort = hasExplicitTargetEffort
+      ? String(target.effort).trim().toLowerCase() || 'fixed'
+      : currentModelEntry?.supportsEffort === false || currentModelEntry?.isOrchestrator
+        ? 'fixed'
+        : 'high';
+    if (!currentModelEntry || !doesCatalogEntrySupportExactEffort(currentModelEntry, requestedEffort)) {
+      return buildStaleRecommendationResult(target, 'catalog_effort_unsupported');
+    }
     const curIsNew = typeof S.isNewSessionMode === 'function' ? S.isNewSessionMode() : false;
     const activeRow = !curIsNew
       ? (S.appState?.rows || []).find((r) => r && r.id === S.prefs?.selectedThreadId) || null
