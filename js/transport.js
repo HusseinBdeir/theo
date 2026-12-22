@@ -5520,7 +5520,7 @@
     return picked.slice(0, PWA_TABS_MAX_IDS).sort();
   }
 
-  // Archive protection includes sleeping windows. For the sidebar, only a live
+  // Archive protection includes sleeping windows. For the sidebar, only a visible
   // page can speak for its own tabs. Never infer presence from persisted ids.
   let otherWindowTabs = new Set();
   const tabPeers = new Map();
@@ -5555,9 +5555,10 @@
   }
 
   function joinTabChannel() {
-    if (tabChannel) return;
+    if (tabChannel || document.hidden) return;
     try {
-      tabChannel = new BroadcastChannel('theo-live-tabs-v1');
+      // Older pages answer even when hidden, so keep their traffic separate.
+      tabChannel = new BroadcastChannel('theo-live-tabs-v2');
     } catch {
       return; // No reliable signal in this browser.
     }
@@ -5570,6 +5571,7 @@
         const now = Date.now();
         if (!Number.isFinite(at) || at > now || !Array.isArray(ids)) return;
         if (now - at >= 3 * peerBeatMs) {
+          refreshOtherWindowTabs();
           // A suspended page may wake after its peers stopped polling. Answer
           // the backlog once with current tabs, never revive the sender's old ids.
           if (type === 'query' && (lastWakeReply == null || now - lastWakeReply >= peerBeatMs || now < lastWakeReply)) {
@@ -5586,17 +5588,21 @@
     announceTabs('query');
   }
 
-  window.addEventListener('pagehide', () => {
+  function leaveTabChannel() {
+    if (!tabChannel) return;
     announceTabs('leave');
-    tabChannel?.close();
+    tabChannel.onmessage = null;
+    tabChannel.close();
     tabChannel = null;
     tabPeers.clear();
     refreshOtherWindowTabs();
-  });
+  }
+
+  window.addEventListener('pagehide', leaveTabChannel);
   window.addEventListener('pageshow', joinTabChannel);
   document.addEventListener('visibilitychange', () => {
-    refreshOtherWindowTabs();
-    if (!document.hidden) announceTabs('query');
+    if (document.hidden) leaveTabChannel();
+    else joinTabChannel();
   });
   joinTabChannel();
 

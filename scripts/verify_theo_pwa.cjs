@@ -37604,7 +37604,10 @@ async function main() {
             const wins = JSON.parse(localStorage.getItem(key) || '{}');
             if (${active}) {
               wins.stale90 = { at: Date.now(), ids: ['${id90(9)}'] };
-              window.peer90 = new BroadcastChannel('theo-live-tabs-v1');
+              const oldPeer = new BroadcastChannel('theo-live-tabs-v1');
+              oldPeer.postMessage({ type: 'reply', wid: 'old90', at: Date.now(), ids: ['${id90(9)}'] });
+              oldPeer.close();
+              window.peer90 = new BroadcastChannel('theo-live-tabs-v2');
               window.peer90.postMessage({ type: 'query', wid: 'peer90', at: Date.now(), ids: ['${id90(1)}', '${id90(5)}'] });
             } else {
               delete wins.stale90;
@@ -37621,7 +37624,7 @@ async function main() {
           await peer90(true);
           const peerOpen = await look90(false);
           assert.deepStrictEqual(peerOpen.order, [3, 11, 10, 1, 2, 4, 5, 6, 7, 8, 9], '#90 fresh peer tab by activity');
-          assert.ok(!peerOpen.lit.includes(9), '#90 a fresh saved record alone cannot mark a tab open');
+          assert.ok(!peerOpen.lit.includes(9), '#90 saved records and legacy background replies cannot mark a tab open');
           assert.ok(peerOpen.lit.includes(1) && !peerOpen.tabs.includes(1), '#90 peer tab stays in its own window');
           assert.strictEqual(await evalJs(`!!document.querySelector('#ide-sidebar-tree [data-close-editor-tab="${id90(1)}"]')`), false);
         } finally {
