@@ -6,11 +6,13 @@ Expand **Early recommendations** to see each model's score, effort and number of
 
 ## Which model can run this task?
 
-**Best model** is the highest-ranked choice for the task after applying workload restrictions, required tools, context and supported effort. **Best available** uses the same order and the selected host's current account checks. A quota change can affect availability without changing the quality comparison. A missing or outdated host check leaves availability unverified. An older host can still show the published comparison.
+Choose a task and a **Workload** in the guide or model picker. The workload narrows the comparison to models allowed for that kind of work. If a draft mentions training or specialized kernels, check the scope before applying a suggestion. The Hub checks the assignment again at launch.
+
+**Best for the work** is the highest-ranked choice for the task after applying workload restrictions, required tools, context and supported effort. **Best available** uses the same order and the selected host's current account checks. A quota change can affect availability without changing the quality comparison. A missing or outdated host check leaves availability unverified. An older host can still show the published comparison.
 
 For example, a Quick task can show a different available model when the top choice has exhausted its quota. Check the reason and host before launching. If a checked plan needs a different route, update the assignment and check the plan again. Opening a comparison never switches your account or sends a draft.
 
-The hourly report contains aggregate evidence. The authenticated host supplies live availability. Keep prompts, account details and local project outcomes out of the shared report.
+The hourly report contains aggregate evidence. Live availability expires after two minutes and becomes unverified when the host disconnects. The authenticated host supplies live availability. Keep prompts, account details and local project outcomes out of the shared report.
 
 ## Choosing a comparison
 
