@@ -15049,6 +15049,26 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   color: var(--text-secondary);
   font-size: var(--fs-lg);
 }
+/* Keep the toggle next to the composer. Only the findings above it scroll.
+   Older engines keep the sticky summary and outer scroll region. */
+@supports selector(details::details-content) {
+  #chat-browser-work:not([hidden]) { overflow: visible; }
+  .bw-thread {
+    display: flex;
+    flex-direction: column-reverse;
+    max-height: 34vh;
+  }
+  .bw-thread > summary { position: static; flex: none; }
+  .bw-thread::details-content {
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 8px;
+  }
+  .bw-thread[open]::details-content { padding-top: 8px; }
+  .bw-thread > summary::after { transform: rotate(225deg); margin-bottom: -3px; }
+  .bw-thread[open] > summary::after { transform: rotate(45deg); margin-bottom: 3px; }
+  .bw-clearable + .bw-btn { top: auto; bottom: 0; }
+}
 .bw-thread .bw-job { background: transparent; border: none; padding: 0 3px; }
 .bw-thread .bw-job + .bw-job { border-top: 1px solid var(--border-subtle); padding-top: 6px; }
 .bw-thread > summary:focus-visible { outline: 2px solid var(--brass); outline-offset: -2px; }

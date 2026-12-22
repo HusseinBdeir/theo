@@ -241,6 +241,21 @@ async function exercise(cdp, phone) {
     assert.equal(await js('__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId'), 'thread-1');
     assert.deepEqual(await js(`[$all('${strip} .bw-thread').length, $q('${strip} .bw-thread').open, $all('${strip} .bw-job').map(j => j.dataset.bwJob).join()]`),
       [1, true, 'job-a']);
+    const showReview = status => js(`(() => {
+      const row = __theoTestWs.getState().rows.find(r => r.id === 'thread-1');
+      row.planReview = ${JSON.stringify(status)};
+      __theoTestWs.renderAll();
+      const notice = $q('#composer-plan-review');
+      return notice?.offsetHeight ? notice.textContent : '';
+    })()`);
+    assert.equal(await showReview('Recheck the plan before execution'), 'Recheck the plan before execution');
+    assert.equal(await showReview('Planning checks passed 11/11 \u00b7 Execution verification pending'), '');
+    assert.equal(await showReview('Planning checks passed 11/11 \u00b7 2 worker links verified'), '');
+    assert.equal(await showReview('Draft \u00b7 plan changed'), 'Draft \u00b7 plan changed');
+    await showReview('');
+    const toggleY = () => js(`$q('${strip} summary').getBoundingClientRect().top`);
+    const openY = await toggleY();
+    assert.ok(await js(`$q('${strip} .bw-job').getBoundingClientRect().top`) < openY);
     // Keep the task and status visible in both states.
     assert.match(await text(strip + ' summary'), /Public page check\s*Waiting/);
     assert.equal(await js(`$all('${strip} [data-open-chat]').length`), 0);
@@ -249,6 +264,7 @@ async function exercise(cdp, phone) {
     await shot((phone ? 'phone' : 'desktop') + '-thread');
     await activate(`${strip} [data-bw-act="keep"]`);
     assert.deepEqual(await js(`[$q('${strip} .bw-thread').open, $q('${strip}').hidden, document.activeElement.tagName]`), [false, false, 'SUMMARY']);
+    assert.ok(Math.abs(await toggleY() - openY) < 1, 'folding leaves the title in place');
     assert.equal(await js(`$q('${strip} [data-bw-act="keep"]').checkVisibility()`), false);
     assert.match(await text(strip + ' summary'), /Public page check\s*Waiting\s*ISABI is measuring release speed/);
     await js('setWork(work.jobs)');
@@ -442,7 +458,8 @@ async function exercise(cdp, phone) {
       assert.deepEqual(ring, { act: 'keep', style: 'solid', width: '2px', inside: true });
       // Scrolled to the end, the fold control is still in view.
       assert.ok(await js(`(() => { const s = $q('${strip}'), f = $q('${strip} summary').getBoundingClientRect(), r = s.getBoundingClientRect();
-        return s.scrollTop > 0 && f.top >= r.top - 1 && f.bottom <= r.bottom; })()`));
+        const b = document.activeElement.getBoundingClientRect();
+        return b.bottom <= f.top + 1 && Math.abs(f.bottom - r.bottom) < 1; })()`));
     }
     await shot(phone ? 'phone-320' : 'desktop-zoom-200');
     if (phone) {

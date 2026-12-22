@@ -15649,8 +15649,10 @@
     const strip = S.$('composer-plan-strip');
     if (!strip) return;
     // Review is independent of the progress parser (including link-only plans).
-    const review = !S.isPinLocked?.() && S.prefs.selectedThreadId
+    const status = !S.isPinLocked?.() && S.prefs.selectedThreadId
       ? S.appState?.rows?.find?.(r => r.id === S.prefs.selectedThreadId && !r.archived)?.planReview : '';
+    // The checked plan already carries the result. Keep warnings and unfamiliar notices here.
+    const review = /^Planning checks passed \d+\/\d+ \u00b7 (?:Execution verification pending|\d+ worker links? verified)$/.test(status) ? '' : status;
     let notice = S.$('composer-plan-review');
     if (review && !notice) {
       notice = document.createElement('div');
