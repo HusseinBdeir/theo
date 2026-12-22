@@ -15321,16 +15321,6 @@
     return '';
   }
 
-  function hasRowPlanReviewText(row) {
-    return Boolean(
-      row &&
-        row.linkedMode !== 'chat' &&
-        S.threadsCache?.[row.id]?.linkedMode !== 'chat' &&
-        typeof row.planReview === 'string' &&
-        row.planReview.trim()
-    );
-  }
-
   function resolveLinkedPlanState(rawParentId, rawSourceId, rawExplicitMode = '', rows = S.appState?.rows || []) {
     const list = Array.isArray(rows) ? rows : [];
     const rawPid = String(rawParentId || '').trim();
@@ -15391,7 +15381,7 @@
         (rootOwnsCheckedPlan || sourceOwnsCheckedPlan)
     );
     const legacyPlanWithoutCap = Boolean(
-      !positiveCap && (hasRowPlanReviewText(rootRow) || hasRowPlanReviewText(sourceRow))
+      !positiveCap && (S.isPlanRootRow?.(rootRow) || S.isPlanRootRow?.(sourceRow))
     );
     let blockReason = '';
     if (rootRow?.archived) {
@@ -17562,7 +17552,13 @@
       return false;
     }
     clearSavedNewDraftModelOverride();
-    S.enterNewSessionMode(prov, { parentId: rootId, repoPrefix: route.repo });
+    // Grouping buttons request work. Preserve the Hub's worker checks on a plan.
+    const planLink = S.isPlanLinkedPair?.(rootRow, srcRow);
+    S.enterNewSessionMode(prov, {
+      parentId: rootId,
+      ...(planLink ? { sourceId: entry.sourceId, linkedMode: 'worker' } : {}),
+      repoPrefix: route.repo
+    });
     // The view did not open (a Codex session with no PC to start it now: said in a toast): nothing is filled in,
     // or the ideas would land in the open session's own reply box and go to it.
     if (!S.isNewSessionMode?.() || S.newSessionProviderOfMode(S.prefs.composerMode) !== prov) return false;
@@ -19413,6 +19409,15 @@
           noRetry: true,
           error: outcome.error || outcome.reason || receipt.error || 'The computer did not accept this prompt.'
         };
+      } else if (receiptFailed(outcome)) {
+        const defaultErr = outcome?.accepted === false
+          ? 'The computer did not accept this prompt.'
+          : 'The computer could not start this prompt.';
+        result = {
+          ...(outcome || {}),
+          ok: false,
+          error: outcome?.error || outcome?.reason || receipt.error || defaultErr
+        };
       } else if (!isVerifiedStartResult(outcome)) {
         result = { ok: false, noRetry: true, blocked: 'delivery_unknown' };
       } else {
@@ -20859,7 +20864,7 @@
       const boundDev = pinnedLinkedDev || newSessionStartDev;
       if (newSessionStartDev && !S.LIVE_PROVIDERS.includes(provider)) S.noteSessionStartDevice(draftId, newSessionStartDev);
       // A grouping button's text sent as this new session: its start is held against the draft until the real id.
-      noteGroupingSessionSend(rawText || text, draftId, provider);
+      if (preWireLinkedMode !== 'chat') noteGroupingSessionSend(rawText || text, draftId, provider);
       if (boundDev) saveDelivery(draftId, { ...S.threadsCache[draftId].cloudSend, targetDeviceId: boundDev });
       // One entry per draft (js/sidebar.js pendingNewSessionBinds): a second new session sent while this one still
       // waits for its id keeps its own, and each is bound by its own command and draft ids only.

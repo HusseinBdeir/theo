@@ -4497,7 +4497,10 @@
     if (!row || typeof row !== 'object') return false;
     if (row.linkedMode === 'chat' || S.threadsCache?.[row.id]?.linkedMode === 'chat') return false;
     if (row.linkedChatV1 === true && row.linkedMode !== 'chat') return true;
-    return typeof row.planReview === 'string' && Boolean(row.planReview.trim());
+    // The Hub also labels a proposal that never passed planning checks.
+    // Only that label is advisory. A changed checked plan still needs the guard.
+    const review = typeof row.planReview === 'string' ? row.planReview.trim() : '';
+    return Boolean(review && review !== 'Draft \u00b7 missing planning checks or verified link');
   }
 
   function isPlanLinkedPair(rootRow, sourceRow = null) {
@@ -6720,22 +6723,8 @@
         S.prefs.newDraftTabClosed = false;
         S.prefs.newDraftTabProv = S.newSessionProviderOfMode(S.prefs.composerMode) || S.SESSION_PROVIDERS[0];
         S.setSavedNewDraftLinkMeta?.(rootId, nextGroup, undefined, sourceId, nextLinkedMode);
-        if (planLink) {
-          S.stripAutomaticLinkedContextFromDraft?.();
-        } else {
-          S.stripAutomaticLinkedContextFromDraft?.();
-          if (!S.hasProtectedNewDraftContent?.('*')) {
-            const safeRootTitle =
-              (familyShortTitle(rootRow.title || '') || '')
-                .replace(/`/g, '')
-                .replace(/\s+/g, ' ')
-                .trim() || 'Parent Plan';
-            const prefilled = S.insertComposerPrefill?.(`Context: [Plan: ${safeRootTitle}](conversation://${rootId})\n\n`, {
-              position: 'prefix'
-            });
-            prefilled?.dispatchEvent(new Event('input', { bubbles: true }));
-          }
-        }
+        // Picking an ordinary parent only changes the link, never the draft text.
+        if (planLink) S.stripAutomaticLinkedContextFromDraft?.();
         if (!S.prefs.collapsedSessionGroups || typeof S.prefs.collapsedSessionGroups !== 'object') {
           S.prefs.collapsedSessionGroups = {};
         }

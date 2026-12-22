@@ -188,6 +188,7 @@ function createSyntheticHubHarness() {
               id: 'plain-root',
               provider: 'claude',
               title: 'Ordinary notes thread',
+              planReview: 'Draft \u00b7 missing planning checks or verified link',
               folder: 'theo',
               status: 'idle',
               deviceId: device.id,
@@ -295,7 +296,7 @@ function createSyntheticHubHarness() {
               folder: 'theo',
               messages: [
                 { id: 'm-root-1', role: 'user', text: 'Draft multi-wave release plan', createdAt: new Date(now - 60000).toISOString() },
-                { id: 'm-root-2', role: 'assistant', text: '# Release rollout plan\nRoot sentinel 900. Wave 1 and Wave 2 checked by older Hub.', createdAt: new Date(now - 55000).toISOString() }
+                { id: 'm-root-2', role: 'assistant', text: '# Release rollout plan\nRoot sentinel 900. Wave 1 and Wave 2 checked by older Hub.\n\n**Suggestions (not built):**\n1. Correct the title. Impact: Moderate. Timing: Now. Build: S (header)\n2. Check spacing. Impact: Moderate. Timing: Now. Build: S (header)\n\nRecommended grouping: Session A = #1 + #2.\n', createdAt: new Date(now - 55000).toISOString() }
               ]
             },
             'child-a': {
@@ -716,7 +717,7 @@ function createSyntheticHubHarness() {
       }
 
       // Legacy worker / non-chat route
-      if (parentRow && (parentRow.linkedChatV1 || parentRow.planReview)) {
+      if (parentRow && (parentRow.linkedChatV1 || (parentRow.planReview && parentRow.planReview !== 'Draft \u00b7 missing planning checks or verified link'))) {
         if (parentRow.id === 'root') {
           return {
             ok: false,
@@ -1117,6 +1118,42 @@ async function openSynthAppPage(cdp, { phone, width, height, hideSyntheticOnRoll
 test('Contract v1 linked session questions', async (t) => {
   const browser = await openGateBrowserSession({ label: 'theo-linked-session-questions' });
   t.after(() => browser.close());
+
+  await t.test('unchecked proposal keeps the ordinary linked session workflow', async () => {
+    const { js, wait, submitComposer, setComposerText, page } = await openSynthAppPage(browser.cdp, { phone: false, width: 1366, height: 768 });
+    try {
+      await js('window.__theoTestWs.openNewLinkedSession("plain-root", "claude")');
+      const prefix = await js('document.getElementById("composer-input").value');
+      assert.match(prefix, /^Context: \[Plan: Ordinary notes thread\]\(conversation:\/\/plain-root\)/);
+      assert.equal(await js('document.getElementById("composer-linked-mode").hidden'), true);
+      await setComposerText(prefix + 'Is this live?');
+      await submitComposer();
+      await wait('window.__synthHub.sentCommands.length === 1', 'ordinary link sent');
+      const cmd = await js('window.__synthHub.sentCommands[0]');
+      assert.equal(cmd.parentId, 'plain-root');
+      assert.equal(cmd.linkedMode, undefined);
+      assert.equal(cmd.linkedSourceId, undefined);
+    } finally { await page.close(); }
+  });
+
+  await t.test('grouped work on a checked plan remains a worker request and rejection records no start', async () => {
+    const { js, wait, submitComposer, page } = await openSynthAppPage(browser.cdp, { phone: false, width: 1366, height: 768 });
+    try {
+      await js('document.querySelector("#ide-sidebar-tree .ide-tree-row[data-ide-open-session=\\"root\\"]").click()');
+      await js('window.__pushHubState()');
+      await wait('document.getElementById("chat-stream").innerText.includes("Recommended grouping")', 'grouping reply');
+      await wait('!!document.querySelector("#chat-stream [data-grouping-start]")', 'grouping button');
+      await js('document.querySelector("#chat-stream [data-grouping-start]").click()');
+      await wait('document.getElementById("composer-linked-mode").dataset.linkedMode === "worker"', 'grouping opens worker draft');
+      await submitComposer();
+      await wait('document.getElementById("composer-linked-mode").dataset.tone === "error"', 'unchecked work rejected');
+      const cmd = await js('window.__synthHub.sentCommands.at(-1)');
+      assert.equal(cmd.parentId, 'root');
+      assert.notEqual(cmd.linkedMode, 'chat');
+      assert.deepEqual(await js('window.__theoGrouping.starts()'), {});
+      assert.deepEqual(await js('window.__theoGrouping.draftStarts()'), {});
+    } finally { await page.close(); }
+  });
 
   await t.test('desktop: shared child-a scenario, reload follow-up, idempotent replay, entry points, rejections, older Hub, rollback and legacy workers', async () => {
     const view = await openSynthAppPage(browser.cdp, { phone: false, width: 1366, height: 768 });
@@ -1770,12 +1807,12 @@ test('Contract v1 linked session questions', async (t) => {
     assert.equal(await js('document.getElementById("composer-linked-mode").dataset.linkedMode'), 'chat');
     assert.equal(await js('document.getElementById("composer-input").value'), '', 'No automatic Context prefill on checked child');
 
-    // Picker prefill check in both directions: switch to ordinary plain-root -> gets Context prefill; switch back to checked-child -> strips Context prefill and restores Linked chat!
+    // The picker sets an ordinary parent without adding text. Switching back restores Linked chat.
     await js('document.querySelector("#composer-linked-mode [data-linked-change-source]").click()');
     await wait('!document.getElementById("link-parent-modal").hidden', 'picker opened from checked-child draft');
     await js('document.querySelector("#link-parent-list [data-link-parent-pick=\\"plain-root\\"]").click()');
     await wait('document.getElementById("composer-linked-mode").hidden === true', 'ordinary root hides linked strip');
-    assert.match(await js('document.getElementById("composer-input").value'), /^Context: \[Plan: Ordinary notes thread\]\(conversation:\/\/plain-root\)/);
+    assert.equal(await js('document.getElementById("composer-input").value'), '', 'picker keeps an empty draft empty');
     await js('document.getElementById("btn-chat-more").click()');
     await js('document.getElementById("btn-chat-more-link").click()');
     await wait('!document.getElementById("link-parent-modal").hidden', 'picker reopened from plain-root draft');
@@ -1835,7 +1872,7 @@ test('Contract v1 linked session questions', async (t) => {
 
     // (c1) Picking answer-only 'childPlanChatId' under 'ordinary-root' in Link Picker switches to an ordinary link (preserving any typed draft text) and never submits a failing linkedMode:'chat' send against (ordinary-root, childPlanChatId)!
     await js('document.getElementById("link-parent-close").click()');
-    await setComposerText('Draft kept when switching source from checked-child to answer-only sibling');
+    await setComposerText('Context: [My reference](conversation://unrelated)\n\nDraft kept when switching source from checked-child to answer-only sibling');
     await js('document.querySelector("#composer-linked-mode [data-linked-change-source]").click()');
     await wait('!document.getElementById("link-parent-modal").hidden', 'reopened picker to select childPlanChatId');
     await js(`document.querySelector('#link-parent-list [data-link-parent-pick="${childPlanChatId}"]').click()`);
@@ -1844,7 +1881,7 @@ test('Contract v1 linked session questions', async (t) => {
     assert.equal(await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().newSessionParentId'), 'ordinary-root');
     assert.equal(await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().newSessionLinkedMode'), '');
     assert.equal(await js('document.getElementById("composer-input").value'),
-      'Draft kept when switching source from checked-child to answer-only sibling');
+      'Context: [My reference](conversation://unrelated)\n\nDraft kept when switching source from checked-child to answer-only sibling');
     const sentBeforeChildChatOrdinary = await js('window.__synthHub.sentCommands.length');
     await submitComposer();
     await wait(`window.__synthHub.sentCommands.length === ${sentBeforeChildChatOrdinary + 1}`,
