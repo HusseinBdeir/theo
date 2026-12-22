@@ -9003,7 +9003,7 @@
           isCustomGroup: true,
           canMoveUp: gi > 0,
           canMoveDown: gi < visibleCustomGroups.length - 1,
-          forceExpandSubs: sessFilterActive || smartFoldActive,
+          forceExpandSubs: sessFilterActive,
           linkedDraftRow: linkedDraftGroupKey === g.id ? linkedDraftRow : null,
           includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftGroupKey === g.id)
         });
@@ -9015,7 +9015,7 @@
         const html = renderSessionGroupSectionHtml({
           id: key, name, items, titleHints, color:'brass', isCollapsed:collapsed,
           archivableIds:S.filterArchivableUngroupedRows(items),
-          forceExpandSubs:sessFilterActive || smartFoldActive, linkedDraftRow:linked,
+          forceExpandSubs:sessFilterActive, linkedDraftRow:linked,
           includeOrphanLinkedDraft:Boolean(linked && linkedDraftAllowOrphan)
         });
         if (key === 'recent:pinned') sectionsHtml = html + sectionsHtml;

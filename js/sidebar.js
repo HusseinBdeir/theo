@@ -10359,7 +10359,7 @@
           : '';
         const orgGrp = organizeSectionRowsOneLevel(gItems, {
           tabReveal,
-          forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn || smartFoldActive,
+          forceExpand: S.prefs.sidebarFilter !== 'all' || draftsFilterOn,
           freezeOrder: isIdeTreeFrozen(),
           linkedDraftRow: linkedDraftGroupKey === g.id ? linkedDraftRow : null,
           includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftGroupKey === g.id)
@@ -10389,7 +10389,7 @@
         const items = applyFrozenIdeOrder(key, section.items, false);
         const org = organizeSectionRowsOneLevel(items, {
           tabReveal,
-          forceExpand: activeFilter || smartFoldActive, freezeOrder: isIdeTreeFrozen(),
+          forceExpand: activeFilter, freezeOrder: isIdeTreeFrozen(),
           linkedDraftRow: linked, includeOrphanLinkedDraft: Boolean(linked && linkedDraftAllowOrphan)
         });
         if (!isIdeTreeFrozen()) ideFrozenOrderByGroup.set(key, org.fullOrderIds);

@@ -59,8 +59,9 @@ module.exports = {
       mkRow(13, { title: 'Closed idle plan root' }),
       mkRow(14, { title: 'Closed idle plan child', parentId: id(13) }),
       mkRow(15, { title: 'Grouped work item', group: 'grp133' }),
-      mkRow(16, { title: 'Closed parent with collapsed unread child' }),
-      mkRow(17, { title: 'Collapsed unread child', parentId: id(16), unread: true, dot: 'unread' })
+      mkRow(16, { title: 'Parent with collapsed unread child', status: 'working', dot: 'running', open: true }),
+      mkRow(17, { title: 'Collapsed unread child', parentId: id(16), unread: true, dot: 'unread' }),
+      mkRow(18, { title: 'Grouped linked session', group: 'grp133', parentId: id(15), unread: true })
     ];
     const threads = {};
     for (const r of rows) {
@@ -187,6 +188,8 @@ module.exports = {
       await sleep(100);
       const smartFoldHasFold = await evalJs(`Boolean(document.querySelector('#sessions-full-list [data-session-group="recent:week"]'))`);
       assert.strictEqual(smartFoldHasFold, false, '#133 Smart Fold ON bypasses date fold');
+      assert.equal(await evalJs(`document.querySelector('#view-sessions [data-sub-toggle="${id(16)}"]')?.getAttribute('aria-expanded')`), 'false');
+      assert.equal(await evalJs(`!!document.querySelector('${cardSel(17)}')`), false, '#133 Smart Fold respects phone parent fold');
       await evalJs(`(() => { document.getElementById('btn-sess-smart-fold')?.click(); return true; })()`);
       await sleep(100);
 
@@ -275,6 +278,19 @@ module.exports = {
       assert.equal(await expanded(),'false');
       const saved = await evalJs("JSON.parse(localStorage.getItem('theo_remote_prefs_v1'))");
       assert.ok(saved.collapsedSessionGroups.grp133 && saved.collapsedSessionGroups['recent:week'] && saved.collapsedParentSessions[id(13)]);
+
+      await click('#ide-smart-fold-btn');
+      assert.equal(await evalJs("document.querySelector('#ide-smart-fold-btn').getAttribute('aria-pressed')"), 'true');
+      for (const [parent, child] of [[15, 18], [16, 17]]) {
+        const toggleChild = `#ide-sidebar-tree [data-sub-toggle="${id(parent)}"]`;
+        const hasChild = () => evalJs(`!!document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${id(child)}"]')`);
+        assert.ok(await hasChild());
+        await click(toggleChild);
+        assert.equal(await hasChild(), false, '#133 Smart Fold allows hiding linked sessions');
+        assert.equal(await evalJs(`document.querySelector('${toggleChild}').getAttribute('aria-expanded')`), 'false');
+        await click(toggleChild);
+        assert.ok(await hasChild(), '#133 linked sessions reopen on demand');
+      }
 
       console.log('[PASS] Adversarial #133: date sections, family placement, local folds and filter bypass');
     } finally {
