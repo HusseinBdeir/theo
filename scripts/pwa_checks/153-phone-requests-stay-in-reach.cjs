@@ -5,7 +5,7 @@
 // alert never decides. A repeated or stale decision is not sent. A refresh cannot move a press.
 module.exports = {
   async run({ assert, cdp, sessionId, evalJs, srv, baseUrl, sleep }) {
-    const previous = [srv.mockStatePayload, srv.mockThreadHandler];
+    const previous = [srv.mockStatePayload, srv.mockThreadHandler, srv.mockSearchHandler];
     const send = (method, params = {}) => cdp.send(method, params, sessionId);
     const page = (fn, ...args) => evalJs('(' + fn + ')(...' + JSON.stringify(args) + ')');
     const wait = async (expr, label) => {
@@ -119,6 +119,7 @@ module.exports = {
     let taps = 0;
     const boot = async (snap = state(), prefs = closed, alerts = []) => {
       srv.mockStatePayload = snap;
+      srv.mockSearchHandler = () => ({ ok: true, results: [] });
       const threads = Object.fromEntries(snap.rows.map(r => [r.id, { ...r, messages: [
         { role: 'user', id: r.id + '-u', text: 'Start ' + r.title },
         { role: 'assistant', id: r.id + '-a', text: 'Working on ' + r.title + '.' }
@@ -165,6 +166,15 @@ module.exports = {
       await sleep(240);
       return p;
     };
+    // The PC's next snapshot, drawn the way a live frame draws it.
+    const draw = async next => {
+      srv.mockStatePayload = next;
+      await page(next => {
+        const test = window.__theoTestWs;
+        Object.assign(test.getState(), { approvals: next.approvals, rows: next.rows });
+        test.renderAll();
+      }, next);
+    };
     const sent = () => evalJs('t153.sent');
     // Folding a named group tells the PC, as it always has. Nothing else may go out.
     const quiet = async (label, allowed = []) => assert.deepStrictEqual((await sent()).filter(c => !allowed.includes(c[1])), [],
@@ -191,8 +201,9 @@ module.exports = {
       assert.deepStrictEqual(shown.decisions, proof, '#153 the sheet offers this request and no other');
       assert.match(shown.text, /Replace preview\.pdf in Atlas with the new export/);
       assert.ok(!shown.focus, '#153 opening Review does not rest focus on a decision');
-      // Close, Escape and the phone's Back each dismiss the sheet and decide nothing.
-      const leave = { Close: () => tap('#phone-review [data-phone-close]'), Back: () => evalJs('history.back()'),
+      // Back must dismiss Review even when Sessions is the first page opened.
+      const leave = { Close: () => tap('#phone-review [data-phone-close]'),
+        Back: () => evalJs('history.back()'),
         Escape: async () => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); } };
       for (const [how, dismiss] of Object.entries(leave)) {
         if (!(await sheet()).open) await reach('proof153');
@@ -208,7 +219,7 @@ module.exports = {
     async function closedFamilyShowsWaitingWorker() {
       await boot();
       const home = await page(() => {
-        const toggle = t153.q('#sessions-full-list [data-sub-toggle="launch153"]');
+        const toggle = t153.all('#view-sessions [data-sub-toggle="launch153"]')[0];
         const worker = t153.rows('proof153');
         const side = el => { const r = el.getBoundingClientRect(); return Math.round(Math.min(r.width, r.height)); };
         return { expanded: toggle?.getAttribute('aria-expanded'), toggle: toggle ? t153.name(toggle) : '',
@@ -242,7 +253,7 @@ module.exports = {
 
     async function closedGroupKeepsRequest() {
       await boot();
-      const group = '.session-group-toggle[data-group-id="grp153"]';
+      const group = '#view-sessions .session-group-toggle[data-group-id="grp153"]';
       const header = () => page(group => {
         const toggle = t153.q(group);
         return { expanded: toggle.getAttribute('aria-expanded'), review: t153.reviews('signoff153').length,
@@ -337,6 +348,40 @@ module.exports = {
       assert.deepStrictEqual((await sent()).filter(c => c[0] === 'approve'), []);
     }
 
+    async function requestBeforeItsSession() {
+      // A refresh can carry a request before its session. It is counted and shown, and answered only once the session is there.
+      const ghost = ask('ask153g', 'ghost153', 'Archive notes', 'Archive the Harbor meeting notes', 0);
+      const early = state();
+      early.approvals.push(ghost);
+      await boot(early);
+      const before = await page(() => ({ count: t153.q('#phone-waiting').innerText.trim(),
+        told: /Archive the Harbor meeting notes/.test(t153.q('#sessions-full-list').innerText),
+        answerable: t153.all('#view-sessions [data-review-request="a:ask153g"], #view-sessions [data-app-id="ask153g"]').length }));
+      assert.deepStrictEqual(before, { count: '3', told: true, answerable: 0 }, '#153 a request ahead of its session is counted and shown, with no answer yet');
+      const next = state();
+      next.approvals.push(ghost);
+      next.rows.unshift(row('ghost153', 'Archive notes', 0, { ...waiting, folder: 'Harbor' }));
+      await draw(next);
+      await wait('t153.rows("ghost153").length === 1', 'the session arrives');
+      assert.strictEqual(await count(), '3', '#153 the arriving session does not count its request twice');
+      await reach('ghost153');
+      assert.deepStrictEqual((await sheet()).decisions, [['approve', 'ghost153', 'ask153g', true], ['reject', 'ghost153', 'ask153g', true]]);
+      await tap('#phone-review [data-phone-close]');
+      await quiet('a request arriving before its session');
+    }
+
+    async function searchReachesClosedWork() {
+      await boot();
+      await tap('#sess-search-input');
+      await send('Input.insertText', { text: 'tidy logs' });
+      await wait('t153.rows().length === 1 && t153.rows("tidy153").length === 1', 'search finds a worker inside a closed family of a closed group');
+      taps = 0;
+      await tap(['title', 'tidy153']);
+      await wait('t153.q("#phone-thread").dataset.thread === "tidy153"', 'the result opens');
+      assert.strictEqual(taps, 1, '#153 a search result opens in one tap');
+      await quiet('searching closed work');
+    }
+
     async function staleDecisions() {
       const changes = {
         replaced: s => { Object.assign(s.approvals.find(a => a.approvalId === 'ask153'), { id: 'ask153x', approvalId: 'ask153x', detail: 'Delete preview.pdf in Atlas' }); },
@@ -350,12 +395,7 @@ module.exports = {
         const next = state();
         if (change) {
           change(next);
-          srv.mockStatePayload = next;
-          await page(next => {
-            const test = window.__theoTestWs;
-            Object.assign(test.getState(), { approvals: next.approvals, rows: next.rows });
-            test.renderAll();
-          }, next);
+          await draw(next);
         } else await page(() => { Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }); });
         await sleep(200);
         // The sheet may still show what was read. Its answer must not go out.
@@ -388,12 +428,7 @@ module.exports = {
         const next = state();
         next.rows.unshift(...extra.rows);
         next.approvals.unshift(...(extra.approvals || []));
-        srv.mockStatePayload = next;
-        await page(next => {
-          const test = window.__theoTestWs;
-          Object.assign(test.getState(), { approvals: next.approvals, rows: next.rows });
-          test.renderAll();
-        }, next);
+        await draw(next);
         await sleep(150);
         return page(async () => {
           const { el, ...finger } = t153.finger;
@@ -407,16 +442,19 @@ module.exports = {
       };
       const surfaces = () => evalJs('t153.surfaces()');
 
-      // A newer request lands above the pressed Review.
+      // A pinned conversation's request lands above the pressed Review. Pinned work leads every list.
       await boot();
       if (!await evalJs('!!t153.review("proof153")')) await tap('[data-phone-status="needs_input"]');
-      let under = await pressAndRefresh(['review', 'proof153'], { rows: [row('urgent153', 'Wipe build cache', 0, waiting)],
+      const top = () => evalJs('t153.rows("proof153")[0].getBoundingClientRect().top');
+      const before = await top();
+      let under = await pressAndRefresh(['review', 'proof153'], { rows: [row('urgent153', 'Wipe build cache', 0, { ...waiting, pinned: true, pinnedAt: now })],
         approvals: [ask('ask153u', 'urgent153', 'Wipe build cache', 'Delete every cached Atlas build', 0)] });
       const opened = await sheet();
       let over = await surfaces();
       assert.ok(over.every(s => s === 'phone-review') && (!opened.open || JSON.stringify(opened.decisions) === JSON.stringify(proof)),
         '#153 a press on Review opens that request or nothing after a refresh. It landed on ' + under + ' and opened ' + JSON.stringify([over, opened.decisions]));
       if (opened.open) await tap('#phone-review [data-phone-close]');
+      assert.ok(await top() > before + 20, '#153 the fixture moved the pressed row once the refresh was drawn');
       assert.strictEqual(await count(), '3', '#153 the held refresh is drawn after the press and drops no request');
       assert.deepStrictEqual(await evalJs('t153.pending()'), ['ask153', 'ask153b', 'ask153u']);
       await quiet('a refresh under a press on Review');
@@ -456,7 +494,7 @@ module.exports = {
         requests: t153.reviews().map(b => b.dataset.reviewRequest || t153.name(b) + ' ' + b.closest('[data-session-id]').dataset.sessionId),
         twins: ['exportA153', 'exportB153', 'exportC153'].map(id => t153.rows(id)[0]?.innerText.replace(/\s+/g, ' ') || '') })); };
       await read('closed');
-      await tap('.session-group-toggle[data-group-id="grp153"]', true);
+      await tap('#view-sessions .session-group-toggle[data-group-id="grp153"]', true);
       for (const id of ['launch153', 'nightly153']) await tap('[data-sub-toggle="' + id + '"]', true);
       await read('open');
       await tap('[data-phone-status="needs_input"]');
@@ -478,7 +516,7 @@ module.exports = {
     try {
       const failed = [];
       for (const test of [reviewInTwoTaps, closedFamilyShowsWaitingWorker, closedGroupKeepsRequest, alertNeverDecides,
-        oneDecision, repeatedRequest, staleDecisions, refreshDuringPress, selection, onceEach]) {
+        oneDecision, repeatedRequest, requestBeforeItsSession, staleDecisions, refreshDuringPress, selection, onceEach, searchReachesClosedWork]) {
         try {
           await test();
         } catch (err) {
@@ -489,7 +527,7 @@ module.exports = {
       assert.deepStrictEqual(failed, [], '#153 failed request scenarios');
       console.log('[PASS] Adversarial #153: a waiting worker stays in reach with its family or group closed, reading a request or its alert never decides, a repeated or stale decision is not sent, and a refresh cannot move a press');
     } finally {
-      [srv.mockStatePayload, srv.mockThreadHandler] = previous;
+      [srv.mockStatePayload, srv.mockThreadHandler, srv.mockSearchHandler] = previous;
       await send('Emulation.setTouchEmulationEnabled', { enabled: false });
       await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
       await send('Page.navigate', { url: baseUrl + '/manifest.json' });

@@ -30113,6 +30113,7 @@ html[data-theme="light"].phone-home :is(#phone-scope #phone-waiting:not(:empty),
 .phone-home #sessions-full-list .sess-bgtask-pill-txt { color:var(--text-primary); }
 .phone-home #sessions-full-list .phone-state { unicode-bidi:plaintext; }
 .phone-home #phone-review .btn-approve { color:var(--bg-obsidian); }
+html[data-theme=dark].phone-home #phone-review .btn-approve { background:var(--emerald); }
 .phone-home #phone-review .btn-reject { color:color-mix(in srgb,var(--crimson) 55%,var(--text-heading)); }
 html[data-theme="light"].phone-home #sessions-full-list .sess-bgtask-pill.is-running .sess-bgtask-pill-txt {
   color:color-mix(in srgb,var(--emerald) 55%,var(--text-heading));
