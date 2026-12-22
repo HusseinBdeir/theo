@@ -11441,7 +11441,7 @@
     const entryHasUserContent = Boolean(
       (Array.isArray(entry.atts) && entry.atts.length) ||
         (Array.isArray(entry.refs) && entry.refs.length) ||
-        !isBareAutoLinkedContextText(entry.text)
+        withoutLinkedPrefill(entry.text, parentId).trim()
     );
     const nextSourceId =
       entryHasUserContent && savedSrc
@@ -15218,10 +15218,15 @@
     syncComposerLinkedModeStrip();
   }
 
-  function isBareAutoLinkedContextText(raw) {
-    const trimmed = String(raw || '').trim();
-    if (!trimmed) return true;
-    return /^Context:[ \t]*\[[^[\]\r\n]{0,400}\]\(conversation:\/\/[^)\s]{0,200}\)$/i.test(trimmed);
+  // Only remove our generated line for the previous parent. A pasted conversation
+  // link (even by itself) is user content. When the row is unavailable, keep it.
+  function withoutLinkedPrefill(raw, parentId) {
+    const text = String(raw || '');
+    const row = parentId && S.appState?.rows?.find((r) => r?.id === parentId);
+    const prefix = row && S.linkedContextLine?.(row);
+    if (!prefix || !text.startsWith(prefix)) return text;
+    const rest = text.slice(prefix.length);
+    return !rest || /^\r?\n/.test(rest) ? rest.replace(/^(?:\r?\n){1,2}/, '') : text;
   }
 
   function isUntouchedPhaseHandoffDraft(rootId = '') {
@@ -15244,16 +15249,15 @@
     }
     const peek = peekNewSessionDraft();
     if (Number(peek.atts) > 0) return true;
-    if (isBareAutoLinkedContextText(peek.text)) return false;
+    if (!withoutLinkedPrefill(peek.text, meta.parentId).trim()) return false;
     if (isUntouchedPhaseHandoffDraft(targetRoot === '*' ? '' : targetRoot)) return false;
     return true;
   }
 
-  function stripAutomaticLinkedContextFromDraft() {
+  function stripAutomaticLinkedContextFromDraft(parentId = S.prefs.newSessionParentId) {
     const kept = { ...newDraftSavedLink };
     const inp = S.$('composer-input');
-    const stripFn = (raw) =>
-      String(raw || '').replace(/^[ \t]*Context:[ \t]*\[[^[\]\r\n]{0,400}\]\(conversation:\/\/[^)\s]{0,200}\)[ \t]*\r?\n*\r?\n?/i, '');
+    const stripFn = (raw) => withoutLinkedPrefill(raw, parentId);
     if (inp && composerDraftBoundKey === COMPOSER_DRAFT_NEW_KEY) {
       const next = stripFn(inp.value);
       if (next !== inp.value) {

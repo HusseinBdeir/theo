@@ -1155,6 +1155,42 @@ test('Contract v1 linked session questions', async (t) => {
     } finally { await page.close(); }
   });
 
+  await t.test('switching a grouping to a question never starts work, even with a draft warning on a checked plan', async () => {
+    const { js, wait, submitComposer, page } = await openSynthAppPage(browser.cdp, { phone: false, width: 1366, height: 768 });
+    try {
+      await js('window.__synthHub.rows.find(r => r.id === "root").planReview = window.__synthHub.rows.find(r => r.id === "plain-root").planReview');
+      await js('document.querySelector("#ide-sidebar-tree .ide-tree-row[data-ide-open-session=\\"root\\"]").click()');
+      await js('window.__pushHubState()');
+      await wait('document.getElementById("chat-stream").innerText.includes("Recommended grouping")', 'grouping reply');
+      await wait('!!document.querySelector("#chat-stream [data-grouping-start]")', 'grouping button');
+      await js('document.querySelector("#chat-stream [data-grouping-start]").click()');
+      await wait('document.getElementById("composer-linked-mode").dataset.linkedMode === "worker"', 'grouping opens worker draft');
+      await js('document.querySelector("#composer-linked-mode [data-linked-mode-pick=\\"chat\\"]").click()');
+      await submitComposer();
+      await wait('window.__synthHub.sentCommands.at(-1)?.linkedMode === "chat"', 'grouping sent as chat');
+      await wait('window.__synthHub.rows.some(r => r.linkedMode === "chat")', 'chat created');
+      assert.deepEqual(await js('window.__theoGrouping.starts()'), {});
+      assert.deepEqual(await js('window.__theoGrouping.draftStarts()'), {});
+    } finally { await page.close(); }
+  });
+
+  await t.test('ordinary child keeps root provider and a hand-typed reference survives picking a checked plan', async () => {
+    const { js, wait, setComposerText, page } = await openSynthAppPage(browser.cdp, { phone: false, width: 1366, height: 768 });
+    try {
+      await js('Object.assign(window.__synthHub.rows.find(r => r.id === "child-b"), {parentId:"plain-root", provider:"antigravity"}); window.__pushHubState()');
+      await wait('window.__theoTestWs.getState().rows.find(r => r.id === "child-b")?.parentId === "plain-root"', 'ordinary child updated');
+      await js('window.__theoTestWs.openNewLinkedSession("child-b", "antigravity")');
+      assert.equal(await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().composerMode'), 'new-claude');
+      const typed = 'Context: [Plan: My own reference](conversation://unrelated)\n\nCompare these two';
+      await setComposerText(typed);
+      await js('document.getElementById("btn-chat-more").click()');
+      await js('document.getElementById("btn-chat-more-link").click()');
+      await js('document.querySelector("#link-parent-list [data-link-parent-pick=\\"root\\"]").click()');
+      await wait('document.getElementById("composer-linked-mode").dataset.linkedMode === "chat"', 'plan selected');
+      assert.equal(await js('document.getElementById("composer-input").value'), typed);
+    } finally { await page.close(); }
+  });
+
   await t.test('desktop: shared child-a scenario, reload follow-up, idempotent replay, entry points, rejections, older Hub, rollback and legacy workers', async () => {
     const view = await openSynthAppPage(browser.cdp, { phone: false, width: 1366, height: 768 });
     const { js, wait, reload, setComposerText, submitComposer, assertLayout, page } = view;
@@ -2284,6 +2320,39 @@ test('Contract v1 linked session questions', async (t) => {
     } finally {
       await page.close().catch(() => {});
     }
+  });
+
+  await t.test('a final receipt with an explicit error shows the cause after reload', async () => {
+    const { js, wait, reload, setComposerText, submitComposer, page } =
+      await openSynthAppPage(browser.cdp, {phone:false,width:1366,height:768,realWsTransport:true});
+    try {
+    await js('window.__theoTestWs.openNewLinkedSession("child-a", "claude")');
+    await js('window.__synthHub.holdReceiptOnlyNext = true');
+    await setComposerText('Concrete rejection');
+    await submitComposer();
+    await wait('Object.values(window.__synthHub.deliveries).some(d => d && d.held)', 'second v1 receipt held before reload');
+    await js(`(() => {
+      const hub = window.__synthHub;
+      const cid = hub.sentCommands.at(-1).cmdId;
+      hub.deliveries[cid].held = false;
+      hub.deliveries[cid].stateOverride = 'done';
+      hub.deliveries[cid].outcome = { ok: false, error: 'Fixture failure on this computer' };
+      sessionStorage.setItem('__synth_hub_store_v1', JSON.stringify(hub));
+      return { cid, sentCount: hub.sentCommands.length };
+    })()`);
+    await reload();
+    await js(`(() => {
+      const draftTabs = Object.keys(window.__theoTestWs.getThreadsCache()).filter(k => k.startsWith('draft-new-'));
+      if (draftTabs[0]) {
+        const p = window.__theoTestWs.getModelRecommenderApi().getPrefs();
+        p.selectedThreadId = draftTabs[0];
+        p.composerMode = 'reply';
+        window.__theoTestWs.renderAll();
+      }
+    })()`);
+    await wait('document.body.innerText.includes("Fixture failure on this computer")', 'specific receipt error');
+    assert.equal(await js('window.__synthHub.sentCommands.length'), 1);
+    } finally { await page.close(); }
   });
 
   await t.test('wire WebSocket deliveryVersion 1: sendWsRpc receipt, duplicate frame replay idempotency, done-state linked_chat rejection, Restore draft and parked draft resume', async () => {

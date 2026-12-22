@@ -6497,6 +6497,16 @@
     }
   }
 
+  function linkedContextLine(row) {
+    if (!row?.id) return '';
+    const safeTitle =
+      (familyShortTitle(row?.title || '') || '')
+        .replace(/`/g, '')
+        .replace(/\s+/g, ' ')
+        .trim() || 'Parent Plan';
+    return `Context: [Plan: ${safeTitle}](conversation://${row.id})`;
+  }
+
   function openNewLinkedSession(sessionId, fallbackProv = '') {
     const sid = String(sessionId || '').trim();
     if (!sid || sid === '__new__' || S.isPinLocked?.()) return false;
@@ -6530,11 +6540,6 @@
       S.parkLinkedDraft?.(curLinkedRoot);
     }
     if (S.resumeLinkedDraft(rootId, sid)) return true;
-    const safeTitle =
-      (familyShortTitle(rootRow?.title || '') || '')
-        .replace(/`/g, '')
-        .replace(/\s+/g, ' ')
-        .trim() || 'Parent Plan';
     const rootProv = rootRow?.provider || rRow?.provider || fallbackProv || 'antigravity';
     // A family whose root is read-only here (Codex until Phase 5) never starts a session of that provider: its new
     // linked session is the tapped row's provider when that one runs here, else Claude Code, as the read-only note's
@@ -6548,7 +6553,7 @@
         (startsHere(rRow, tappedProv) ||
           (!S.isReadOnlyProvider(tappedProv) && S.liveProviderOf(tappedProv) !== S.REFUSED_PROVIDER))
     );
-    const prov = sid !== rootId && tappedRunnable
+    const prov = sid !== rootId && isPlanLinkedPair(rootRow, rRow) && tappedRunnable
       ? tappedProv
       : !S.isReadOnlyProvider(rootProv) || startsHere(rootRow, rootProv)
         ? rootProv
@@ -6621,7 +6626,7 @@
       ...(hasUserContent
         ? {}
         : {
-            prefillPrompt: `Context: [Plan: ${safeTitle}](conversation://${rootId})\n\n`,
+            prefillPrompt: `${linkedContextLine(rootRow)}\n\n`,
             ...(hasUnlinkedUserContent ? { replacePrefill: false, prefillPosition: 'prefix' } : {})
           })
     });
@@ -6680,7 +6685,8 @@
           return true;
         }
         const sourceId = pickedRow ? pickedRow.id : rootId;
-        const hadExistingLinkBefore = Boolean(String(S.prefs.newSessionParentId || '').trim());
+        const previousParent = String(S.prefs.newSessionParentId || '').trim();
+        const hadExistingLinkBefore = Boolean(previousParent);
         const savedDraftMetaForPick = S.getSavedNewDraftLinkMeta?.() || null;
         const hasExplicitDraftChoice = Boolean(
           (S.newDraftModelOverride && !S.newDraftModelOverride.autoPrestaged) ||
@@ -6724,7 +6730,7 @@
         S.prefs.newDraftTabProv = S.newSessionProviderOfMode(S.prefs.composerMode) || S.SESSION_PROVIDERS[0];
         S.setSavedNewDraftLinkMeta?.(rootId, nextGroup, undefined, sourceId, nextLinkedMode);
         // Picking an ordinary parent only changes the link, never the draft text.
-        if (planLink) S.stripAutomaticLinkedContextFromDraft?.();
+        if (planLink) S.stripAutomaticLinkedContextFromDraft?.(previousParent);
         if (!S.prefs.collapsedSessionGroups || typeof S.prefs.collapsedSessionGroups !== 'object') {
           S.prefs.collapsedSessionGroups = {};
         }
@@ -10483,6 +10489,7 @@
       return;
     }
     const wasNewMode = isNewSessionMode();
+    const previousParent = String(S.prefs.newSessionParentId || S.getSavedNewDraftLinkMeta?.()?.parentId || '').trim();
     if (!wasNewMode) S.flushComposerDraftSave?.();
     const explicitClearParent = Boolean(opts && opts.clearParent);
     if (!opts.inPlace && (opts.phoneAutoDraft !== undefined || opts.parentId || opts.prefillPrompt ||
@@ -10691,7 +10698,7 @@
     S.updateComposerModePills();
     S.renderChatView(true);
     if (opts.clearPrefillForPlan || opts.stripAutoContext) {
-      S.stripAutomaticLinkedContextFromDraft?.();
+      S.stripAutomaticLinkedContextFromDraft?.(previousParent);
     } else if (opts.prefillPrompt) {
       const inpEl = S.$('composer-input');
       if (inpEl && opts.replacePrefill !== false) inpEl.value = '';
@@ -12464,6 +12471,7 @@
     getEffectiveParentIdOrSelf,
     isPlanRootRow,
     isPlanLinkedPair,
+    linkedContextLine,
     getFilteredTranscriptHits,
     getLinkedChildrenForParent,
     getLinkedNewDraftRenderSig,
