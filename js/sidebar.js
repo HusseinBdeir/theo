@@ -1589,7 +1589,7 @@
     return result;
   }
 
-  function dateGroups(rows, dates, draft, filtered, openIds) {
+  function dateGroups(rows, dates, draft, filtered) {
     const groups = [];
     for (const [key,name] of [['recent:pinned','Pinned'],['recent:attention','Needs attention'],
         ['ungrouped','Today'],['recent:yesterday','Yesterday'],['recent:week','Previous 7 days'],['recent:matches','Matches']]) {
@@ -1597,24 +1597,8 @@
       const linked = draft && (items.some(r => r.id === draft.parentId) ||
         (!rows.some(r => r.id === draft.parentId) && key === (filtered ? 'recent:matches' : 'ungrouped'))) ? draft : null;
       if (!items.length && !linked) continue;
-      if (!filtered && !isIdeTreeFrozen()) {
-        // Only the visible root's tab sets the family's rank. Keep family activity order within each band.
-        const byId = buildAllRowsMap(items);
-        const roots = new Map();
-        const newest = new Map();
-        for (const r of items) {
-          const parent = resolveRowCanonicalParentId(r, byId);
-          const root = byId.has(parent) ? parent : r.id;
-          roots.set(r.id, root);
-          newest.set(root, Math.max(newest.get(root) || 0, getRowLastWorkedMs(r), r.restoredAt || 0));
-        }
-        items.sort((a, b) => {
-          const left = roots.get(a.id);
-          const right = roots.get(b.id);
-          return Number(openIds.has(right)) - Number(openIds.has(left)) ||
-            newest.get(right) - newest.get(left) || String(left).localeCompare(String(right));
-        });
-      }
+      // Preserve the sorted roots. Linked work can keep a family in Today,
+      // but only the parent's displayed time determines its position there.
       const collapsed = !linked && !filtered && S.isSessionGroupCollapsed(key, key === 'recent:week');
       groups.push({key,name,items,linked,collapsed});
     }
@@ -10007,8 +9991,8 @@
       for (const id of nextDraftsFilterIds) lastRenderedDraftsFilterIds.add(id);
     }
 
-    const openSortIds = q ? null : getOpenTabSortIds(S.appState?.rows, isSidebarTab);
-    const filtered = q ? rawFiltered : rawFiltered.sort(makeOpenTabsFirstComparator(openSortIds));
+    const priorityIds = q ? null : getPrioritySessionIds(S.appState?.rows, isSidebarTab);
+    const filtered = q ? rawFiltered : rawFiltered.sort(makeSessionListComparator(priorityIds));
     const linkedDraftParentVisible = Boolean(
       linkedDraftAny &&
         linkedDraftInProv &&
@@ -10184,7 +10168,7 @@
       }
       const free = filtered.filter(r => !r.group || !groupIds.has(r.group));
       const activeFilter = S.prefs.sidebarFilter !== 'all';
-      for (const section of dateGroups(free, dates, linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null, activeFilter, openSortIds)) {
+      for (const section of dateGroups(free, dates, linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null, activeFilter)) {
         const { key, name, linked, collapsed } = section;
         const items = applyFrozenIdeOrder(key, section.items, false);
         const org = organizeSectionRowsOneLevel(items, {
@@ -12120,20 +12104,25 @@
     );
   }
 
-  // Desktop and phone rank parents and standalone sessions by their own tabs and last work.
+  // Desktop and phone rank parents and standalone sessions by their own open or running state and last work.
   // Children and linked drafts join their parent after sorting.
-  function getOpenTabSortIds(allRows = S.appState?.rows || [], isOpen = isSessionOpenTab) {
+  function getPrioritySessionIds(allRows = S.appState?.rows || [], isOpen = isSessionOpenTab) {
     const ids = new Set();
     for (const r of allRows) {
-      if (r?.id && !r.archived && isOpen(r)) ids.add(r.id);
+      if (!r?.id || r.archived) continue;
+      // A closed tab can still be working. Only consult the full running
+      // check for rows with a possible foreground signal or cached turn.
+      const candidate = r.status === 'working' || r.dot === 'running' ||
+        S.liveStreamsByThreadId?.has(r.id) || S.threadsCache?.[r.id]?.messages?.length;
+      if (isOpen(r) || (candidate && isRunningSession(r))) ids.add(r.id);
     }
     return ids;
   }
 
-  function makeOpenTabsFirstComparator(openIds) {
+  function makeSessionListComparator(priorityIds) {
     return (a, b) => {
-      if (openIds.size > 0 && !S.isRowPinned(a) && !S.isRowPinned(b)) {
-        const d = (openIds.has(b?.id) ? 1 : 0) - (openIds.has(a?.id) ? 1 : 0);
+      if (priorityIds.size > 0 && !S.isRowPinned(a) && !S.isRowPinned(b)) {
+        const d = (priorityIds.has(b?.id) ? 1 : 0) - (priorityIds.has(a?.id) ? 1 : 0);
         if (d) return d;
       }
       return compareChronoRowsPinnedStable(a, b);
@@ -12149,8 +12138,8 @@
     attachSidebarAccountInteractions,
     closeLinkParentModal,
     compareChronoRowsPinnedStable,
-    getOpenTabSortIds,
-    makeOpenTabsFirstComparator,
+    getPrioritySessionIds,
+    makeSessionListComparator,
     organizeSessionSearch,
     computeNextGroupOrder,
     applyStoppedSessionOverrides,

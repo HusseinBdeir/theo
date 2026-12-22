@@ -8404,9 +8404,9 @@
   let phoneCloseHoldTimer = 0;
   let phoneCloseHoldPressHooked = false;
 
-  // Called before the tab closes: the open set it holds (getOpenTabSortIds) still has that card.
+  // Called before the tab closes: the priority set it holds (getPrioritySessionIds) still has that card.
   function holdSessionCardOrder() {
-    for (const id of S.getOpenTabSortIds()) phoneCloseHeldIds.add(id);
+    for (const id of S.getPrioritySessionIds()) phoneCloseHeldIds.add(id);
     restartSessionCardHold();
     if (!phoneCloseHoldPressHooked) {
       phoneCloseHoldPressHooked = true;
@@ -8441,8 +8441,8 @@
 
   // While held, the held set alone: a tab opened meanwhile must not lift its card under the finger either (red-team
   // round 2; closing the last tab opened the first session never closed here until removeEditorTabIds stopped it).
-  function getSessionCardOpenSortIds() {
-    return phoneCloseHeldIds.size ? new Set(phoneCloseHeldIds) : S.getOpenTabSortIds();
+  function getSessionCardPriorityIds() {
+    return phoneCloseHeldIds.size ? new Set(phoneCloseHeldIds) : S.getPrioritySessionIds();
   }
 
   // VIEW 2: Render Sessions List
@@ -8769,8 +8769,8 @@
       }
       return true;
     });
-    const openSortIds = q ? null : getSessionCardOpenSortIds();
-    const filtered = q ? rawFiltered : rawFiltered.sort(S.makeOpenTabsFirstComparator(openSortIds));
+    const priorityIds = q ? null : getSessionCardPriorityIds();
+    const filtered = q ? rawFiltered : rawFiltered.sort(S.makeSessionListComparator(priorityIds));
     if (historyMode && !q) filtered.sort((a,b) => S.getRowLastWorkedMs(b) - S.getRowLastWorkedMs(a));
     const linkedDraftParentVisible = Boolean(
       linkedDraftBase &&
@@ -9006,7 +9006,7 @@
       });
 
       const free = filtered.filter(r => !r.group || !groupIds.has(r.group));
-      for (const section of S.dateGroups(free, dates, linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null, sessFilterActive, openSortIds)) {
+      for (const section of S.dateGroups(free, dates, linkedDraftGroupKey === 'ungrouped' ? linkedDraftRow : null, sessFilterActive)) {
         const { key, name, items, linked, collapsed } = section;
         const html = renderSessionGroupSectionHtml({
           id: key, name, items, titleHints, color:'brass', isCollapsed:collapsed,
