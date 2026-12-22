@@ -9742,7 +9742,7 @@
     `;
   }
 
-  function renderFleetPcSetupPulseBannerHtml() {
+  function renderFleetPcSetupSettingsHtml() {
     const pendingHosts = getUnifiedFleetDevices().filter(
       (d) => d && d.pcSetup && Number(d.pcSetup.pendingCount || 0) > 0
     );
@@ -9763,16 +9763,17 @@
       .slice(0, 4)
       .map((d) => renderApplyPcSetupButtonHtml(d, 'btn-brass-sm'))
       .join('');
+    const recheckButtons = pendingHosts
+      .filter((d) => d.online)
+      .map((d) => `<button type="button" class="btn-ghost-sm" data-host-act="checkPcSetup" data-device-id="${S.esc(d.id)}">Recheck ${S.esc(d.name || d.id)}</button>`)
+      .join('');
     return `
-      <div class="pc-setup-pulse-card" id="pulse-pc-setup-card">
-        <div class="pc-setup-pulse-main">
-          <div class="pc-setup-pulse-title">${pendingHosts.length === 1 ? '1 PC has pending setup updates' : `${pendingHosts.length} PCs have pending setup updates`}</div>
-          <div class="meta-timestamp">${summaryText}. ${applyButtons ? 'Tap <strong>Apply</strong> to run the setup on that PC from here.' : 'Click <strong>Apply Setup</strong> in the THEO sidebar on that PC, or open <strong>Set Up This PC</strong>.'}</div>
+      <div class="pc-setup-settings-card" id="settings-pc-setup-card">
+        <div class="pc-setup-settings-main">
+          <div class="pc-setup-settings-title">${pendingHosts.length === 1 ? '1 PC has pending setup updates' : `${pendingHosts.length} PCs have pending setup updates`}</div>
+          <div class="meta-timestamp">${summaryText}. ${applyButtons ? 'Tap <strong>Apply</strong> to run the setup on that PC from here.' : 'Open <strong>Set Up This PC</strong> on that computer.'}</div>
         </div>
-        <div class="pc-setup-pulse-actions">
-          ${applyButtons}
-          <button type="button" class="btn-ghost-sm" data-download-pc-setup="1">⬇ Download PC Setup</button>
-        </div>
+        ${applyButtons || recheckButtons ? `<div class="pc-setup-settings-actions">${applyButtons}${recheckButtons}</div>` : ''}
       </div>
     `;
   }
@@ -9812,6 +9813,7 @@
     }
     pcSetupApplyStartedAt.set(cleanId, Date.now());
     S.renderPulseView();
+    if (S.prefs.activeTab === 'analytics') S.renderAnalyticsView();
     const res = await dispatchRemoteCommand({
       type: 'sessionAction',
       action: 'applyPcSetup',
@@ -9822,6 +9824,7 @@
     if (!inProgress) pcSetupApplyStartedAt.delete(cleanId);
     S.showToast(toast);
     S.renderPulseView();
+    if (S.prefs.activeTab === 'analytics') S.renderAnalyticsView();
   }
 
   // The reply of a command sent to one PC: the PC's own answer, or {} when the command is still on its way.
@@ -10588,7 +10591,7 @@
     resumeAccountSignIn,
     renderApplyPcSetupButtonHtml,
     renderFleetPcSetupPillHtml,
-    renderFleetPcSetupPulseBannerHtml,
+    renderFleetPcSetupSettingsHtml,
     renderFleetStalledWtPillHtml,
     renderOutboxBadge,
     renderQuickPairOnboardingCardHtml,

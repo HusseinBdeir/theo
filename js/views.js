@@ -4100,15 +4100,15 @@
     ) {
       return `${migHtml}${S.renderQuickPairOnboardingCardHtml('pulse')}`;
     }
-    const pcSetupNotice = `${migHtml}${renderPwaReadyPulseCardHtml()}${S.renderFleetPcSetupPulseBannerHtml()}${renderPulseParityDueCardHtml()}${renderPulseReleaseLineCardHtml()}${S.browserWork.activityHtml('pulse')}${renderPulseReleaseTiersCardHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
+    const pulseNotices = `${migHtml}${renderPwaReadyPulseCardHtml()}${renderPulseParityDueCardHtml()}${renderPulseReleaseLineCardHtml()}${S.browserWork.activityHtml('pulse')}${renderPulseReleaseTiersCardHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
     const nf = Object.assign({ ...S.DEFAULT_NOTIF }, S.prefs.notif || {});
     const perm = S.notifPerm();
     const active = Boolean(nf.enabled && S.pushSub && perm === 'granted');
-    if (active || S.loadJson(S.STORAGE_KEYS.PUSH_HINT, 0)) return pcSetupNotice;
+    if (active || S.loadJson(S.STORAGE_KEYS.PUSH_HINT, 0)) return pulseNotices;
     const ua = String((typeof navigator !== 'undefined' && navigator.userAgent) || '');
     const ios = /iPhone|iPad|iPod/.test(ua);
-    if (!S.pushSupported() && !ios) return pcSetupNotice;
-    return `${pcSetupNotice}
+    if (!S.pushSupported() && !ios) return pulseNotices;
+    return `${pulseNotices}
       <div class="push-banner-card">
         <div class="push-banner-top">
           <strong>Push Notifications</strong>
@@ -5301,7 +5301,6 @@
                 <span class="fleet-chip-dot ${d.online ? 'online' : 'synced'}"></span>
                 <span>${S.esc(d.name || d.id)}</span>
                 ${pwrTxt ? `<span class="fleet-power-badge tabular ${isOnBatt ? 'is-battery' : 'is-ac'}">${S.esc(pwrTxt)}</span>` : ''}
-                ${d.pcSetup && d.pcSetup.pendingCount > 0 ? `<span class="fleet-chip-setup tabular">! ${d.pcSetup.okCount}/${d.pcSetup.totalCount}</span>` : ''}
                 ${stWtCnt > 0 ? `<span class="fleet-chip-stalled tabular">⎇ ${stWtCnt} wt/*</span>` : ''}
                 <span class="fleet-chip-meta tabular">${cnt}</span>
               </button>
@@ -9739,6 +9738,7 @@
               ? `<div class="pair-code-live-banner mono">6-Digit Fleet Code: <strong>${S.esc(liveCode.formatted)}</strong> <span class="meta-timestamp">(10m single-use)</span></div>`
               : ''
           }
+          ${S.renderFleetPcSetupSettingsHtml()}
           <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
             <button type="button" class="btn-brass-sm" id="btn-gen-pair-code" aria-label="Generate 6-digit pairing code for iPhone or PC">6-Digit Pair Code</button>
             <button type="button" class="btn-ghost-sm" id="btn-download-pc-setup" data-download-pc-setup="1" aria-label="Download double-clickable Windows PC Setup app with single-use 6-digit code">Download PC Setup</button>

@@ -14634,16 +14634,6 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   background: var(--amber-soft);
   color: var(--amber);
 }
-.fleet-chip-setup {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 5px;
-  border-radius: var(--r-pill);
-  font-size: var(--fs-2xs);
-  font-weight: 700;
-  background: color-mix(in srgb, var(--amber) 22%, transparent);
-  color: var(--amber);
-}
 .fleet-stalled-pill {
   display: inline-flex;
   align-items: center;
@@ -14668,7 +14658,7 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   background: color-mix(in srgb, var(--amber) 22%, transparent);
   color: var(--amber);
 }
-.pc-setup-pulse-card {
+.pc-setup-settings-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -14682,17 +14672,17 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   max-width: 100%;
   box-sizing: border-box;
 }
-.pc-setup-pulse-main {
+.pc-setup-settings-main {
   flex: 1 1 210px;
   min-width: 0;
 }
-.pc-setup-pulse-title {
+.pc-setup-settings-title {
   font-size: var(--fs-lg);
   font-weight: 700;
   color: var(--text-primary);
   margin: 2px 0 3px;
 }
-.pc-setup-pulse-actions {
+.pc-setup-settings-actions {
   display: flex;
   align-items: center;
   gap: 8px;

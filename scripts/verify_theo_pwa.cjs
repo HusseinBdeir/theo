@@ -3957,7 +3957,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 650));
 
     const pcSetupReadyCheck = await evalJs(`(async () => {
-      const pulseCardWhenReady = Boolean(document.getElementById('pulse-pc-setup-card'));
+      const pulseCardWhenReady = Boolean(document.querySelector('#view-pulse :is(#pulse-pc-setup-card, #settings-pc-setup-card)'));
       document.querySelector('[data-tab="analytics"]')?.click();
       await new Promise((r) => setTimeout(r, 35));
       const readyPills = Array.from(document.querySelectorAll('#pairing-grid .fleet-setup-pill.is-ready'));
@@ -4011,19 +4011,21 @@ async function main() {
     await new Promise((r) => setTimeout(r, 650));
 
     const pcSetupMixedCheck = await evalJs(`(async () => {
-      const pulseText = document.getElementById('pulse-pc-setup-card')?.textContent || '';
+      const pulseText = document.querySelector('#view-pulse :is(#pulse-pc-setup-card, #settings-pc-setup-card)')?.textContent || '';
       const appPcSetup = window.__theoTestWs?.getState()?.pcSetup || null;
       document.querySelector('[data-tab="analytics"]')?.click();
       await new Promise((r) => setTimeout(r, 35));
+      const settingsText = document.querySelector('#pairing-grid #settings-pc-setup-card')?.textContent || '';
       const pillText = document.querySelector('#pairing-grid .fleet-setup-pill.is-pending')?.textContent?.trim() || '';
       document.querySelector('[data-tab="chat"]')?.click();
       await new Promise((r) => setTimeout(r, 35));
       const sidebarText = document.querySelector('#ide-host-health-stack [data-health-kind="pc-setup"]')?.textContent || '';
-      return { pulseText, pillText, sidebarText, appPcSetup };
+      return { settingsText, pulseText, pillText, sidebarText, appPcSetup };
     })()`);
     assert.strictEqual(pcSetupMixedCheck.pillText, '! 19/20', 'Mixed auto+owner pending must show ! 19/20 pill');
-    assert.ok(pcSetupMixedCheck.pulseText.includes('Secret Scan') && !pcSetupMixedCheck.pulseText.includes('ISABI Android Kiosk'), 'Pulse card must show only owner step');
-    assert.ok(pcSetupMixedCheck.sidebarText.includes('Secret Scan') && !pcSetupMixedCheck.sidebarText.includes('ISABI Android Kiosk'), 'IDE sidebar card must show only owner step');
+    assert.ok(pcSetupMixedCheck.settingsText.includes('Secret Scan') && !pcSetupMixedCheck.settingsText.includes('ISABI Android Kiosk'), 'Settings must show only owner step');
+    assert.strictEqual(pcSetupMixedCheck.sidebarText, '', 'Setup stays out of the sessions sidebar');
+    assert.strictEqual(pcSetupMixedCheck.pulseText, '', 'Setup stays out of Pulse');
     assert.deepStrictEqual(pcSetupMixedCheck.appPcSetup?.pendingIds, ['secret-scan'], 'sanitizeFleetPcSetup must derive owner pendingIds even when raw.pendingIds is empty');
 
     await evalJs(`(() => {
@@ -4059,18 +4061,20 @@ async function main() {
     await new Promise((r) => setTimeout(r, 650));
 
     const pcSetupReversalCheck = await evalJs(`(async () => {
-      const pulseText = document.getElementById('pulse-pc-setup-card')?.textContent || '';
+      const pulseText = document.querySelector('#view-pulse :is(#pulse-pc-setup-card, #settings-pc-setup-card)')?.textContent || '';
       document.querySelector('[data-tab="analytics"]')?.click();
       await new Promise((r) => setTimeout(r, 35));
+      const settingsText = document.querySelector('#pairing-grid #settings-pc-setup-card')?.textContent || '';
       const pillText = document.querySelector('#pairing-grid .fleet-setup-pill.is-pending')?.textContent?.trim() || '';
       document.querySelector('[data-tab="chat"]')?.click();
       await new Promise((r) => setTimeout(r, 35));
       const sidebarText = document.querySelector('#ide-host-health-stack [data-health-kind="pc-setup"]')?.textContent || '';
-      return { pulseText, pillText, sidebarText };
+      return { settingsText, pulseText, pillText, sidebarText };
     })()`);
     assert.strictEqual(pcSetupReversalCheck.pillText, '! 19/20', 'Failed background auto step (auto dropped) must show ! 19/20 pill');
-    assert.ok(pcSetupReversalCheck.pulseText.includes('ISABI Android Kiosk'), 'Failed background auto step must reappear in Pulse card');
-    assert.ok(pcSetupReversalCheck.sidebarText.includes('ISABI Android Kiosk'), 'Failed background auto step must reappear in IDE sidebar card');
+    assert.ok(pcSetupReversalCheck.settingsText.includes('ISABI Android Kiosk'), 'Failed background auto step must reappear in Settings');
+    assert.strictEqual(pcSetupReversalCheck.sidebarText, '', 'Setup stays out of the sessions sidebar');
+    assert.strictEqual(pcSetupReversalCheck.pulseText, '', 'Setup stays out of Pulse');
 
     await evalJs(`(() => {
       const rawCache = JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}');
@@ -4128,11 +4132,12 @@ async function main() {
         return origFetch(url, opts);
       };
       try {
-        const pulseNoticeText = document.getElementById('pulse-pc-setup-card')?.textContent || '';
+        const pulseNoticeText = document.querySelector('#view-pulse :is(#pulse-pc-setup-card, #settings-pc-setup-card)')?.textContent || '';
         const fleetChipSetupText = document.querySelector('#pulse-fleet-strip .fleet-chip-setup')?.textContent?.trim() || '';
         document.querySelector('[data-tab="analytics"]')?.click();
         await new Promise((r) => setTimeout(r, 40));
         const pendingPillText = document.querySelector('#pairing-grid .fleet-setup-pill.is-pending')?.textContent?.trim() || '';
+        const settingsText = document.querySelector('#pairing-grid #settings-pc-setup-card')?.textContent || '';
         const dlBtn = document.getElementById('btn-download-pc-setup');
         const hasDownloadBtn = Boolean(dlBtn);
         dlBtn?.click();
@@ -4144,6 +4149,7 @@ async function main() {
         const titleCount = document.querySelectorAll('[title]').length;
         const overflowX = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
         return {
+          settingsText,
           pulseNoticeText,
           fleetChipSetupText,
           pendingPillText,
@@ -4159,8 +4165,9 @@ async function main() {
         delete window.__THEO_CAPTURE_PC_SETUP_CMD;
       }
     })()`);
-    assert.ok(pcSetupVerify.pulseNoticeText.includes('Beta (9/11'), 'Pulse #pulse-pc-setup-card must display host name and 9/11 readiness when pending');
-    assert.strictEqual(pcSetupVerify.fleetChipSetupText, '! 9/11', 'Pulse fleet chip must show ! 9/11 pill when pending');
+    assert.ok(pcSetupVerify.settingsText.includes('Beta (9/11'), 'Settings shows the pending PC and counts');
+    assert.strictEqual(pcSetupVerify.pulseNoticeText, '', 'No setup reminder on Pulse');
+    assert.strictEqual(pcSetupVerify.fleetChipSetupText, '', 'No setup count on Pulse');
     assert.strictEqual(pcSetupVerify.pendingPillText, '! 9/11', 'Settings #pairing-grid must show ! 9/11 pill when pending');
     assert.strictEqual(pcSetupVerify.hasDownloadBtn, true, '#pairing-grid must render #btn-download-pc-setup');
     assert.strictEqual(pcSetupVerify.pairCreateCalled, 1, 'Clicking Download PC Setup on a paired device must mint a single-use 6-digit code via /pair/create');
@@ -4241,6 +4248,8 @@ async function main() {
     ]);
     const readyA = await evalJs(`(async () => {
       const card = document.getElementById('pulse-pwa-ready-card');
+      document.querySelector('[data-tab="analytics"]')?.click();
+      await new Promise((r) => setTimeout(r, 50));
       const out = {
         hasCard: Boolean(card),
         classes: card ? card.className : '',
@@ -4255,23 +4264,26 @@ async function main() {
         injected: card ? card.querySelectorAll('img, script, b').length : -1,
         xssFlag: window.__pwaXss || 0,
         cardText: card?.textContent || '',
-        setupCardText: document.getElementById('pulse-pc-setup-card')?.textContent || '',
-        applyInSetup: document.querySelectorAll('#pulse-pc-setup-card [data-apply-pc-setup]').length,
+        setupCardText: document.getElementById('settings-pc-setup-card')?.textContent || '',
+        recheckId: document.querySelector('#pairing-grid [data-host-act="checkPcSetup"]')?.dataset.deviceId,
+        applyInSetup: document.querySelectorAll('#settings-pc-setup-card [data-apply-pc-setup]').length,
         applyInReady: card ? card.querySelectorAll('[data-apply-pc-setup]').length : 0
       };
-      const applyBtn = document.querySelector('#pulse-pc-setup-card [data-apply-pc-setup]');
+      const applyBtn = document.querySelector('#settings-pc-setup-card [data-apply-pc-setup]');
       out.applyLabel = applyBtn?.textContent?.trim() || '';
       window.__theoLastQuarantinedCmd = null;
       applyBtn?.click();
       await new Promise((r) => setTimeout(r, 60));
       const cmd = window.__theoLastQuarantinedCmd || {};
       out.cmd = { type: cmd.type, subAction: cmd.subAction, targetDeviceId: cmd.targetDeviceId, threadId: cmd.threadId || '' };
-      const after = document.querySelector('#pulse-pc-setup-card [data-apply-pc-setup]');
+      const after = document.querySelector('#settings-pc-setup-card [data-apply-pc-setup]');
       out.afterDisabled = Boolean(after?.disabled);
       out.afterLabel = after?.textContent?.trim() || '';
       window.__theoLastQuarantinedCmd = null;
       after?.click();
       await new Promise((r) => setTimeout(r, 40));
+      document.querySelector('[data-tab="pulse"]')?.click();
+      await new Promise((r) => setTimeout(r, 50));
       out.secondCmd = window.__theoLastQuarantinedCmd ? 1 : 0;
       // Account sign-in with VS Code closed on the PC: inline/modal form opens without prompt(), and starts sign-in on that PC.
       let promptCalls = 0;
@@ -4319,6 +4331,7 @@ async function main() {
     assert.strictEqual(readyA.xssFlag, 0, 'no script from a host name or a check text runs');
     assert.ok(readyA.cardText.includes('online') && !readyA.cardText.includes('dropped'));
     assert.ok(readyA.setupCardText.includes('THEO extension'), 'pending step names from pending[] are shown');
+    assert.strictEqual(readyA.recheckId, 'host-gamma', 'Settings keeps Recheck targeted at the pending PC');
     assert.strictEqual(readyA.applyInSetup, 1, 'one Apply button per online PC that takes the request');
     assert.strictEqual(readyA.applyInReady, 1, 'a PC with the background service down offers the setup in the card');
     assert.ok(readyA.applyLabel.startsWith('Apply on Gamma'));
@@ -4356,7 +4369,7 @@ async function main() {
         classes: q()?.className || '',
         title: q()?.querySelector('.pwa-ready-title')?.textContent?.trim() || '',
         hiddenAtFirst: q()?.querySelector('.pwa-ready-body')?.hasAttribute('hidden'),
-        setupCard: Boolean(document.getElementById('pulse-pc-setup-card'))
+        setupCard: Boolean(document.querySelector('#view-pulse :is(#pulse-pc-setup-card, #settings-pc-setup-card)'))
       };
       q()?.querySelector('[data-pwa-ready-toggle]')?.click();
       await new Promise((r) => setTimeout(r, 40));
@@ -4604,11 +4617,15 @@ async function main() {
     assert.strictEqual(readyC.title, 'No PC is online');
     await setFleetDevices([{ id: 'host-beta', name: 'Beta', online: true, sessionCount: 3, pcSetup: { ok: false, checkedAt: Date.now(), totalCount: 11, okCount: 9, pendingCount: 2, pendingIds: ['claude-automode', 'pc-setup-shortcut'], pendingTitles: ['Claude AutoMode Rules', 'PC Setup Shortcut'] } }]);
     const readyD = await evalJs(`(async () => {
+      document.querySelector('[data-tab="analytics"]')?.click();
+      await new Promise((r) => setTimeout(r, 50));
       const out = {
         hasCard: Boolean(document.getElementById('pulse-pwa-ready-card')),
         applyButtons: document.querySelectorAll('[data-apply-pc-setup]').length,
-        setupText: document.getElementById('pulse-pc-setup-card')?.textContent || ''
+        setupText: document.getElementById('settings-pc-setup-card')?.textContent || ''
       };
+      document.querySelector('[data-tab="pulse"]')?.click();
+      await new Promise((r) => setTimeout(r, 50));
       // A PC on an older build cannot report a sign-in's progress: no sheet, the request goes out as before.
       window.__theoLastQuarantinedCmd = null;
       const probe = document.createElement('button');
@@ -4654,7 +4671,7 @@ async function main() {
     assert.ok(/offline/.test(replyWording.outbox[2]));
     assert.strictEqual(readyD.hasCard, false, 'no card while no PC reports phone-only readiness');
     assert.strictEqual(readyD.applyButtons, 0, 'a PC on an older build gets no Apply button');
-    assert.ok(readyD.setupText.includes('Apply Setup'), 'and keeps the instruction for that PC');
+    assert.ok(readyD.setupText.includes('Set Up This PC'), 'and keeps the instruction for that PC');
     console.log('[PASS] Adversarial #16b: Phone-only readiness card, Apply PC setup from the phone & honest account sign-in verified');
 
     // Adversarial #17: Full multi-pool quota bars (Gemini + Claude & GPT on Antigravity, plus usedPercent-only Fable on Claude) across Pulse and Desktop IDE Sidebar
@@ -9603,7 +9620,7 @@ async function main() {
       assert.deepStrictEqual(p2Probe.refreshAcctCmd, { subAction: 'accountRefresh', targetDeviceId: 'p2-dev' }, 'Details Refresh Quotas must send accountRefresh with targetDeviceId');
       assert.strictEqual(p2Probe.savedRole, 'Primary Work', 'Inline account label edit must update role badge');
       assert.strictEqual(p2Probe.orderChanged, true, 'Account move down must reorder accounts');
-      assert.strictEqual(p2Probe.healthCardCount, 3, 'Host health stack must surface setup, hold and patch skip cards when active');
+      assert.strictEqual(p2Probe.healthCardCount, 2, 'Only hold and patch skip cards belong in the host health stack');
       assert.strictEqual(p2Probe.editorReloadGone, true, 'Old snapshots cannot reintroduce editor reload commands');
       assert.strictEqual(p2Probe.titleAfterEscape, 'Alpha Stream', 'F2 Escape must revert inline session title');
       assert.strictEqual(p2Probe.cmdAfterEscape, null, 'F2 Escape must emit zero rename command');

@@ -3521,51 +3521,9 @@
     const primaryId = primaryHost?.id || '';
     const cards = [];
 
-    // 1. This PC setup updates (scan every matching host so healthy peer never hides sibling alerts)
+    // Setup belongs in Settings even when a background repair stays pending.
     const multiHostLabel = (d) =>
       targetHosts.length > 1 && (d?.name || d?.id) ? `${d.name || d.id} · ` : '';
-    const setupHosts = targetHosts.filter(
-      (d) => d.pcSetup && !d.pcSetup.ok && Number(d.pcSetup.pendingCount || 0) > 0
-    );
-    const fallbackPcSetup =
-      S.appState?.pcSetup && typeof S.sanitizeFleetPcSetup === 'function'
-        ? S.sanitizeFleetPcSetup(S.appState.pcSetup)
-        : S.appState?.pcSetup || null;
-    if (
-      setupHosts.length === 0 &&
-      !devFilter &&
-      fallbackPcSetup &&
-      !fallbackPcSetup.ok &&
-      Number(fallbackPcSetup.pendingCount || 0) > 0
-    ) {
-      setupHosts.push({
-        id: primaryId,
-        name: primaryHost?.name || 'This PC',
-        pcSetup: fallbackPcSetup,
-        online: true,
-        pwaReady: primaryHost?.pwaReady
-      });
-    }
-    for (const setupHost of setupHosts) {
-      const ps = setupHost.pcSetup;
-      const hint =
-        Array.isArray(ps.pendingTitles) && ps.pendingTitles.length
-          ? ps.pendingTitles.slice(0, 2).join(', ')
-          : `${ps.pendingCount} item(s) pending`;
-      const canApply = Boolean(setupHost.online && setupHost.pwaReady);
-      cards.push(`
-        <div class="ide-health-card is-warn" data-health-kind="pc-setup">
-          <div class="ide-health-head">
-            <span>${S.esc(multiHostLabel(setupHost))}This PC · Setup Updates (${ps.okCount}/${ps.totalCount})</span>
-          </div>
-          <div class="ide-health-sub">${S.esc(hint)}</div>
-          <div class="ide-health-acts">
-            ${canApply ? S.renderApplyPcSetupButtonHtml(setupHost, 'ide-link-pill') : ''}
-            <button type="button" class="ide-link-pill" data-host-act="checkPcSetup" data-device-id="${S.esc(setupHost.id || primaryId)}">Recheck</button>
-          </div>
-        </div>
-      `);
-    }
 
     // Read hot-swap hold and bridge notices across ALL matching target hosts
     const healthSources = [];
