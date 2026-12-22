@@ -75,7 +75,7 @@ module.exports = {
         missing: [],
         gaps: [],
         checked: { google: nowSec - 60, rates: nowSec - 60, tests: nowSec - 60 },
-        changes: [{ at: nowSec - 120, added: ['<img src=x onerror=alert(1)>'], absent: [] }],
+        changes: [{ at: nowSec - 120, added: ['claude-opus-5-6'], absent: [] }],
         models: {
           'claude-opus-5-6': { provider: 'claude', rates: [5, 25] },
           'gpt-6.3-astra': { provider: 'codex', rates: [2.5, 10] },
@@ -138,7 +138,7 @@ module.exports = {
           },
           reason: {
             schemaVersion: 2, policyVersion: 1, task: 'reason', decisionAtMs: nowMs - 5000,
-            workload: 'none', workloads: [], hostId: null, catalogRevision: 'sample-a', evidenceRevision: 'sample-e',
+            workload: 'none', workloads: [], hostId: 'desk-141', catalogRevision: 'sample-a', evidenceRevision: 'sample-e',
             status: 'unverified',
             best: { model: 'gpt-6.3-astra', provider: 'codex', effort: 'xhigh', confidence: 'compared', evidence: ['hle-diamond-anthropic'] },
             bestAvailable: null,
@@ -188,7 +188,7 @@ module.exports = {
             const isUnver = base.status === 'unverified';
             decs[k] = {
               ...base, decisionAtMs, workload: wl, workloads: [wl],
-              hostId: isUnver ? null : hostId,
+              hostId,
               status: isUnver ? 'unverified' : 'ok',
               best: c,
               bestAvailable: isUnver ? null : c,
@@ -206,7 +206,7 @@ module.exports = {
         decisions: Object.fromEntries(
           Object.entries(guide.decisions).map(([k, d]) => [
             k,
-            { ...d, hostId: d.status === 'unverified' && d.hostId === null ? null : hostId, decisionAtMs }
+            { ...d, hostId, decisionAtMs }
           ])
         )
       });
@@ -217,7 +217,7 @@ module.exports = {
         missing: [],
         gaps: [],
         checked: {},
-        changes: [],
+        changes: [{ at: nowSec - 120, added: ['<img src=x onerror=alert(1)>'], absent: [] }],
         models: {
           'gpt-9-test': { provider: 'codex', rates: [2, 8] },
           'gemini-9-test': { provider: 'gemini', rates: null }
@@ -415,13 +415,26 @@ module.exports = {
         const negatedRec = api.recommendAccountAndModel({ promptText: composer.value });
         const negatedRequiresScope = pickerWl.value === '' && negatedRec.requiresWorkloadScope && negatedRec.recommended === null;
 
-        // Selecting explicit workload in picker fetches ?workload=llm-pretraining without sending draft
+        // Selecting explicit workload in picker fetches ?workload=llm-pretraining without sending draft;
+        // replacing the draft with an incompatible scope must drop the prior workload choice and suppress Fable/generic match.
         composer.value = 'Fine tune Llama 3 on support tickets — sentinel 141';
         requestedUrls.length = 0;
         select(pickerWl, 'llm-pretraining');
         await new Promise(r => setTimeout(r, 40));
         select(pickerTask, 'code');
         const scopedDecTxt = pickerDec?.textContent || '';
+
+        select(pickerWl, 'llm-training');
+        await new Promise(r => setTimeout(r, 40));
+        composer.value = 'Research LLM pretraining optimizers. — sentinel 141';
+        select(pickerTask, 'code');
+        const incompatAfterEditRec = api.recommendAccountAndModel({ promptText: composer.value });
+        const incompatClearedScope = pickerWl.value === '' &&
+          incompatAfterEditRec.requiresWorkloadScope === true &&
+          incompatAfterEditRec.recommended === null &&
+          (pickerDec?.textContent || '').includes('Select a workload scope') &&
+          !$('model-picker-body').querySelector('[data-model-group="matches"]');
+
         check.trainingDraftGuard = unscopedRec.requiresWorkloadScope === true &&
           unscopedRec.recommended === null &&
           unscopedDecTxt.includes('Select a workload scope') &&
@@ -431,7 +444,8 @@ module.exports = {
           requestedUrls.some(u => new URL(u).searchParams.get('workload') === 'llm-pretraining') &&
           scopedDecTxt.includes('LLM pretraining research') &&
           scopedDecTxt.includes('GPT-6.3 Astra') &&
-          scopedDecTxt.includes('Excluded: Claude Opus 5.6');
+          scopedDecTxt.includes('Excluded: Claude Opus 5.6') &&
+          incompatClearedScope;
 
         // Reset picker workload choice and restore sentinelDraft
         select(pickerWl, '');
@@ -456,6 +470,58 @@ module.exports = {
         await read(wsTransport, 'none');
         select(pickerTask, 'systems');
         const liveBeforeOffline = !pickerRank.hidden && pickerDec.textContent.includes('Best available matches');
+
+        // Closing and reconnecting Edge WS within 2 minutes must NOT revive the old recommendation without another request
+        const stWs = window.__theoTestWs.getState();
+        const savedWsProvs = stWs ? stWs.providers : undefined;
+        let edgeReconnectCleared = false;
+        try {
+          if (stWs && !api.getSignedInProviderAccounts('antigravity').length) {
+            stWs.providers = {
+              ...(stWs.providers || {}),
+              antigravity: {
+                active: true,
+                available: true,
+                account: { email: 'ws141@example.com', available: true, plan: 'Google AI Pro' },
+                accounts: [{
+                  id: 'antigravity:ws141@example.com',
+                  active: true,
+                  available: true,
+                  account: { email: 'ws141@example.com', available: true, plan: 'Google AI Pro' },
+                  usage: { allLimits: [{ key: 'gemini-weekly', pool: 'gemini', pct: 20, reset: Date.now() + 86400000 }] }
+                }]
+              }
+            };
+          }
+          composer.value = 'Redesign UI layout — sentinel 141';
+          const wsOldSuggestion = api.recommendAccountAndModel({ promptText: composer.value });
+          const wsHadSuggestion = Boolean(wsOldSuggestion.recommended);
+          wsTransport.edgeWs = null;
+          wsTransport.edgeWsAuthed = false;
+          select(pickerTask, 'ui');
+          const closedEdgeHidden = pickerRank.hidden;
+          wsTransport.edgeWs = { readyState: 1 };
+          wsTransport.edgeWsAuthed = true;
+          select(pickerTask, 'ui');
+          select(task, 'ui');
+          const notRevivedAfterReconnect = pickerRank.hidden &&
+            wsCalls.length === 2 &&
+            dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-unverified') &&
+            api.recommendAccountAndModel({ promptText: composer.value }).recommended === null;
+          const oldApplyBlockedAfterReconnect = api.applyModelRecommendation(wsOldSuggestion);
+          edgeReconnectCleared = Boolean(
+            wsHadSuggestion &&
+            closedEdgeHidden &&
+            notRevivedAfterReconnect &&
+            oldApplyBlockedAfterReconnect?.applied === false &&
+            oldApplyBlockedAfterReconnect?.staleRecommendation === true
+          );
+          await read(wsTransport, 'none');
+        } finally {
+          composer.value = sentinelDraft;
+          if (stWs) stWs.providers = savedWsProvs;
+        }
+
         pcB.online = false;
         select(pickerTask, 'systems');
         select(task, 'systems');
@@ -463,10 +529,10 @@ module.exports = {
           dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-unverified') &&
           dialog.querySelector('[data-guide-slot="available"]').textContent.includes('Availability unverified') &&
           api.recommendAccountAndModel({ promptText: 'Fix bug' }).recommended === null;
-        check.wsHostAndOffline = wsCalls.length === 2 &&
+        check.wsHostAndOffline = wsCalls.length === 3 &&
           wsCalls[0][0] === 'pc-b' && wsCalls[0][1] === 'getModelGuide' && wsCalls[0][2] === 'llm-training' &&
           wsCalls[1][0] === 'pc-b' && wsCalls[1][1] === 'getModelGuide' && wsCalls[1][2] === 'none' &&
-          liveBeforeOffline && offlineInvalidated;
+          liveBeforeOffline && edgeReconnectCleared && offlineInvalidated;
 
         // 5. Limited file-preview NEVER renders verified live availability even when file has decisionVersion:2 & status:ok
         let v2FilePreviewPath = '';
@@ -500,7 +566,9 @@ module.exports = {
         check.legacyHourlyFallback = $('guide-status').textContent.includes('Limited (legacy host)') &&
           $('guide-status').textContent.includes('Older Desk') &&
           dialog.querySelector('[data-guide-slot="best"]').textContent.includes('Gemini 9 Test') &&
-          dialog.querySelector('[data-guide-slot="available"]').textContent.includes('Availability unverified');
+          dialog.querySelector('[data-guide-slot="available"]').textContent.includes('Availability unverified') &&
+          !dialog.querySelector('img') &&
+          $('guide-log').textContent.toLowerCase().includes('<img src=x onerror=alert(1)>');
 
         // 7. Match Hub freshness: 120s for live route (load validation & picker cache TTL), 2h ONLY for hourly report
         const nearExpiryMs = Date.now() - 119250;

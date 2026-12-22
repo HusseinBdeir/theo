@@ -19520,10 +19520,13 @@ async function main() {
                 workload,
                 ...(workload !== 'none' ? { workloads: [workload] } : {}),
                 hostId,
+                catalogRevision: 'rev-c',
+                evidenceRevision: 'rev-e',
                 status: 'ok',
                 best: cand,
                 bestAvailable: cand,
-                reasonCodes: ['quality_order']
+                reasonCodes: ['quality_order'],
+                excluded: []
               };
             }
             const allowAll = Object.fromEntries(Object.keys(models).map((m) => [m, 'allowed']));
@@ -28114,10 +28117,13 @@ async function main() {
                 decisionAtMs: ts - 500,
                 workload: 'none',
                 hostId,
+                catalogRevision: 'rev-c',
+                evidenceRevision: 'rev-e',
                 status: 'ok',
                 best: cand,
                 bestAvailable: cand,
-                reasonCodes: ['quality_order']
+                reasonCodes: ['quality_order'],
+                excluded: []
               };
             }
             const allow67 = Object.fromEntries(Object.keys(models).map((m) => [m, 'allowed']));
@@ -28333,7 +28339,8 @@ async function main() {
             const cand = { model: r.model, provider: r.provider, effort: r.effort, confidence: 'compared', evidence: [] };
             decisions67[k] = {
               schemaVersion: 2, policyVersion: 1, task: k, decisionAtMs: ts67 - 500,
-              workload: 'none', hostId: hostId67, status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order']
+              workload: 'none', hostId: hostId67, catalogRevision: 'rev-c', evidenceRevision: 'rev-e',
+              status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order'], excluded: []
             };
           }
           const seedSurf2Guide = async () => {
@@ -28643,7 +28650,8 @@ async function main() {
             const cand = { model: r.model, provider: r.provider, effort: r.effort, confidence: 'compared', evidence: [] };
             decisions67m[k] = {
               schemaVersion: 2, policyVersion: 1, task: k, decisionAtMs: ts67m - 500,
-              workload: 'none', hostId: hostId67m, status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order']
+              workload: 'none', hostId: hostId67m, catalogRevision: 'rev-c', evidenceRevision: 'rev-e',
+              status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order'], excluded: []
             };
           }
           const allow67m = Object.fromEntries(Object.keys(models67m).map((m) => [m, 'allowed']));
@@ -29089,10 +29097,13 @@ async function main() {
               decisionAtMs: ts69 - 500,
               workload: 'none',
               hostId: 'host-69',
+              catalogRevision: 'rev-c',
+              evidenceRevision: 'rev-e',
               status: 'ok',
               best: cand,
               bestAvailable: cand,
-              reasonCodes: ['quality_order']
+              reasonCodes: ['quality_order'],
+              excluded: []
             };
           }
           const allow69 = Object.fromEntries(Object.keys(models69).map((m) => [m, 'allowed']));
@@ -29436,7 +29447,8 @@ async function main() {
               tasks70[k] = [['claude-opus-5-5', 'xhigh', 2, 1, true]];
               decisions70[k] = {
                 schemaVersion: 2, policyVersion: 1, task: k, decisionAtMs: ts70 - 500,
-                workload: 'none', hostId: hostId70, status: 'ok', best: cand70, bestAvailable: cand70, reasonCodes: ['quality_order']
+                workload: 'none', hostId: hostId70, catalogRevision: 'rev-c', evidenceRevision: 'rev-e',
+                status: 'ok', best: cand70, bestAvailable: cand70, reasonCodes: ['quality_order'], excluded: []
               };
             }
             await window.__theoTestWs.readModelGuide({
@@ -29868,7 +29880,8 @@ async function main() {
               const cand = { model: r.model, provider: r.provider, effort: r.effort, confidence: 'compared', evidence: [] };
               decisions[k] = {
                 schemaVersion: 2, policyVersion: 1, task: k, decisionAtMs: ts - 500,
-                workload: 'none', hostId, status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order']
+                workload: 'none', hostId, catalogRevision: 'rev-c', evidenceRevision: 'rev-e',
+                status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order'], excluded: []
               };
             }
             const allow71 = Object.fromEntries(Object.keys(models).map((m) => [m, 'allowed']));
@@ -34817,7 +34830,8 @@ async function main() {
               decisions[k] = {
                 schemaVersion: 2, policyVersion: 1, task: k, decisionAtMs: ts - 500,
                 workload, ...(workload !== 'none' ? { workloads: [workload] } : {}),
-                hostId, status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order']
+                hostId, catalogRevision: 'rev-c', evidenceRevision: 'rev-e',
+                status: 'ok', best: cand, bestAvailable: cand, reasonCodes: ['quality_order'], excluded: []
               };
             }
             const baseAllow = Object.fromEntries(Object.keys(models).map((m) => [m, 'allowed']));

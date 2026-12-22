@@ -319,7 +319,8 @@ module.exports = {
             tasks[k] = [[modelId, 'high', 2, 1, true]];
             decisions[k] = {
               schemaVersion: 2, policyVersion: 1, task: k, decisionAtMs: ts - 1000,
-              workload: 'none', hostId: 'host-119', status: 'ok', best: cand, bestAvailable: cand, reasonCodes: []
+              workload: 'none', hostId: 'host-119', catalogRevision: 'rev-c', evidenceRevision: 'rev-e',
+              status: 'ok', best: cand, bestAvailable: cand, reasonCodes: [], excluded: []
             };
           }
           const allow = { [modelId]: 'allowed' };

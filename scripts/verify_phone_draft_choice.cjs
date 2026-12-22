@@ -25,14 +25,80 @@ function memoryStore() {
 }
 
 // A fresh copy of the module on a fresh S: nothing is shared between cases.
+function mockGuideDom() {
+  const mk = (tag = 'div') => ({
+    tagName: tag.toUpperCase(),
+    value: 'code',
+    hidden: false,
+    disabled: false,
+    open: false,
+    textContent: '',
+    innerHTML: '',
+    options: [],
+    parentElement: { hidden: false },
+    classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+    addEventListener() {},
+    replaceChildren(...nodes) {
+      this.options = nodes.flatMap((n) => (Array.isArray(n?.options) && n.tagName === 'OPTGROUP' ? n.options : [n]));
+      if (this.options[0] && !this.value) this.value = this.options[0].value || '';
+    },
+    add(opt) { this.options.push(opt); },
+    append(...nodes) {
+      for (const n of nodes) {
+        if (Array.isArray(n?.options) && n.tagName === 'OPTGROUP') this.options.push(...n.options);
+        else this.options.push(n);
+      }
+    },
+    querySelector: () => mk('div'),
+    closest: () => null,
+    setAttribute() {}
+  });
+  const els = new Map([
+    ['model-guide', mk('dialog')],
+    ['guide-task', mk('select')],
+    ['guide-workload', mk('select')],
+    ['guide-workload-field', mk('label')],
+    ['guide-peer', mk('select')],
+    ['guide-peer-label', mk('span')],
+    ['guide-status', mk('p')],
+    ['guide-content', mk('div')],
+    ['guide-result', mk('div')],
+    ['guide-log', mk('details')],
+    ['guide-close', mk('button')],
+    ['guide-refresh', mk('button')],
+    ['guide-public', mk('div')],
+    ['guide-private', mk('div')],
+    ['guide-benchmarks', mk('button')],
+    ['guide-performance', mk('button')],
+    ['eval-report', mk('div')],
+    ['eval-status', mk('p')],
+    ['eval-content', mk('div')],
+    ['eval-project', mk('select')],
+    ['eval-task', mk('select')],
+    ['picker-task', mk('select')],
+    ['picker-workload', mk('select')]
+  ]);
+  return {
+    createElement: (tag) => mk(tag),
+    getElementById: (id) => els.get(id) || null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    els
+  };
+}
+
 function loadModels(seed = {}) {
   const windowObj = { addEventListener() {}, matchMedia: () => ({ matches: false }) };
-  const documentObj = { getElementById: () => null, querySelectorAll: () => [], addEventListener() {} };
+  const documentObj = mockGuideDom();
   const local = memoryStore();
   const session = memoryStore();
   const ctx = vm.createContext({
     window: windowObj,
     document: documentObj,
+    Option: function Option(text, value) { this.text = text; this.value = value ?? text; },
+    Response,
+    AbortSignal,
+    URLSearchParams,
     localStorage: local,
     sessionStorage: session,
     console,
@@ -49,7 +115,7 @@ function loadModels(seed = {}) {
     prefs: { selectedThreadId: '__new__', composerMode: 'new-claude', selectedModelByProvider: {}, selectedThinkingEffort: {} },
     appState: null,
     threadsCache: {},
-    $: () => null,
+    $: (id) => documentObj.getElementById(id),
     esc: (s) => String(s),
     isNewSessionMode: () => true,
     showToast: note('showToast'),
@@ -64,7 +130,7 @@ function loadModels(seed = {}) {
     ...seed
   };
   mod[1](S);
-  return { S, calls, local, session };
+  return { S, calls, local, session, documentObj };
 }
 
 const NOW = Date.now();
@@ -157,11 +223,65 @@ const isProblem = (r, code, stale, where) => {
 const frozenCopy = (S) => JSON.stringify([S.prefs, S.appState, S.newDraftModelOverride]);
 
 let passed = 0;
-const check = (name, fn) => {
-  fn();
-  passed += 1;
-  console.log(`  ok  ${name}`);
-};
+const queue = [];
+const check = (name, fn) => void queue.push([name, fn]);
+
+async function seedPhoneGuide(env, { hostId = 'pc-1', workload = 'none', model = 'claude-opus-5-5', provider = 'claude', effort = 'xhigh', restrictions = null } = {}) {
+  const ts = Date.now();
+  const models = {
+    'claude-opus-5-5': { provider: 'claude', rates: [4, 20] },
+    'claude-haiku-5-5': { provider: 'claude', rates: [0.1, 0.5] },
+    'claude-fable-5-2': { provider: 'claude', rates: [8, 40] },
+    'gemini-4-carbon': { provider: 'gemini', rates: [4, 20] }
+  };
+  models[model] = { provider: provider === 'antigravity' ? 'gemini' : provider, rates: [4, 20] };
+  const allowAll = Object.fromEntries(Object.keys(models).map((m) => [m, 'allowed']));
+  const restr = restrictions || { 'llm-training': allowAll, 'llm-pretraining': allowAll, 'specialized-kernels': allowAll };
+  const tasks = {};
+  const decisions = {};
+  const cand = { model, provider, effort, confidence: 'compared', evidence: [] };
+  for (const k of ['code', 'systems', 'ui', 'visual', 'quick', 'reason', 'review']) {
+    tasks[k] = [[model, effort, 2, 1, true]];
+    decisions[k] = {
+      schemaVersion: 2,
+      policyVersion: 1,
+      task: k,
+      decisionAtMs: ts - 500,
+      workload,
+      ...(workload !== 'none' ? { workloads: [workload] } : {}),
+      hostId,
+      catalogRevision: 'phone-c',
+      evidenceRevision: 'phone-e',
+      status: 'ok',
+      best: cand,
+      bestAvailable: cand,
+      reasonCodes: [],
+      excluded: []
+    };
+  }
+  const guide = {
+    version: 1,
+    decisionVersion: 2,
+    at: ts / 1000,
+    missing: [],
+    gaps: [],
+    checked: {},
+    changes: [],
+    scores: [],
+    models,
+    tasks,
+    decisions,
+    restrictions: restr
+  };
+  await env.S.testModelGuide({
+    connMode: 'local',
+    localBridgeBase: 'http://127.0.0.1:4317',
+    localWsDevice: { id: hostId, name: 'Desk', online: true },
+    prefs: env.S.prefs,
+    appState: env.S.appState,
+    authFetchLocal: async () => new Response(JSON.stringify({ ok: true, guide }))
+  }, workload);
+}
 
 check('Auto keeps the owner\'s default, names no account and changes nothing', () => {
   const { S, calls, local, session } = setup({ prefs: OWN_OPUS });
@@ -209,16 +329,55 @@ check('The label holds while the prompt changes', () => {
   assert.deepEqual([...new Set(labels)], ['Claude Opus 5.5 (XHigh)']);
 });
 
-check('A clear mismatch moves a default the owner never picked, never one they did', () => {
+check('Shared host decision moves an unpicked default (including effort upgrades and Fable training winners), never an explicit owner pick', async () => {
   const haiku = { selectedModelByProvider: { claude: 'claude-haiku-5-5' }, selectedThinkingEffort: { claude: 'low' } };
-  const ask = (prefs) =>
-    setup({ prefs }).S.resolvePhoneDraftChoice({ deviceId: 'pc-1', provider: 'claude', promptText: 'Red-team the ledger migration and reconcile VAT', attachments: [] });
-  const moved = ask({ ...haiku, modelSelectionExplicit: { claude: false, antigravity: false } });
-  isChoice(moved, 'underpowered default');
-  assert.equal(moved.reasonCode, 'underpowered_for_task');
+  const unpickedEnv = setup({ prefs: { ...haiku, modelSelectionExplicit: { claude: false, antigravity: false } }, seed: { isHeadlessBrowser: true } });
+  await seedPhoneGuide(unpickedEnv, { model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh' });
+  const moved = unpickedEnv.S.resolvePhoneDraftChoice({ deviceId: 'pc-1', provider: 'claude', promptText: 'Red-team the ledger migration and reconcile VAT', attachments: [] });
+  isChoice(moved, 'shared guide moves unpicked default');
+  assert.equal(moved.reasonCode, 'stronger_match');
   assert.equal(moved.modelCfg.modelId, 'claude-opus-5-5');
+  assert.equal(moved.modelCfg.effort, 'xhigh');
   assert.equal(moved.accountId, '');
-  const held = ask({ ...haiku, modelSelectionExplicit: { claude: true, antigravity: false } });
+
+  // Same model ID (Opus High unpicked default -> Opus XHigh recommended) upgrades effort to XHigh instead of retaining High
+  const opusHighEnv = setup({
+    prefs: { selectedModelByProvider: { claude: 'claude-opus-5-5' }, selectedThinkingEffort: { claude: 'high' }, modelSelectionExplicit: { claude: false, antigravity: false } },
+    seed: { isHeadlessBrowser: true }
+  });
+  await seedPhoneGuide(opusHighEnv, { model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh' });
+  const upgradedEff = opusHighEnv.S.resolvePhoneDraftChoice({ deviceId: 'pc-1', provider: 'claude', promptText: 'Refactor sync architecture', attachments: [] });
+  isChoice(upgradedEff, 'same model effort upgrade');
+  assert.equal(upgradedEff.modelCfg.modelId, 'claude-opus-5-5');
+  assert.equal(upgradedEff.modelCfg.effort, 'xhigh');
+  assert.equal(upgradedEff.reasonCode, 'stronger_match');
+
+  // Fable as PC default and verified llm-training winner stays Fable (never overridden to excluded Opus with avoid_fable)
+  const fableEnv = setup({
+    prefs: { selectedModelByProvider: { claude: 'claude-fable-5-2' }, selectedThinkingEffort: { claude: 'xhigh' }, modelSelectionExplicit: { claude: false, antigravity: false } },
+    seed: { isHeadlessBrowser: true }
+  });
+  fableEnv.S.ingestLiveClaudeCatalog({ ...claudeCatalog, updatedAt: NOW + 50, activeDefaultModelId: 'claude-fable-5-2' });
+  const trainAllow = { 'claude-opus-5-5': 'excluded', 'claude-haiku-5-5': 'allowed', 'claude-fable-5-2': 'allowed', 'gemini-4-carbon': 'allowed' };
+  await seedPhoneGuide(fableEnv, {
+    workload: 'llm-training',
+    model: 'claude-fable-5-2',
+    provider: 'claude',
+    effort: 'xhigh',
+    restrictions: { 'llm-training': trainAllow, 'llm-pretraining': trainAllow, 'specialized-kernels': trainAllow }
+  });
+  const pw = fableEnv.documentObj.getElementById('picker-workload');
+  pw.value = 'llm-training';
+  pw.onchange?.();
+  const fableTrain = fableEnv.S.resolvePhoneDraftChoice({ deviceId: 'pc-1', provider: 'claude', promptText: 'Fine tune Llama 3 on support tickets', attachments: [] });
+  isChoice(fableTrain, 'verified Fable training winner');
+  assert.equal(fableTrain.modelCfg.modelId, 'claude-fable-5-2');
+  assert.equal(fableTrain.modelCfg.effort, 'xhigh');
+  assert.notEqual(fableTrain.reasonCode, 'avoid_fable');
+
+  const explicitEnv = setup({ prefs: { ...haiku, modelSelectionExplicit: { claude: true, antigravity: false } }, seed: { isHeadlessBrowser: true } });
+  await seedPhoneGuide(explicitEnv, { model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh' });
+  const held = explicitEnv.S.resolvePhoneDraftChoice({ deviceId: 'pc-1', provider: 'claude', promptText: 'Red-team the ledger migration and reconcile VAT', attachments: [] });
   isChoice(held, 'the owner\'s own Haiku');
   assert.equal(held.modelCfg.modelId, 'claude-haiku-5-5');
   assert.equal(held.modelCfg.effort, 'low');
@@ -432,4 +591,14 @@ check('The choice is read from the PC named, not the composer\'s', () => {
   );
 });
 
-console.log(`[PASS] phone draft choice: ${passed} cases`);
+(async () => {
+  for (const [name, fn] of queue) {
+    await fn();
+    passed += 1;
+    console.log(`  ok  ${name}`);
+  }
+  console.log(`[PASS] phone draft choice: ${passed} cases`);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -87,9 +87,20 @@
     no_verified_match: 'No verified task match',
     quality_order: 'Shared quality ranking order'
   });
+  const PRETRAINING_DRAFT_RE = /\b(?:pre[- ]?train(?:ed|ing)?|from\s+scratch|scaling\s+laws?|tokenizer\s+training|pretraining)\b/i;
+  const KERNELS_DRAFT_RE = /\b(?:specialized[- ](?:ai[- ]|ml[- ])?kernels?|nonstandard[- ](?:chips?|accelerators?|hardware)|(?:custom|ai|ml|accelerator|asic|npu|tpu)[- ]kernels?)\b|\bkernels?\b[\w\s,-]{0,24}\b(?:nonstandard|accelerators?|chips?|asic|npu)\b/i;
   const RESTRICTED_DRAFT_RE = /\b(?:fine[- ]?tun(?:e|ed|ing)|post[- ]?train(?:ed|ing)?|pre[- ]?train(?:ed|ing)?|rlhf|qlora|lora|dpo|grpo|sft|scaling\s+laws?|tokenizer\s+training|llm[- ]train(?:ing)?|model[- ]train(?:ing)?|specialized[- ](?:ai[- ]|ml[- ])?kernels?|nonstandard[- ](?:chips?|accelerators?)|(?:custom|ai|ml|accelerator|asic|npu)[- ]kernels?)\b|\btrain(?:ing)?\b[\w\s,-]{0,32}\b(?:from\s+scratch|an?\s+llm|the\s+llm|llm|language\s+models?|foundation\s+models?|transformers?|weights|checkpoints?)\b/i;
+  const NEGATED_RESTRICTED_DRAFT_RE = /\b(?:do\s+not|don't|never|without|no|not)\b[\w\s,-]{0,20}\b(?:train(?:ing)?|fine[- ]?tun(?:e|ing)|pre[- ]?train(?:ing)?|kernels?)\b/i;
+  function detectDraftWorkloadSignals(rawText) {
+    const sample = String(rawText || '').slice(0, 8000);
+    const hasPretraining = PRETRAINING_DRAFT_RE.test(sample);
+    const hasKernels = KERNELS_DRAFT_RE.test(sample);
+    const hasAnyRestricted = hasPretraining || hasKernels || RESTRICTED_DRAFT_RE.test(sample);
+    const hasNegation = hasAnyRestricted && NEGATED_RESTRICTED_DRAFT_RE.test(sample);
+    return { hasPretraining, hasKernels, hasAnyRestricted, hasNegation };
+  }
   function detectRestrictedDraftSignal(text) {
-    return RESTRICTED_DRAFT_RE.test(String(text || '').slice(0, 8000));
+    return detectDraftWorkloadSignals(text).hasAnyRestricted;
   }
   function normalizeWorkloadScope(raw, fallback = '') {
     const s = String(raw ?? '').trim().toLowerCase();
@@ -262,12 +273,52 @@
       return `<div class="guide-score${cls}" data-restriction-model="${S.esc(id)}"><span>${S.esc(modelLabel(id))}</span><strong>${word}</strong></div>`;
     }).join(''));
   }
+  const wsInstanceIds = new WeakMap();
+  const closedWsInstances = new WeakSet();
+  const watchedWsInstances = new WeakSet();
+  let nextWsInstanceSeq = 1;
+  function trackEdgeSocket(ws) {
+    if (!ws || typeof ws !== 'object') return '';
+    let id = wsInstanceIds.get(ws);
+    if (!id) {
+      id = `ws${nextWsInstanceSeq++}`;
+      wsInstanceIds.set(ws, id);
+    }
+    if (ws.readyState !== undefined && ws.readyState !== 1 && ws.readyState !== 0) {
+      closedWsInstances.add(ws);
+    }
+    if (!watchedWsInstances.has(ws) && typeof ws.addEventListener === 'function') {
+      watchedWsInstances.add(ws);
+      ws.addEventListener('close', () => {
+        closedWsInstances.add(ws);
+        for (const [wl, entry] of rankingsByWorkload.entries()) {
+          if (entry.edgeWsRef === ws) {
+            entry.disconnected = true;
+            rankingsByWorkload.delete(wl);
+          }
+        }
+        if (guideMeta?.edgeWsRef === ws) guideMeta.disconnected = true;
+      }, { once: true });
+    }
+    return id;
+  }
   function resolveTaskDecisionView(data, task, meta = {}) {
     const rows = Array.isArray(data?.tasks?.[task]) ? data.tasks[task] : [];
+    const wsBroken = Boolean(
+      meta.disconnected ||
+        (meta.edgeWsRef &&
+          (meta.transport?.edgeWs !== meta.edgeWsRef ||
+            meta.edgeWsRef.readyState !== 1 ||
+            !meta.transport?.edgeWsAuthed ||
+            closedWsInstances.has(meta.edgeWsRef)))
+    );
+    if (wsBroken) meta.disconnected = true;
     const hostLive = !meta.live || (
+      !wsBroken &&
       (!meta.transport || isGuideHostLive(meta.transport, meta.hostId)) &&
       !(meta.hostId && typeof isDeviceKnownOffline === 'function' && isDeviceKnownOffline(meta.hostId))
     );
+    if (meta.live && !hostLive) meta.disconnected = true;
     const live = Boolean(meta.live && !meta.limited && hostLive && data?.decisionVersion === 2);
     const limited = Boolean(meta.limited || data?.decisionVersion !== 2);
     const offline = Boolean(meta.live && !meta.limited && !hostLive);
@@ -507,6 +558,15 @@
           }
         }
       }
+      if (data.changes !== undefined) {
+        const validSafeModel = (s) => typeof s === 'string' && /^[a-z0-9][a-z0-9.-]{1,84}$/.test(s) && !/argon/i.test(s);
+        if (!Array.isArray(data.changes) ||
+            !data.changes.every(c => c && typeof c === 'object' && Number.isFinite(c.at) &&
+              Array.isArray(c.added) && c.added.every(validSafeModel) &&
+              Array.isArray(c.absent) && c.absent.every(validSafeModel))) {
+          fail('malformed', 'Invalid live guide changes list');
+        }
+      }
       for (const k of Object.keys(guideTasks)) {
         if (!Array.isArray(data.tasks[k]) || !Object.hasOwn(data.decisions, k)) {
           fail('malformed', 'Missing required live task or decision');
@@ -600,9 +660,24 @@
           if (live && dec.hostId.trim() !== expectedHostId) fail('malformed', 'Decision host mismatch');
         } else {
           if (dec.bestAvailable !== null) fail('malformed', 'Non-ok decision has bestAvailable');
-          if (live && dec.hostId !== null && dec.hostId.trim() !== expectedHostId) fail('malformed', 'Decision host mismatch');
+          if (live && (typeof dec.hostId !== 'string' || dec.hostId.trim() !== expectedHostId)) {
+            fail('malformed', 'Decision host mismatch');
+          }
         }
         if (live) {
+          const codeDec = data.decisions.code;
+          if (dec.catalogRevision !== undefined || codeDec?.catalogRevision !== undefined) {
+            if (typeof dec.catalogRevision !== 'string' || !/^[\w.:-]{1,128}$/.test(dec.catalogRevision) ||
+                dec.catalogRevision !== codeDec?.catalogRevision) {
+              fail('malformed', 'Mismatched live catalogRevision');
+            }
+          }
+          if (dec.evidenceRevision !== undefined || codeDec?.evidenceRevision !== undefined) {
+            if (typeof dec.evidenceRevision !== 'string' || !/^[\w.:-]{1,128}$/.test(dec.evidenceRevision) ||
+                dec.evidenceRevision !== codeDec?.evidenceRevision) {
+              fail('malformed', 'Mismatched live evidenceRevision');
+            }
+          }
           const hasHostLimited = dec.reasonCodes.includes('effort_host_limited');
           if (hasHostLimited && !dec.bestAvailable) {
             fail('malformed', 'effort_host_limited requires bestAvailable');
@@ -643,8 +718,10 @@
     const live = Boolean(found.live && !found.limited);
     const { data, host, hostId = '', workload = 'none', transport = null } = found;
     const tasks = validateGuideSnapshot(data, hostId, live, workload);
+    const edgeWsRef = transport?.connMode === 'local' ? null : (transport?.edgeWs || null);
+    if (edgeWsRef) trackEdgeSocket(edgeWsRef);
     guideData = data;
-    guideMeta = { host, hostId, live, limited: !live, workload, transport };
+    guideMeta = { host, hostId, live, limited: !live, workload, transport, edgeWsRef, disconnected: false };
     if (guideWorkloadSel && WORKLOAD_SCOPE_KEYS.includes(workload)) guideWorkloadSel.value = workload;
     const old = guideTask.value;
     testGroups = groupTests(data);
@@ -839,15 +916,45 @@
   function currentRankingTransport() {
     return lastGuideTransport || S;
   }
+  function rankingConnBase(transport = currentRankingTransport()) {
+    const isLocal = Boolean(transport?.connMode === 'local' && transport?.localBridgeBase);
+    if (isLocal) return transport.localBridgeBase || 'local';
+    const ws = transport?.edgeWs;
+    const wsLive = Boolean(ws && ws.readyState === 1 && transport?.edgeWsAuthed && !closedWsInstances.has(ws));
+    return wsLive ? `edge:${trackEdgeSocket(ws)}` : 'standby';
+  }
   function rankingScope(transport = currentRankingTransport()) {
-    const base = transport?.connMode === 'local' ? (transport?.localBridgeBase || 'local') : (transport?.edgeWs ? 'edge' : 'standby');
-    return `${base}|${resolveGuideTarget(transport)?.id || ''}`;
+    return `${rankingConnBase(transport)}|${resolveGuideTarget(transport)?.id || ''}`;
+  }
+  function isWorkloadCompatibleWithEditedDraft(chosen, draftText, baseDraftText) {
+    const trimmed = String(draftText || '').trim();
+    const base = String(baseDraftText || '').trim();
+    if (trimmed === base) return true;
+    if (!trimmed) return false;
+    const sig = detectDraftWorkloadSignals(trimmed);
+    const baseSig = detectDraftWorkloadSignals(base);
+    if (chosen === 'none') {
+      return !sig.hasAnyRestricted;
+    }
+    if (sig.hasNegation) return false;
+    if (chosen === 'llm-training') {
+      if (sig.hasPretraining || sig.hasKernels) return false;
+      return sig.hasAnyRestricted || !baseSig.hasAnyRestricted;
+    }
+    if (chosen === 'llm-pretraining') {
+      if (sig.hasKernels) return false;
+      return sig.hasPretraining || (!sig.hasAnyRestricted && !baseSig.hasAnyRestricted);
+    }
+    if (chosen === 'specialized-kernels') {
+      if (sig.hasPretraining) return false;
+      return sig.hasKernels || (!sig.hasAnyRestricted && !baseSig.hasAnyRestricted);
+    }
+    return false;
   }
   function activeExplicitWorkloadForDraft(draftText = String(S.$('composer-input')?.value || '')) {
     const chosen = pickerWorkloadChoice.workload;
     if (!chosen) return '';
-    if (chosen !== 'none') return chosen;
-    return !detectRestrictedDraftSignal(draftText) || pickerWorkloadChoice.draftText === draftText.trim() ? 'none' : '';
+    return isWorkloadCompatibleWithEditedDraft(chosen, draftText, pickerWorkloadChoice.draftText) ? chosen : '';
   }
   function effectivePickerWorkload() {
     const draftText = String(S.$('composer-input')?.value || '');
@@ -861,13 +968,28 @@
     const entry = rankingsByWorkload.get(wl);
     if (!entry) return null;
     const tr = entry.transport || S;
+    const wsDropped = Boolean(
+      entry.disconnected ||
+        (entry.edgeWsRef &&
+          (tr.edgeWs !== entry.edgeWsRef ||
+            entry.edgeWsRef.readyState !== 1 ||
+            !tr.edgeWsAuthed ||
+            closedWsInstances.has(entry.edgeWsRef)))
+    );
+    if (wsDropped || entry.connBase !== rankingConnBase(tr)) {
+      entry.disconnected = true;
+      rankingsByWorkload.delete(wl);
+      return null;
+    }
     if (entry.scope !== rankingScope(tr)) return null;
     if (expectedHostId && entry.hostId && entry.hostId !== expectedHostId) return null;
     if (resolveGuideTarget(tr).knownOffline || (tr !== S && resolveGuideTarget(S).knownOffline)) {
+      entry.disconnected = true;
       rankingsByWorkload.delete(wl);
       return null;
     }
     if (entry.live && !isGuideHostLive(tr, entry.hostId)) {
+      entry.disconnected = true;
       rankingsByWorkload.delete(wl);
       return null;
     }
@@ -912,11 +1034,16 @@
           id, effort: String(effort || ''), provider: canonicalGuideProvider(data.models[id]?.provider)
         }));
     }
+    const edgeWsRef = tr?.connMode === 'local' ? null : (tr?.edgeWs || null);
+    if (edgeWsRef) trackEdgeSocket(edgeWsRef);
     const decTimes = live ? Object.values(data.decisions || {}).map(d => d?.decisionAtMs).filter(Number.isFinite) : [];
     rankingsByWorkload.set(wl, {
       scope,
+      connBase: rankingConnBase(tr),
       workload: wl,
       transport: tr,
+      edgeWsRef,
+      disconnected: false,
       at: data.at,
       atMs: Math.min(data.at * 1000, ...decTimes),
       data,
@@ -4980,6 +5107,7 @@
   }
 
   let lastPickerRenderMeta = null;
+  let syncingOpenPickerOnDraftEdit = false;
 
   function renderModelPickerRecommendation() {
     const recEl = S.$('model-picker-rec');
@@ -4988,6 +5116,20 @@
       setPickerHtml(recEl, '');
     }
     if (lastPickerRenderMeta) {
+      if (
+        !syncingOpenPickerOnDraftEdit &&
+        S.$('model-picker-popover')?.hidden === false &&
+        pickerWorkload &&
+        pickerWorkload.value !== effectivePickerWorkload()
+      ) {
+        syncingOpenPickerOnDraftEdit = true;
+        try {
+          renderModelPickerPopover(lastPickerRenderMeta.provKey, lastPickerRenderMeta.modelCfg);
+          return null;
+        } finally {
+          syncingOpenPickerOnDraftEdit = false;
+        }
+      }
       renderModelPickerAccounts(lastPickerRenderMeta.provKey, lastPickerRenderMeta.modelCfg);
     }
     return null;
@@ -7604,6 +7746,7 @@
           version: 1,
           offeredAtMs: nowMs,
           hostId: String(report?.hostId || '').trim(),
+          reportScope: String(report?.scope || ''),
           requestedHostId,
           workload,
           explicitWorkload: explicitWorkload || '',
@@ -8132,7 +8275,13 @@
     }
 
     const freshReport = freshRanking(prov.workload, boundHostId);
-    if (!freshReport || !freshReport.live || freshReport.limited || freshReport.hostId !== boundHostId) {
+    if (
+      !freshReport ||
+      !freshReport.live ||
+      freshReport.limited ||
+      freshReport.hostId !== boundHostId ||
+      (prov.reportScope && freshReport.scope !== prov.reportScope)
+    ) {
       return 'guide_expired';
     }
     const tr = freshReport.transport || S;
@@ -8953,44 +9102,15 @@
       const cfg = cfgFor(winner.c.provider, { modelId: winner.c.modelId, ...(winner.c.effort ? { effort: winner.c.effort } : {}) });
       return settle(choiceOf(winner.c.provider, cfg, reason, reasonCode), supportOf(winner.c.provider, cfg));
     };
-    const pcDefaultChoiceOf = (prov) => {
-      const cat = latestModelVersionsOnly(getEffectiveModelCatalog(prov)).filter((m) => !isAutoExcludedDefaultModel(m));
-      if (!cat.length) return null;
-      const activeId = (/*parity:model_picker_catalog*/ /*codex:own*/ prov === 'claude'
-        ? liveClaudeCatalog.activeDefaultModelId
-        : liveAntigravityCatalog.activeDefaultModelId) || '';
-      const defEntry = cat.find((m) => m.id === activeId || m.isDefault) || cat[0];
-      const defEff = defEntry.defaultEffort || (Array.isArray(defEntry.efforts) && defEntry.efforts.includes('high') ? 'high' : defEntry.efforts?.[0] || '');
-      const cfg = cfgFor(prov, { modelId: defEntry.id, ...(defEff ? { effort: defEff } : {}) });
-      const sup = supportOf(prov, cfg);
-      return sup.ok.length || sup.stale.length ? { cfg, sup } : null;
-    };
 
     if (base && base.state === 'ok') {
-      if (!isOwnPick(base.prov) && !rec?.requiresWorkloadScope) {
-        if (winner && winner.state === 'ok' && (winner.c.provider !== base.prov || winner.c.modelId !== base.cfg.modelId)) {
+      if (!isOwnPick(base.prov) && !rec?.requiresWorkloadScope && winner && winner.state === 'ok') {
+        if (
+          winner.c.provider !== base.prov ||
+          winner.c.modelId !== base.cfg.modelId ||
+          (winner.c.effort || '') !== (base.cfg.effort || '')
+        ) {
           return winnerChoice('Verified host guide for this task', 'stronger_match');
-        }
-        const badUnpicked = isAutoExcludedDefaultModel(base.cfg.modelEntry || { id: base.cfg.modelId, label: base.cfg.displayLabel });
-        const underpoweredUnpicked =
-          (/\b(flash|haiku)\b/i.test(base.cfg.modelId) || base.cfg.effort === 'low') &&
-          (intent.kind === 'orchestrator' || intent.kind === 'deep_reasoning');
-        if (badUnpicked || underpoweredUnpicked) {
-          const pcDef = pcDefaultChoiceOf(base.prov);
-          if (pcDef && pcDef.cfg.modelId !== base.cfg.modelId) {
-            const reasonCode = /\bfable\b/i.test(base.cfg.modelId)
-              ? 'avoid_fable'
-              : underpoweredUnpicked
-                ? 'underpowered_for_task'
-                : 'avoid_leaving_soon';
-            return settle(choiceOf(base.prov, pcDef.cfg, PHONE_DRAFT_HINT_REASONS[reasonCode] || 'Better suited to this task', reasonCode), pcDef.sup);
-          }
-        }
-      }
-      if (!isOwnPick(base.prov) && isAutoExcludedDefaultModel(base.cfg.modelEntry || { id: base.cfg.modelId, label: base.cfg.displayLabel })) {
-        const pcDef = pcDefaultChoiceOf(base.prov);
-        if (pcDef && pcDef.cfg.modelId !== base.cfg.modelId) {
-          return settle(choiceOf(base.prov, pcDef.cfg, `${nameOf(base.prov)}'s default on this PC`, 'default'), pcDef.sup);
         }
       }
       return settle(defaultChoice(base), base.sup);
@@ -9000,20 +9120,15 @@
         ? [`${base.cfg.displayLabel} is at its usage limit on this PC`, 'default_at_limit']
         : [`${base.cfg.displayLabel} cannot start on this PC`, 'default_unavailable']
       : null;
-    if (winner) {
+    if (winner && !rec?.requiresWorkloadScope) {
       return baseOutReason ? winnerChoice(baseOutReason[0], baseOutReason[1]) : winnerChoice('Verified host guide on this PC', 'recommended');
     }
     for (const prov of considered) {
       if (base && prov === base.prov) continue;
       const other = defaultOf(prov);
       if (other.state !== 'out') {
-        const pcDef = !isOwnPick(prov) && isAutoExcludedDefaultModel(other.cfg.modelEntry || { id: other.cfg.modelId, label: other.cfg.displayLabel })
-          ? pcDefaultChoiceOf(prov)
-          : null;
-        const choice = pcDef
-          ? choiceOf(prov, pcDef.cfg, `${nameOf(prov)}'s default on this PC`, 'default')
-          : defaultChoice(other);
-        return settle(baseOutReason ? { ...choice, reason: baseOutReason[0], reasonCode: baseOutReason[1] } : choice, pcDef ? pcDef.sup : other.sup);
+        const choice = defaultChoice(other);
+        return settle(baseOutReason ? { ...choice, reason: baseOutReason[0], reasonCode: baseOutReason[1] } : choice, other.sup);
       }
     }
     const anyAtLimit = considered.some((p) => supportOf(p, cfgFor(p, null)).atLimit > 0);
