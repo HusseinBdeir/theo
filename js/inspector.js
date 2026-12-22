@@ -923,7 +923,7 @@
     }
   }
 
-  async function exportActiveDeliverable(rawTarget, activeRow = null) {
+  async function readDeliverableFile(rawTarget, activeRow = null, signal) {
     const parsed = parsePreviewTargetClient(rawTarget);
     if (!parsed.filePath) return;
     const sid = String(activeRow?.id || S.prefs.selectedThreadId || '').trim();
@@ -950,7 +950,7 @@
     } else if (effectiveLocalBase) {
       try {
         const q = `path=${encodeURIComponent(parsed.filePath)}&sessionId=${encodeURIComponent(sid)}&workspaceId=${encodeURIComponent(rpcWsId)}`;
-        const res = await S.authFetchLocal(`${effectiveLocalBase}/api/deliverable-raw?${q}`);
+        const res = await S.authFetchLocal(`${effectiveLocalBase}/api/deliverable-raw?${q}`, { signal });
         if (res.ok) {
           blob = await res.blob();
         } else {
@@ -973,6 +973,64 @@
       return;
     }
 
+    return { blob, fileName };
+  }
+
+  const HTML_PREVIEW_SANDBOX = 'allow-scripts allow-forms allow-modals';
+
+  async function openPreviewTab(kind, path, preview, row, page) {
+    if (S.isPinLocked()) return;
+    // Reserve the tab during the click, before any bridge or relay round trip.
+    const tab = window.open('about:blank', '_blank');
+    if (!tab) {
+      S.showToast('Allow pop-ups for THEO to open a preview in a new tab.');
+      return;
+    }
+    tab.opener = null;
+    const doc = tab.document;
+    doc.title = preview.file || parsePreviewTargetClient(path).displayBase;
+    if (kind === 'html') {
+      // Never navigate to an HTML blob under THEO's origin.
+      const frame = doc.createElement('iframe');
+      frame.setAttribute('sandbox', HTML_PREVIEW_SANDBOX);
+      frame.referrerPolicy = 'no-referrer';
+      frame.setAttribute('aria-label', doc.title);
+      frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0';
+      frame.srcdoc = String(preview.sandboxedHtml || preview.sourceHtml || '');
+      doc.body.replaceChildren(frame);
+      return;
+    }
+
+    doc.body.textContent = 'Opening PDF...';
+    try {
+      const blob = preview.rawBytes instanceof Uint8Array
+        ? new Blob([preview.rawBytes])
+        : (await readDeliverableFile(path, row, AbortSignal.timeout(60000)))?.blob;
+      if (!blob || !hasPdfMagicHeaderClient(new Uint8Array(await blob.slice(0, 1029).arrayBuffer()))) {
+        throw new Error('Unavailable PDF');
+      }
+      if (tab.closed || tab.document !== doc) return;
+      if (S.isPinLocked()) {
+        doc.body.textContent = 'Unlock THEO and reopen the preview.';
+        return;
+      }
+      const url = URL.createObjectURL(blob.slice(0, blob.size, 'application/pdf'));
+      // The native viewer needs the URL for refresh and download, even after switching sessions.
+      const cleanup = setInterval(() => {
+        if (!tab.closed) return;
+        clearInterval(cleanup);
+        URL.revokeObjectURL(url);
+      }, 10000);
+      tab.location.replace(url + (page > 1 ? '#page=' + page : ''));
+    } catch {
+      doc.body.textContent = 'Could not open this PDF. Return to THEO to retry or download the file.';
+    }
+  }
+
+  async function exportActiveDeliverable(rawTarget, activeRow = null) {
+    const file = await readDeliverableFile(rawTarget, activeRow);
+    if (!file) return;
+    const { blob, fileName } = file;
     const prefersShare =
       Boolean(window.navigator?.standalone) ||
       Boolean(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
@@ -1849,12 +1907,18 @@
             ${previewBtnHtml}
             ${sourceBtnHtml}
             ${hasDiff && !deleted ? `<button type="button" class="insp-mini-btn${effectiveMode === 'diff' ? ' active' : ''}" data-insp-view-mode="diff">Diff</button>` : ''}
+            ${!fileMissing && delivCached && (deliverableKind === 'pdf' || (deliverableKind === 'html' && delivCached.ok))
+              ? '<button type="button" class="insp-mini-btn" data-insp-new-tab>Open in new tab <span aria-hidden="true">&#8599;</span></button>' : ''}
             ${fullStageBtnHtml}
             ${canUseFile ? `<button type="button" class="insp-mini-btn" data-step-mention-file="${S.esc(actionPath)}">@ Mention</button>` : ''}
             ${canUseFile && !deliverableKind ? `<button type="button" class="insp-mini-btn" data-insp-ask-review="${S.esc(displayPath)}">Ask AI Review</button>` : ''}
             ${copyOrShareHtml}
           </span>
         `;
+        subbarEl.querySelector('[data-insp-new-tab]')?.addEventListener('click', (event) => {
+          if (!event.currentTarget.isConnected || sid !== String(S.prefs.selectedThreadId || '').trim()) return;
+          openPreviewTab(deliverableKind, actionPath, delivCached, activeRow, activeDeliverablePage);
+        });
       }
 
       if (effectiveMode === 'preview' && deliverableKind) {
@@ -1894,7 +1958,7 @@
             return;
           }
           teardownDeliverableInspectorFrames();
-          bodyEl.innerHTML = `${pillsHtml}<div class="insp-deliverable-stage"><iframe class="insp-html-frame" sandbox="allow-scripts allow-forms allow-modals" referrerpolicy="no-referrer"></iframe></div>`;
+          bodyEl.innerHTML = `${pillsHtml}<div class="insp-deliverable-stage"><iframe class="insp-html-frame" sandbox="${HTML_PREVIEW_SANDBOX}" referrerpolicy="no-referrer"></iframe></div>`;
           const fr = bodyEl.querySelector('iframe.insp-html-frame');
           if (fr) {
             fr.dataset.dlvKey = cacheKey;
@@ -2039,7 +2103,7 @@
           delivCached.blobUrl = URL.createObjectURL(freshBlob);
           activeDeliverableBlobUrls.add(delivCached.blobUrl);
         }
-        const appBtnLabel = deliverableKind === 'pptx' ? 'PowerPoint' : deliverableKind === 'docx' ? 'Word' : 'Open App';
+        const appBtnLabel = deliverableKind === 'pptx' ? 'PowerPoint' : deliverableKind === 'docx' ? 'Word' : 'Open on PC';
         const barHtml = `
           <div class="insp-deliverable-bar">
             <span class="insp-deliverable-grp">

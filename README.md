@@ -21,6 +21,12 @@ Rename a session to keep your own title. Use **Resume automatic naming** in the 
 
 The second line uses session status and recent activity. Activity descriptions expire after 45 seconds without fresh evidence and clear on disconnect. Desktop rows shrink to one line when activity clears. Compact mode always hides the extra line. Older Hubs still support ordinary renaming. Existing sessions keep their names until you choose to change them.
 
+## Browser previews
+
+Select a PDF or HTML file in a session, then choose **Open in new tab** in **Files & Preview**. The current browser opens the HTML preview in a sandbox or passes the PDF to its viewer at the selected page. Your browser may download PDFs if its viewer is disabled. Allow pop-ups for THEO if prompted. These tabs are temporary. To refresh HTML or recover a PDF after reloading THEO, open the file again from the session.
+
+**Full Stage** gives the file more room inside THEO. **Open on PC** uses the PDF app on the connected computer.
+
 ## Session release badges
 
 An open session shows **Live** when it has a recorded release and work has settled. The check disappears during follow-up work, background tasks, requests for input, usage limits and interruptions. It returns if the release still applies. Queue positions, **Releasing** and release problems stay visible while work continues.

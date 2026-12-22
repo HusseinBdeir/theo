@@ -8802,6 +8802,37 @@ async function main() {
         const htmlSandbox = htmlFrame ? (htmlFrame.getAttribute('sandbox') || '') : '';
         const htmlSrcdocOk = Boolean(htmlFrame && String(htmlFrame.srcdoc || '').includes('Demo Prototype'));
 
+        const newTab = () => document.querySelector('#ide-inspector-subbar [data-insp-new-tab]');
+        const openPreview = async (blocked = false) => {
+          const original = window.open;
+          const doc = document.implementation.createHTMLDocument();
+          let url = '';
+          const tab = { opener: window, document: doc, location: { replace(value) { url = value; } } };
+          let count = 0;
+          window.open = () => { count++; return blocked ? null : tab; };
+          try {
+            newTab()?.click();
+            if (!blocked && !doc.querySelector('iframe')) {
+              for (let i = 0; i < 80 && !url && !doc.body.textContent.includes('Could not open'); i++) await new Promise(r => setTimeout(r, 15));
+            }
+            const frame = doc.querySelector('iframe');
+            return {
+              count, detached: tab.opener === null, url, message: doc.body.textContent,
+              html: frame?.srcdoc === htmlFrame?.srcdoc && frame?.getAttribute('sandbox') === htmlSandbox &&
+                frame?.referrerPolicy === 'no-referrer'
+            };
+          } finally { tab.closed = true; window.open = original; }
+        };
+        const lock = document.getElementById('pin-overlay');
+        const wasHidden = lock.hidden;
+        let locked;
+        try {
+          lock.hidden = false;
+          locked = await openPreview(true);
+        } finally { lock.hidden = wasHidden; }
+        const blocked = await openPreview(true);
+        const htmlTab = await openPreview();
+
         // Toggle Source & Full Stage
         document.querySelector('#ide-inspector-subbar [data-insp-full-stage="1"]')?.click();
         await new Promise((r) => setTimeout(r, 35));
@@ -8859,9 +8890,23 @@ async function main() {
         await new Promise((r) => setTimeout(r, 100));
         const pdfPageLabel = document.querySelector('#ide-inspector-body .insp-deliverable-label')?.textContent || '';
 
+        document.querySelector('#ide-inspector-body [data-insp-dlv-page="2"]')?.click();
+        await new Promise(r => setTimeout(r, 100));
+        const pdfTab = await openPreview();
+        const pdfMime = pdfTab.url ? (await fetch(pdfTab.url)).headers.get('content-type') : '';
+
+        const originalFetch = window.fetch;
+        let invalidPdf;
+        try {
+          window.fetch = (url, init) => String(url).includes('/api/deliverable-raw?')
+            ? Promise.resolve(new Response('Not a PDF')) : originalFetch(url, init);
+          invalidPdf = await openPreview();
+        } finally { window.fetch = originalFetch; }
+
         // 3. Click PPTX chip -> opens Slide 1 / 3 + Next advances to Slide 2 / 3 + All Pages renders all 3 cards cleanly
         hostDiv.querySelector('[data-preview-file$=".pptx"]')?.click();
         await new Promise((r) => setTimeout(r, 100));
+        const pptTab = Boolean(newTab());
         const slide1Text = document.querySelector('#ide-inspector-body .insp-deliverable-label')?.textContent || '';
         document.querySelector('#ide-inspector-body [data-insp-dlv-page="2"]')?.click();
         await new Promise((r) => setTimeout(r, 100));
@@ -8923,7 +8968,7 @@ async function main() {
         return {
           htmlWide,
           htmlSandbox,
-          htmlSrcdocOk,
+          htmlSrcdocOk, locked, blocked, htmlTab, pdfTab, pdfMime, invalidPdf, pptTab,
           fullStageOn,
           fullStageOffOnEsc,
           sourceRowsVisible,
@@ -8950,6 +8995,13 @@ async function main() {
       assert.strictEqual(chipProbe.htmlWide, true, 'HTML preview must apply .is-deliverable-wide');
       assert.strictEqual(chipProbe.htmlSandbox.includes('allow-same-origin'), false, 'HTML sandbox must NOT grant allow-same-origin');
       assert.strictEqual(chipProbe.htmlSrcdocOk, true, 'HTML iframe must render srcdoc');
+      assert.strictEqual(chipProbe.locked.count, 0, 'PIN lock must prevent opening a preview tab');
+      assert.strictEqual(chipProbe.blocked.count, 1, 'Blocked tab must not auto-retry');
+      assert.ok(chipProbe.htmlTab.detached && chipProbe.htmlTab.html, 'Independent tab must preserve HTML sandbox and content');
+      assert.ok(chipProbe.pdfTab.detached && chipProbe.pdfTab.url.startsWith('blob:') && chipProbe.pdfTab.url.endsWith('#page=2'), 'PDF tab must open the selected page');
+      assert.strictEqual(chipProbe.pdfMime, 'application/pdf');
+      assert.ok(!chipProbe.invalidPdf.url && chipProbe.invalidPdf.message.includes('Could not open this PDF'), 'Reject invalid PDF content before navigation');
+      assert.strictEqual(chipProbe.pptTab, false, 'No browser action for a presentation');
       assert.strictEqual(chipProbe.fullStageOn, true, 'Full Stage toggle must add .is-full-stage');
       assert.strictEqual(chipProbe.fullStageOffOnEsc, true, 'First Escape must exit Full Stage cleanly');
       assert.strictEqual(chipProbe.sourceRowsVisible, true, 'Source toggle must show code rows');
