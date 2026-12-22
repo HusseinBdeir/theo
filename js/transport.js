@@ -5520,35 +5520,75 @@
     return picked.slice(0, PWA_TABS_MAX_IDS).sort();
   }
 
-  // Sidebar presence uses only recent window heartbeats. The archive reporter below
-  // deliberately retains sleeping windows and saved preferences for much longer.
+  // Archive protection includes sleeping windows. For the sidebar, only a live
+  // page can speak for its own tabs. Never infer presence from persisted ids.
   let otherWindowTabs = new Set();
-  let otherWindowExpiry;
-  function refreshOtherWindowTabs(redraw = true) {
-    clearTimeout(otherWindowExpiry);
+  const tabPeers = new Map();
+  const peerBeatMs = 1500;
+  let tabChannel, peerTimer;
+
+  function refreshOtherWindowTabs() {
     const now = Date.now();
-    const windows = S.loadJson(PWA_TABS_WINDOWS_KEY, null);
     const next = new Set();
-    let expires = Infinity;
-    for (const [wid, entry] of Object.entries(windows || {})) {
-      if (wid === pwaTabsWindowId || !Array.isArray(entry?.ids)) continue;
-      const at = Number(entry.at);
-      const until = at + 3 * PWA_TABS_WINDOW_BEAT_MS;
-      if (!(until > now && at <= now + 60000)) continue;
-      expires = Math.min(expires, until);
-      for (const id of entry.ids.slice(0, PWA_TABS_MAX_IDS)) {
-        if (typeof id === 'string' && PWA_TABS_ID_RE.test(id)) next.add(id);
-      }
+    for (const [wid, peer] of tabPeers) {
+      if (now - peer.at >= 3 * peerBeatMs || now < peer.at) tabPeers.delete(wid);
+      else for (const id of peer.ids) next.add(id);
     }
-    if (Number.isFinite(expires)) otherWindowExpiry = setTimeout(refreshOtherWindowTabs, expires - now);
+    if (!tabPeers.size || document.hidden) {
+      clearInterval(peerTimer);
+      peerTimer = null;
+    } else if (!peerTimer) {
+      peerTimer = setInterval(() => {
+        refreshOtherWindowTabs();
+        announceTabs('query');
+      }, peerBeatMs);
+    }
     if (next.size === otherWindowTabs.size && [...next].every(id => otherWindowTabs.has(id))) return;
     otherWindowTabs = next;
-    if (redraw) S.renderIdeSidebar?.();
+    S.renderIdeSidebar?.();
   }
-  refreshOtherWindowTabs(false);
-  window.addEventListener('storage', (event) => {
-    if (event.key === PWA_TABS_WINDOWS_KEY || event.key === null) refreshOtherWindowTabs();
+
+  function announceTabs(type) {
+    if (!tabChannel) return;
+    const ids = type === 'leave' ? [] : collectPwaOpenTabIds();
+    tabChannel.postMessage({ type, wid: pwaTabsWindowId, at: Date.now(), ids });
+  }
+
+  function joinTabChannel() {
+    if (tabChannel) return;
+    try {
+      tabChannel = new BroadcastChannel('theo-live-tabs-v1');
+    } catch {
+      return; // No reliable signal in this browser.
+    }
+    tabChannel.onmessage = ({ data }) => {
+      const { type, wid, at, ids } = data || {};
+      if (typeof wid !== 'string' || wid === pwaTabsWindowId || !PWA_TABS_ID_RE.test(wid)) return;
+      if (type === 'leave') tabPeers.delete(wid);
+      else {
+        if (type !== 'query' && type !== 'reply') return;
+        if (!Number.isFinite(at) || !Array.isArray(ids) || Date.now() - at >= 3 * peerBeatMs) return;
+        tabPeers.set(wid, { at, ids: ids.slice(0, PWA_TABS_MAX_IDS).filter(id => typeof id === 'string' && PWA_TABS_ID_RE.test(id)) });
+        if (type === 'query') announceTabs('reply');
+      }
+      refreshOtherWindowTabs();
+    };
+    announceTabs('query');
+  }
+
+  window.addEventListener('pagehide', () => {
+    announceTabs('leave');
+    tabChannel?.close();
+    tabChannel = null;
+    tabPeers.clear();
+    refreshOtherWindowTabs();
   });
+  window.addEventListener('pageshow', joinTabChannel);
+  document.addEventListener('visibilitychange', () => {
+    refreshOtherWindowTabs();
+    if (!document.hidden) announceTabs('query');
+  });
+  joinTabChannel();
 
   // The device's list: every window's set plus the saved prefs (the tabs the app reopens with). Windows of one app
   // share the device id but not their tabs (prefs are read once per page), so each window keeps its own set in

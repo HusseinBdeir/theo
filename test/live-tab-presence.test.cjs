@@ -1,0 +1,81 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const src = require('node:fs').readFileSync(require.resolve('../js/transport.js'), 'utf8');
+const code = src.slice(src.indexOf('  // Archive protection includes sleeping'), src.indexOf("  // The device's list:"));
+
+function browser() {
+  const channels = new Set();
+  const timers = new Set();
+  let now = 10000;
+  class Channel {
+    constructor() { channels.add(this); }
+    close() { channels.delete(this); }
+    postMessage(data) {
+      for (const other of channels) if (other !== this) other.onmessage({ data });
+    }
+  }
+  function page(id, ids, supported = true) {
+    const window = new EventTarget();
+    const document = new EventTarget();
+    const visible = vm.runInNewContext(code + '(() => [...otherWindowTabs].sort())', {
+      window, document, S: {}, BroadcastChannel: supported ? Channel : undefined,
+      pwaTabsWindowId: id, PWA_TABS_ID_RE: /^[a-z0-9]+$/, PWA_TABS_MAX_IDS: 200,
+      collectPwaOpenTabIds: () => [...ids], Date: { now: () => now },
+      setInterval(fn, ms) { assert.equal(ms, 1500); timers.add(fn); return fn; },
+      clearInterval(fn) { timers.delete(fn); }
+    });
+    return {
+      tabs: () => Array.from(visible()),
+      hide: () => window.dispatchEvent(new Event('pagehide')),
+      show: () => window.dispatchEvent(new Event('pageshow')),
+      background(hidden) {
+        document.hidden = hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      }
+    };
+  }
+  return { page, timers, channels, tick() { now += 1500; for (const fn of [...timers]) fn(); } };
+}
+
+test('live windows exchange tabs, preserve shared ids and rejoin after page restore', () => {
+  const b = browser();
+  const a = b.page('a', ['local']);
+  const ids = ['remote', 'shared'];
+  const peer = b.page('b', ids);
+  const third = b.page('c', ['shared']);
+  assert.deepEqual(a.tabs(), ['remote', 'shared']);
+  assert.deepEqual(peer.tabs(), ['local', 'shared']);
+  peer.background(true);
+  ids.shift();
+  b.tick();
+  assert.deepEqual(a.tabs(), ['shared']);
+  peer.hide();
+  assert.deepEqual(a.tabs(), ['shared']);
+  third.hide();
+  assert.deepEqual(a.tabs(), []);
+  assert.equal(b.timers.size, 0);
+  peer.show();
+  assert.deepEqual(a.tabs(), ['shared']);
+});
+
+test('abrupt exit expires without a leave message and stops polling', () => {
+  const b = browser();
+  const a = b.page('a', []);
+  b.page('b', ['remote']).background(true);
+  [...b.channels].at(-1).close();
+  b.tick();
+  b.tick();
+  assert.deepEqual(a.tabs(), ['remote']);
+  b.tick();
+  assert.deepEqual(a.tabs(), []);
+  assert.equal(b.timers.size, 0);
+});
+
+test('a lone page or unavailable channel cannot light a peer badge', () => {
+  const b = browser();
+  assert.deepEqual(b.page('a', ['local']).tabs(), []);
+  assert.deepEqual(b.page('b', ['remote'], false).tabs(), []);
+  assert.equal(b.timers.size, 0);
+});

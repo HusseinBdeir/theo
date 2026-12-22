@@ -37597,24 +37597,31 @@ async function main() {
           evalJs(`(() => { const b = document.querySelector('#ide-editor-tabs [data-close-editor-tab="${id90(n)}"]'); if (!b) return 'no x'; b.click(); return 'ok'; })()`);
         const settle90 = () => new Promise((r) => setTimeout(r, 160));
 
-        // A fresh tab in another window ranks by activity but stays under that window's control.
-        const peer90 = (active) => evalJs(`(() => {
-          const key = 'theo_pwa_tabs_windows_v1';
-          const wins = JSON.parse(localStorage.getItem(key) || '{}');
-          if (${active}) {
-            wins.peer90 = { at: Date.now(), ids: ['${id90(1)}', '${id90(5)}'] };
-            wins.stale90 = { at: Date.now() - 3600000, ids: ['${id90(2)}'] };
-          } else {
-            delete wins.peer90;
-            delete wins.stale90;
-          }
-          localStorage.setItem(key, JSON.stringify(wins));
-          window.dispatchEvent(new StorageEvent('storage', { key, newValue: JSON.stringify(wins) }));
-        })()`);
+        // Saved ids, even fresh ones, never count as a live window.
+        const peer90 = async (active) => {
+          await evalJs(`(() => {
+            const key = 'theo_pwa_tabs_windows_v1';
+            const wins = JSON.parse(localStorage.getItem(key) || '{}');
+            if (${active}) {
+              wins.stale90 = { at: Date.now(), ids: ['${id90(9)}'] };
+              window.peer90 = new BroadcastChannel('theo-live-tabs-v1');
+              window.peer90.postMessage({ type: 'query', wid: 'peer90', at: Date.now(), ids: ['${id90(1)}', '${id90(5)}'] });
+            } else {
+              delete wins.stale90;
+              window.peer90.postMessage({ type: 'leave', wid: 'peer90' });
+              window.peer90.close();
+              delete window.peer90;
+            }
+            localStorage.setItem(key, JSON.stringify(wins));
+            window.dispatchEvent(new StorageEvent('storage', { key, newValue: JSON.stringify(wins) }));
+          })()`);
+          await settle90();
+        };
         try {
           await peer90(true);
           const peerOpen = await look90(false);
           assert.deepStrictEqual(peerOpen.order, [3, 11, 10, 1, 2, 4, 5, 6, 7, 8, 9], '#90 fresh peer tab by activity');
+          assert.ok(!peerOpen.lit.includes(9), '#90 a fresh saved record alone cannot mark a tab open');
           assert.ok(peerOpen.lit.includes(1) && !peerOpen.tabs.includes(1), '#90 peer tab stays in its own window');
           assert.strictEqual(await evalJs(`!!document.querySelector('#ide-sidebar-tree [data-close-editor-tab="${id90(1)}"]')`), false);
         } finally {
