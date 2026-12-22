@@ -399,6 +399,32 @@ console.log('PASS bounded browser timing, correct draft, privacy, Hub timing all
   assert.equal(batches[4].reason, undefined);
   assert.equal(batches[4].paintState, undefined);
 
+  // A rerender replaces a detached target between the two frame callbacks.
+  const key = 'cmd-redraw';
+  view.begin(key, clock);
+  view.receipt(key, 'pc1', { cmdId: key, deviceId: 'pc1', timing: { token: tok('6') }, responseGrant: grant('f') });
+  view.delta({ runKey: key, cmdId: key, deviceId: 'pc1' }, tok('6'), true, true, false);
+  const old = { ...node };
+  view.render(key, old, () => true);
+  flushRaf();
+  old.isConnected = false;
+  view.render(key, node, () => true);
+  flushRaf(); flushRaf(); flushRaf();
+  await advance(300);
+  assert.equal(batches.length, 6);
+  assert.ok(batches[5].paint >= 32);
+  assert.equal(batches[5].reason, undefined);
+
+  // A valid token from a different command must not link to this send.
+  const mismatch = 'cmd-conflict';
+  view.begin(mismatch, clock);
+  view.receipt(mismatch, 'pc1', { cmdId: mismatch, deviceId: 'pc1', timing: { token: tok('7') }, responseGrant: grant('a') });
+  view.delta({ runKey: mismatch, cmdId: 'other', deviceId: 'pc1' }, tok('7'), true, true, false);
+  view.render(mismatch, node, () => true);
+  flushRaf(); flushRaf();
+  await advance(700);
+  assert.equal(batches.length, 6);
+
   // 6. OF-2 mergeRemoteThreads preserves non-enumerable responseRun only for verified matching turn, never guessing.
   const mergeStart = source.indexOf('  function mergeRemoteThreads(');
   const mergeEnd = source.indexOf('  // Grouping starts', mergeStart);
@@ -435,6 +461,26 @@ console.log('PASS bounded browser timing, correct draft, privacy, Hub timing all
     '\nthis.merge = mergeRemoteThreads; this.lastRun = lastSubstantiveResponseRun;',
     mBox
   );
+  const liveMessages = mBox.S.threadsCache.t1.messages.slice();
+  const incoming = (answer, userId = 'opt-1') => [
+    ...liveMessages.slice(0, 2),
+    { id: userId, role: 'user', text: 'Repeat prompt' },
+    Object.freeze({ id: 'new', role: 'assistant', text: 'Answer text', ...answer })
+  ];
+  function assertNoTransfer(messages, fields = {}, cached = false) {
+    const thread = { id: 't1', provider: 'claude', deviceId: 'pc1' };
+    mBox.S.threadsCache.t1 = { ...thread, messages: liveMessages.slice() };
+    mBox.merge({ t1: { ...thread, messages, ...fields } }, { markFresh: true, cached });
+    assert.equal(mBox.lastRun('t1'), '');
+  }
+  assertNoTransfer(incoming({text:'Some other answer',isStreaming:true}));
+  assertNoTransfer(incoming({streamCmdId:'different'}));
+  assertNoTransfer(incoming({}), {provider:'codex'});
+  assertNoTransfer(incoming({}), {deviceId:'pc2'});
+  assertNoTransfer(incoming({}), {}, true);
+  assertNoTransfer(incoming({},'unrelated').slice(2));
+  assertNoTransfer(incoming({}), {isHistoricalWindow:true});
+  mBox.S.threadsCache.t1.messages = liveMessages.slice();
   // Stale snapshot containing only prior turn a0 with identical prompt must NOT steal rk-merge-1:
   mBox.merge({
     t1: {
@@ -448,7 +494,7 @@ console.log('PASS bounded browser timing, correct draft, privacy, Hub timing all
   assert.equal(mBox.lastRun('t1'), '', 'prior turn a0 must not inherit newer turn responseRun');
 
   // Re-seed active stream turn and merge fresh persisted turn a1 for that exact prompt:
-  mBox.S.threadsCache.t1.messages.push(streamMsg);
+  mBox.S.threadsCache.t1.messages = liveMessages.slice();
   mBox.merge({
     t1: {
       id: 't1', provider: 'claude', deviceId: 'pc1',
@@ -456,7 +502,7 @@ console.log('PASS bounded browser timing, correct draft, privacy, Hub timing all
         { id: 'u0', role: 'user', text: 'Repeat prompt' },
         { id: 'a0', role: 'assistant', text: 'Answer text' },
         { id: 'u1', role: 'user', text: '[Repo: theo (bhfirms/theo)]\nRepeat prompt\n\n[Attached Files saved on workstation]:\n- a.txt: `C:/x`' },
-        { id: 'a1', role: 'assistant', text: 'Answer text complete.' }
+        Object.freeze({ id: 'a1', role: 'assistant', text: 'Answer text complete.' })
       ]
     }
   }, { markFresh: true });

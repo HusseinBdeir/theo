@@ -521,7 +521,7 @@ async function checkStatusAndRefusalOutcomes() {
   const click = (tid, cmdId, action) => f.context.handleDeliveryAction({ target: { closest: () => ({ dataset:
     { deliveryThread: tid, deliveryId: cmdId, deliveryAction: action } }) } });
 
-  // 1. accepted: false and started: false (including inside a done receipt outcome) settle as failed, never Working.
+  // Explicit rejections with an error settle as failed. A bare negative acknowledgment needs confirmation.
   f.send('thread-acc', 'cmd-acc');
   f.context.noteDeliveryProgress('cmd-acc', f.receipt('cmd-acc', 'done', 1, {
     outcome: { ok: true, accepted: false, error: 'Prompt rejected by quota gate' }
@@ -542,6 +542,13 @@ async function checkStatusAndRefusalOutcomes() {
     outcome: { ok: true, accepted: false, threadId: 'real-acc' }
   }));
   assert.equal(f.state.bound.length, 0, 'accepted:false must never bind a draft session');
+  assert.equal(f.d('draft-new-acc').state, 'checking');
+  assert.match(f.d('draft-new-acc').text, /Checking/);
+  assert.doesNotMatch(f.context.deliveryStatus('draft-new-acc')[0].html, /data-prompt-status="working"/);
+  f.context.noteDeliveryProgress('cmd-new-acc', f.receipt('cmd-new-acc', 'done', 2, {
+    outcome: { ok: false, accepted: false, threadId: 'real-acc', error: 'Host did not accept this prompt' }
+  }));
+  assert.equal(f.state.bound.length, 0);
   assert.equal(f.d('draft-new-acc').state, 'failed');
   assert.match(f.d('draft-new-acc').text, /did not accept/);
 

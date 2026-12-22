@@ -125,7 +125,7 @@ try {
           responseRequest:async(pc,{op,days})=>{
             const q={n:65,median:1200,p90:3100,builds:['1.2.3 / abc']};
             const modern={provider:'provider',model:'model0',account:'Account 1',route:'local',effort:'high',kind:'new',
-              n:74,failed:4,failures:{refused:1,uncertain:0,beforeOutput:2,afterOutput:1,unknown:0},cancelled:1,reconnects:1,
+              n:74,failed:5,failures:{refused:1,uncertain:1,beforeOutput:2,afterOutput:1,unknown:0},cancelled:1,reconnects:1,
               stages:new Proxy({},{get:()=>q}),
               missing:{hidden:1,offscreen:2,unobserved:3,legacyOffscreen:4,stale:0},
               current:q,prior:q,alert:'warning'};
@@ -149,16 +149,16 @@ try {
       assert.ok(view.width<=width && view.over<=1 && view.open,JSON.stringify(view));
       assert.match(view.text,/Slowdown detected/);
       assert.match(view.text,/1\.20 s/);
-      assert.match(view.text,/Hub failures · 1 refused · 2 failed before text · 1 failed after text/);
-      assert.doesNotMatch(view.text,/uncertain start|unknown failure|0 stale/);
+      assert.match(view.text,/Hub outcomes · 1 refused · 1 uncertain start · 2 failed before text · 1 failed after text/);
+      assert.doesNotMatch(view.text,/5 failed|unknown failure|0 stale/);
       assert.match(view.text,/Missing paint · 1 hidden tab · 2 offscreen · 3 unobserved · 4 offscreen \(unverified\)/);
       await page.select('#response-filter','1');
       const legacyText=await page.$eval('#response-body',el=>el.innerText);
-      assert.match(legacyText,/Hub failures · 2 failed \(breakdown unavailable\)/);
-      assert.match(legacyText,/Missing paint · 5 offscreen · 1 unavailable/);
+      assert.match(legacyText,/Hub outcomes · 2 failed \(breakdown unavailable\)/);
+      assert.match(legacyText,/Missing paint · 5 offscreen \(unverified\) · 1 unavailable/);
       await page.select('#response-filter','2');
       const zeroFailText=await page.$eval('#response-body',el=>el.innerText);
-      assert.doesNotMatch(zeroFailText,/Hub failures/);
+      assert.doesNotMatch(zeroFailText,/Hub outcomes/);
       await page.select('#response-days','1');
       await page.waitForFunction(()=>document.querySelector('#response-body').textContent.includes('Waiting for a real send'));
       await page.click('#response-toggle');

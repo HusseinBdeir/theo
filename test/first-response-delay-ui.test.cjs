@@ -79,6 +79,20 @@ function startLoopbackServer(appRootDir, handlers) {
           'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
           'Cache-Control': 'no-store'
         });
+        if (rel === '/js/transport.js') {
+          // The quarantined wire below bypasses waitForDelivery. Feed its synthetic
+          // receipt to the real reporter and collect only the final timing projection.
+          const source = fs.readFileSync(fp, 'utf8');
+          const install = 'S.responseReporter = createResponseReporter(responseRequest,';
+          res.end(source.replace(install, `
+            window.__frdReports = [];
+            window.__frdReceipt = r => S.responseReporter.receipt(r.cmdId, r.deviceId, r);
+            S.responseReporter = createResponseReporter((device, data) => {
+              for (const { firstText, paint, reason } of data.items)
+                window.__frdReports.push({ firstText, paint, reason });
+            },`));
+          return;
+        }
         fs.createReadStream(fp).pipe(res);
       } catch (err) {
         res.writeHead(500);
@@ -1115,6 +1129,10 @@ async function runViewportSuite(cdp, baseUrl, dataset, viewport) {
       await sleep(90);
       await releaseStart(sent.id, 'frd-seq-no-cmd', 'claude', 'local_ws');
 
+      await evalJs(`window.__frdReceipt({
+        cmdId: ${JSON.stringify(sent.id)}, deviceId: ${JSON.stringify(dataset.PC.id)},
+        timing: {token: ${JSON.stringify(tok2b)}}, responseGrant: 'a'.repeat(32)
+      })`);
       // seq=5 tool-only frame + seq=6 whitespace-only paragraph separator.
       await sleep(110);
       const nowServerTs = Date.now();
@@ -1212,6 +1230,12 @@ async function runViewportSuite(cdp, baseUrl, dataset, viewport) {
         };
         window.__theoTestWs.handleStreamDelta(frame7);
         window.__theoTestWs.handleStreamDelta(frame7);
+        // A thread refresh can win the race with the first animation frame.
+        // Its wire copy retains message IDs but drops local timing markers.
+        const live = window.__theoTestWs.getThreadsCache()[frame7.threadId];
+        const detail = JSON.parse(JSON.stringify(live));
+        if (detail.messages.at(-1).text !== frame7.fullText) throw Error('text absent before refresh');
+        window.__theoMergeRemoteThreads({[frame7.threadId]:detail}, {markFresh:true});
         return true;
       })()`);
       await waitCond(`window.__frdProbe.marks.domAssistantTextPaint !== null`, 's2b real answer painted');
@@ -1237,6 +1261,15 @@ async function runViewportSuite(cdp, baseUrl, dataset, viewport) {
       assertWithinTolerance(end2b.client.textPaint, end2b.marks.domAssistantTextPaint, 's2b textPaint after lower-seq drop');
       assert.equal(end2b.hub.firstOutput, 520);
       assert.equal(end2b.hub.firstTextFlush, 534);
+
+      // The local trace and the Hub-bound paint must agree for this same
+      // visible turn, even after a stale frame, duplicate frame and completion.
+      await waitCond('window.__frdReports.length > 0', 's2b response diagnostics report');
+      const reports = await evalJs('window.__frdReports');
+      assert.equal(reports.length, 1);
+      assert.equal(reports[0].reason, undefined);
+      assertWithinTolerance(reports[0].firstText, end2b.marks.observedTextFrameAt, 's2b report arrival');
+      assertWithinTolerance(reports[0].paint, end2b.marks.domAssistantTextPaint, 's2b report paint');
 
       report.cases.lowerSeqAndDuplicates = {
         firstTextErrorMs: Math.abs(end2b.client.firstText - end2b.marks.observedTextFrameAt),

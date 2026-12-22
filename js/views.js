@@ -1955,9 +1955,10 @@
         const s = g.stages[key];
         return '<tr><th scope="row">'+label+'</th><td>'+ms(s.median)+'</td><td>'+ms(s.p90)+'</td><td>'+s.n+'</td></tr>';
       }).join('');
-      const gaps = Object.entries(g.missing || {}).filter(([,n])=>Number(n)>0)
-        .map(([key,n])=>Number(n)+' '+(missing[key]||'unavailable')).join(' · ');
       const hasFailureMap = Boolean(g.failures && typeof g.failures === 'object' && !Array.isArray(g.failures));
+      const gaps = Object.entries(g.missing || {}).filter(([,n])=>Number(n)>0)
+        .map(([key,n])=>Number(n)+' '+(!hasFailureMap && key === 'offscreen'
+          ? missing.legacyOffscreen : missing[key]||'unavailable')).join(' · ');
       const failBreakdown = hasFailureMap
         ? Object.entries(failureLabels).filter(([k])=>Number(g.failures[k])>0)
             .map(([k,label])=>Number(g.failures[k])+' '+label).join(' · ')
@@ -1970,8 +1971,8 @@
       body.innerHTML = '<div class="response-heading"><b>Send to visible text</b><span data-alert="'+esc(alertKey)+'">'+
         esc(statuses[alertKey])+'</span></div><div class="response-values"><div>Median<strong>'+ms(p.median)+
         '</strong></div><div>90th percentile<strong>'+ms(p.p90)+'</strong></div></div>'+
-        '<p>'+p.n+' of '+g.n+' sends measured · '+g.failed+' failed · '+g.cancelled+' cancelled · '+g.reconnects+' reconnected</p>'+
-        (hubFailures?'<p>Hub failures · '+esc(hubFailures)+'</p>':'')+
+        '<p>'+p.n+' of '+g.n+' sends measured · '+g.cancelled+' cancelled · '+g.reconnects+' reconnected</p>'+
+        (hubFailures?'<p>Hub outcomes · '+esc(hubFailures)+'</p>':'')+
         (gaps?'<p>Missing paint · '+esc(gaps)+'</p>':'')+
         '<h3>Recent comparison</h3>'+windows+
         '<p>Client build / Hub revision. Warnings use up to 14 days. Two checks five sends apart must show at least 25% and 500 ms more than the preceding 30 sends.</p>'+

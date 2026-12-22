@@ -375,12 +375,11 @@
     }
     function sweep(now) {
       for (const [k, r] of pending) {
-        if (now - r.start > TTL_MS) pending.delete(k);
+        if (now - r.start > TTL_MS) { releaseStream(r.stream); pending.delete(k); }
         else break;
       }
       for (const [k, s] of streams) {
         if (now - s.at > TTL_MS) { releaseStream(s); streams.delete(k); }
-        else break;
       }
     }
     function bounded(map, key, value, onEvict) {
@@ -424,7 +423,7 @@
       timer ??= setTimeout(drain,250);
     }
     function link(r,s) {
-      if (r.token !== s.token || r.device !== s.device || s.at < r.start) return;
+      if (r.token !== s.token || r.device !== s.device || s.at < r.start || (s.cmdId && s.cmdId !== r.key)) return;
       r.stream = s;
       s.owner = r;
       finish(r);
@@ -465,6 +464,7 @@
       bounded(pending,key,{key,start:base,reconnects:0});
     }
     function receipt(key,device,reply) {
+      sweep(performance.now());
       const r = pending.get(key), token = reply?.timing?.token;
       if (!r || r.grant || !hex(token) || !hex(reply.responseGrant) || reply.deviceId !== device || reply.cmdId !== key) return;
       Object.assign(r,{device,token,grant:reply.responseGrant,receipt:performance.now()});
@@ -485,6 +485,7 @@
           (!s.token && hex(token) && pendingTokenStartsAfter(token,frame.deviceId,s.at)) ||
           (!s.owner && !hasPendingOnOrBefore(frame.deviceId,s.at))) {
         const keptTarget = s && !s.token && s.device === frame.deviceId && s.target &&
+          (!s.cmdId || !frame.cmdId || s.cmdId === frame.cmdId) &&
           hex(token) && !pendingTokenStartsAfter(token,frame.deviceId,s.target.at) ? s.target : null;
         releaseStream(s);
         s = {at:now,device:frame.deviceId,key,sawOffscreen:false,target:keptTarget};
@@ -541,7 +542,8 @@
             px = rect.x + rect.width / 2;
             py = rect.y + rect.height / 2;
           }
-          if (el.contains(document.elementFromPoint(px, py))) return true;
+          const hit = document.elementFromPoint(px, py);
+          if (hit && el.contains(hit) && (!node.parentElement?.contains || node.parentElement.contains(hit))) return true;
         }
         return false;
       };
@@ -578,10 +580,17 @@
       if (!s || s.text == null || !s.token || s.checking || s.paint != null || s.reason || !s.target) return;
       const { key } = s;
       const { element, stillCurrent } = s.target;
+      // A redraw between frames may have replaced a detached bubble.
+      // Restart the two checks for that replacement on this same run.
+      function replaced() {
+        if (s.target?.element === element) return false;
+        checkStream(s,true);
+        return true;
+      }
       s.checking = true;
       requestAnimationFrame(()=>{
         s.checking = false;
-        if (s.paint != null || s.reason) return;
+        if (s.paint != null || s.reason || replaced()) return;
         if (document.hidden) return missing(s,'hidden');
         if (streams.get(key) !== s || !stillCurrent() || !element.isConnected) {
           s.target = null;
@@ -595,7 +604,7 @@
         s.checking = true;
         requestAnimationFrame(()=>{
           s.checking = false;
-          if (s.paint != null || s.reason) return;
+          if (s.paint != null || s.reason || replaced()) return;
           if (document.hidden) return missing(s,'hidden');
           if (streams.get(key) !== s || !stillCurrent() || !element.isConnected) {
             s.target = null;
@@ -614,7 +623,7 @@
     }
     function render(key,element,stillCurrent) {
       const s = streams.get(key);
-      if (!s || s.paint != null || s.reason || !element || typeof stillCurrent !== 'function') return;
+      if (!s || s.text == null || s.paint != null || s.reason || !element || typeof stillCurrent !== 'function') return;
       s.target = { element, stillCurrent, at: performance.now() };
       checkStream(s,true);
     }
@@ -5562,7 +5571,8 @@
       }
       // Preserve non-enumerable active turn identity across a fresh transcript merge only when
       // the preceding user prompt, device, and prior assistant boundary prove it is the same turn.
-      if (existing && Array.isArray(existing.messages) && !remoteThread.isHistoricalWindow &&
+      if (!storedCopy && existing && Array.isArray(existing.messages) && !remoteThread.isHistoricalWindow &&
+          remoteThread.provider === existing.provider &&
           (!remoteThread.deviceId || !existing.deviceId || remoteThread.deviceId === existing.deviceId)) {
         const isSub = m => Boolean(m && m.role !== 'checkpoint' && m.kind !== 'task-notification');
         const stripMeta = txt => String(txt || '')
@@ -5594,15 +5604,28 @@
           const nPrompt = nUserIdx >= 0 ? stripMeta(remoteMsgs[nUserIdx].text) : '';
           const prevTxt = String(prevLast.text || '').trim();
           const nextTxt = String(nextLast.text || '').trim();
-          const samePrompt = Boolean(pPrompt && pPrompt === nPrompt && (!priorAsstId || String(nextLast.id || '') !== priorAsstId));
+          const prevUser = existing.messages[pUserIdx], nextUser = remoteMsgs[nUserIdx];
+          // The same prompt can occur on several turns. Require stable identity or
+          // the same preceding assistant and a single new prompt on both sides.
+          const sameUser = prevUser?.id && prevUser.id === nextUser?.id;
+          let prior = nUserIdx - 1;
+          while (prior >= 0 && !isSub(remoteMsgs[prior])) prior--;
+          const priorReply = remoteMsgs[prior];
+          const sameBoundary = priorAsstId && priorReply?.role === 'assistant' &&
+            priorReply.id === priorAsstId && nextLast.id && nextLast.id !== priorAsstId &&
+            prevUser?.optimistic && !nextUser?.optimistic;
+          const samePrompt = Boolean(pPrompt && pPrompt === nPrompt && (sameUser || sameBoundary) &&
+            (!nextLast.streamCmdId || nextLast.streamCmdId === prevLast.streamCmdId));
           const compatibleText = Boolean(
-            nextLast.isStreaming || prevLast.isStreaming ||
             (prevTxt && nextTxt && (nextTxt === prevTxt || nextTxt.startsWith(prevTxt) || prevTxt.startsWith(nextTxt)))
           );
           if (samePrompt && compatibleText) {
-            Object.defineProperty(nextLast, 'responseRun', { value: prevLast.responseRun, configurable: true });
+            // Work on a local copy. The incoming transcript can be frozen or
+            // shared with another pane and must not acquire device-local marks.
+            const local = remoteMsgs[nextIdx] = { ...nextLast };
+            Object.defineProperty(local, 'responseRun', { value: prevLast.responseRun, configurable: true });
             if (prevLast.streamCmdId && !nextLast.streamCmdId) {
-              Object.defineProperty(nextLast, 'streamCmdId', { value: prevLast.streamCmdId, configurable: true });
+              Object.defineProperty(local, 'streamCmdId', { value: prevLast.streamCmdId, configurable: true });
             }
           }
         }
