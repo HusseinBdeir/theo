@@ -39,7 +39,9 @@ Run `node scripts/verify_wait_watch.cjs` to check the indicators on both themes.
 
 ## Writing on a phone
 
-Tap the line above **Message** to check where a new message will go, choose a model or account, or review access. A pinned account or raised access appears on the line. A reply keeps its destination in the conversation header.
+Tap **+** in Sessions to start writing. The line above **Message** shows the workspace and computer. Tap it to change the destination, choose a model or account, or review access. If several computers could take the message, choose one before sending. Filtering the session list doesn't choose a destination.
+
+For a reply, check the conversation header. Tap the title to switch conversations. Return the same way to pick up your text, selection and attachments. The selection lasts while the page stays open. Tap a live step for details or its file name for a preview.
 
 The access button beside the model shows the current permission level. On a phone, open Setup to see the choices. **Full access** lets the provider run commands without asking. New sessions start with Full access. Each session keeps its own choice on its host. A change applies on the next turn and leaves other sessions and computers alone. Claude Code offers Auto and Ask first. Antigravity offers Auto. Codex offers Ask each time, Work in folder and Read only. Use `/plan` for a single planning request.
 
@@ -51,7 +53,9 @@ The desktop sidebar shows open tabs in **All** and **Open** even before a sessio
 
 If the computer refuses a message, the draft stays available. **Retry connection** checks availability. Tap **Send** when you’re ready to try again. A queued message is still awaiting delivery. Use the app menu for **Alerts** and the saved conversation’s menu for **Find** and **Jump within conversation**.
 
-Check #147 exercises the phone controls, recovery and rapid taps with simulated delivery.
+If a send loses its connection before the receipt comes back, look for **Check delivery** in Sessions. Open the conversation and tap **Check status**. This looks up the original prompt. A missing receipt alone cannot tell you whether the computer started it. If the computer confirms the prompt failed, **Restore draft** puts it back in the composer. You decide when to send it again.
+
+Checks #147 and #149 exercise the phone controls, rapid taps, switching drafts, reading position and preview return with simulated delivery.
 
 ### Following a prompt
 
