@@ -30062,6 +30062,7 @@ html[data-theme="light"].phone-home :is(#phone-scope #phone-waiting:not(:empty),
 }
 .phone-home #sessions-full-list .sess-sub-toggle::after { content:"workers"; }
 .phone-home #sessions-full-list .sess-sub-toggle[data-workers="1"]::after { content:"worker"; }
+.phone-home #sessions-full-list :is(.sess-sub-toggle, .phone-worker-wait) { direction:ltr; }
 .phone-home #sessions-full-list .phone-worker-wait {
   font-size:var(--fs-md); color:var(--text-heading); font-weight:600;
 }
@@ -30099,6 +30100,10 @@ html[data-theme="light"].phone-home :is(#phone-scope #phone-waiting:not(:empty),
 .phone-home #sessions-full-list .sess-bgtask-pill {
   height:auto; min-height:44px; margin-block:-2px -6px; max-width:55%;
   font-size:var(--fs-sm); direction:ltr;
+}
+.phone-home #sessions-full-list .sess-bgtask-pill.is-silent {
+  /* Keep the elapsed time visible before truncating a task description. */
+  max-width:min(100%, max(55%, 12em));
 }
 .phone-home #sessions-full-list .sess-bgtask-pill-txt { color:var(--text-primary); }
 .phone-home #sessions-full-list .phone-state { unicode-bidi:plaintext; }

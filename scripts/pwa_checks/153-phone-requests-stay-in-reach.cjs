@@ -404,7 +404,7 @@ module.exports = {
         if (offered?.hit) await tap(approve);
         await sleep(350);
         assert.deepStrictEqual((await sent()).filter(c => c[0] === 'approve'), [], '#153 a ' + name + ' request sends no decision');
-        // A disconnected phone may keep the sheet for after reconnecting. A request the PC changed is gone.
+        // Loss of connection or a changed request invalidates the decision controls.
         const after = await sheet();
         assert.ok(!after.open || !after.decisions.some(d => d[2] === 'ask153'), '#153 a ' + name + ' request is not left open to answer');
         if (offered?.hit) assert.match(await evalJs('t153.said()'), /changed|refresh|reconnect|no longer|answered|offline/i, '#153 says why the ' + name + ' answer did not go');

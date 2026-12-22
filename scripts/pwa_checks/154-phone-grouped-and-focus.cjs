@@ -366,6 +366,8 @@ module.exports = {
     async function fitsEveryPhoneWidth() {
       // A long right-to-left title on the request must not push Review or the layout switch off the screen.
       const long = state();
+      long.rows.find(r => r.id === 'run154').bgTasks = [{ id: 'quiet154', kind: 'bash', state: 'running',
+        summary: 'Build phone preview', startedAt: now - 2400000, silentSince: now - 840000 }];
       long.rows.find(r => r.id === 'review154').title = 'مراجعة خطة النشر الطويلة قبل التسليم 日本語 ' + 'Atlas '.repeat(12);
       await boot(long);
       for (const layout of ['Grouped', 'Focus']) {
@@ -375,9 +377,13 @@ module.exports = {
           await sleep(300);
           const fit = await page(() => {
             const box = el => { const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), Math.round(Math.min(r.width, r.height))]; };
+            const age = t154.rows('run154')[0]?.querySelector('.sess-bgtask-pill [data-silent-since]');
+            const timerFits = t154.visible(age) && age.getBoundingClientRect().right <= age.parentElement.getBoundingClientRect().right + 1;
             return { overflow: document.documentElement.scrollWidth - innerWidth, row: box(t154.rows('review154')[0]),
+              timerFits,
               controls: [t154.control('Grouped'), t154.control('Focus'), t154.review('review154')].map(el => t154.visible(el) ? box(el) : null) };
           });
+          assert.ok(fit.timerFits, '#154 silent timer fits in ' + layout + ' at ' + width + 'px');
           assert.ok(fit.overflow <= 0 && fit.row[0] >= 0 && fit.row[1] <= width &&
             fit.controls.every(c => c && c[0] >= 0 && c[1] <= width && c[2] >= 44), '#154 ' + layout + ' fits ' + width + 'px ' + JSON.stringify(fit));
         }
