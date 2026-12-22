@@ -607,6 +607,28 @@ module.exports = {
             sameSocketNotRevived
           );
           await read(wsTransport, 'none');
+          // Replace Edge socket without close event, then immediately refresh and switch guide tasks:
+          // new guide tasks must display available (not marked disconnected by old-entry eviction), while pre-replace offer stays blocked.
+          const preImmediateRefreshOffer = api.recommendAccountAndModel({ promptText: composer.value });
+          wsTransport.edgeWs = { readyState: 1 };
+          await read(wsTransport, 'none');
+          select(task, 'systems');
+          const sysAvailAfterImmediateRefresh = dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-available') &&
+            !dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-unverified');
+          select(task, 'ui');
+          select(pickerTask, 'ui');
+          const uiAvailAfterImmediateRefresh = dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-available') &&
+            !pickerRank.hidden &&
+            Boolean(api.recommendAccountAndModel({ promptText: composer.value }).recommended);
+          const preImmediateApplyBlocked = api.applyModelRecommendation(preImmediateRefreshOffer);
+          edgeReconnectCleared = Boolean(
+            edgeReconnectCleared &&
+            Boolean(preImmediateRefreshOffer.recommended) &&
+            sysAvailAfterImmediateRefresh &&
+            uiAvailAfterImmediateRefresh &&
+            preImmediateApplyBlocked?.applied === false &&
+            preImmediateApplyBlocked?.staleRecommendation === true
+          );
         } finally {
           composer.value = sentinelDraft;
           if (stWs) stWs.providers = savedWsProvs;
@@ -619,7 +641,7 @@ module.exports = {
           dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-unverified') &&
           dialog.querySelector('[data-guide-slot="available"]').textContent.includes('Availability unverified') &&
           api.recommendAccountAndModel({ promptText: 'Fix bug' }).recommended === null;
-        check.wsHostAndOffline = wsCalls.length === 4 &&
+        check.wsHostAndOffline = wsCalls.length === 5 &&
           wsCalls[0][0] === 'pc-b' && wsCalls[0][1] === 'getModelGuide' && wsCalls[0][2] === 'llm-training' &&
           wsCalls[1][0] === 'pc-b' && wsCalls[1][1] === 'getModelGuide' && wsCalls[1][2] === 'none' &&
           liveBeforeOffline && edgeReconnectCleared && offlineInvalidated;

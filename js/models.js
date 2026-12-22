@@ -1030,7 +1030,13 @@
   function evictRankingEntry(wl, entry) {
     entry.disconnected = true;
     rankingsByWorkload.delete(wl);
-    if (guideMeta && (!entry.hostId || guideMeta.hostId === entry.hostId)) {
+    if (
+      guideMeta &&
+      guideData === entry.data &&
+      (!entry.hostId || guideMeta.hostId === entry.hostId) &&
+      (entry.via !== 'ws' || guideMeta.edgeWsRef === entry.edgeWsRef) &&
+      (entry.via !== 'local' || guideMeta.localBaseRef === entry.localBaseRef)
+    ) {
       guideMeta.disconnected = true;
     }
     return null;
