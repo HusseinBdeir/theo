@@ -57,7 +57,9 @@ module.exports = {
       await sleep(250);
       await evalJs(`((claudeSaved, explicit) => {
         localStorage.removeItem('theo_composer_drafts_v1');
-        localStorage.removeItem('theo_remote_cache_v3');
+        // An absent cache makes the suite seed its own preferences on navigation, replacing ours.
+        const snap = ${JSON.stringify(coldSnap150)};
+        localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, updatedAt: Date.now() }));
         const prefs = {
           activeTab: 'chat',
           theme: 'dark',
@@ -89,7 +91,40 @@ module.exports = {
     try {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
 
-      // 1. The old built-in default moves to Opus 5.6; an owner's own Opus 5.5 pick stays.
+      // 1. A saved provider default can still say "explicit" after the picker stops offering 5.5.
+      // Only a version scoped to the draft or chat should keep launching it on a 5.6 host.
+      const saved150 = await boot150('claude-opus-5-5', true);
+      assert.strictEqual(saved150.explicit, true, '#150 the saved provider choice reached the page');
+      const launches = await evalJs(`(() => {
+        const api = window.__theoTestWs.getModelRecommenderApi();
+        const launch = (draftOverride = null) => {
+          const cfg = api.getEffectiveSessionModelConfig(null, 'claude', true, { draftOverride });
+          return [cfg.cliModel, cfg.effort];
+        };
+        const cold = launch();
+        const opus = (v) => ({
+          modelId: 'claude-opus-5-' + v, label: 'Claude Opus 5.' + v, family: 'opus',
+          efforts: ['high', 'xhigh'], inClientPicker: true
+        });
+        const old = opus(5), current = opus(6);
+        api.ingestLiveClaudeCatalog({ activeDefaultModelId: current.modelId, models: [old, current] });
+        const live = launch();
+        const scoped = launch({ provider: 'claude', modelId: old.modelId, effort: 'high' });
+        api.ingestLiveClaudeCatalog({ activeDefaultModelId: old.modelId, models: [old] });
+        return { cold, live, scoped, olderHost: launch() };
+      })()`);
+      assert.deepStrictEqual(launches, {
+        cold: ['claude-opus-5-6', 'xhigh'],
+        live: ['claude-opus-5-6', 'xhigh'],
+        scoped: ['claude-opus-5-5', 'high'],
+        olderHost: ['claude-opus-5-5', 'xhigh']
+      }, `#150 saved Opus 5.5 and named drafts: ${JSON.stringify(launches)}`);
+
+      await boot150('claude-sonnet-5-6', true);
+      const sonnet = await evalJs(`window.__theoTestWs.getModelRecommenderApi()
+        .getEffectiveSessionModelConfig(null, 'claude', true).cliModel`);
+      assert.strictEqual(sonnet, 'claude-sonnet-5-6', '#150 an explicit Sonnet preference stays on Sonnet');
+
       const legacy = await boot150('claude-opus-5-5', null);
       assert.strictEqual(legacy.liveClaude, false, `#150 the page must be cold: ${JSON.stringify(legacy)}`);
       assert.deepStrictEqual(

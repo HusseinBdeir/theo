@@ -3592,11 +3592,10 @@
       /gemini\s*3\.1|antigravity|^gemini$/i.test(rawRowModel)
     ) {
       const prefMod = S.prefs.selectedModelByProvider?.[cleanProv];
-      if (prefMod && catalog.some((m) => m.id === prefMod)) {
-        modelId = prefMod;
-      } else {
-        modelId = defaultModelObj.id;
-      }
+      // The desktop picker used to save Opus 5.5 as an explicit provider preference.
+      // It is now hidden on 5.6 hosts. Keep versioned chat and draft picks above intact.
+      const oldOpusDefault = isEffectiveDraft && prefMod === 'claude-opus-5-5' && defaultModelObj.id === 'claude-opus-5-6';
+      modelId = !oldOpusDefault && catalog.some((m) => m.id === prefMod) ? prefMod : defaultModelObj.id;
     }
 
     const modelEntry =

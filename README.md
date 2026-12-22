@@ -19,6 +19,8 @@ An open session shows **Live** when it has a recorded release and work has settl
 
 ## Model recommendations
 
+When the PC defaults to Opus 5.6, new Claude Code chats use it even if the browser remembers Opus 5.5 from an earlier version. Existing chats and drafts that name a specific version keep it. The **Auto** account control chooses an account separately.
+
 Typing a draft leaves the chat box free of automatic model suggestions. In Antigravity and Claude Code, open the model picker or use `/recommend` to compare models on demand.
 
 ## Finding the active tab
