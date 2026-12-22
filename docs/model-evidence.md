@@ -4,6 +4,14 @@ In **Model guide → Model performance**, choose a host and filter by project an
 
 Expand **Early recommendations** to see each model's score, effort and number of independent assignments. A score of 50 on the benchmark scale means an even head-to-head result against the other candidates. Test pass rates appear separately.
 
+## Reading public results
+
+The host totals above Model results cover all projects. Check History coverage for excluded sessions. A session can supply timing or test signals without a verified quality rating. Use Session feedback to record an outcome you have checked.
+
+In Benchmarks, compare percentages within one publisher's row. The [Anthropic release](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6) used XHigh for Opus and Sonnet on FrontierCode Main. Displayed effort is a recommendation for THEO, not the setting of every test.
+
+For Opus 5.6, THEO keeps XHigh as the planning preference. When tuning, try medium for routine work, high for multi-step tasks and XHigh for complex debugging. Ask for specific tests and check the evidence. [Effort affects tool use](https://platform.claude.com/docs/en/build-with-claude/effort) without guaranteeing a check. Before planning LLM training use `theo_model_choice.py --workload llm-training`. The general guide does not inspect prompts. Anthropic [limits pretraining research](https://www.anthropic.com/news/expanding-safeguards-ai-research). Ordinary ML and inference are separate use cases.
+
 ## How much do sessions count?
 
 The smallest independent sample across candidates determines the starting weight. One to four assignments give 10%, five to fourteen give 20%, fifteen to twenty-nine give 40%, thirty to forty-nine give 60%, and fifty or more give 80%. Without shared evidence the guide keeps all the weight.

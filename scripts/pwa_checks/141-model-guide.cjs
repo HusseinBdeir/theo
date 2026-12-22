@@ -15,7 +15,7 @@ module.exports = {
         changes:[{at:1,added:['<img src=x>'],absent:[]}],
         models:{'gpt-9-test':{rates:[2,8]},'gemini-9-test':{rates:null}},
         tasks:{code:ranks,ui:ranks.slice().reverse()},
-        scores:[['frontiercode',{'gpt-9-test':80,'gemini-9-test':79}]] };
+        scores:[['frontiercode-2-0-main-anthropic',{'gpt-9-test':80,'gemini-9-test':79}]] };
       const payload = {ok:true,content:JSON.stringify(data)};
       const check = {};
       try {
@@ -26,7 +26,7 @@ module.exports = {
           return new Response(JSON.stringify(payload));
         }});
         check.stale = $('guide-status').textContent.includes('Outdated');
-        check.data = $('guide-result').textContent.includes('80%') && !dialog.querySelector('img') && peer.options.length === 1;
+        check.data = $('guide-result').textContent.includes('Anthropic') && $('guide-result').textContent.includes('80%') && !dialog.querySelector('img') && peer.options.length === 1;
         task.value = 'ui';
         task.dispatchEvent(new Event('change'));
         check.pick = peer.value === 'gpt-9-test' && dialog.querySelector('.guide-model').textContent.includes('Gemini');

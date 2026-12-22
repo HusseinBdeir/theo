@@ -79,20 +79,22 @@
         : 'Task fit comes first. Head-to-head results help separate similar matches.') +
       (winner[4] ? ' The provider also highlights this use.' : '');
     const benchmark = scores.map(([name,values]) => {
-      const test = name.replace(/-openai$/, '').replace(/(\d)-(\d)/g, '$1.$2')
+      const test = name.replace(/-(?:openai|anthropic)$/, '').replace(/(\d)-(\d)/g, '$1.$2')
         .replace(/-/g,' ').replace('frontiercode','FrontierCode').replace('frontierswe','FrontierSWE')
         .replace('terminal bench','Terminal-Bench').replace(' aa',' AA').replace('osworld','OSWorld');
-      const source = name.endsWith('-openai') ? 'OpenAI' : 'Google';
+      const source = name.endsWith('-anthropic') ? 'Anthropic' : name.endsWith('-openai') ? 'OpenAI' : 'Google';
       return `<div class="guide-row"><span>${S.esc(test)}<small>${source}</small></span>${items.map(([k]) =>
         `<div>${Number(values[k])}%</div>`).join('')}</div>`;
     }).join('');
     setPickerHtml(out, `<div class="guide-pair">${items.map(cell).join('')}</div>
       <p><b>${guideTasks[guideTask.value][1]}.</b> ${reason}</p>
+      ${items.some(([k]) => k === 'claude-opus-5-6') ? `<p><b>Opus 5.6</b> &middot; THEO prefers Extra high. Consider Medium for routine tasks, High for multi-step fixes and Extra high for difficult investigations. Specify the checks you need. Avoid for LLM training. Anthropic limits pretraining research.</p>` : ''}
+      ${items.some(([k]) => ['claude-sonnet-5-6','claude-fable-5-2'].includes(k)) ? '<p>Sonnet 5.6 and Fable 5.2 have capability limits in pretraining, architecture and kernel research.</p>' : ''}
       <h3>API prices <small>USD per million tokens</small></h3>
       <div class="guide-row guide-labels"><span>Tokens</span>${items.map(([k]) => `<div>${label(k)}</div>`).join('')}</div>
       ${prices}<p>Reference rates only. Subscription limits and available quota can differ.</p>
       ${peer ? `<h3>Shared benchmarks <small>Higher is better</small></h3>
-        ${benchmark ? `<div class="guide-row guide-labels"><span>Test</span><div>${label(winner[0])}</div><div>${label(peer[0])}</div></div>${benchmark}`
+        ${benchmark ? `<p>Published tests span tasks and effort levels. Compare within a row. These scores are separate from local results.</p><div class="guide-row guide-labels"><span>Test</span><div>${label(winner[0])}</div><div>${label(peer[0])}</div></div>${benchmark}`
         : '<p>No comparable results for these models in the same published test.</p>'}` : ''}
       <p>Comparing models leaves your session and account unchanged.</p>`);
   }
@@ -131,11 +133,12 @@
     const changes = data.changes.slice().reverse().map(c =>
       `<p><b>${S.esc(guideDate(c.at))}</b> ${S.esc([c.added.length && 'Available: ' + c.added.map(modelLabel).join(', '),
         c.absent.length && 'No longer visible: ' + c.absent.map(modelLabel).join(', ')].filter(Boolean).join(' · '))}</p>`).join('');
-    setPickerHtml(log, `${changes}<p>Provider catalogs are checked hourly. Public prices and tests are refreshed daily. The earlier report stays visible if a source is temporarily unavailable.</p>
+    setPickerHtml(log, `${changes}<p>Provider catalogs are checked hourly. Prices and Google tests refresh daily. Release comparisons use published snapshots. The earlier report stays visible if a source is temporarily unavailable.</p>
       <p><a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer">Google rates</a> · ${guideDate(data.checked.google)}<br>
       <a href="https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json" target="_blank" rel="noopener noreferrer">LiteLLM rates</a> · ${guideDate(data.checked.rates)}<br>
       <a href="https://deepmind.google/models/gemini/" target="_blank" rel="noopener noreferrer">Google tests</a> · ${guideDate(data.checked.tests)}<br>
-      <a href="https://openai.com/index/introducing-gpt-6-3-astra/" target="_blank" rel="noopener noreferrer">OpenAI tests</a> · GPT-6.3 Astra release</p>`);
+      <a href="https://openai.com/index/introducing-gpt-6-3-astra/" target="_blank" rel="noopener noreferrer">OpenAI tests</a> · GPT-6.3 Astra release<br>
+      <a href="https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6" target="_blank" rel="noopener noreferrer">Anthropic tests and safeguards</a> &middot; Opus and Sonnet 5.6 release</p>`);
     guideSelect(guidePeer.value);
     S.$('guide-content').hidden = false;
   }
@@ -374,6 +377,10 @@
     }
     function render(data) {
       const {settings,coverage,summaries,rows,receipt} = data;
+      const totals = Object.values(coverage).reduce((acc,c) => ({
+        imported:acc.imported + (Number.isSafeInteger(c.imported) ? c.imported : 0),
+        verified:acc.verified + (Number.isSafeInteger(c.verified) ? c.verified : 0)
+      }), {imported:0, verified:0});
       const selected = project.value;
       const projects = [...new Set([...(data.projects || []), ...settings.excludedProjects,
         ...summaries.map(s=>s.project), ...rows.map(r=>r.project), selected].filter(Boolean))].sort();
@@ -406,6 +413,7 @@
           <p>For comparison only. This preview does not change automatic selection. The smaller sample sets the weight for both models.</p>
           ${data.previews.map(earlyComparison).join('')}` : ''}
         <h3>Model results <small>Last 90 days</small></h3>
+        <p><b>All projects on this host</b> &middot; ${totals.imported} imported sessions &middot; ${totals.verified} with verified quality evidence. See History coverage for exclusions.</p>
         <p>Scores estimate performance from verified work. Usage alone earns no score. The weight shown here is based on the verified sample for each model. Comparisons use evidence shared by the models.</p>
         ${summaries.length ? summaries.slice(0,limit).map(summary).join('') : '<p>No comparable results for these filters.</p>'}
         ${summaries.length>limit ? '<button type="button" data-control="more">Show more models</button>':''}
