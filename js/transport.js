@@ -358,6 +358,160 @@
     };
   }
   S.sendTimings = createSendTimings(() => performance.now(), cb => requestAnimationFrame(cb));
+  // One session-local observation per v1 send. No client storage and no retry.
+  // A stream token is public to paired viewers. Only the direct submitter has
+  // the second, single-use grant. Either the receipt or the stream can arrive first.
+  function createResponseReporter(send, build) {
+    const pending = new Map(), streams = new Map(), queue = [];
+    let timer, busy = false;
+    const hex = v => typeof v === 'string' && /^[a-f0-9]{32}$/.test(v);
+    function bounded(map,key,value) {
+      if (map.size >= 128) map.delete(map.keys().next().value);
+      map.set(key,value);
+    }
+    async function drain() {
+      timer = null;
+      if (busy || !queue.length) return;
+      busy = true;
+      const device = queue[0].device, items = [];
+      for (let i=0;i<queue.length && items.length<16;) {
+        if (queue[i].device === device) items.push(queue.splice(i,1)[0].item);
+        else i++;
+      }
+      try { await send(device,{op:'report',items}); } catch {}
+      finally { busy = false; if (queue.length) timer ??= setTimeout(drain,250); }
+    }
+    function finish(r) {
+      const s = r.stream;
+      if (!s || !r.grant || (!s.reason && s.paint == null) || !pending.delete(r.key)) return;
+      const since = value => value == null ? undefined : Math.round(value-r.start);
+      const item = {v:1,build,token:r.token,grant:r.grant,receipt:since(r.receipt),
+        reconnects:r.reconnects,activity:since(s.activity),firstText:since(s.text)};
+      if (r.hidden || s.reason) item.reason = r.hidden ? 'hidden' : s.reason;
+      else item.paint = since(s.paint);
+      if (queue.length < 64) queue.push({device:r.device,item});
+      timer ??= setTimeout(drain,250);
+    }
+    function link(r,s) {
+      if (r.token !== s.token || r.device !== s.device || s.at < r.start) return;
+      r.stream = s;
+      s.owner = r;
+      finish(r);
+    }
+    function missing(s,reason) {
+      if (s.reason || s.paint != null) return;
+      s.reason = reason;
+      if (s.owner) finish(s.owner);
+    }
+    function begin(key,start) {
+      bounded(pending,key,{key,start,hidden:document.hidden,reconnects:0});
+    }
+    function receipt(key,device,reply) {
+      const r = pending.get(key), token = reply?.timing?.token;
+      if (!r || r.grant || !hex(token) || !hex(reply.responseGrant) || reply.deviceId !== device || reply.cmdId !== key) return;
+      Object.assign(r,{device,token,grant:reply.responseGrant,receipt:performance.now()});
+      for (const s of streams.values()) if (s.token === token) link(r,s);
+    }
+    function delta(frame,token,activity,text,terminal) {
+      const key = frame.runKey;
+      if (!key || !pending.size || !frame.deviceId) return;
+      const now = performance.now();
+      let s = streams.get(key);
+      // Some engines reuse the thread key. A new first-text token starts a distinct turn.
+      if (!s || (hex(token) && s.token && token !== s.token) ||
+          ((s.reason || s.paint != null) && !text && !terminal && !token)) {
+        s = {at:now,device:frame.deviceId,key};
+        bounded(streams,key,s);
+      }
+      if (s.device !== frame.deviceId || s.reason || s.paint != null) return;
+      if (activity) s.activity ??= now;
+      if (hex(token) && !s.token) {
+        s.token = token;
+        for (const r of pending.values()) if (r.token === token) link(r,s);
+      }
+      if (text && s.text == null) {
+        s.text = now;
+        if (document.hidden) missing(s,'hidden');
+        // A background conversation never rendered by this tab has no visible observation.
+        else setTimeout(()=>{ if (!s.checking) missing(s,'offscreen'); },2000);
+      }
+      if (terminal && s.text == null) missing(s,frame.status === 'cancelled' ? 'cancelled' : 'noText');
+    }
+    function visible(el) {
+      if (!el?.isConnected || !el.checkVisibility?.({visibilityProperty:true,opacityProperty:true})) return false;
+      const walker = document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let n=0,node; n<24 && (node=walker.nextNode()); n++) {
+        const i = node.data.search(/\S/);
+        if (i<0 || node.parentElement.closest('.stream-cursor,button,[aria-hidden="true"]')) continue;
+        range.setStart(node,i);
+        range.setEnd(node,Math.min(i+32,node.length));
+        const rect = range.getBoundingClientRect();
+        if (rect.width && rect.height && el.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))) return true;
+      }
+      return false;
+    }
+    function render(key,element,stillCurrent) {
+      const s = streams.get(key);
+      if (s?.text == null || !s.token || s.checking || s.paint != null || s.reason || !element) return;
+      s.checking = true;
+      requestAnimationFrame(()=>{
+        const valid = () => {
+          if (document.hidden) return 'hidden';
+          if (streams.get(key) !== s || !stillCurrent() || !element.isConnected) return 'stale';
+          return visible(element) ? '' : 'offscreen';
+        };
+        const reason = valid();
+        if (reason) return missing(s,reason);
+        requestAnimationFrame(()=>{
+          const next = valid();
+          if (next) return missing(s,next);
+          s.paint = performance.now();
+          if (s.owner) finish(s.owner);
+        });
+      });
+    }
+    function outcome(key,reason) {
+      const r = pending.get(key);
+      if (!r) return;
+      if (!r.stream) r.stream = {};
+      r.stream.reason = reason;
+      finish(r);
+    }
+    function visibility() {
+      if (document.hidden) {
+        for (const r of pending.values()) {
+          r.hidden = true;
+          if (r.stream) missing(r.stream,'hidden');
+        }
+      }
+    }
+    function reconnect() {
+      for (const r of pending.values()) r.reconnects = Math.min(99,r.reconnects+1);
+    }
+    return {begin,receipt,delta,render,outcome,visibility,reconnect};
+  }
+
+  async function responseRequest(targetDeviceId,input) {
+    if (!targetDeviceId || targetDeviceId === 'auto') throw Error('Select a connected PC');
+    const cmd = {...input,type:'responseDiagnostics',v:1,targetDeviceId};
+    const local = localWsDevice?.id === targetDeviceId && isLocalWsAuthoritativeForDevice(targetDeviceId);
+    let result;
+    if (local || (edgeWsAuthed && edgeWs?.readyState === 1)) {
+      const rpc = await sendWsRpc(local ? localWs : edgeWs,{type:'rpc_cmd',targetDeviceId,cmd},7000);
+      result = rpc?.result;
+    } else if (localWsDevice?.id === targetDeviceId && connMode === 'local' && localBridgeBase) {
+      const res = await authFetchLocal(localBridgeBase+'/api/rpc',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(cmd),signal:AbortSignal.timeout(7000)});
+      result = await res.json();
+    }
+    if (result?.deviceId !== targetDeviceId || !result.ok) throw Error('Response diagnostics unavailable');
+    S.noteResponseWarnings?.(result.warnings || 0);
+    return result;
+  }
+  S.responseRequest = responseRequest;
+  S.responseReporter = createResponseReporter(responseRequest,document.querySelector('[data-product-build]')?.dataset.productBuild);
+  document.addEventListener('visibilitychange',S.responseReporter.visibility);
   let pairClaimInFlight = false;
   let pairCodeGenInFlight = false;
   let activeGeneratedPairCode = null;
@@ -3517,6 +3671,11 @@
           S.hydrateChatInlineImages?.(turnEl, pane);
         }
       }
+      if (nextText.trim()) {
+        const run = live.runKey;
+        try { S.responseReporter?.render(run,textWrap,()=>liveStreamsByThreadId.get(tid)?.runKey === run &&
+          streamEl.contains(textWrap) && S.threadsCache[tid]?.messages?.at(-1)?.responseRun === run); } catch {}
+      }
       if (wasNearBottom) {
         streamEl.scrollTop = streamEl.scrollHeight;
         S.markOffscreenStreamActivity?.(false, pane);
@@ -3571,6 +3730,7 @@
     // A relayed copy can arrive behind the local connection for the same run.
     if (delta.runKey && delta.runKey === prevLiveEntry?.runKey && delta.seq < prevLiveEntry.seq &&
         !(delta.updatedAt > prevLiveEntry.updatedAt)) return;
+    const responseToken = delta.firstTextTiming?.token;
     if (delta.firstTextTiming) {
       // Never copy the sample into a live thread, cached message or snapshot.
       const { firstTextTiming, ...frame } = delta;
@@ -3599,6 +3759,7 @@
       (Array.isArray(delta.stepsChecklist) && delta.stepsChecklist.length > 0)
     );
     const isDeltaTerminal = ['done', 'completed', 'failed', 'error', 'cancelled'].includes(String(delta.status || ''));
+    try { S.responseReporter?.delta(delta,responseToken,hasDeltaActivity,hasDeltaText,isDeltaTerminal); } catch {}
     if (hasDeltaActivity || hasDeltaText || isDeltaTerminal) {
       S.sendTimings?.noteStream?.({
         thread: realId,
@@ -3867,6 +4028,7 @@
     // local association is excluded from serialized messages and snapshots.
     if (streamMsg) {
       if (labelled && streamMsg.text === delta.fullText) streamMsg.publicSegments = mergedDelta.publicSegments;
+      Object.defineProperty(streamMsg, 'responseRun', { value:mergedDelta.runKey, configurable:true });
       Object.defineProperty(streamMsg, 'streamCmdId', { value: mergedDelta.cmdId, configurable: true });
     }
     S.threadsCache[tid].messages = msgs;
@@ -4645,6 +4807,7 @@
         const code = Number(ev?.code || 0);
         localWsReconnectAttempts += 1;
         S.sendTimings?.noteReconnect?.(false);
+        S.responseReporter?.reconnect();
         const delay = code === 4001 ? 30000 : Math.min(20000, 2500 * localWsReconnectAttempts);
         if (!initialNoSse && localBridgeBase) {
           localWsReconnectTimer = setTimeout(
@@ -4861,6 +5024,7 @@
         }
         edgeReconnectAttempts += 1;
         S.sendTimings?.noteReconnect?.(false);
+        S.responseReporter?.reconnect();
         const delay =
           code === 4001 || code === 4003
             ? 45000
@@ -7575,6 +7739,10 @@
   async function waitForDelivery(cmdId, deviceId, firstReply, waitMs = DELIVERY_WAIT_MS) {
     let receipt = deliveryReceiptOf(firstReply, deviceId, cmdId);
     if (!receipt) return null;
+    try {
+      S.responseReporter?.receipt(cmdId,deviceId,receipt);
+      if (receipt.responseGrant) delete receipt.responseGrant;
+    } catch {}
     try { S.sendTimings?.mark(cmdId, 'receipt'); } catch {}
     // Stop may have reached this PC before the inbox transaction committed.
     // Once it acknowledges this exact prompt, carry the same cancellation
@@ -7829,6 +7997,7 @@
           return unconfirmedSend();
         }
         if (last.state === 'cancelled') {
+          try { S.responseReporter?.outcome(cmd.id,'cancelled'); } catch {}
           try { S.sendTimings?.noteOutcome?.(cmd.id, 'cancelled'); } catch {}
           return { ...stopped, deviceId: deliveryDevice };
         }
@@ -7846,6 +8015,7 @@
           return unconfirmedSend();
         }
         const termFail = unwrapTerminalHostFailure(out, mode);
+        try { if (termFail) S.responseReporter?.outcome(cmd.id,'failed'); } catch {}
         try { S.sendTimings?.noteOutcome?.(cmd.id, termFail ? 'failed' : 'uncertain'); } catch {}
         return termFail || unconfirmedSend();
       }

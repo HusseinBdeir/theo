@@ -8229,7 +8229,19 @@
           return targetEl;
         }
       });
-      if (renderedResponse) noteResponseRender(paneTid, renderedResponse);
+      if (renderedResponse) {
+        noteResponseRender(paneTid, renderedResponse);
+        if (renderedResponse.hasText) {
+          const last = S.threadsCache[paneTid]?.messages?.at(-1);
+          const run = last?.responseRun;
+          if (run) {
+            const turns = streamEl.querySelectorAll('.turn-bubble.assistant');
+            const el = turns[turns.length-1]?.querySelector('[data-dp-key="turn-body"]');
+            try { S.responseReporter?.render(run,el,()=>S.threadsCache[paneTid]?.messages?.at(-1)?.responseRun === run &&
+              streamEl.contains(el)); } catch {}
+          }
+        }
+      }
       hydrateChatInlineImages(streamEl, pane);
       if (isFocusedPane && activeUserTurnEdit && activeUserTurnEdit.threadId === paneTid) {
         const editTa = streamEl.querySelector('.user-edit-textarea');
@@ -20184,6 +20196,7 @@
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     }
     S.sendTimings?.begin(cmdId, draftId || targetId, tappedAt);
+    try { S.responseReporter?.begin(cmdId,tappedAt); } catch {}
     S.sendTimings?.noteStage?.(cmdId, 'saving');
     deliveryTimings.begin(cmdId, tappedAt);
     // The message is on screen by now (the frame it paints in: S.sendTimings paintBy).

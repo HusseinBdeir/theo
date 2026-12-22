@@ -14766,6 +14766,55 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 #pwa-speed button.speed-primary:enabled:hover { filter: brightness(1.08); }
 #pwa-speed :disabled:not(fieldset) { opacity: .55; cursor: default; }
 .speed-button:focus-visible, #pwa-speed :focus-visible:not(h2) { outline: 2px solid var(--brass); outline-offset: 1px; }
+/* Owner-only response diagnostics in Settings */
+#response-panel {
+  width: min(560px,94vw);
+  max-height: 90dvh;
+  margin: auto;
+  padding: 16px;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+#response-panel::backdrop { background: color-mix(in srgb, var(--bg-ink) 78%, transparent); }
+#response-panel :is(header,.response-controls,.response-heading,.response-values) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#response-panel :is(h2,h3,strong,b,summary) { color: var(--text-heading); }
+#response-panel h2 { margin: 0; font-size: var(--fs-2xl); }
+#response-panel h3 { font-size: var(--fs-lg); margin: 16px 0 4px; }
+#response-panel header, #response-filter { margin-bottom: 14px; }
+#response-host { flex: 1 1 90px; }
+#response-filter { width: 100%; }
+#response-panel :is(button,select) { min-height: 42px; }
+#response-panel :focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+#response-panel [data-alert="warning"] { color: var(--amber); font-weight: 650; }
+.response-values > div {
+  flex: 1 1 96px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-ink);
+  margin-top: 6px;
+}
+.response-values strong { display: block; font-size: var(--fs-2xl); }
+#response-panel summary { cursor: pointer; padding-block: 10px; font-weight: 600; }
+#response-panel table { width: 100%; font-size: var(--fs-sm); border-collapse: collapse; }
+#response-panel :is(th,td) { padding: 6px 2px; border-bottom: 1px solid var(--border-subtle); text-align: right; }
+#response-panel th:first-child { text-align: left; }
+#response-panel footer { margin-top: 14px; border-top: 1px solid var(--border-subtle); }
+
 #pwa-speed {
   width: min(500px, 94vw);
   max-height: 90dvh;

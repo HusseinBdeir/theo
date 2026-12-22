@@ -226,3 +226,40 @@ const create = require('node:vm').runInNewContext('(' + factory.trim() + ')');
 }
 
 console.log('PASS bounded browser timing, correct draft, privacy, Hub timing allowlist, 2s boundary recovery, overlapping turns and trace viewer');
+
+// A deterministic frame clock also covers two sends reusing one runner key,
+// a delayed original grant, an old status reply and an offline batch.
+{
+  const reporter = source.slice(source.indexOf('function createResponseReporter('),source.indexOf('  async function responseRequest('));
+  let clock=0;
+  const jobs=[],frames=[],batches=[];
+  const node={isConnected:true,checkVisibility:()=>true,contains:n=>n===node};
+  const document={hidden:false,elementFromPoint:()=>node,
+    createTreeWalker:()=>({nextNode:()=>({data:'answer',parentElement:{closest:()=>null}})}),
+    createRange:()=>({setStart(){},setEnd(){},getBoundingClientRect:()=>({width:40,height:10,x:1,y:1})})};
+  const make=require('node:vm').runInNewContext('('+reporter.trim()+')',{
+    document,NodeFilter:{SHOW_TEXT:4},performance:{now:()=>clock},requestAnimationFrame:f=>frames.push(f),
+    setTimeout:(f,n)=>jobs.push({f,n})
+  });
+  const view=make(async (pc,{items})=>{batches.push(...items);throw Error('offline');},'155.144.0');
+  const frame={runKey:'same',deviceId:'one'};
+  for (let i=1;i<=5;i++){
+    const token=String(i).repeat(32),key='cmd-'+i;
+    const give=()=>view.receipt(key,'one',{deviceId:'one',cmdId:key,timing:{token},responseGrant:'a'.repeat(32)});
+    view.begin(key,clock);
+    view.receipt(key,'one',{deviceId:'one',cmdId:key,timing:{token}});
+    if (i<4) give();
+    clock+=500;
+    view.delta(frame,token,true,true,false);
+    document.hidden=i===3;
+    view.visibility();
+    view.render('same',node,()=>i!==2);
+    while(frames.length){clock+=16;frames.shift()();}
+    document.hidden=false;
+    if (i===4) give();
+  }
+  for (const job of jobs) job.f();
+  assert.equal(JSON.stringify(batches.map(r=>r.reason||r.paint)),'[532,"stale","hidden",532]');
+  assert.ok(!/cmd-|answer|same/.test(JSON.stringify(batches)));
+  console.log('PASS response turn reuse, one-use grant, hidden and stale renders, offline, reordered and mixed-version delivery');
+}

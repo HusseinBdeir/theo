@@ -154,3 +154,13 @@ All session providers use the [shared turn renderer](docs/turn-rendering.md). Ru
 For a supervised ISABI release, check the sidebar and the original conversation for the host's current state. A registered request can wait for resources or show a scheduled retry. Checking means a host process has been observed. Queued means the release driver owns it. Verification follows deployment. The terminal notice stays with the thread without asking a model to wake up.
 
 If the status is stale, wait for fresh host evidence before acting. A blocker calls for review of the existing receipt and queue. Avoid submitting a second release. To stop before join, use the runner cancellation command in the Hub release instructions. Closing the conversation alone leaves the host request in place.
+
+## Response time
+
+Open **Settings → Diagnostics → Response time**. Choose the sending PC, period and matching provider, model, effort, account, delivery route and turn type. Refresh reads aggregate timings directly from the connected Hub. The account number follows that PC's current account order. The list shows up to 96 groups, with active warnings first.
+
+Send to visible text measures from the Send action to a paint opportunity for readable text in the foreground conversation. Activity can arrive earlier. Browser and Hub timings have separate clocks. Coverage shows how many ordinary delivery v1 sends had a confirmed visible answer. A hidden tab, a stale or offscreen render, an older client or an interrupted connection can leave a missing value. Completion and startup measurements depend on engine signals. No test prompt or model request is generated.
+
+For each group, the Hub compares the latest 30 measured sends with the preceding 30 every five new measurements. A median or nearest-rank p90 increase of at least 25% and 500 ms must persist across two checks to warn. Two healthy checks clear it. The alert uses retained history even if the display period is shorter. A warning belongs to THEO only.
+
+Pause collection and clear history are separate controls for the selected PC. History never exceeds 14 days or 10,000 observations. Reports contain no conversation content. A missing measurement never triggers a retry. Run `node scripts/verify_send_timings.cjs` and `node scripts/verify_response_diagnostics.mjs` for deterministic and isolated headless checks.

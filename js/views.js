@@ -1914,6 +1914,122 @@
     return S.releaseContinuity.isDisplacingRunning(row, detail, liveStream, now);
   }
 
+  // Private aggregate view. Keep results in this dialog only. Never put
+  // them in appState, offline storage, exported traces or the notification log.
+  function installResponsePanel(S) {
+    const get = id => document.getElementById('response-'+id);
+    const dialog = get('panel'), open = get('open');
+    if (!dialog || !open) return;
+    const host = get('host'), days = get('days'), filter = get('filter');
+    const live = get('status'), body = get('body'), toggle = get('toggle'), clear = get('clear');
+    const esc = S.esc;
+    const ms = v => v == null ? '—' : v < 1000 ? Math.round(v)+' ms' : (v/1000).toFixed(2)+' s';
+    const labels = {receipt:'Send to receipt',activity:'First activity',firstText:'Readable text arrives',
+      admission:'Arrival to admission',engine:'Engine startup',thread:'Thread preparation',tools:'Tool startup',
+      acceptance:'Submit to acceptance',recording:'Submit to recording',estimate:'Recording to model item¹',
+      readable:'Model item to text',output:'Arrival to text',flush:'Text to forwarding',completion:'Arrival to completion'};
+    const statuses = {insufficient:'Insufficient samples',pending:'Possible slowdown',warning:'Slowdown detected',
+      healthy:'Within range',recovered:'Recovered',unavailable:'Comparison unavailable'};
+    const missing = {hidden:'hidden tab',offscreen:'offscreen',stale:'stale render',noText:'no text',failed:'failed',
+      cancelled:'cancelled',pending:'pending',unavailable:'unavailable',reconnect:'reconnected'};
+    let data, ticket = 0, confirming = false;
+    function warn(n) {
+      get('hint').textContent = n ? n+' slowdown'+(n===1?'':'s')+' detected · Review timings' :
+        'Time to first readable text and slowdown warnings';
+    }
+    S.noteResponseWarnings = warn;
+    function resetClear() { confirming=false; clear.textContent='Clear history'; }
+    function render() {
+      const g = data?.groups[Number(filter.value)];
+      body.replaceChildren();
+      if (!g) {
+        body.textContent = data?.enabled ? 'Waiting for a real send on this PC. No test prompts are sent.' :
+          'Collection is off. No saved timings.';
+        return;
+      }
+      const p = g.stages.paint;
+      const rows = Object.entries(labels).map(([key,label])=>{
+        const s = g.stages[key];
+        return '<tr><th scope="row">'+label+'</th><td>'+ms(s.median)+'</td><td>'+ms(s.p90)+'</td><td>'+s.n+'</td></tr>';
+      }).join('');
+      const gaps = Object.entries(g.missing).map(([key,n])=>n+' '+(missing[key]||'unavailable')).join(' · ');
+      const windows = [[g.current,'Latest'],[g.prior,'Previous']].map(([w,title])=>
+        '<p><b>'+title+' '+w.n+'</b> · '+ms(w.median)+' median · '+ms(w.p90)+' p90<br>'+esc(w.builds.join(', ')||'No build observed')+'</p>').join('');
+      body.innerHTML = '<div class="response-heading"><b>Send to visible text</b><span data-alert="'+esc(g.alert)+'">'+
+        esc(statuses[g.alert])+'</span></div><div class="response-values"><div>Median<strong>'+ms(p.median)+
+        '</strong></div><div>90th percentile<strong>'+ms(p.p90)+'</strong></div></div>'+
+        '<p>'+p.n+' of '+g.n+' sends measured · '+g.failed+' failed · '+g.cancelled+' cancelled · '+g.reconnects+' reconnected</p>'+
+        (gaps?'<p>Missing paint · '+esc(gaps)+'</p>':'')+
+        '<h3>Recent comparison</h3>'+windows+
+        '<p>Client build / Hub revision. Warnings use up to 14 days. Two checks five sends apart must show at least 25% and 500 ms more than the preceding 30 sends.</p>'+
+        '<details><summary>Stage timings</summary><table><thead><tr><th>Stage</th><th>Median</th><th>p90</th><th>Count</th></tr></thead><tbody>'+rows+
+        '</tbody></table><p>¹ Estimate including engine, network and provider work. Tool startup can overlap other stages. A dash means unavailable.</p></details>';
+    }
+    async function load(op='read') {
+      resetClear();
+      const mine=++ticket, selected=filter.selectedOptions[0]?.text;
+      live.textContent='Checking this PC…';
+      data=null;
+      body.replaceChildren();
+      filter.replaceChildren();
+      for(const el of [toggle,clear,filter,host,days,get('refresh')]) el.disabled=true;
+      try {
+        const result = await S.responseRequest(host.value,{op,days:Number(days.value)});
+        if (mine!==ticket) return;
+        data=result;
+        warn(data.warnings);
+        toggle.textContent=data.enabled?'Pause collection':'Resume collection';
+        live.textContent=(data.enabled?'Collecting':'Paused')+' · '+data.total+' sends · '+data.dropped+' dropped · '+
+          data.warnings+' active warnings · Hub '+data.release;
+        for (const [i,g] of data.groups.entries()) {
+          const text=[g.provider,g.model,g.effort,g.account,g.route,g.kind].join(' · ');
+          const opt=new Option((g.alert==='warning'?'⚠ ':'')+text,String(i));
+          filter.add(opt);
+          if (selected===opt.text && op==='read') opt.selected=true;
+        }
+        filter.hidden=!data.groups.length;
+        filter.disabled=filter.hidden;
+        toggle.disabled=clear.disabled=false;
+        render();
+      } catch {
+        if (mine===ticket) live.textContent='Timings unavailable. Connect to an updated Hub and refresh to check its current state.';
+      } finally {
+        if (mine===ticket) host.disabled=days.disabled=get('refresh').disabled=false;
+      }
+    }
+    open.addEventListener('click',()=>{
+      const devices=S.getUnifiedFleetDevices?.() || [];
+      host.replaceChildren();
+      for (const d of devices.length ? devices : [S.appState?.device]) {
+        if (d?.id && d.id!=='auto') host.add(new Option(d.name||'This PC',d.id));
+      }
+      const pc=S.appState?.rows?.find(r=>r.id===S.prefs?.selectedThreadId)?.deviceId;
+      if (pc && [...host.options].some(o=>o.value===pc)) host.value=pc;
+      dialog.showModal();
+      load();
+    });
+    for (const el of [days,host]) el.addEventListener('change',()=>load());
+    filter.addEventListener('change',()=>{resetClear();render();});
+    get('close').addEventListener('click',()=>dialog.close());
+    get('refresh').addEventListener('click',()=>load());
+    toggle.addEventListener('click',()=>load(data.enabled?'disable':'enable'));
+    clear.addEventListener('click',()=>{
+      if (confirming) return load('clear');
+      confirming=true;
+      clear.textContent='Confirm clear on this PC';
+    });
+    dialog.addEventListener('close',()=>{
+      ticket++;
+      data=null;
+      resetClear();
+      body.replaceChildren();
+      host.replaceChildren();
+      filter.replaceChildren();
+      live.textContent='';
+    });
+  }
+  installResponsePanel(S);
+
   // PWA Speed belongs to one Hub across the fleet. Keep form values and an
   // unconfirmed command in this tab, separate from the confirmed snapshots.
   function createPwaAuditPanel() {
