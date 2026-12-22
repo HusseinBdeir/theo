@@ -34558,7 +34558,10 @@ async function main() {
 
           // Click + Phase 2 (Carbon High) from Claude parent
           document.querySelector('#composer-plan-strip [data-plan-start-linked]')?.click();
-          await new Promise((r) => setTimeout(r, 80));
+          // The linked draft opens before its handoff excerpt finishes loading from the simulated PC.
+          for (let n = 0; n < 80 && !document.getElementById('composer-input')?.value.includes('Render phase badges and cards'); n++) {
+            await new Promise((r) => setTimeout(r, 25));
+          }
           const pAfterP2 = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
           const boxAfterP2 = document.getElementById('composer-input')?.value || '';
           const chipAfterP2 = document.getElementById('composer-model-label')?.textContent?.trim() || '';
