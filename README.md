@@ -115,27 +115,13 @@ Use **Menu → Settings & devices** for appearance and open **Diagnostics** ther
 
 ## Files, Git and tasks
 
-On a phone, open **••• → Files & Preview** in the conversation. Tap a line of a file for its **@L12** button, which quotes that line in your message. Choose **Git** to see the working tree. Deleted files can still have a diff. Use **Back** or close the preview to return to the same line in the conversation. The actions after the changed files prepare a message for review or a commit. You can edit the message before sending it.
+On a phone, open **••• → Files & Preview** in the conversation. Choose **Git** to see the working tree. Deleted files can still have a diff. Use **Back** or close the preview to return to the same line in the conversation. The actions after the changed files prepare a message for review or a commit. You can edit the message before sending it.
 
-On a phone, **••• → Tasks** shows the running count while work is running, and **Tasks** in Files & Preview lists the same work. On a PC, open the task count at the bottom of the sidebar. Every task **Stop** asks first on both. Check the task and conversation it names. When you stop work across multiple conversations, check the number of tasks and conversations first. If the task list changes or the computer goes offline, refresh before trying again.
+While work is running, **••• → Tasks** shows the running count. You can also open **Tasks** in Files & Preview. Check the task and conversation named in the confirmation before tapping **Stop**. When you stop work across multiple conversations, check the number of tasks and conversations first. If the task list changes or the computer goes offline, refresh before trying again.
 
-A task shows as stopped only after its computer answers that it stopped it. If it was already over, the message says so and the task leaves the list. If the computer refuses, does not answer within 30 seconds or cannot be reached, the message says which and the task stays in the list with its **Stop**. When **Stop all** ends only some tasks, the rest stay listed. A stop is never kept to send later, on a phone or a PC. While one stop for a conversation is on its way, another stop for it waits for that answer, and **Stop all** reserves every conversation it covers before it starts. A task that starts during **Stop all** keeps its own **Stop**.
+A task shows as stopped only after its computer answers that it stopped it. If the computer refuses, does not answer in time (30 seconds on a phone, 60 elsewhere) or cannot be reached, the message says which and the task stays in the list with its **Stop**. On a phone a stop is never kept to send later. While one stop for a conversation is on its way, another stop for it waits for that answer, and **Stop all** reserves every conversation it covers before it starts. A task that starts during **Stop all** keeps its own **Stop**.
 
 To withdraw a message still on your phone, use **Cancel queued send**. After cancelling, **Restore draft** brings it back without sending it.
-
-## The same on a PC and a phone
-
-Both layouts show the same facts and offer the same actions. Only the place differs. Check #157 compares them. When you add an action or a fact to one layout, give the other a route in the same change.
-
-| On a PC | On a phone |
-| --- | --- |
-| Linked-session menu beside the title | **Linked** at the top of the session switcher (tap the title) |
-| Outline rail | **••• → Jump within conversation**, with headings |
-| Hover card of a row | The row's **•••** menu, first line |
-| Tip on a release row | The reason as text in **Accounts & usage → Release Line** |
-| **Hide Desktop** in the sidebar | **Filters → Hide Desktop** |
-
-These differ on purpose. A phone asks before **Stop** ends a whole session, including `/stop`, because a tap lands by accident more easily. A PC stops it at once. Side-by-side panes, resizing, dragging and keyboard shortcuts stay on the PC. A phone lists a session's computer, account and model in its **•••** menu instead of the row.
 
 ## Session alerts
 
@@ -147,7 +133,7 @@ Changes save locally and sync with the push subscription when connected. Muting 
 
 ## Accounts & Usage
 
-On a phone, open **Menu → Accounts & usage** to compare limits and see which computers are online. **Details** opens the same accounts and computers window as on a PC. A sign-in that is waiting shows there with **Open Sign-In** and **Cancel**, so you can return to it after closing THEO. Notices about held updates or the bridge appear at the top. If a conversation says **Offline**, open its **•••** menu to check which computer hosts it. If the phone has lost its connection, use **Menu → Reconnect**. Check that the computer is back online before resuming work.
+On a phone, open **Menu → Accounts & usage** to compare limits and see which computers are online. If a conversation says **Offline**, open its **•••** menu to check which computer hosts it. If the phone has lost its connection, use **Menu → Reconnect**. Check that the computer is back online before resuming work.
 
 Open **•••** for **Details** and **Sort by quota**. Sorting is available when a provider has multiple accounts. Turn it off to restore manual order. In compact rows, ★ marks the default login only when the provider has multiple accounts. Open another account and choose **Set as default** to change it.
 

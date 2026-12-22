@@ -2175,8 +2175,7 @@
         .map((txt, idx) => {
           const ln = sliceStart + idx + 1;
           const isHl = hlStart > 0 && ln >= hlStart && ln <= hlEnd;
-          const isQuote = S.inspQuoteLine === `${displayPath}#L${ln}`;
-          return `<div class="insp-code-row${isHl ? ' is-hl' : ''}${isQuote ? ' is-quote' : ''}" data-ln="${ln}"><button type="button" class="insp-quote-line-btn" data-quote-line="${S.esc(displayPath)}#L${ln}" aria-label="Quote ${S.esc(displayPath)} line ${ln} in chat">@L${ln}</button><span class="insp-ln tabular">${ln}</span><span class="insp-code-txt">${S.esc(txt)}</span></div>`;
+          return `<div class="insp-code-row${isHl ? ' is-hl' : ''}" data-ln="${ln}"><button type="button" class="insp-quote-line-btn" data-quote-line="${S.esc(displayPath)}#L${ln}" aria-label="Quote ${S.esc(displayPath)} line ${ln} in chat">@L${ln}</button><span class="insp-ln tabular">${ln}</span><span class="insp-code-txt">${S.esc(txt)}</span></div>`;
         })
         .join('');
       const truncNote =

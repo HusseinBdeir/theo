@@ -12270,7 +12270,7 @@
           S.positionPalettePopover(S.$('btn-palette-picker'));
         }
       } else if (item.act === 'stop') {
-        if (confirmSessionStop(S.prefs.selectedThreadId)) await stopActiveSession(S.prefs.selectedThreadId);
+        await stopActiveSession(S.prefs.selectedThreadId);
       } else if (item.act === 'sync') {
         await S.syncData({ toast: true });
       } else if (item.act === 'theme') {
@@ -12519,7 +12519,7 @@
     const draft = getQuestionDraft(cardKey);
     const questions = Array.isArray(meta.questions) ? meta.questions : [];
     const sessId = String(meta.sessionId || S.prefs.selectedThreadId || '').trim();
-    if (meta.fromRequest && S.staleRequest(sessId)) return;
+    if (meta.fromRequest && S.stalePhoneRequest(sessId)) return;
     const provider = S.providerOfFeature(meta.provider, 'headless_approvals');
     // A Claude Code dialog takes one of its own choices; it is never skipped or answered in words from here.
     const isDialogCard = isDialogQuestionList(questions);
@@ -14720,9 +14720,12 @@
 
   let lastPlanFamilySig = '';
 
-  // The parent, then its linked sessions, of the chat on screen (a linked draft counts through its parent). Empty when
-  // nothing is linked. Shared by the PC's linked-session menu and the phone's session switcher.
-  function getChatFamily(activeRow, isNewDraft) {
+  function renderChatPlanFamilySwitcher(activeRow, isNewDraft = false) {
+    const wrap = S.$('chat-plan-family-wrap');
+    const btn = S.$('btn-chat-plan-family');
+    const menu = S.$('chat-plan-family-menu');
+    const moreLinkBtn = S.$('btn-chat-more-link');
+    const moreLinkMeta = S.$('chat-more-link-meta');
     const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
     const activeId = !isNewDraft ? String(activeRow?.id || '').trim() : '';
     const effPid = isNewDraft
@@ -14737,24 +14740,7 @@
     const rootId = effPid || (!isNewDraft && activeRow && !activeRow.archived ? activeId : '');
     const rootRow = rootId ? rows.find((r) => r && r.id === rootId && !r.archived) || (rootId === activeId ? activeRow : null) : null;
     const kids = rootRow && rootRow.id ? S.getLinkedChildrenForParent?.(rootRow.id, rows) || [] : [];
-    return { effPid, rootRow, kids, hasFamily: Boolean(rootRow && (effPid || kids.length > 0)) };
-  }
-
-  function getOpenChatFamily() {
-    const isNewDraft = S.isNewSessionMode();
-    const row = (S.appState?.rows || []).find((r) => r && r.id === S.prefs.selectedThreadId);
-    const { rootRow, kids, hasFamily } = getChatFamily(row, isNewDraft);
-    return hasFamily ? [rootRow.id, ...kids.map((k) => k.id)] : [];
-  }
-
-  function renderChatPlanFamilySwitcher(activeRow, isNewDraft = false) {
-    const wrap = S.$('chat-plan-family-wrap');
-    const btn = S.$('btn-chat-plan-family');
-    const menu = S.$('chat-plan-family-menu');
-    const moreLinkBtn = S.$('btn-chat-more-link');
-    const moreLinkMeta = S.$('chat-more-link-meta');
-    const activeId = !isNewDraft ? String(activeRow?.id || '').trim() : '';
-    const { effPid, rootRow, kids, hasFamily } = getChatFamily(activeRow, isNewDraft);
+    const hasFamily = Boolean(rootRow && (effPid || kids.length > 0));
 
     if (moreLinkBtn) {
       const canManageLink = Boolean(
@@ -17622,15 +17608,6 @@
     if (!opts?.skipRecSync) {
       syncComposerRecommendationUi();
     }
-  }
-
-  // A phone asks before it stops a session, from every place that can: a tap lands there by accident more easily than a
-  // click. The PC stops at once, and the next message continues the session on both.
-  function confirmSessionStop(id) {
-    if (!S.isPhoneHome()) return true;
-    const row = (S.appState?.rows || []).find((r) => r && r.id === id);
-    const title = row ? S.getCanonicalSessionTitle(row, 'this session') : 'this session';
-    return window.confirm(`Stop \u201c${title}\u201d${row?.limitWait ? ' and its automatic resume' : ''}?`);
   }
 
   async function stopActiveSession(explicitId = '') {
@@ -22314,8 +22291,7 @@
       return true;
     }
 
-    // A row of the PC's Background tasks opens its task; the Stop inside that row is not a press on the row.
-    const openAgentBtn = !t.closest('[data-bg-act]') && t.closest('[data-insp-open-agent]');
+    const openAgentBtn = t.closest('[data-insp-open-agent]');
     if (openAgentBtn) {
       e.preventDefault();
       e.stopPropagation();
@@ -22679,8 +22655,6 @@
     setComposerCodexAccess,
     stepKindFilterByTurnKey,
     stopActiveSession,
-    confirmSessionStop,
-    getOpenChatFamily,
     stopVoiceDictation,
     submitComposerPrompt,
     submitEditedUserTurn,

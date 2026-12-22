@@ -828,14 +828,13 @@ module.exports = {
       await wait(reachable + '.join() === "new149"', 'a task started during Stop all keeps its Stop');
     }
 
-    // A desktop Stop all asks once, like a phone's (#157), goes live only and reserves every conversation before its
-    // first command: a second press while it runs sends nothing and says so once. A stop the PC never answers ends as unconfirmed, and the next Stop all goes out.
+    // A desktop Stop all reserves every conversation before its first command: a second press while it runs sends
+    // nothing and says so once. A stop the PC never answers ends as unconfirmed, and the next Stop all goes out.
     async function desktopStops() {
       await boot(1440, 900, 'batch');
       await page(() => {
         q149('#toast-stack').replaceChildren();
         window.sent149 = [];
-        window.confirm = msg => { confirmations149.push(msg); return true; };
         window.__THEO_TEST_QUARANTINE_RES = cmd => {
           sent149.push([cmd.subAction, cmd.sessionId, Boolean(cmd.liveOnly)]);
           if (sent149.length === 1) return new Promise(resolve => { window.first149 = resolve; });
@@ -852,9 +851,9 @@ module.exports = {
       await evalJs('first149({ ok: false, noRetry: true, error: "Fixture refused this stop" })');
       await wait('sent149.length >= 2', 'second conversation of a desktop Stop all');
       await sleep(300);
-      assert.deepStrictEqual(await evalJs('sent149.slice().sort()'), rows.slice(0, 2).map(r => ['cancelAllBgTasks', r.id, true]),
+      assert.deepStrictEqual(await evalJs('sent149.slice().sort()'), rows.slice(0, 2).map(r => ['cancelAllBgTasks', r.id, false]),
         '#149 a desktop Stop all sends one command per conversation and nothing for the second press');
-      assert.deepStrictEqual(await evalJs('confirmations149'), ['Stop all 2 running tasks across 2 conversations in this view?'], '#149 a desktop Stop all asks once');
+      assert.strictEqual(await evalJs('confirmations149.length'), 0, '#149 a desktop Stop all asks no phone question');
       // The PC never answers: each stop ends as unconfirmed at the limit, and nothing stays reserved or disabled.
       await page(() => {
         q149('#toast-stack').replaceChildren();

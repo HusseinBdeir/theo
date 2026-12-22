@@ -3067,7 +3067,6 @@
           <span class="ide-bg-copy">
             <span class="ide-bg-title">${S.esc(e?.label || e?.id || '')}</span>
             <span class="ide-bg-sub">${S.esc(e?.summary || e?.branch || '')}</span>
-            ${lm?.tip || e?.why ? `<span class="ide-rl-why">${S.esc([lm?.tip, e?.why].filter(Boolean).join(' · '))}</span>` : ''}
           </span>
           <span class="ide-bg-right tabular">${wakeCtrl}<span class="ide-bg-age">${S.esc(rightText || '')}</span></span>
         </div>
@@ -3080,9 +3079,6 @@
     }
     if (progress) parts.push(progress.html);
     if (holdCaptions) parts.push(holdCaptions);
-    // Who holds the release lock: a tip on the PC's release list, text where there is no hover.
-    const lockHolder = [q.lock?.holder, q.lock?.pc].filter(Boolean).join(' on ');
-    if (lockHolder) parts.push(`<div class="ide-rl-why">Release lock: ${S.esc(lockHolder)}</div>`);
     for (const e of releasing) {
       pushRow(e, 'is-releasing', 'Releasing', q.lock?.version ? `v${q.lock.version}` : 'in batch', 'relShip');
     }
@@ -4210,20 +4206,6 @@
     `;
   }
 
-  // A PC holding its updates or reporting a bridge problem. The sidebar shows the same notices where it is on screen, so
-  // the phone and the tablet read them here (css: .pulse-host-notice).
-  function renderPulseHostNoticesHtml() {
-    return S.collectHostNotices().map((n) => `
-      <div class="pwa-ready-card pulse-release-card pulse-host-notice ${n.critical ? 'is-off' : 'is-partial'}" data-health-kind="${n.kind}">
-        <div class="pwa-ready-head">
-          <span class="pwa-ready-head-main">
-            <span class="pwa-ready-title">${S.esc(n.title)}</span>
-            <span class="meta-timestamp">${S.esc(n.text)}</span>
-          </span>
-        </div>
-      </div>`).join('');
-  }
-
   function renderPulseNotifBannerHtml() {
     const migHtml = S.renderTheoMigrationBannerHtml();
     if (
@@ -4234,7 +4216,7 @@
     ) {
       return `${migHtml}${S.renderQuickPairOnboardingCardHtml('pulse')}`;
     }
-    const pulseNotices = `${migHtml}${renderPwaReadyPulseCardHtml()}${renderPulseHostNoticesHtml()}${renderPulseParityDueCardHtml()}${renderPulseReleaseLineCardHtml()}${S.browserWork.activityHtml('pulse')}${renderPulseReleaseTiersCardHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
+    const pulseNotices = `${migHtml}${renderPwaReadyPulseCardHtml()}${renderPulseParityDueCardHtml()}${renderPulseReleaseLineCardHtml()}${S.browserWork.activityHtml('pulse')}${renderPulseReleaseTiersCardHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
     const nf = Object.assign({ ...S.DEFAULT_NOTIF }, S.prefs.notif || {});
     const perm = S.notifPerm();
     const active = Boolean(nf.enabled && S.pushSub && perm === 'granted');
@@ -4872,21 +4854,13 @@
   }
 
   // A stop is final only when the PC running the task answers that it stopped it. A refusal, a timeout, a missing
-  // live link or a bare acknowledgement leaves the task as it was and says which. The command goes over a live link or
-  // not at all, on every layout, so it can never wait in a queue and stop work later.
-  // `ended`: the PC found nothing left to stop. `overIds`: the tasks of a Stop all that are over although others are not.
+  // live link or a bare acknowledgement leaves the task as it was and says which. On a phone the command goes over a
+  // live link or not at all, so it can never wait in a queue and stop work later.
   function bgStopOutcome(res, subAction) {
     if (res && res.ok !== false && res.mode === 'quarantined') return { ok: true };
     const { reply, answered } = S.readDirectPcReply ? S.readDirectPcReply(res) : { reply: {}, answered: false };
-    const own = answered && reply?.subAction === subAction && !reply.skipped;
-    if (own && res?.ok !== false && reply.ok === true) {
-      if (reply.stopped !== false) return { ok: true };
-      if (reply.ended === true) return { ok: true, ended: true };
-    }
-    if (own && reply.ok === false && Array.isArray(reply.failedTaskIds)) {
-      return { ok: false, error: String(reply.error || '').trim().replace(/\.$/, ''),
-        overIds: [...(reply.stoppedTaskIds || []), ...(reply.endedTaskIds || [])] };
-    }
+    if (res && res.ok !== false && answered && reply?.ok === true && reply.subAction === subAction &&
+        reply.stopped !== false && !reply.skipped) return { ok: true };
     if (!res || res.ok === false) {
       if (res?.timedOut) return { ok: false, unconfirmed: true, mayArrive: Boolean(res.ownLimit) };
       if (res?.mode === 'no_live_link') return { ok: false, unreachable: true };
@@ -4901,39 +4875,18 @@
     if (outcome.notSent) return `The stop of ${what} did not reach the PC over a live link, so nothing was stopped. Reconnect and try again.`;
     if (outcome.queued) return `The stop of ${what} is queued for the PC. It shows as stopped once the PC confirms.`;
     if (outcome.unconfirmed) return `The PC has not confirmed the stop of ${what}.${outcome.mayArrive ? ' It may still arrive.' : ''} Refresh the task list to check before trying again.`;
-    if (outcome.overIds) return `Could not stop all of ${what}: ${outcome.error}. What did not stop is still listed as running.`;
     return `Could not stop ${what}${outcome.error ? `: ${outcome.error}` : ''}. It is still listed as running.`;
   }
 
-  // The rows may have been replaced while the PC answered: mark what ended on the current ones.
-  function markBgTasksOver(sessionId, fallbackRow, isOver) {
-    const now = Date.now();
-    const cur = (S.appState?.rows || []).find((r) => r.id === sessionId) || fallbackRow;
-    for (const list of [cur?.bgTasks, cur?.backgroundTasks, S.threadsCache[sessionId]?.backgroundTasks]) {
-      for (const t of Array.isArray(list) ? list : []) {
-        if (!t || t.state !== 'running' || !isOver(t)) continue;
-        t.state = 'cancelled';
-        for (const key of [t.id, t.fullId]) if (key) S.locallyCancelledBgTasks.set(`${sessionId}:${key}`, now);
-      }
-    }
-    if (cur) {
-      cur.bgRunningCount = [
-        ...(Array.isArray(cur.bgTasks) ? cur.bgTasks : []),
-        ...(Array.isArray(cur.backgroundTasks) ? cur.backgroundTasks : [])
-      ].filter((t) => t && t.state === 'running').length;
-    }
-    S.persistCache();
-    S.renderAll();
-  }
-
-  // A stop waits at most 30 s for its answer. A later answer is not lost: the next refresh shows the real state.
+  // A stop waits at most this long for its answer: a live-only one 30 s, one that may still be queued 60 s. A later
+  // answer is not lost: the next refresh shows the real state.
   async function dispatchBgStop(cmd) {
     let timer = 0;
     const testMs = S.isHeadlessBrowser ? Number(window.__THEO_TEST_STOP_ANSWER_MS) : 0;
-    const waitMs = testMs > 0 ? testMs : 30000;
+    const waitMs = testMs > 0 ? testMs : cmd.liveOnly ? 30000 : 60000;
     try {
       return await Promise.race([
-        S.dispatchRemoteCommand({ ...cmd, liveOnly: true }),
+        S.dispatchRemoteCommand(cmd),
         new Promise((resolve) => {
           timer = setTimeout(() => resolve({ ok: false, mode: 'ws_timeout', timedOut: true, ownLimit: true }), waitMs);
         })
@@ -4995,7 +4948,8 @@
         sessionId,
         taskId,
         provider: provider || row?.provider || 'antigravity',
-        ...(row?.deviceId ? { targetDeviceId: row.deviceId } : {})
+        ...(row?.deviceId ? { targetDeviceId: row.deviceId } : {}),
+        ...(S.isPhoneHome?.() ? { liveOnly: true } : {})
       });
     } finally {
       markBgStopBusy(sessionId, taskId, false);
@@ -5005,8 +4959,37 @@
       S.showToast(bgStopFailureText(outcome, what));
       return;
     }
-    markBgTasksOver(sessionId, row, (t) => t.id === taskId || t.fullId === taskId || t.id === shortId);
-    S.showToast(outcome.ended ? `${what.charAt(0).toUpperCase()}${what.slice(1)} had already ended` : `Stopped ${what}`);
+    // The rows may have been replaced while the PC answered: mark the stopped task on the current ones.
+    const now = Date.now();
+    const cur = (S.appState?.rows || []).find((r) => r.id === sessionId) || row;
+    S.locallyCancelledBgTasks.set(`${sessionId}:${taskId}`, now);
+    if (shortId) S.locallyCancelledBgTasks.set(`${sessionId}:${shortId}`, now);
+    for (const list of [cur?.bgTasks, cur?.backgroundTasks]) {
+      if (!Array.isArray(list)) continue;
+      for (const t of list) {
+        if (t && (t.id === taskId || t.fullId === taskId || t.id === shortId)) {
+          t.state = 'cancelled';
+        }
+      }
+    }
+    if (cur) {
+      const mergedList = [
+        ...(Array.isArray(cur.bgTasks) ? cur.bgTasks : []),
+        ...(Array.isArray(cur.backgroundTasks) ? cur.backgroundTasks : [])
+      ];
+      cur.bgRunningCount = mergedList.filter((t) => t && t.state === 'running').length;
+    }
+    const td = S.threadsCache[sessionId];
+    if (td && Array.isArray(td.backgroundTasks)) {
+      for (const t of td.backgroundTasks) {
+        if (t && (t.id === taskId || t.fullId === taskId || t.id === shortId)) {
+          t.state = 'cancelled';
+        }
+      }
+    }
+    S.persistCache();
+    S.renderAll();
+    S.showToast(`Stopped ${what}`);
   }
 
   async function cancelAllSessionBgTasks(sessionId, provider = '') {
@@ -5032,19 +5015,39 @@
         id: sessionId,
         sessionId,
         provider: provider || row?.provider || 'antigravity',
-        ...(row?.deviceId ? { targetDeviceId: row.deviceId } : {})
+        ...(row?.deviceId ? { targetDeviceId: row.deviceId } : {}),
+        ...(S.isPhoneHome?.() ? { liveOnly: true } : {})
       });
     } finally {
       markBgStopBusy(sessionId, null, false);
     }
     const outcome = bgStopOutcome(res, 'cancelAllBgTasks');
     if (!outcome.ok) {
-      if (outcome.overIds?.length) markBgTasksOver(sessionId, row, (t) => outcome.overIds.includes(t.fullId || t.id) || outcome.overIds.includes(t.id));
       S.showToast(bgStopFailureText(outcome, what));
       return;
     }
-    markBgTasksOver(sessionId, row, (t) => runningIds.has(t.id) || Boolean(t.fullId && runningIds.has(t.fullId)));
-    S.showToast(outcome.ended ? `Nothing was left to stop: ${what} had already ended` : `Stopped ${what}`);
+    const now = Date.now();
+    const cur = (S.appState?.rows || []).find((r) => r.id === sessionId) || row;
+    const td = S.threadsCache[sessionId];
+    for (const list of [cur?.bgTasks, cur?.backgroundTasks, td?.backgroundTasks]) {
+      if (!Array.isArray(list)) continue;
+      for (const t of list) {
+        if (t && t.state === 'running' && (runningIds.has(t.id) || (t.fullId && runningIds.has(t.fullId)))) {
+          t.state = 'cancelled';
+          S.locallyCancelledBgTasks.set(`${sessionId}:${t.id}`, now);
+          if (t.fullId) S.locallyCancelledBgTasks.set(`${sessionId}:${t.fullId}`, now);
+        }
+      }
+    }
+    if (cur) {
+      cur.bgRunningCount = [
+        ...(Array.isArray(cur.bgTasks) ? cur.bgTasks : []),
+        ...(Array.isArray(cur.backgroundTasks) ? cur.backgroundTasks : [])
+      ].filter((t) => t && t.state === 'running').length;
+    }
+    S.persistCache();
+    S.renderAll();
+    S.showToast(`Stopped ${what}`);
   }
 
   function renderPulseBgTasksSection() {
@@ -5614,8 +5617,6 @@
         </div>
       `;
     }
-
-    S.renderIdePendingLoginBanner?.();
 
     // Approvals Queue
     const pillEl = S.$('approvals-count-pill');
@@ -7091,9 +7092,6 @@
     const account = S.getSessionAccountMark(row);
     const { devLabel, devEntry, grpObj, displayModel, ranOnModelLabel, nextModelLabel, safeUsed, limTok, ctxPct } = summary;
     meta.textContent = [
-      // What a hover card says on the PC: why the session waits, then where and on what it runs.
-      S.getSessionLimitMark?.(row)?.line, S.getSessionCutOffMark?.(row)?.line,
-      S.isClaudeDesktopRow(row) && 'Claude Desktop chat',
       devLabel || row.deviceId, devEntry?.online === false && 'Offline', account?.label, grpObj && 'Group: ' + grpObj.name,
       row.folder, row.branch && '⎇ ' + row.branch,
       displayModel, ranOnModelLabel && 'Ran on: ' + ranOnModelLabel, nextModelLabel && 'Next: ' + nextModelLabel,
@@ -7277,7 +7275,7 @@
       if (!submit) return;
       const live = reviewing && S.collectInboxItems().find(it => it.key === reviewing.key && it.sessionId === reviewing.sessionId);
       if (!review.open || !live || !canReviewOnPhone(live) || signature(live) !== reviewing.signature || S.isShellNavigationBlocked() ||
-          staleRequest(live.sessionId)) {
+          stalePhoneRequest(live.sessionId)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         review.close();
@@ -7504,7 +7502,7 @@
         const it = S.collectInboxItems().find(item => item.key === btn.dataset.reviewRequest &&
           item.sessionId === btn.closest('[data-session-id]')?.dataset.sessionId);
         if (sessSelectMode || !it || !canReviewOnPhone(it)) { S.renderSessionsView(); return; }
-        if (staleRequest(it.sessionId)) return;
+        if (stalePhoneRequest(it.sessionId)) return;
         reviewing = {key:it.key, sessionId:it.sessionId, signature:signature(it)};
         S.$('phone-review-title').textContent = it.title;
         const html = it.kind === 'approval' ? S.inboxApprovalCardHtml(it) :
@@ -7537,7 +7535,7 @@
         S.switchPhoneThread(row.id);
         return;
       }
-      if (btn.matches('[data-approve-act]') && phoneMedia.matches && staleRequest(btn.dataset.sessId)) {
+      if (btn.matches('[data-approve-act]') && stalePhoneRequest(btn.dataset.sessId)) {
         if (review.open && review.contains(btn)) review.close();
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -7722,23 +7720,10 @@
     return 'sessions';
   }
 
-  // Whether a stop or an answer for this session cannot reach its PC now. Being without a network does not cut a PC off
-  // from the THEO service running on it, so its own sessions stay within reach there.
-  function isRowUnreachable(row) {
-    if (row && isRowHostOffline(row)) return true;
-    const ownService = !phoneMedia.matches && S.connMode === 'local' && /\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/.test(String(S.localBridgeBase || ''));
-    if (ownService && (!row?.deviceId || row.deviceId === (S.localWsDevice?.id || S.appState?.device?.id))) return false;
-    return S.isSurfaceOffline();
-  }
-
-  // An answer given while the device or the session's PC is away could land on a later request, so neither layout sends
-  // one. The Inbox lists a waiting request of a session in history, or of one whose row has not arrived, and the PC can
-  // answer it; a phone waits for the session's own row.
-  function staleRequest(id) {
+  function stalePhoneRequest(id) {
+    if (!phoneMedia.matches) return false;
     const row = S.appState?.rows?.find(r => r.id === id);
-    // A request names its PC, also when its session's row is not here.
-    const at = row || S.appState?.approvals?.find(a => a?.sessionId === id);
-    if ((!phoneMedia.matches || (row && !row.archived)) && !isRowUnreachable(at)) return false;
+    if (row && !row.archived && !S.isSurfaceOffline() && !isRowHostOffline(row)) return false;
     S.showToast('Reconnect and refresh this request before answering.');
     S.syncData({ force:true }).catch(() => {});
     return true;
@@ -7773,19 +7758,15 @@
   function showPhoneSwitcher(sheet) {
     const list = S.$('phone-switch-list');
     const requests = collectPhoneRequests();
-    const groups = new Map(['Linked', 'Needs you', 'Unsent drafts', 'Delivery', 'Open tabs', 'Running', 'Recent'].map(name => [name, []]));
+    const groups = new Map(['Needs you', 'Unsent drafts', 'Delivery', 'Open tabs', 'Running', 'Recent'].map(name => [name, []]));
     const parked = !S.isNewSessionMode() && S.getParkedNewDraftProv();
     if (parked) groups.get('Unsent drafts').push({id:'__new__', title:'New session', provider:parked});
-    // The parent and the sessions linked with this one come first, as the PC's linked-session menu lists them.
-    const family = S.getOpenChatFamily?.() || [];
-    const familyRank = new Map(family.map((id, i) => [id, i]));
     for (const row of phoneSwitchRows().sort((a,b) => S.getRowLastWorkedMs(b) - S.getRowLastWorkedMs(a))) {
-      const group = familyRank.has(row.id) ? 'Linked' : requests.has(row.id) ? 'Needs you' : S.deliverySummary?.(row.id) ? 'Delivery' :
+      const group = requests.has(row.id) ? 'Needs you' : S.deliverySummary?.(row.id) ? 'Delivery' :
         S.sessionHasComposerDraft?.(row.id) ? 'Unsent drafts' :
         S.isSessionOpenTab(row) ? 'Open tabs' : phoneRunning(row) ? 'Running' : 'Recent';
       groups.get(group).push(row);
     }
-    groups.get('Linked').sort((a, b) => familyRank.get(a.id) - familyRank.get(b.id));
     list.replaceChildren();
     for (const [label, rows] of groups) {
       if (!rows.length) continue;
@@ -7805,9 +7786,9 @@
               ? S.getCanonicalSessionTitle(r, 'Untitled session')
               : r.title || 'Untitled session';
         const detail = document.createElement('small');
-        const delivery = r.id !== '__new__' && S.deliverySummary?.(r.id);
-        const swState = r.id === '__new__' || (delivery && !requests.has(r.id)) ? '' : phoneState(r, requests);
-        detail.textContent = r.id === '__new__' ? S.providerLabel(parked) : [label === 'Linked' && r.id === family[0] && 'Parent', label === 'Linked' && S.sessionHasComposerDraft?.(r.id) && 'Draft', delivery?.label, r.folder, r.deviceName, S.providerLabel(r.provider), swState,
+        const delivery = label === 'Delivery' && S.deliverySummary?.(r.id);
+        const swState = r.id === '__new__' || delivery ? '' : phoneState(r, requests);
+        detail.textContent = r.id === '__new__' ? S.providerLabel(parked) : [delivery?.label, r.folder, r.deviceName, S.providerLabel(r.provider), swState,
           S.shortSidebarAge(S.getRowLastWorkedMs(r))].filter(Boolean).join(' · ');
         btn.append(title, detail);
         list.append(btn);
@@ -9197,7 +9178,7 @@
         <div class="uw-line1">
           <span class="uw-repo">${S.esc(it.repo)}</span>
           <span class="uw-branch mono">⎇ ${S.esc(it.branch)}</span>
-          ${it.ahead > 0 ? `<span class="uw-stale-pill uw-ahead tabular" aria-label="${it.ahead} commits not shipped">+${it.ahead}</span>` : ''}
+          ${it.ahead > 0 ? `<span class="uw-stale-pill tabular">+${it.ahead}</span>` : ''}
           <span class="uw-idle tabular">${S.esc(fmtStalledAge(it.ageHours))}</span>
         </div>
         <div class="uw-line2">${it.sha ? `<span class="mono">${S.esc(it.sha)}</span> · ` : ''}${S.esc(it.subject || 'unshipped commits')}</div>
@@ -11615,7 +11596,7 @@
   }
 
   Object.assign(S, {
-    staleRequest, isRowUnreachable, bindPhoneHome, phoneNavigate, phoneStartTab, routePhoneInbox, closePhoneSheet,
+    stalePhoneRequest, bindPhoneHome, phoneNavigate, phoneStartTab, routePhoneInbox, closePhoneSheet,
     handleCommandPaletteKeydown, handleCommandPaletteInput, handleEscapeKey, backOutOfCommandPalette, dismissCommandPaletteLayer,
     isVerifiedLinkCheck,
     sessionCardDotClass,
