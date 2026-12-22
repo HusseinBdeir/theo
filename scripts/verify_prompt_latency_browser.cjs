@@ -253,6 +253,8 @@ function startLoopbackServer(rootDir, handlers) {
         footRect: rectOf(statusEl?.previousElementSibling?.querySelector('.turn-foot-user')),
         toggleRect: rectOf(toggleBtn),
         checkRect: rectOf(checkBtn),
+        noteRect: rectOf(document.querySelector('#phone-send-note[data-kind="unconfirmed"]:not([hidden]) #phone-send-note-act:not([hidden])')),
+        samePrompt: document.getElementById('phone-send-note-act')?.dataset.deliveryKey === id + ':unconfirmed',
         label: labelEl ? labelEl.textContent.trim() : '',
         timingsText: timingEl ? timingEl.textContent.trim() : '',
         hasCheck: Boolean(checkBtn),
@@ -280,7 +282,15 @@ function startLoopbackServer(rootDir, handlers) {
     const after3s = await measureNarrowStatus();
     assert.equal(after3s.label, 'Waiting for PC confirmation');
     assert.equal(after3s.hasCheck, true, 'offers Check status against same prompt');
-    assert.ok(after3s.checkRect.height >= 44 && after3s.checkRect.width >= 44, `44px touch target: ${JSON.stringify(after3s.checkRect)}`);
+    // The composer owns the action while its notice is open. Dismissing
+    // that notice restores the same action next to the waiting message.
+    assert.equal(after3s.samePrompt, true);
+    assert.ok(after3s.noteRect?.height >= 44 && after3s.noteRect.width >= 44, JSON.stringify(after3s));
+    assert.equal(after3s.checkRect.width, 0);
+    await evalJs("document.getElementById('phone-send-note-close').click()");
+    await waitCond("document.getElementById('phone-send-note').hidden", 'phone note dismissed');
+    const inline = await measureNarrowStatus();
+    assert.ok(inline.checkRect.height >= 44 && inline.checkRect.width >= 44, JSON.stringify(inline.checkRect));
     assert.ok(after3s.statusRect.right <= 390 && after3s.statusRect.bottom <= after3s.composerRect.top + 2);
 
 
