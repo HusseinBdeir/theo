@@ -27981,8 +27981,9 @@ html.phone-home.sessions-kb-open:has(#view-sessions.active:not(.is-select-mode))
   outline: 2px solid var(--brass);
   outline-offset: 1px;
 }
-/* The live line opens the full step log. Keep it within reach while typing. */
-.phone-home #view-chat .turn-bubble.assistant:has(> .vs-live-activity-row) > .tools-details.is-tail {
+/* Collapse the repetitive tool list behind its live control. Keep the latest written progress visible. */
+.phone-home #view-chat .turn-bubble.assistant:has(> .vs-live-activity-row) > .tools-details.is-tail:not(:has(> .turn-progress-list)),
+.phone-home #view-chat .turn-bubble.assistant:has(> .vs-live-activity-row) > .tools-details.is-tail > .code-steps-stack {
   display: none;
 }
 .phone-home #view-chat #btn-chat-more { height:44px; width:44px; }

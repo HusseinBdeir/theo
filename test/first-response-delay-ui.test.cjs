@@ -468,7 +468,7 @@ async function runViewportSuite(cdp, baseUrl, dataset, viewport) {
         return [
           assistantEl.querySelector('[data-turn-activity="1"]'),
           assistantEl.querySelector('.code-steps-stack'),
-          assistantEl.querySelector('.live-activity-bar, [data-live-act-bar]'),
+          assistantEl.querySelector('.live-activity-bar, [data-live-act-bar], [data-live-activity-row] [data-toggle-live-trace]'),
           assistantEl.querySelector('[data-stream-think-wrap]:not([hidden])'),
           assistantEl.querySelector('[data-stream-tool-slot]:not([hidden])'),
           assistantEl.querySelector('[data-stream-focus-slot]:not([hidden])'),
@@ -949,6 +949,19 @@ async function runViewportSuite(cdp, baseUrl, dataset, viewport) {
         's2a 3s delayed notice',
         4500
       );
+      if (viewport.mobile) {
+        // While the notice is up it owns Check status. Dismiss it to check the original in-thread action too.
+        const note = await evalJs(`(() => {
+          const action = document.querySelector('#phone-send-note[data-kind="unconfirmed"] #phone-send-note-act');
+          if (!action) return null;
+          const r = action.getBoundingClientRect();
+          return [action.dataset.deliveryKey, action.innerText, !action.disabled && r.width >= 44 && r.height >= 44,
+            action.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))];
+        })()`);
+        assert.deepEqual(note, [sent.id + ':unconfirmed', 'Check status', true, true], 'reachable 44px delivery check beside the composer');
+        await evalJs(`document.getElementById('phone-send-note-close').click()`);
+        await waitCond(`document.getElementById('phone-send-note').hidden`, 'dismissed the notice only');
+      }
       const gDelayed = await evalJs(`window.__frdGeometry(${JSON.stringify(sent.id)})`);
       assert.equal(gDelayed.statusLabel, 'Waiting for PC confirmation');
       if (viewport.mobile) assert.equal(gDelayed.checkTargetOk, true, '44px Check status target on 390px');
@@ -1136,6 +1149,21 @@ async function runViewportSuite(cdp, baseUrl, dataset, viewport) {
         return true;
       })()`);
       await waitCond(`window.__frdProbe.marks.domActivityPaint !== null`, 's2b tool activity painted');
+      if (viewport.mobile) {
+        const live = await evalJs(`(() => {
+          const row = document.querySelector('#chat-stream [data-live-activity-row]');
+          const toggle = row?.querySelector('[data-toggle-live-trace]');
+          const file = row?.querySelector('button[data-preview-file]');
+          const steps = row?.parentElement.querySelector('details.tools-details');
+          const target = el => el?.offsetHeight >= 44 && el.offsetWidth >= 44;
+          const controls = [target(toggle), target(file), file?.dataset.previewFile];
+          toggle?.click();
+          const opened = !!steps?.offsetHeight && toggle?.getAttribute('aria-expanded') === 'true';
+          toggle?.click();
+          return [...controls, opened, steps?.offsetHeight === 0];
+        })()`);
+        assert.deepEqual(live, [true, true, 'js/transport.js', true, true], 'separate phone controls for the live log and file');
+      }
 
       // Out-of-order lower-seq relayed frame (seq=4 < 6, no cmdId, older updatedAt) with stale text & stale firstTextTiming.
       await sleep(90);
