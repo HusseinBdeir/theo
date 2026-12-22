@@ -26465,6 +26465,7 @@ async function main() {
           const pOwned = prev.deviceId !== r.deviceId;
           const rWinsRow = rAt > pAt || (rAt === pAt && rOwned && pOwned);
           vm63.runInNewContext(`(function(){ ${rcHelpers63} const rWinsRow = ${Boolean(rWinsRow)}; ${lwwBody63} })()`, {
+            S: { threadsCache: {} }, // Row merging also invalidates cached linked-chat capability.
             r,
             prev,
             snapAt,

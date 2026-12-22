@@ -21501,6 +21501,134 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   overflow-wrap: anywhere;
 }
 
+.composer-linked-strip {
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border-radius: var(--r-md);
+  background: var(--chip-bg);
+  border: 1px solid var(--chip-border);
+  min-width: 0;
+  max-width: 100%;
+  display: grid;
+  gap: 5px;
+}
+
+.composer-linked-strip[hidden] {
+  display: none !important;
+}
+
+.composer-linked-strip[data-tone="warn"] {
+  border-color: var(--amber);
+}
+
+.composer-linked-strip[data-tone="error"] {
+  border-color: var(--crimson);
+  background: var(--crimson-soft);
+}
+
+.composer-linked-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.composer-linked-modes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.composer-linked-mode-btn,
+.composer-linked-act-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--chip-border);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.composer-linked-mode-btn[aria-pressed="true"],
+.composer-linked-badge {
+  background: var(--brass-glow);
+  border: 1px solid var(--brass);
+  color: var(--text-heading);
+}
+
+.composer-linked-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 1px 8px;
+  border-radius: var(--r-sm);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+
+.composer-linked-mode-btn:focus-visible,
+.composer-linked-act-btn:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 1px;
+}
+
+.composer-linked-source {
+  flex: 1 1 12rem;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.composer-linked-source strong {
+  color: var(--text-heading);
+  font-weight: 600;
+}
+
+.composer-linked-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.composer-linked-copy {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.composer-linked-strip[data-tone="warn"] .composer-linked-copy,
+.composer-linked-strip[data-tone="error"] .composer-linked-copy {
+  color: var(--text-primary);
+}
+
+@media (max-width: 699px), (pointer: coarse) {
+  .composer-linked-mode-btn,
+  .composer-linked-act-btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 6px 10px;
+    font-size: var(--fs-sm);
+  }
+}
+
 .composer-plan-strip[hidden] {
   display: none !important;
 }
@@ -28406,12 +28534,12 @@ html.phone-home #view-chat #composer-box > :is(#composer-queued-strip, #composer
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-html.phone-home #view-chat #chat-composer-form > :is(.composer-readonly-note, .composer-plan-strip, .composer-git-strip, .composer-standby-strip, .composer-recommend-card, .composer-suggest-strip, #outcome-receipts, #session-account-events):not([hidden]) {
+html.phone-home #view-chat #chat-composer-form > :is(.composer-readonly-note, .composer-linked-strip, .composer-plan-strip, .composer-git-strip, .composer-standby-strip, .composer-recommend-card, .composer-suggest-strip, #outcome-receipts, #session-account-events):not([hidden]) {
   max-height: 30dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-html.phone-home.composer-kb-open #view-chat #chat-composer-form > :is(.composer-readonly-note, .composer-plan-strip, .composer-git-strip, .composer-standby-strip, .composer-recommend-card, .composer-suggest-strip, #outcome-receipts, #session-account-events):not([hidden]) {
+html.phone-home.composer-kb-open #view-chat #chat-composer-form > :is(.composer-readonly-note, .composer-linked-strip, .composer-plan-strip, .composer-git-strip, .composer-standby-strip, .composer-recommend-card, .composer-suggest-strip, #outcome-receipts, #session-account-events):not([hidden]) {
   max-height: 96px;
 }
 

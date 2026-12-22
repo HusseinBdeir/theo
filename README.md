@@ -25,6 +25,14 @@ The second line uses session status and recent activity. Activity descriptions e
 
 An open session shows **Live** when it has a recorded release and work has settled. The check disappears during follow-up work, background tasks, requests for input, usage limits and interruptions. It returns if the release still applies. Queue positions, **Releasing** and release problems stay visible while work continues.
 
+## Questions about a planned session
+
+Choose **New linked session** on the conversation you want to ask about. Check the source beside **Linked chat**, type a question and press Send. A fresh chat selects Claude Code when available on the source PC. Existing drafts keep their provider choice. Only Claude Code supports answering here, even when the source is a Codex or Antigravity session. Use text without attachments.
+
+The reply uses recent messages from the selected conversation. A merge alone cannot confirm a live deployment. If the conversation moves to another family, choose the source again in a new linked chat. Restore archived sessions before asking follow-up questions.
+
+For work that changes the project, open the parent and review the draft before sending. Planned workers still require a verified assignment. If an older plan needs a fresh check, send **Recheck the plan only.** in the original parent.
+
 ## Model recommendations
 
 When the PC defaults to Opus 5.6, new Claude Code chats use it even if the browser remembers Opus 5.5 from an earlier version. Existing chats and drafts that name a specific version keep it. The **Auto** account control chooses an account separately.

@@ -216,6 +216,10 @@
     freqUsage: { devices: {}, repos: {}, threads: {}, commands: {}, skills: {}, checks: {} },
     telemetryProv: 'all',
     selectedThreadId: '',
+    newSessionGroupId: '',
+    newSessionParentId: '',
+    newSessionSourceId: '',
+    newSessionLinkedMode: '',
     selectedRepoId: 'isabi-app',
     composerMode: 'reply',
     composerRepoPrefix: '',
@@ -4142,7 +4146,7 @@
   function assignSelectedThreadPrefs(tid) {
     S.flushComposerDraftSave?.();
     S.newDraftModelOverride = null;
-    Object.assign(prefs, { selectedThreadId: tid, lastReplyThreadId: tid, composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '' });
+    Object.assign(prefs, { selectedThreadId: tid, lastReplyThreadId: tid, composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '', newSessionSourceId: '', newSessionLinkedMode: '' });
     S.noteSplitActiveThreadSelected?.(tid);
   }
   function openHomeTab(opts = {}) {
@@ -4154,7 +4158,7 @@
     const savedMeta = S.getSavedNewDraftLinkMeta?.();
     const homeRepo = savedMeta?.hasContent ? (savedMeta.repoKnown ? savedMeta.repoPrefix || '' : String(prefs.composerRepoPrefix || '').trim()) : '';
     if (!savedMeta?.hasContent) S.clearSavedNewDraftLinkMeta?.({ clearRepo: true });
-    Object.assign(prefs, { selectedThreadId: '__home__', composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '', composerRepoPrefix: homeRepo });
+    Object.assign(prefs, { selectedThreadId: '__home__', composerMode: 'reply', newSessionGroupId: '', newSessionParentId: '', newSessionSourceId: '', newSessionLinkedMode: '', composerRepoPrefix: homeRepo });
     S.noteSplitActiveThreadSelected?.('__home__');
     saveJson(STORAGE_KEYS.PREFS, prefs);
     if (!opts.inPlace && prefs.activeTab !== 'chat') switchTab('chat');
@@ -5798,6 +5802,8 @@
       if (e.target.closest('[data-clear-new-session-group]')) {
         prefs.newSessionGroupId = '';
         prefs.newSessionParentId = '';
+        prefs.newSessionSourceId = '';
+        prefs.newSessionLinkedMode = '';
         S.clearSavedNewDraftLinkMeta?.();
         saveJson(STORAGE_KEYS.PREFS, prefs);
         S.renderChatView();
@@ -6850,6 +6856,7 @@
       if (removeAttachBtn) {
         const rmId = removeAttachBtn.dataset.removeAttach;
         S.composerAttachments = S.composerAttachments.filter((a) => a.id !== rmId);
+        S.clearLinkedChatRejection?.();
         S.renderComposerAttachments();
         return;
       }
@@ -7604,6 +7611,38 @@
             S.activeDeliverablePage = nextP;
             S.renderChatView(false);
             S.fetchDeliverablePreview(S.activeInspectorFileTarget, activeRow, { page: nextP }).catch(() => {});
+          }
+        }
+      } else if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        !e.defaultPrevented &&
+        !e.getModifierState?.('AltGraph') &&
+        (String(e.key || '').toLowerCase() === 'l' || (e.code === 'KeyL' && !/^[a-z]$/i.test(String(e.key || ''))))
+      ) {
+        const tgt = e.target && typeof e.target.closest === 'function' ? e.target : e.target?.parentElement || null;
+        const ae = document.activeElement;
+        const inSidebarTree = Boolean(tgt?.closest?.('#ide-sidebar-tree') || ae?.closest?.('#ide-sidebar-tree'));
+        const isEditableField = (el) =>
+          Boolean(
+            el &&
+              (el.tagName === 'INPUT' ||
+                el.tagName === 'TEXTAREA' ||
+                el.tagName === 'SELECT' ||
+                el.isContentEditable ||
+                el.closest?.('[contenteditable="true"]'))
+          );
+        const inField = isEditableField(tgt) || isEditableField(ae);
+        if (!inSidebarTree && !inField && !isShellNavigationBlocked() && !hasBlockingModalOpen() && prefs.activeTab === 'chat') {
+          const sid = String(S.cleanTargetThreadId?.(prefs.selectedThreadId) || '').trim();
+          if (sid && sid !== '__new__' && sid !== '__home__' && !sid.startsWith('draft-')) {
+            const activeRow = (appState?.rows || []).find((r) => r && r.id === sid);
+            if (activeRow && !activeRow.archived) {
+              e.preventDefault();
+              S.openNewLinkedSession?.(sid, activeRow.provider || '');
+            }
           }
         }
       } else if (e.key === 'Escape') {

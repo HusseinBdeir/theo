@@ -3552,6 +3552,14 @@
     const listed = Boolean(workspace?.wsId && (S.appState?.workspaces || []).some((w) => w && w.id === workspace.wsId));
     const gitStrip = S.$('composer-git-strip');
     setHidden('phone-git', saved && !(listed || activeRow?.branch || (gitStrip && !gitStrip.hidden)));
+    const effPidForMenu = saved ? S.getEffectiveParentId?.(activeRow) || '' : '';
+    const rootForMenu = effPidForMenu
+      ? (S.appState?.rows || []).find((r) => r && r.id === effPidForMenu) || null
+      : activeRow;
+    const canNewLinkedHere = Boolean(
+      saved && !activeRow?.archived && (!effPidForMenu || S.isPlanRootRow?.(rootForMenu) || S.isPlanRootRow?.(activeRow))
+    );
+    setHidden('btn-chat-more-new-linked', !canNewLinkedHere);
     const pct = Math.max(0, Math.round(Number(ctx?.pct) || 0));
     const useful = saved && !isReadOnlySession(activeRow.id) && Number(ctx?.usedTokens) > 0 && (ctx.isSoftOverrun || pct >= 50);
     setHidden('btn-chat-more-compact', !useful);
@@ -5537,8 +5545,17 @@
     const hadThreadBefore = Boolean(S.threadsCache[cleanTid]);
     const optMsgId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const workedNowMs = Date.now();
+    const quickChatBlock = linkedChatFollowUpBlockReason(cleanTid);
+    if (quickChatBlock) {
+      opts.onRollback?.();
+      holdPhoneSend(quickChatBlock);
+      return false;
+    }
+    const quickAnswerOnly = isAnswerOnlyLinkedChat(cleanTid);
+    const quickAnswerDevice = quickAnswerOnly ? resolveOwningDeviceForSession(cleanTid) : '';
     if (activeRow) {
       activeRow.pendingQuestion = null;
+      delete activeRow.promptSuggestion;
       activeRow.status = 'working';
       activeRow.statusLabel = 'Running';
       activeRow.dot = 'running';
@@ -5568,6 +5585,7 @@
       effort: modelCfg.effort,
       displayModel: modelCfg.displayLabel,
       prompt: text,
+      ...(quickAnswerOnly ? { linkedMode: 'chat', ...(quickAnswerDevice ? { targetDeviceId: quickAnswerDevice } : {}) } : {}),
       ...(requestMode ? { mode: requestMode } : {})
     });
     const sendFailed2 = Boolean(res && (res.ok === false || res.out?.ok === false || res.out?.started === false));
@@ -6408,9 +6426,16 @@
     return true;
   }
 
-  function noteSplitEnteredNewSessionMode(nextMode, _opts = {}) {
+  function noteSplitEnteredNewSessionMode(nextMode, opts = {}) {
     if (!S.prefs?.splitViewOpen) return false;
     S.prefs.splitNewPaneMode = nextMode;
+    splitNewPaneMeta = {
+      ...splitNewPaneMeta,
+      parentId: String(opts.parentId ?? S.prefs.newSessionParentId ?? '').trim(),
+      sourceId: String(opts.sourceId ?? S.prefs.newSessionSourceId ?? '').trim(),
+      linkedMode: String(opts.linkedMode ?? S.prefs.newSessionLinkedMode ?? '').trim(),
+      groupId: String(S.prefs.newSessionGroupId || '').trim()
+    };
     const focus = getFocusedSplitPaneSide();
     const otherSide = focus === 'right' ? 'left' : 'right';
     const otherId = otherSide === 'right' ? S.prefs.splitRightThreadId : S.prefs.splitLeftThreadId;
@@ -6494,13 +6519,15 @@
     return true;
   }
 
-  let splitNewPaneMeta = { parentId: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
+  let splitNewPaneMeta = { parentId: '', sourceId: '', linkedMode: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
 
   function saveCurrentSplitNewPaneMeta() {
     if (!S.isNewSessionMode?.()) return;
     S.prefs.splitNewPaneMode = S.prefs.composerMode;
     splitNewPaneMeta = {
       parentId: String(S.prefs.newSessionParentId || '').trim(),
+      sourceId: String(S.prefs.newSessionSourceId || '').trim(),
+      linkedMode: String(S.prefs.newSessionLinkedMode || '').trim(),
       groupId: String(S.prefs.newSessionGroupId || '').trim(),
       repoPrefix: sanitizeSavedDraftRepoPrefix(S.prefs.composerRepoPrefix),
       repoKnown: true,
@@ -6526,7 +6553,14 @@
         (S.hasSignedInProviderRemote?.('antigravity') === false ? 'new-claude' : 'new-antigravity');
       S.prefs.composerMode = restoredMode;
       S.prefs.selectedThreadId = '__new__';
-      S.prefs.newSessionParentId = savedLink?.parentId || splitNewPaneMeta.parentId || '';
+      const restoredParent = savedLink?.parentId || splitNewPaneMeta.parentId || '';
+      S.prefs.newSessionParentId = restoredParent;
+      S.prefs.newSessionSourceId = restoredParent
+        ? savedLink?.sourceId || splitNewPaneMeta.sourceId || restoredParent
+        : '';
+      S.prefs.newSessionLinkedMode = restoredParent
+        ? savedLink?.linkedMode || splitNewPaneMeta.linkedMode || ''
+        : '';
       S.prefs.newSessionGroupId = savedLink?.groupId || splitNewPaneMeta.groupId || '';
       if (savedLink?.hasContent) {
         if (savedLink.repoKnown) S.prefs.composerRepoPrefix = savedLink.repoPrefix || '';
@@ -6540,6 +6574,8 @@
       S.prefs.composerMode = 'reply';
       S.prefs.selectedThreadId = '__home__';
       S.prefs.newSessionParentId = '';
+      S.prefs.newSessionSourceId = '';
+      S.prefs.newSessionLinkedMode = '';
       S.prefs.newSessionGroupId = '';
       S.newDraftModelOverride = null;
       S.clearPinnedNav?.();
@@ -6548,6 +6584,8 @@
       S.prefs.selectedThreadId = clean;
       S.prefs.lastReplyThreadId = clean;
       S.prefs.newSessionParentId = '';
+      S.prefs.newSessionSourceId = '';
+      S.prefs.newSessionLinkedMode = '';
       S.prefs.newSessionGroupId = '';
       S.newDraftModelOverride = null;
       const pRow = (S.appState?.rows || []).find((r) => r && r.id === clean);
@@ -6812,10 +6850,44 @@
     const provName = S.providerLabel(row?.provider || detail?.provider || '') || 'Codex';
     const rootId = row && !row.archived ? S.getEffectiveParentIdOrSelf?.(id, rows) || id : '';
     const rootRow = rootId ? rows.find((r) => r && r.id === rootId) || row : null;
-    const prompt = `Continue "${headTitle}" from ${provName}.\n\nContext: [${linkTitle}](conversation://${id})`;
+    flushComposerDraftSave();
+    const savedMeta = getSavedNewDraftLinkMeta();
+    const prevSameRootMode =
+      rootId && savedMeta?.parentId === rootId && (savedMeta.linkedMode === 'chat' || savedMeta.linkedMode === 'worker')
+        ? savedMeta.linkedMode
+        : rootId && S.isNewSessionMode?.() && S.prefs.newSessionParentId === rootId
+          ? String(S.prefs.newSessionLinkedMode || '').trim()
+          : '';
+    const planLink = Boolean(
+      rootId &&
+        (S.isPlanRootRow?.(rootRow) ||
+          S.isPlanRootRow?.(row) ||
+          prevSameRootMode === 'chat' ||
+          prevSameRootMode === 'worker')
+    );
     clearSavedNewDraftModelOverride();
+    if (planLink) {
+      clearLinkedChatRejection();
+      const preserveExisting = hasProtectedNewDraftContent(rootId);
+      S.enterNewSessionMode(provider, {
+        parentId: rootId,
+        sourceId: id,
+        linkedMode: prevSameRootMode === 'worker' ? 'worker' : 'chat',
+        clearParent: false,
+        groupId: (rootRow && rootRow.group) || row?.group || '',
+        repoPrefix: groupingRouteForRow(row || detail).repo,
+        preserveDraftContent: preserveExisting,
+        stripAutoContext: true
+      });
+      S.renderIdeSidebar?.();
+      S.renderSessionsView?.();
+      return true;
+    }
+    const prompt = `Continue "${headTitle}" from ${provName}.\n\nContext: [${linkTitle}](conversation://${id})`;
     S.enterNewSessionMode(provider, {
       parentId: rootId,
+      sourceId: rootId ? id : '',
+      linkedMode: '',
       // Not linked: the saved link of an earlier draft goes too.
       clearParent: !rootId,
       // An archived row lends no group, as everywhere else (red-team 2026-12-13).
@@ -7295,6 +7367,7 @@
       console.warn('[THEO] Chat bg tasks render error:', err?.message || err);
     }
     syncComposerGitAndModeControls(activeRow, threadDetail, provKey, isEffectiveDraftModel);
+    syncComposerLinkedModeStrip();
     renderComposerStandbyStrip();
     syncSessionMenu(activeRow, threadDetail, isNewDraft, ctx);
 
@@ -10880,7 +10953,7 @@
   // so a fill can only land in the draft it was started for.
   let phaseHandoffGen = 0;
   let composerDraftSaveTimer = 0;
-  let newDraftSavedLink = { parentId: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
+  let newDraftSavedLink = { parentId: '', sourceId: '', linkedMode: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
   const composerDraftMemByKey = new Map();
   const composerDraftAliases = new Map();
   // Unsent-draft mark (v147): the cached set of draft keys, what the surfaces last showed, and the pending redraw.
@@ -11046,10 +11119,18 @@
     const savedMod = key === COMPOSER_DRAFT_NEW_KEY ? sanitizeSavedDraftModelOverride(saved.modelOverride) : null;
     const hasSavedRepoKey = key === COMPOSER_DRAFT_NEW_KEY && Object.prototype.hasOwnProperty.call(saved, 'repoPrefix');
     const savedRepo = hasSavedRepoKey ? sanitizeSavedDraftRepoPrefix(saved.repoPrefix) : '';
+    const savedLinkedMode =
+      key === COMPOSER_DRAFT_NEW_KEY && (saved.linkedMode === 'chat' || saved.linkedMode === 'worker')
+        ? saved.linkedMode
+        : '';
     const entry = {
       text: String(saved.text || ''),
       atts: Array.isArray(saved.refs) ? saved.refs.map((r) => ({ ...r })) : [],
       ...(key === COMPOSER_DRAFT_NEW_KEY && saved.parentId ? { parentId: String(saved.parentId).trim() } : {}),
+      ...(key === COMPOSER_DRAFT_NEW_KEY && saved.parentId && saved.sourceId
+        ? { sourceId: String(saved.sourceId).trim() }
+        : {}),
+      ...(savedLinkedMode ? { linkedMode: savedLinkedMode } : {}),
       ...(key === COMPOSER_DRAFT_NEW_KEY && saved.groupId ? { groupId: String(saved.groupId).trim() } : {}),
       ...(hasSavedRepoKey ? { repoPrefix: savedRepo, repoKnown: true } : key === COMPOSER_DRAFT_NEW_KEY ? { repoKnown: false } : {}),
       ...(savedMod ? { modelOverride: savedMod } : {})
@@ -11057,6 +11138,8 @@
     if (key === COMPOSER_DRAFT_NEW_KEY) {
       newDraftSavedLink = {
         parentId: entry.parentId || '',
+        sourceId: entry.parentId ? entry.sourceId || entry.parentId : '',
+        linkedMode: savedLinkedMode,
         groupId: entry.groupId || '',
         repoPrefix: savedRepo,
         repoKnown: hasSavedRepoKey,
@@ -11069,9 +11152,20 @@
     return entry;
   }
 
-  function setSavedNewDraftLinkMeta(parentId = '', groupId = '', repoPrefix = undefined) {
+  function setSavedNewDraftLinkMeta(parentId = '', groupId = '', repoPrefix = undefined, sourceId = undefined, linkedMode = undefined) {
     const cleanPid = String(parentId || '').trim();
     const cleanGid = String(groupId || '').trim();
+    const cleanSrc = !cleanPid
+      ? ''
+      : sourceId !== undefined
+        ? String(sourceId || '').trim() || cleanPid
+        : String(newDraftSavedLink.sourceId || '').trim() || cleanPid;
+    const rawMode = !cleanPid
+      ? ''
+      : linkedMode !== undefined
+        ? String(linkedMode || '').trim()
+        : String(newDraftSavedLink.linkedMode || '').trim();
+    const cleanMode = rawMode === 'chat' || rawMode === 'worker' ? rawMode : '';
     const nextRepoKnown = repoPrefix !== undefined ? true : Boolean(newDraftSavedLink.repoKnown);
     const cleanRepo =
       repoPrefix !== undefined
@@ -11080,6 +11174,8 @@
     const keptMod = sanitizeSavedDraftModelOverride(newDraftSavedLink.modelOverride);
     newDraftSavedLink = {
       parentId: cleanPid,
+      sourceId: cleanSrc,
+      linkedMode: cleanMode,
       groupId: cleanGid,
       repoPrefix: cleanRepo,
       repoKnown: nextRepoKnown,
@@ -11088,6 +11184,8 @@
     const mem = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY);
     if (mem) {
       mem.parentId = cleanPid;
+      mem.sourceId = cleanSrc;
+      mem.linkedMode = cleanMode;
       mem.groupId = cleanGid;
       mem.repoKnown = nextRepoKnown;
       if (repoPrefix !== undefined) mem.repoPrefix = cleanRepo;
@@ -11098,6 +11196,10 @@
       if (prev && (prev.text?.trim() || (prev.refs && prev.refs.length))) {
         if (cleanPid) prev.parentId = cleanPid;
         else delete prev.parentId;
+        if (cleanSrc && cleanPid) prev.sourceId = cleanSrc;
+        else delete prev.sourceId;
+        if (cleanMode && cleanPid) prev.linkedMode = cleanMode;
+        else delete prev.linkedMode;
         if (cleanGid) prev.groupId = cleanGid;
         else delete prev.groupId;
         if (repoPrefix !== undefined) prev.repoPrefix = cleanRepo;
@@ -11118,6 +11220,8 @@
     }
     newDraftSavedLink = {
       parentId: String(newDraftSavedLink.parentId || '').trim(),
+      sourceId: String(newDraftSavedLink.sourceId || '').trim(),
+      linkedMode: String(newDraftSavedLink.linkedMode || '').trim(),
       groupId: String(newDraftSavedLink.groupId || '').trim(),
       repoPrefix: repo,
       repoKnown,
@@ -11148,6 +11252,8 @@
     const mod = sanitizeSavedDraftModelOverride(S.newDraftModelOverride);
     newDraftSavedLink = {
       parentId: String(newDraftSavedLink.parentId || '').trim(),
+      sourceId: String(newDraftSavedLink.sourceId || '').trim(),
+      linkedMode: String(newDraftSavedLink.linkedMode || '').trim(),
       groupId: String(newDraftSavedLink.groupId || '').trim(),
       repoPrefix: sanitizeSavedDraftRepoPrefix(newDraftSavedLink.repoPrefix),
       repoKnown: Boolean(newDraftSavedLink.repoKnown),
@@ -11172,6 +11278,8 @@
   function clearSavedNewDraftModelOverride() {
     newDraftSavedLink = {
       parentId: String(newDraftSavedLink.parentId || '').trim(),
+      sourceId: String(newDraftSavedLink.sourceId || '').trim(),
+      linkedMode: String(newDraftSavedLink.linkedMode || '').trim(),
       groupId: String(newDraftSavedLink.groupId || '').trim(),
       repoPrefix: sanitizeSavedDraftRepoPrefix(newDraftSavedLink.repoPrefix),
       repoKnown: Boolean(newDraftSavedLink.repoKnown),
@@ -11193,6 +11301,8 @@
     const keptMod = sanitizeSavedDraftModelOverride(newDraftSavedLink.modelOverride);
     newDraftSavedLink = {
       parentId: '',
+      sourceId: '',
+      linkedMode: '',
       groupId: keepGroup ? String(newDraftSavedLink.groupId || '').trim() : '',
       repoPrefix: clearRepo ? '' : sanitizeSavedDraftRepoPrefix(newDraftSavedLink.repoPrefix),
       repoKnown: clearRepo ? false : Boolean(newDraftSavedLink.repoKnown),
@@ -11201,6 +11311,8 @@
     const mem = composerDraftMemByKey.get(COMPOSER_DRAFT_NEW_KEY);
     if (mem) {
       mem.parentId = '';
+      mem.sourceId = '';
+      mem.linkedMode = '';
       if (!keepGroup) mem.groupId = '';
       if (clearRepo) {
         delete mem.repoPrefix;
@@ -11212,6 +11324,8 @@
       const prev = store.items[COMPOSER_DRAFT_NEW_KEY];
       if (prev) {
         delete prev.parentId;
+        delete prev.sourceId;
+        delete prev.linkedMode;
         if (!keepGroup) delete prev.groupId;
         if (clearRepo) delete prev.repoPrefix;
         S.saveJson(COMPOSER_DRAFTS_KEY, store);
@@ -11269,7 +11383,7 @@
     return hasContent;
   }
 
-  function resumeLinkedDraft(parentId) {
+  function resumeLinkedDraft(parentId, requestedSourceId = '') {
     const key = '__linked__:' + parentId;
     const store = readComposerDraftStore();
     const entry = composerDraftMemByKey.get(key) || store.items[key];
@@ -11283,10 +11397,29 @@
       S.showToast('The provider for this linked draft is unavailable. Your draft is saved.');
       return true;
     }
+    const cleanReqSrc = String(requestedSourceId || '').trim();
+    const savedSrc = String(entry.sourceId || '').trim();
+    const entryHasUserContent = Boolean(
+      (Array.isArray(entry.atts) && entry.atts.length) ||
+        (Array.isArray(entry.refs) && entry.refs.length) ||
+        !isBareAutoLinkedContextText(entry.text)
+    );
+    const nextSourceId =
+      entryHasUserContent && savedSrc
+        ? savedSrc
+        : cleanReqSrc && cleanReqSrc !== parentId
+          ? cleanReqSrc
+          : savedSrc || parentId;
+    const nextMode = entry.linkedMode === 'chat' || entry.linkedMode === 'worker' ? entry.linkedMode : undefined;
     S.enterNewSessionMode(entry.provider, {
-      parentId, groupId: entry.groupId || '', repoPrefix: sanitizeSavedDraftRepoPrefix(entry.repoPrefix)
+      parentId,
+      sourceId: nextSourceId,
+      ...(nextMode !== undefined ? { linkedMode: nextMode } : {}),
+      groupId: entry.groupId || '',
+      repoPrefix: sanitizeSavedDraftRepoPrefix(entry.repoPrefix)
     });
     S.newDraftModelOverride = sanitizeSavedDraftModelOverride(entry.modelOverride);
+    syncSavedNewDraftModelOverride();
     mergeIntoComposerDraft(COMPOSER_DRAFT_NEW_KEY, entry.text, entry.atts || entry.refs);
     clearComposerDraft(key);
     S.renderChatView(true);
@@ -11307,9 +11440,28 @@
       : storedHasContent
         ? Boolean(entry?.repoKnown)
         : Boolean(newDraftSavedLink.repoKnown);
+    const effPid = String(entry?.parentId || newDraftSavedLink.parentId || '').trim();
+    const effSrc = effPid
+      ? String(
+          (liveNewKnown ? S.prefs?.newSessionSourceId : '') ||
+            entry?.sourceId ||
+            newDraftSavedLink.sourceId ||
+            effPid
+        ).trim()
+      : '';
+    const rawMode = effPid
+      ? String(
+          (liveNewKnown ? S.prefs?.newSessionLinkedMode : '') ||
+            entry?.linkedMode ||
+            newDraftSavedLink.linkedMode ||
+            ''
+        ).trim()
+      : '';
     return {
       hasContent: liveHasContent || storedHasContent,
-      parentId: String(entry?.parentId || newDraftSavedLink.parentId || '').trim(),
+      parentId: effPid,
+      sourceId: effSrc,
+      linkedMode: rawMode === 'chat' || rawMode === 'worker' ? rawMode : '',
       groupId: String(entry?.groupId || newDraftSavedLink.groupId || '').trim(),
       repoKnown,
       repoPrefix: sanitizeSavedDraftRepoPrefix(
@@ -11352,7 +11504,7 @@
           (String(prevEntry.text || '').trim() || (prevEntry.atts && prevEntry.atts.length) || (prevEntry.refs && prevEntry.refs.length))
       );
       if (!prevHadText) {
-        newDraftSavedLink = { parentId: '', groupId: '', repoPrefix: '', repoKnown: true, modelOverride: null };
+        newDraftSavedLink = { parentId: '', sourceId: '', linkedMode: '', groupId: '', repoPrefix: '', repoKnown: true, modelOverride: null };
         if (/*parity:open_session_and_draft*/ /*codex:as-claude*/ S.prefs.newDraftTabProv !== 'antigravity') {
           S.prefs.newDraftTabProv = 'antigravity';
           S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
@@ -11366,6 +11518,13 @@
     const effPid = isNewKey && hasDraftBody
       ? String((inNewSessionView ? S.prefs?.newSessionParentId : newDraftSavedLink.parentId) || '').trim()
       : '';
+    const effSrc = isNewKey && hasDraftBody && effPid
+      ? String((inNewSessionView ? S.prefs?.newSessionSourceId : newDraftSavedLink.sourceId) || effPid).trim()
+      : '';
+    const rawEffMode = isNewKey && hasDraftBody && effPid
+      ? String((inNewSessionView ? S.prefs?.newSessionLinkedMode : newDraftSavedLink.linkedMode) || '').trim()
+      : '';
+    const effLinkedMode = rawEffMode === 'chat' || rawEffMode === 'worker' ? rawEffMode : '';
     const effGid = isNewKey && hasDraftBody
       ? String((inNewSessionView ? S.prefs?.newSessionGroupId : newDraftSavedLink.groupId) || '').trim()
       : '';
@@ -11383,19 +11542,23 @@
     if (isNewKey && hasDraftBody) {
       newDraftSavedLink = {
         parentId: effPid,
+        sourceId: effSrc,
+        linkedMode: effLinkedMode,
         groupId: effGid,
         repoPrefix: effRepo,
         repoKnown: effRepoKnown,
         modelOverride: effMod ? { ...effMod } : null
       };
     } else if (isNewKey) {
-      newDraftSavedLink = { parentId: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
+      newDraftSavedLink = { parentId: '', sourceId: '', linkedMode: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
     }
     composerDraftMemByKey.delete(key);
     composerDraftMemByKey.set(key, {
       text: fullText,
       atts: fullAtts.slice(),
       ...(effPid ? { parentId: effPid } : {}),
+      ...(effSrc ? { sourceId: effSrc } : {}),
+      ...(effLinkedMode ? { linkedMode: effLinkedMode } : {}),
       ...(effGid ? { groupId: effGid } : {}),
       ...(isNewKey ? (effRepoKnown ? { repoPrefix: effRepo, repoKnown: true } : { repoKnown: false }) : {}),
       ...(effMod ? { modelOverride: effMod } : {})
@@ -11417,6 +11580,8 @@
           prev.text === cleanText &&
           JSON.stringify(prev.refs || []) === JSON.stringify(refs) &&
           String(prev.parentId || '') === effPid &&
+          String(prev.sourceId || '') === effSrc &&
+          String(prev.linkedMode || '') === effLinkedMode &&
           String(prev.groupId || '') === effGid &&
           prevRepoMatched &&
           JSON.stringify(prev.modelOverride || null) === JSON.stringify(effMod)
@@ -11427,6 +11592,8 @@
           text: cleanText,
           refs,
           ...(effPid ? { parentId: effPid } : {}),
+          ...(effSrc ? { sourceId: effSrc } : {}),
+          ...(effLinkedMode ? { linkedMode: effLinkedMode } : {}),
           ...(effGid ? { groupId: effGid } : {}),
           ...(effRepoKnown ? { repoPrefix: effRepo } : {}),
           ...(effMod ? { modelOverride: effMod } : {}),
@@ -11531,6 +11698,8 @@
     ) {
       newDraftSavedLink = {
         parentId: String(S.prefs.newSessionParentId || '').trim(),
+        sourceId: String(S.prefs.newSessionSourceId || S.prefs.newSessionParentId || '').trim(),
+        linkedMode: String(S.prefs.newSessionLinkedMode || '').trim(),
         groupId: String(S.prefs.newSessionGroupId || '').trim(),
         repoPrefix: sanitizeSavedDraftRepoPrefix(S.prefs.composerRepoPrefix),
         repoKnown: true,
@@ -11583,7 +11752,7 @@
     clearTimeout(composerDraftSaveTimer);
     composerDraftSaveTimer = 0;
     if (key === COMPOSER_DRAFT_NEW_KEY) {
-      newDraftSavedLink = { parentId: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
+      newDraftSavedLink = { parentId: '', sourceId: '', linkedMode: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
     }
     writeComposerDraftEntry(key, '', []);
     if (key === composerDraftBoundKey) composerDraftBoundSig = composerDraftSig('', []);
@@ -11731,7 +11900,7 @@
       if (k === composerDraftBoundKey) continue;
       if (JSON.stringify(oldItems[k] || null) === JSON.stringify(newItems[k] || null)) continue;
       if (k === COMPOSER_DRAFT_NEW_KEY && !newItems[k]) {
-        newDraftSavedLink = { parentId: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
+        newDraftSavedLink = { parentId: '', sourceId: '', linkedMode: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
       }
       const mem = composerDraftMemByKey.get(k);
       if (mem && !mem.atts.some((a) => a && (a.dataUrl || a.textContent))) composerDraftMemByKey.delete(k);
@@ -12341,6 +12510,7 @@
       tray.hidden = true;
       tray.innerHTML = '';
       updateComposerActionButton();
+      syncComposerLinkedModeStrip();
       return;
     }
     const activeRow = (S.appState?.rows || []).find((r) => r.id === S.prefs.selectedThreadId) || null;
@@ -12383,6 +12553,7 @@
         ? `<div class="composer-attach-warn">Cloud Store fallback limits attachments to ~250 KB total. Connect live Edge WS for chunked uploads up to 8 MB, or remove large files.</div>`
         : '');
     updateComposerActionButton();
+    syncComposerLinkedModeStrip();
   }
 
   function readFileAsDataUrl(file) {
@@ -12495,6 +12666,7 @@
       mergeIntoComposerDraft(attachOwnerKey, '', added, { attachAtEnd: true });
     } else {
       composerAttachments.push(...added.slice(0, Math.max(0, 8 - composerAttachments.length)));
+      if (lastLinkedChatRejection) lastLinkedChatRejection = null;
       renderComposerAttachments();
     }
     if (addedCount > 0) {
@@ -14819,12 +14991,16 @@
           <span>${isNewDraft ? 'Detach Draft from Plan' : 'Unlink from Plan'}</span>
         </button>`
       : '';
+    const draftNewTarget = (!isNewDraft && activeId) ? activeId : rootRow.id;
+    const draftNewProv = (!isNewDraft && activeRow)
+      ? S.providerOfFeature(activeRow.provider, 'provider_ui_label')
+      : rootProv;
     menu.innerHTML = `
       ${rootItemHtml}
       ${kidsHtml}
       ${draftLineHtml}
       <div class="ctx-menu-sep" role="separator"></div>
-      <button type="button" class="ctx-menu-item" data-family-new-linked="${S.esc(rootRow.id)}" data-prov="${rootProv}" role="menuitem">
+      <button type="button" class="ctx-menu-item" data-family-new-linked="${S.esc(draftNewTarget)}" data-prov="${draftNewProv}" role="menuitem">
         <span>+ New Linked Session</span>
       </button>
       ${unlinkItemHtml}
@@ -14994,6 +15170,409 @@
     `;
   }
 
+  let lastLinkedModeStripSig = '';
+  let lastLinkedChatRejection = null;
+
+  function clearLinkedChatRejection() {
+    if (!lastLinkedChatRejection) return;
+    lastLinkedChatRejection = null;
+    syncComposerLinkedModeStrip();
+  }
+
+  function isBareAutoLinkedContextText(raw) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return true;
+    return /^Context:[ \t]*\[[^[\]\r\n]{0,400}\]\(conversation:\/\/[^)\s]{0,200}\)$/i.test(trimmed);
+  }
+
+  function isUntouchedPhaseHandoffDraft(rootId = '') {
+    if (lastPhaseHandoffPress.gen !== phaseHandoffGen) return false;
+    if (rootId && lastPhaseHandoffPress.rootId && lastPhaseHandoffPress.rootId !== rootId) return false;
+    const peek = peekNewSessionDraft();
+    if (Number(peek.atts) > 0) return false;
+    return Boolean(
+      lastPhaseHandoffPress.initialText &&
+        String(peek.text || '').trim() === String(lastPhaseHandoffPress.initialText || '').trim()
+    );
+  }
+
+  function hasProtectedNewDraftContent(forRootId = '') {
+    const meta = getSavedNewDraftLinkMeta();
+    const targetRoot = String(forRootId || '').trim();
+    if (targetRoot !== '*') {
+      if (targetRoot && meta.parentId && meta.parentId !== targetRoot) return false;
+      if (!targetRoot && meta.parentId) return false;
+    }
+    const peek = peekNewSessionDraft();
+    if (Number(peek.atts) > 0) return true;
+    if (isBareAutoLinkedContextText(peek.text)) return false;
+    if (isUntouchedPhaseHandoffDraft(targetRoot === '*' ? '' : targetRoot)) return false;
+    return true;
+  }
+
+  function stripAutomaticLinkedContextFromDraft() {
+    const kept = { ...newDraftSavedLink };
+    const inp = S.$('composer-input');
+    const stripFn = (raw) =>
+      String(raw || '').replace(/^[ \t]*Context:[ \t]*\[[^[\]\r\n]{0,400}\]\(conversation:\/\/[^)\s]{0,200}\)[ \t]*\r?\n*\r?\n?/i, '');
+    if (inp && composerDraftBoundKey === COMPOSER_DRAFT_NEW_KEY) {
+      const next = stripFn(inp.value);
+      if (next !== inp.value) {
+        inp.value = next;
+        resizeComposerInput(inp);
+        flushComposerDraftSave();
+        if (!next.trim() && !composerAttachments.length && kept.parentId) {
+          newDraftSavedLink = kept;
+        }
+      }
+      return;
+    }
+    const entry = readComposerDraftEntry(COMPOSER_DRAFT_NEW_KEY);
+    if (entry && entry.text) {
+      const next = stripFn(entry.text);
+      if (next !== entry.text) {
+        writeComposerDraftEntry(COMPOSER_DRAFT_NEW_KEY, next, entry.atts || []);
+        if (!next.trim() && !(entry.atts && entry.atts.length) && kept.parentId) {
+          newDraftSavedLink = kept;
+        }
+      }
+    }
+  }
+
+  function clearNewDraftBodyKeepLink() {
+    stripAutomaticLinkedContextFromDraft();
+  }
+
+  function isExactTheoVerifyWorkerPrompt(raw) {
+    const stripped = String(raw || '')
+      .replace(/^(?:\[(?:Repo|File):[^\r\n]+\]\s*)+/i, '')
+      .replace(/^Context:.*conversation:\/\/[^\r\n]+\r?\n*/i, '')
+      .trim();
+    return /^THEO verify worker [\w-]+$/i.test(stripped);
+  }
+
+  function isAnswerOnlyLinkedChat(sessionId) {
+    const sid = String(sessionId || '').trim();
+    if (!sid || sid === '__new__' || sid === '__home__' || sid.startsWith('draft-')) return false;
+    const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
+    if (row?.linkedMode === 'chat') return true;
+    const detail = S.threadsCache?.[sid] || null;
+    return detail?.linkedMode === 'chat';
+  }
+
+  function resolveOwningDeviceForSession(sessionId, rows = S.appState?.rows || []) {
+    const sid = String(sessionId || '').trim();
+    if (!sid) return '';
+    const list = Array.isArray(rows) ? rows : [];
+    const row = list.find((r) => r && r.id === sid) || null;
+    const fromRow = String(row?.deviceId || '').trim();
+    if (fromRow) return fromRow;
+    const fromCache = String(S.threadsCache?.[sid]?.deviceId || '').trim();
+    if (fromCache) return fromCache;
+    const fromStart = String(S.sessionStartDeviceOf?.(sid) || '').trim();
+    if (fromStart) return fromStart;
+    const fromLast = String(S.lastKnownDeviceOfRow?.(sid) || '').trim();
+    if (fromLast) return fromLast;
+    const fleetCount = Array.isArray(S.appState?.devices)
+      ? S.appState.devices.filter((d) => d && d.id).length
+      : 0;
+    if (row && fleetCount <= 1 && S.appState?.device?.id) {
+      return String(S.appState.device.id).trim();
+    }
+    return '';
+  }
+
+  function hasRowPlanReviewText(row) {
+    return Boolean(row && typeof row.planReview === 'string' && row.planReview.trim());
+  }
+
+  function resolveLinkedPlanState(rawParentId, rawSourceId, rawExplicitMode = '', rows = S.appState?.rows || []) {
+    const list = Array.isArray(rows) ? rows : [];
+    const rawPid = String(rawParentId || '').trim();
+    const directParentRow = rawPid ? list.find((r) => r && r.id === rawPid) || null : null;
+    const rootId = !rawPid
+      ? ''
+      : directParentRow?.archived
+        ? rawPid
+        : S.getEffectiveParentIdOrSelf?.(rawPid, list) || rawPid;
+    const rootRow = rootId ? list.find((r) => r && r.id === rootId) || null : null;
+    const sourceId = rootId ? String(rawSourceId || '').trim() || rootId : '';
+    const sourceRow = sourceId ? list.find((r) => r && r.id === sourceId) || null : null;
+    const explicitMode =
+      rawExplicitMode === 'worker' ? 'worker' : rawExplicitMode === 'chat' ? 'chat' : '';
+    const isPlanLink = Boolean(
+      rootId &&
+        (S.isPlanRootRow?.(rootRow) || S.isPlanRootRow?.(sourceRow) || explicitMode === 'chat' || explicitMode === 'worker')
+    );
+    let invalidSourceReason = '';
+    if (rootId && sourceId && sourceId !== rootId) {
+      if (!sourceRow) {
+        invalidSourceReason =
+          'The selected context session is unavailable on this computer. Choose Change source before sending.';
+      } else if (sourceRow.archived) {
+        invalidSourceReason =
+          'The selected context session is in History. Move it to recent or choose Change source before sending.';
+      } else {
+        const srcRoot = S.getEffectiveParentIdOrSelf?.(sourceId, list) || sourceId;
+        if (srcRoot !== rootId) {
+          invalidSourceReason =
+            'The selected context session moved out of this plan family. Choose Change source before sending.';
+        }
+      }
+    }
+    const sourceDev = sourceId && sourceRow && !invalidSourceReason ? resolveOwningDeviceForSession(sourceId, list) : '';
+    const rootDev = rootId && rootRow ? resolveOwningDeviceForSession(rootId, list) : '';
+    const crossDeviceMismatch = Boolean(sourceDev && rootDev && sourceDev !== rootDev);
+    const owningDeviceId = crossDeviceMismatch ? '' : sourceDev || rootDev;
+    const positiveCap = Boolean(
+      !crossDeviceMismatch &&
+        !invalidSourceReason &&
+        owningDeviceId &&
+        rootRow &&
+        !rootRow.archived &&
+        (!sourceRow || !sourceRow.archived) &&
+        (rootRow.linkedChatV1 === true || sourceRow?.linkedChatV1 === true)
+    );
+    const legacyPlanWithoutCap = Boolean(
+      !positiveCap && (hasRowPlanReviewText(rootRow) || hasRowPlanReviewText(sourceRow))
+    );
+    let blockReason = '';
+    if (rootRow?.archived) {
+      blockReason = 'The linked parent plan is in History. Move it to recent or detach this draft before sending.';
+    } else if (invalidSourceReason) {
+      blockReason = invalidSourceReason;
+    } else if (!rootRow) {
+      blockReason =
+        'The linked parent plan is unavailable on this computer. Open or restore the parent, or choose Change source.';
+    } else if (crossDeviceMismatch) {
+      blockReason =
+        'The selected context session and its parent plan are on different computers. Choose a source on one computer.';
+    } else if (!owningDeviceId) {
+      blockReason = 'Connect to the computer that owns this conversation before sending in Linked chat.';
+    } else if (!positiveCap) {
+      blockReason =
+        'Update THEO Hub on this computer to ask questions in Linked chat under a plan, or switch to Planned worker (THEO verify worker <ID>).';
+    }
+    return {
+      rootId,
+      rootRow,
+      sourceId,
+      sourceRow,
+      explicitMode,
+      isPlanLink,
+      hasCapability: positiveCap,
+      hasLegacyPlanReview: legacyPlanWithoutCap,
+      invalidSourceReason,
+      owningDeviceId,
+      blockReason
+    };
+  }
+
+  function hasLinkedChatCapabilityForExisting(sessionId) {
+    const sid = String(sessionId || '').trim();
+    if (!sid) return false;
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const row = rows.find((r) => r && r.id === sid) || null;
+    if (row) return !row.archived && row.linkedChatV1 === true;
+    const detail = S.threadsCache?.[sid];
+    if (detail?.linkedChatV1 !== true) return false;
+    const pid = String(detail.parentId || '').trim();
+    const srcId = String(detail.linkedSourceId || pid).trim();
+    return Boolean(
+      (pid || srcId) &&
+        rows.some((r) => r && !r.archived && (r.id === pid || r.id === srcId) && r.linkedChatV1 === true)
+    );
+  }
+
+  function linkedChatFollowUpBlockReason(sessionId) {
+    const sid = String(sessionId || '').trim();
+    if (!isAnswerOnlyLinkedChat(sid)) return '';
+    if (!hasLinkedChatCapabilityForExisting(sid)) {
+      return 'Update THEO Hub on this computer to continue this linked chat. Answer-only mode is unavailable on the connected Hub.';
+    }
+    if (!resolveOwningDeviceForSession(sid)) {
+      return 'Connect to the computer that owns this linked chat before sending a follow-up.';
+    }
+    return '';
+  }
+
+  function noteConfirmedLinkedChatSession(sessionId, sourceId = '', parentId = '', deviceId = '') {
+    const sid = String(sessionId || '').trim();
+    if (!sid) return;
+    const cleanSrc = String(sourceId || '').trim();
+    const cleanParent = String(parentId || '').trim();
+    const cleanDev = String(deviceId || '').trim();
+    if (!S.threadsCache[sid]) {
+      S.threadsCache[sid] = { id: sid, messages: [] };
+    }
+    S.threadsCache[sid].linkedMode = 'chat';
+    S.threadsCache[sid].linkedChatV1 = true;
+    if (cleanSrc) S.threadsCache[sid].linkedSourceId = cleanSrc;
+    if (cleanParent) S.threadsCache[sid].parentId = cleanParent;
+    if (cleanDev) S.threadsCache[sid].deviceId = cleanDev;
+    const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
+    if (row) {
+      row.linkedMode = 'chat';
+      row.linkedChatV1 = true;
+      if (cleanSrc) row.linkedSourceId = cleanSrc;
+      if (cleanDev && !row.deviceId) row.deviceId = cleanDev;
+    }
+  }
+
+  function resolveSessionShortLabel(id, rows) {
+    const clean = String(id || '').trim();
+    if (!clean) return '';
+    const hit = (Array.isArray(rows) ? rows : []).find((r) => r && r.id === clean) || null;
+    const raw = String(hit?.title || S.threadsCache?.[clean]?.title || '').trim();
+    if (!raw) return clean;
+    return typeof S.familyShortTitle === 'function' ? S.familyShortTitle(raw) || raw : raw.slice(0, 80);
+  }
+
+  function syncComposerLinkedModeStrip() {
+    const strip = S.$('composer-linked-mode');
+    if (!strip) return;
+    if (S.isPinLocked?.()) {
+      strip.hidden = true;
+      strip.innerHTML = '';
+      lastLinkedModeStripSig = '';
+      return;
+    }
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const inNew = Boolean(S.isNewSessionMode?.());
+    const curDraftKey = currentComposerDraftKey();
+    const rejText =
+      lastLinkedChatRejection && lastLinkedChatRejection.key === curDraftKey
+        ? String(lastLinkedChatRejection.message || '').trim()
+        : '';
+
+    if (inNew) {
+      const planState = resolveLinkedPlanState(
+        S.prefs.newSessionParentId,
+        S.prefs.newSessionSourceId,
+        S.prefs.newSessionLinkedMode,
+        rows
+      );
+      const { rootId, rootRow, sourceId, sourceRow, explicitMode, isPlanLink, hasCapability, blockReason } = planState;
+      if (!isPlanLink) {
+        strip.hidden = true;
+        strip.innerHTML = '';
+        strip.removeAttribute('data-tone');
+        strip.removeAttribute('data-linked-mode');
+        strip.removeAttribute('data-linked-source');
+        lastLinkedModeStripSig = '';
+        return;
+      }
+      const uiMode = explicitMode === 'worker' ? 'worker' : 'chat';
+      const sourceTitle = resolveSessionShortLabel(sourceId, rows) || 'Parent plan';
+      const rootTitle = resolveSessionShortLabel(rootId, rows) || 'Parent plan';
+      const inpVal = String(S.$('composer-input')?.value || '');
+      const exactVerify = isExactTheoVerifyWorkerPrompt(inpVal);
+      const hasStagedFileAtts = composerAttachments.some((a) => a && a.kind !== 'repo');
+      const planOwnerReview =
+        (typeof sourceRow?.planReview === 'string' && sourceRow.planReview.trim()) ||
+        (typeof rootRow?.planReview === 'string' && rootRow.planReview.trim()) ||
+        '';
+      let tone = '';
+      let copy = '';
+      if (rejText) {
+        tone = 'error';
+        copy = rejText;
+      } else if (rootRow?.archived) {
+        tone = 'warn';
+        copy = blockReason;
+      } else if (uiMode === 'chat' && exactVerify) {
+        copy = 'Exact worker verification command detected. Sends via the legacy worker route without chat fields.';
+      } else if (uiMode === 'chat' && !hasCapability) {
+        tone = 'warn';
+        copy = blockReason;
+      } else if (uiMode === 'chat' && hasStagedFileAtts) {
+        tone = 'warn';
+        copy = 'Linked chat supports Claude Code text questions only (no attachments). Remove attachments or switch to Planned worker.';
+      } else if (uiMode === 'chat') {
+        copy = 'Claude Code answers from this source using shared context (text questions only; no tools, worker launch, or attachments).';
+      } else {
+        const planNote = planOwnerReview ? ` ${planOwnerReview}.` : '';
+        copy = `Uses the verified worker flow (THEO verify worker <ID>) and parent receipt.${planNote} To revise or recheck the plan, open the parent.`;
+      }
+      const sig = `new|${rootId}|${sourceId}|${sourceTitle}|${rootTitle}|${uiMode}|${tone}|${copy}`;
+      strip.hidden = false;
+      strip.dataset.linkedMode = uiMode;
+      strip.dataset.linkedSource = sourceId;
+      if (tone) strip.dataset.tone = tone;
+      else strip.removeAttribute('data-tone');
+      if (sig === lastLinkedModeStripSig) return;
+      lastLinkedModeStripSig = sig;
+      const sourceHtml =
+        sourceId !== rootId
+          ? `Source: <strong data-linked-source-label>${S.esc(sourceTitle)}</strong> · Plan: <span data-linked-plan-label>${S.esc(rootTitle)}</span>`
+          : `Source: <strong data-linked-source-label>${S.esc(sourceTitle)}</strong>`;
+      strip.innerHTML = `
+        <div class="composer-linked-head">
+          <div class="composer-linked-modes" role="group" aria-label="Linked session mode">
+            <button type="button" class="composer-linked-mode-btn" data-linked-mode-pick="chat" aria-pressed="${uiMode === 'chat' ? 'true' : 'false'}">Linked chat</button>
+            <button type="button" class="composer-linked-mode-btn" data-linked-mode-pick="worker" aria-pressed="${uiMode === 'worker' ? 'true' : 'false'}">Planned worker</button>
+          </div>
+          <span class="composer-linked-source" data-linked-source-id="${S.esc(sourceId)}">${sourceHtml}</span>
+          <div class="composer-linked-actions">
+            <button type="button" class="composer-linked-act-btn" data-linked-change-source="1">Change source</button>
+            <button type="button" class="composer-linked-act-btn" data-linked-open-parent="${S.esc(rootId)}">Open parent</button>
+          </div>
+        </div>
+        <p class="composer-linked-copy"${tone ? ' role="status"' : ''}>${S.esc(copy)}</p>
+      `;
+      return;
+    }
+
+    const activeId = String(S.cleanTargetThreadId?.(S.prefs.selectedThreadId) || '').trim();
+    if (!activeId || !isAnswerOnlyLinkedChat(activeId)) {
+      strip.hidden = true;
+      strip.innerHTML = '';
+      strip.removeAttribute('data-tone');
+      strip.removeAttribute('data-linked-mode');
+      strip.removeAttribute('data-linked-source');
+      lastLinkedModeStripSig = '';
+      return;
+    }
+    const activeRow = rows.find((r) => r && r.id === activeId) || null;
+    const detail = S.threadsCache?.[activeId] || null;
+    const rootId = (activeRow && S.getEffectiveParentId?.(activeRow, rows)) || String(activeRow?.parentId || detail?.parentId || '').trim();
+    const sourceId = String(activeRow?.linkedSourceId || detail?.linkedSourceId || rootId || '').trim();
+    const sourceTitle = sourceId ? resolveSessionShortLabel(sourceId, rows) : '';
+    const rootTitle = rootId ? resolveSessionShortLabel(rootId, rows) : '';
+    const capable = !linkedChatFollowUpBlockReason(activeId);
+    const followBlockMsg = linkedChatFollowUpBlockReason(activeId);
+    const hasStagedFileAtts = composerAttachments.some((a) => a && a.kind !== 'repo');
+    const tone = rejText ? 'error' : !capable || hasStagedFileAtts ? 'warn' : '';
+    const copy = rejText
+      ? rejText
+      : !capable
+        ? followBlockMsg
+        : hasStagedFileAtts
+          ? 'Linked chat supports Claude Code text questions only (no attachments). Remove attachments before sending.'
+          : 'Claude Code answers from this source using shared context · answer-only session (no attachments).';
+    const sig = `existing|${activeId}|${rootId}|${sourceId}|${sourceTitle}|${rootTitle}|${tone}|${copy}`;
+    strip.hidden = false;
+    strip.dataset.linkedMode = 'chat';
+    strip.dataset.linkedSource = sourceId;
+    if (tone) strip.dataset.tone = tone;
+    else strip.removeAttribute('data-tone');
+    if (sig === lastLinkedModeStripSig) return;
+    lastLinkedModeStripSig = sig;
+    const sourceHtml = sourceId
+      ? rootId && sourceId !== rootId
+        ? `Source: <strong data-linked-source-label>${S.esc(sourceTitle)}</strong> · Plan: <span data-linked-plan-label>${S.esc(rootTitle)}</span>`
+        : `Source: <strong data-linked-source-label>${S.esc(sourceTitle)}</strong>`
+      : '';
+    strip.innerHTML = `
+      <div class="composer-linked-head">
+        <span class="composer-linked-badge" data-linked-active-mode="chat">Linked chat</span>
+        ${sourceHtml ? `<span class="composer-linked-source" data-linked-source-id="${S.esc(sourceId)}">${sourceHtml}</span>` : ''}
+        ${rootId ? `<div class="composer-linked-actions"><button type="button" class="composer-linked-act-btn" data-linked-open-parent="${S.esc(rootId)}">Open parent</button></div>` : ''}
+      </div>
+      <p class="composer-linked-copy"${tone ? ' role="status"' : ''}>${S.esc(copy)}</p>
+    `;
+  }
+
   function syncComposerPlanStrip() {
     const strip = S.$('composer-plan-strip');
     if (!strip) return;
@@ -15106,7 +15685,7 @@
 
   // The last "+ Phase N" press, so a second press inside the linked draft it opened keeps the session it came from.
   // It holds only while that draft is still the one in the box (its counter value has not moved since).
-  let lastPhaseHandoffPress = { rootId: '', fromSessionId: '', gen: -1 };
+  let lastPhaseHandoffPress = { rootId: '', fromSessionId: '', gen: -1, initialText: '' };
   // An IME composition (Android keyboards, predictive text, CJK input) is under way in the box: a fill waits for it.
   let composerImeComposing = false;
   document.addEventListener(
@@ -15162,6 +15741,8 @@
     planStripOpen = false;
     S.enterNewSessionMode(prov, {
       parentId: rootId,
+      sourceId: fromSessionId || rootId,
+      linkedMode: S.isPlanRootRow?.(ownerRow) || S.isPlanRootRow?.(planRow) ? 'worker' : '',
       groupId: ownerRow?.group || '',
       prefillPrompt: prefill
     });
@@ -15178,7 +15759,7 @@
     // that draft from here on raises the counter, and the fill then writes nothing.
     phaseHandoffGen += 1;
     const gen = phaseHandoffGen;
-    lastPhaseHandoffPress = { rootId, fromSessionId, gen };
+    lastPhaseHandoffPress = { rootId, fromSessionId, gen, initialText: prefill };
     const label = String(plan?.label || '').trim();
     const unit = phaseHandoffCanonId(unitId);
     // The host caps items at 24 and an older cached row may carry none: its next or current unit still counts.
@@ -17748,6 +18329,7 @@
       b.classList.toggle('active', b.dataset.compMode === S.prefs.composerMode);
     });
     updateComposerActionButton();
+    syncComposerLinkedModeStrip();
   }
 
   // A queued message that carried the account the owner picked for its chat and was cleared, not sent: the pick
@@ -17842,6 +18424,13 @@
         );
       }
     };
+    const steerChatBlock = linkedChatFollowUpBlockReason(sid);
+    if (steerChatBlock) {
+      holdPhoneSend(steerChatBlock);
+      return;
+    }
+    const steerAnswerOnly = isAnswerOnlyLinkedChat(sid);
+    const steerAnswerDevice = steerAnswerOnly ? resolveOwningDeviceForSession(sid) : '';
     if (row) delete row.queuedFollowUp;
     if (S.threadsCache[sid]) delete S.threadsCache[sid].queuedFollowUp;
     localQueuedFollowUpsBySession.set(sid, { cancelledAt: Date.now(), cancelledUntil: Date.now() + 6000 });
@@ -17856,6 +18445,7 @@
       steer: true,
       steerQueued: true,
       ...sendFields,
+      ...(steerAnswerOnly ? { linkedMode: 'chat', ...(steerAnswerDevice ? { targetDeviceId: steerAnswerDevice } : {}) } : {}),
       newSession: false
     });
     const out = res?.out || {};
@@ -17952,6 +18542,13 @@
       }));
     const requestMode = q.mode || composerRequestMode(provider, promptText);
 
+    const queuedChatBlock = linkedChatFollowUpBlockReason(sid);
+    if (queuedChatBlock) {
+      holdPhoneSend(queuedChatBlock);
+      return;
+    }
+    const queuedAnswerOnly = isAnswerOnlyLinkedChat(sid);
+    const queuedAnswerDevice = queuedAnswerOnly ? resolveOwningDeviceForSession(sid) : '';
     const res = await S.dispatchRemoteCommand({
       type: 'send',
       id: sid,
@@ -17959,6 +18556,7 @@
       provider,
       forceInterrupt: true,
       ...(requestMode ? { mode: requestMode } : {}),
+      ...(queuedAnswerOnly ? { linkedMode: 'chat', ...(queuedAnswerDevice ? { targetDeviceId: queuedAnswerDevice } : {}) } : {}),
       model: q.cliModel || q.model || modelCfg.cliModel,
       effort: q.effort || modelCfg.effort,
       displayModel: q.displayModel || q.model || modelCfg.displayLabel,
@@ -18725,17 +19323,20 @@
     }
     let result;
     if (receipt.state === 'done') {
-      if (receiptFailed(outcome)) {
-        const defaultErr = outcome?.accepted === false
-          ? 'The computer did not accept this prompt.'
-          : 'The computer could not start this prompt.';
+      const definitiveDoneRejection = Boolean(
+        outcome &&
+          outcome.ok === false &&
+          (outcome.blocked === 'linked_chat' || outcome.blocked === 'plan_verification')
+      );
+      if (definitiveDoneRejection) {
         result = {
-          ...(outcome || {}),
+          ...outcome,
           ok: false,
-          error: outcome?.error || outcome?.reason || receipt.error || defaultErr
+          noRetry: true,
+          error: outcome.error || outcome.reason || receipt.error || 'The computer did not accept this prompt.'
         };
       } else if (!isVerifiedStartResult(outcome)) {
-        result = { ok: false, blocked: 'delivery_unknown' };
+        result = { ok: false, noRetry: true, blocked: 'delivery_unknown' };
       } else {
         result = { ok: true, ...outcome };
       }
@@ -18860,6 +19461,24 @@
       // prompt keeps its saved copy and its place.
       const mine = [receipt, receipt?.result].every(r => !r?.draftId || r.draftId === (saved.originalDraftId || tid));
       if (mine && S.bindDraftThreadToRealSession(tid, real, thread.provider, { certain: true, cmdId }) !== false) {
+        const confirmedMode =
+          receipt?.linkedMode || receipt?.result?.linkedMode || receipt?.outcome?.linkedMode || '';
+        if (confirmedMode === 'chat') {
+          const confirmedSource = String(
+            receipt?.linkedSourceId ||
+              receipt?.result?.linkedSourceId ||
+              receipt?.outcome?.linkedSourceId ||
+              saved.linkedSourceId ||
+              saved.parentId ||
+              ''
+          ).trim();
+          noteConfirmedLinkedChatSession(
+            real,
+            confirmedSource,
+            saved.parentId || '',
+            saved.deviceId || saved.targetDeviceId || ''
+          );
+        }
         notePromptWorkingStart(real, cmdId, saved.message?.id || '');
         clearDelivery(tid, cmdId);
         clearDelivery(real, cmdId);
@@ -18905,10 +19524,18 @@
       const reason = receipt?.blocked === 'missing_provider'
         ? 'The computer could not load the available accounts. Check Accounts & Usage and try again.'
         : receipt?.error || receipt?.reason || receipt?.result?.error || receipt?.result?.reason || receipt?.outcome?.error || declined;
+      const blockedCode = String(
+        receipt?.blocked || receipt?.result?.blocked || receipt?.outcome?.blocked || ''
+      ).trim();
       const text = unconfirmed ? 'Delivery unconfirmed. Check the session before resending.' :
         (isNew ? 'Session could not start. ' : 'Message did not start. ') + reason;
       if (saved.state !== 'uncertain' || !unconfirmed) {
-        saveDelivery(tid, { ...saved, state: unconfirmed ? 'uncertain' : 'failed', text });
+        saveDelivery(tid, {
+          ...saved,
+          state: unconfirmed ? 'uncertain' : 'failed',
+          text,
+          ...(!unconfirmed && blockedCode ? { blocked: blockedCode, failureReason: reason } : {})
+        });
         renderChatView();
         S.showToast?.(text);
       }
@@ -19313,12 +19940,22 @@
           S.showToast('Finish or clear the current new draft before restoring this prompt.');
           return;
         }
-        if (!S.canStartProviderSession(thread.provider)) {
+        const restoreProv = S.canStartProviderSession(thread.provider)
+          ? thread.provider
+          : saved.linkedMode === 'chat'
+            ? S.resolveDefaultNewSessionProvider?.(true) || ''
+            : '';
+        if (!restoreProv || !S.canStartProviderSession(restoreProv)) {
           S.showToast('This provider is unavailable. Your prompt is saved.');
           return;
         }
-        S.enterNewSessionMode(thread.provider, { parentId: saved.parentId || '', groupId: saved.groupId || '',
-          repoPrefix: sanitizeSavedDraftRepoPrefix(saved.repoPrefix) });
+        S.enterNewSessionMode(restoreProv, {
+          parentId: saved.parentId || '',
+          sourceId: saved.linkedSourceId || saved.parentId || '',
+          ...(saved.linkedMode === 'chat' || saved.linkedMode === 'worker' ? { linkedMode: saved.linkedMode } : {}),
+          groupId: saved.groupId || '',
+          repoPrefix: sanitizeSavedDraftRepoPrefix(saved.repoPrefix)
+        });
         const device = saved.deviceId || saved.targetDeviceId;
         if (S.isPhoneHome?.() && device && !saved.parentId) {
           // Recover this draft's computer without changing the default for the next New.
@@ -19326,6 +19963,7 @@
           S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
         }
         S.newDraftModelOverride = sanitizeSavedDraftModelOverride(saved.modelOverride);
+        syncSavedNewDraftModelOverride();
       } else if (saved.pickedExistingAccountId) {
         const cfg = S.prefs.threadModelConfig?.[tid];
         if (cfg?.accountId === saved.pickedExistingAccountId && !cfg.accountPickedAt) {
@@ -19337,6 +19975,21 @@
       const missing = deliveryFiles.has(cmdId) ? [] : saved.reattach || [];
       mergeIntoComposerDraft(newDraft ? COMPOSER_DRAFT_NEW_KEY : tid,
         saved.rawText, atts);
+      if (saved.blocked === 'linked_chat' || saved.blocked === 'plan_verification') {
+        const curPlan = newDraft
+          ? resolveLinkedPlanState(
+              S.prefs.newSessionParentId,
+              S.prefs.newSessionSourceId,
+              S.prefs.newSessionLinkedMode
+            )
+          : null;
+        if (!curPlan || (!curPlan.invalidSourceReason && !curPlan.rootRow?.archived)) {
+          lastLinkedChatRejection = {
+            key: newDraft ? COMPOSER_DRAFT_NEW_KEY : tid,
+            message: String(saved.failureReason || saved.text || '').trim()
+          };
+        }
+      }
       if (missing.length) S.showToast('Reattach these files before sending: ' + missing.join(', '));
     }
     clearDelivery(tid, cmdId);
@@ -19381,7 +20034,8 @@
     if (draftId === id && S.pendingNewSessionBinds && !S.pendingNewSessionBinds.has(id)) {
       S.pendingNewSessionBinds.set(id, {
         draftThreadId: id, provider: thread.provider, targetDeviceId: saved.deviceId || saved.targetDeviceId || '',
-        cmdId: saved.cmdId, groupId: saved.groupId || '', parentId: saved.parentId || '', knownIds: new Set(),
+        cmdId: saved.cmdId, groupId: saved.groupId || '', parentId: saved.parentId || '',
+        linkedSourceId: saved.linkedSourceId || '', linkedMode: saved.linkedMode || '', knownIds: new Set(),
         accountChoice: S.accountStartChoice?.(thread.provider, saved.modelOverride?.accountId || '',
           saved.modelOverride, saved.rawText, saved.parentId),
         createdAt: saved.started
@@ -19511,6 +20165,16 @@
         S.prefs.selectedThreadId === '__new__' ||
         S.prefs.selectedThreadId === '__home__'
     );
+
+    if (!isNewPre) {
+      const followUpBlock = linkedChatFollowUpBlockReason(S.prefs.selectedThreadId);
+      if (followUpBlock) {
+        lastLinkedChatRejection = { key: draftOwnerKey, message: followUpBlock };
+        syncComposerLinkedModeStrip();
+        holdPhoneSend(followUpBlock);
+        return;
+      }
+    }
 
     if (!isNewPre && S.threadsCache[S.prefs.selectedThreadId]?.cloudSend?.message) {
       if (S.isPhoneHome?.()) {
@@ -19646,6 +20310,42 @@
       }
     }
 
+    let preWireLinkedMode = '';
+    let preWireLinkedSourceId = '';
+    let preWireLinkedDeviceId = '';
+    if (isNewPre && S.prefs.newSessionParentId) {
+      const preRows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+      const exactVerifyPre = isExactTheoVerifyWorkerPrompt(rawText);
+      const planState = resolveLinkedPlanState(
+        S.prefs.newSessionParentId,
+        S.prefs.newSessionSourceId,
+        S.prefs.newSessionLinkedMode,
+        preRows
+      );
+      if (planState.isPlanLink) {
+        if (planState.rootRow?.archived) {
+          lastLinkedChatRejection = { key: draftOwnerKey, message: planState.blockReason };
+          syncComposerLinkedModeStrip();
+          holdPhoneSend(planState.blockReason);
+          return;
+        }
+        if (!exactVerifyPre && planState.explicitMode !== 'worker') {
+          if (!planState.hasCapability || !planState.owningDeviceId) {
+            const blockMsg =
+              planState.blockReason ||
+              'Update THEO Hub on this computer to ask questions in Linked chat under a plan, or switch to Planned worker.';
+            lastLinkedChatRejection = { key: draftOwnerKey, message: blockMsg };
+            syncComposerLinkedModeStrip();
+            holdPhoneSend(blockMsg);
+            return;
+          }
+          preWireLinkedMode = 'chat';
+          preWireLinkedSourceId = planState.sourceId || planState.rootId;
+          preWireLinkedDeviceId = planState.owningDeviceId;
+        }
+      }
+    }
+
     const sentAttachments = [...composerAttachments];
     // The PC a new session of this send starts on, when one is chosen or needed (set where the draft is made).
     let newSessionStartDev = '';
@@ -19653,6 +20353,8 @@
     const prevComposerMode = S.prefs.composerMode;
     const prevNewSessionGroupId = S.prefs.newSessionGroupId;
     const prevNewSessionParentId = S.prefs.newSessionParentId;
+    const prevNewSessionSourceId = S.prefs.newSessionSourceId;
+    const prevNewSessionLinkedMode = S.prefs.newSessionLinkedMode;
     const prevComposerRepoPrefix = String(S.prefs.composerRepoPrefix || '').trim();
     const prevOpenEditorTabs = Array.isArray(S.prefs.openEditorTabs) ? [...S.prefs.openEditorTabs] : [];
     const prevNewDraftModelOverride = S.newDraftModelOverride ? { ...S.newDraftModelOverride } : null;
@@ -19768,6 +20470,8 @@
     // Steer (the Steer button or Ctrl+Enter): into the running turn now, on the run it already has. Nothing about the
     // session's next turn changes (its account pick, model, queued message), and the PC queues it instead when the run
     // cannot take it any more (theo-hub remote.js steerRunningSession).
+    const isAnswerOnlyFollowUp = Boolean(!isNew && targetId && isAnswerOnlyLinkedChat(targetId));
+    const answerOnlyFollowUpDeviceId = isAnswerOnlyFollowUp ? resolveOwningDeviceForSession(targetId) : '';
     const wantsSteer = Boolean(
       submitOpts?.steer && requestMode !== 'plan' && isRunningReply && !targetId.startsWith('draft-') && canSteerSession(targetId)
     );
@@ -19783,6 +20487,9 @@
         provider,
         steer: true,
         ...(requestMode ? { mode: requestMode } : {}),
+        ...(isAnswerOnlyFollowUp
+          ? { linkedMode: 'chat', ...(answerOnlyFollowUpDeviceId ? { targetDeviceId: answerOnlyFollowUpDeviceId } : {}) }
+          : {}),
         model: modelCfg.cliModel,
         effort: modelCfg.effort,
         displayModel: modelCfg.displayLabel,
@@ -19845,6 +20552,9 @@
         threadId: targetId,
         provider,
         ...(requestMode ? { mode: requestMode } : {}),
+        ...(isAnswerOnlyFollowUp
+          ? { linkedMode: 'chat', ...(answerOnlyFollowUpDeviceId ? { targetDeviceId: answerOnlyFollowUpDeviceId } : {}) }
+          : {}),
         model: modelCfg.cliModel,
         effort: modelCfg.effort,
         displayModel: modelCfg.displayLabel,
@@ -19961,10 +20671,20 @@
     const recovery = {
       cmdId, started: createdAt, state: 'sending', stage: 'saving', v: 1, text: 'Saving on this device.',
       // The PC a message to an existing session goes to (a new session's is set where its draft is made).
-      ...(!isNew && (activeRow?.deviceId || S.sessionStartDeviceOf?.(targetId))
-        ? { targetDeviceId: String(activeRow?.deviceId || S.sessionStartDeviceOf(targetId)) } : {}),
+      ...(isNew && preWireLinkedMode === 'chat' && preWireLinkedDeviceId
+        ? { targetDeviceId: preWireLinkedDeviceId }
+        : !isNew && (answerOnlyFollowUpDeviceId || activeRow?.deviceId || S.sessionStartDeviceOf?.(targetId))
+          ? { targetDeviceId: String(answerOnlyFollowUpDeviceId || activeRow?.deviceId || S.sessionStartDeviceOf(targetId)) }
+          : {}),
       rawText, ...(text !== rawText ? { sentPrompt: text } : {}), sentFileNames: fileRefs.map(f => f.name),
-      parentId: targetParentId, groupId: targetGroupId, repoPrefix: prevComposerRepoPrefix,
+      parentId: targetParentId,
+      ...(preWireLinkedSourceId ? { linkedSourceId: preWireLinkedSourceId } : {}),
+      ...(preWireLinkedMode
+        ? { linkedMode: preWireLinkedMode }
+        : prevNewSessionLinkedMode === 'worker'
+          ? { linkedMode: 'worker' }
+          : {}),
+      groupId: targetGroupId, repoPrefix: prevComposerRepoPrefix,
       pickedExistingAccountId, accountPickedAt: Number(existingModelCfg?.accountPickedAt || 0),
       modelOverride: sanitizeSavedDraftModelOverride(prevNewDraftModelOverride), refs: [...lightComposerAttachmentRefs(sentAttachments),
         ...fileRefs.filter(f => f.stagedFile).map(({ id, name, mime, size, kind, stagedFile }) =>
@@ -20065,6 +20785,8 @@
         accountChoice: S.accountStartChoice?.(provider, stagedAccountId, prevNewDraftModelOverride, rawText || text, targetParentId),
         groupId: targetGroupId,
         parentId: targetParentId,
+        linkedSourceId: preWireLinkedSourceId || '',
+        linkedMode: preWireLinkedMode || '',
         knownIds,
         createdAt: Date.now()
       };
@@ -20093,9 +20815,11 @@
       S.prefs.composerMode = 'reply';
       S.prefs.newSessionGroupId = '';
       S.prefs.newSessionParentId = '';
+      S.prefs.newSessionSourceId = '';
+      S.prefs.newSessionLinkedMode = '';
       S.activeOpusRouteWorkload = '';
       S.newDraftModelOverride = null;
-      splitNewPaneMeta = { parentId: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
+      splitNewPaneMeta = { parentId: '', sourceId: '', linkedMode: '', groupId: '', repoPrefix: '', repoKnown: false, modelOverride: null };
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       updateComposerModePills();
       renderChatView(true);
@@ -20288,8 +21012,15 @@
       threadId: targetId,
       draftThreadId: draftId || undefined,
       provider,
-      ...(phoneTarget ? {targetDeviceId: phoneTarget.deviceId, workspace: phoneTarget.workspace}
-        : isNew && newSessionStartDev && !S.LIVE_PROVIDERS.includes(provider) ? { targetDeviceId: newSessionStartDev } : {}),
+      ...(isNew && preWireLinkedMode === 'chat' && preWireLinkedDeviceId
+        ? { targetDeviceId: preWireLinkedDeviceId, ...(phoneTarget?.workspace ? { workspace: phoneTarget.workspace } : {}) }
+        : !isNew && isAnswerOnlyFollowUp && answerOnlyFollowUpDeviceId
+          ? { targetDeviceId: answerOnlyFollowUpDeviceId, ...(phoneTarget?.workspace ? { workspace: phoneTarget.workspace } : {}) }
+          : phoneTarget
+            ? { targetDeviceId: phoneTarget.deviceId, workspace: phoneTarget.workspace }
+            : isNew && newSessionStartDev && !S.LIVE_PROVIDERS.includes(provider)
+              ? { targetDeviceId: newSessionStartDev }
+              : {}),
       ...(submitOpts?.forceSend ? { forceInterrupt: true } : {}),
       ...(requestMode ? { mode: requestMode } : {}),
       model: modelCfg.cliModel,
@@ -20305,6 +21036,11 @@
       group: targetGroupId || undefined,
       groupName: targetGroupName || undefined,
       parentId: targetParentId || undefined,
+      ...(isNew && preWireLinkedMode === 'chat'
+        ? { linkedMode: 'chat', linkedSourceId: preWireLinkedSourceId || targetParentId || undefined }
+        : !isNew && isAnswerOnlyFollowUp
+          ? { linkedMode: 'chat' }
+          : {}),
       attachments: preparedFileAttachments,
       newSession: isNew
     };
@@ -20371,7 +21107,13 @@
       const draftOwnerNow = resolveComposerDraftKey(draftOwnerKey);
       if (isNew && draftId && !composerDraftAliases.has(draftId)) migrateComposerDraftKey(draftId, draftOwnerNow);
       if (draftOwnerNow === COMPOSER_DRAFT_NEW_KEY && (prevNewSessionParentId || prevNewSessionGroupId || prevComposerRepoPrefix)) {
-        setSavedNewDraftLinkMeta(prevNewSessionParentId, prevNewSessionGroupId, prevComposerRepoPrefix);
+        setSavedNewDraftLinkMeta(
+          prevNewSessionParentId,
+          prevNewSessionGroupId,
+          prevComposerRepoPrefix,
+          prevNewSessionSourceId,
+          prevNewSessionLinkedMode
+        );
       }
       mergeIntoComposerDraft(draftOwnerNow, rawText, sentAttachments, { restoredSelection });
       // The account picked for this chat goes with the resend: the message never ran.
@@ -20394,6 +21136,8 @@
         S.prefs.composerMode = prevComposerMode;
         S.prefs.newSessionGroupId = prevNewSessionGroupId;
         S.prefs.newSessionParentId = prevNewSessionParentId;
+        S.prefs.newSessionSourceId = prevNewSessionSourceId;
+        S.prefs.newSessionLinkedMode = prevNewSessionLinkedMode;
         S.prefs.composerRepoPrefix = prevComposerRepoPrefix;
         replaceSplitPaneThreadId(draftId, prevSelectedThreadId || '__new__');
         // Bound early to a run that then died before its first message: that id goes too (js/sidebar.js undoDraftBind).
@@ -20464,13 +21208,52 @@
       }
       const reason = res.error || res.reason || res.out?.error || res.out?.reason ||
         ((res.accepted === false || res.out?.accepted === false) ? 'The computer did not accept this prompt.' : 'Failed to send message');
+      const blocked = res.out?.blocked || res.blocked || '';
+      const isPlanOrLinkedChatFailure = Boolean(
+        blocked === 'linked_chat' ||
+          blocked === 'plan_verification' ||
+          preWireLinkedMode === 'chat' ||
+          isAnswerOnlyFollowUp
+      );
+      const hidePhoneRetryRemedy = Boolean(
+        isPlanOrLinkedChatFailure &&
+          (res.noRetry === true ||
+            res.out?.noRetry === true ||
+            blocked === 'linked_chat' ||
+            blocked === 'plan_verification')
+      );
+      if (isPlanOrLinkedChatFailure) {
+        lastLinkedChatRejection = { key: draftOwnerNow, message: reason };
+        syncComposerLinkedModeStrip();
+      }
       if (S.isPhoneHome() && draftOwnerNow === currentComposerDraftKey()) {
-        const blocked = res.out?.blocked || res.blocked || '';
-        const remedy = /pair|untrusted/.test(blocked) ? 'pair'
-          : /account|quota|sign_in/.test(blocked) ? 'account' : 'retry';
+        const remedy = /pair|untrusted/.test(blocked)
+          ? 'pair'
+          : /account|quota|sign_in/.test(blocked)
+            ? 'account'
+            : hidePhoneRetryRemedy
+              ? ''
+              : 'retry';
         holdPhoneSend(reason, remedy);
       } else S.showToast(reason);
       return;
+    }
+
+    lastLinkedChatRejection = null;
+    const confirmedOutMode = res?.out?.linkedMode || res?.linkedMode || '';
+    const confirmedOutSource = String(
+      res?.out?.linkedSourceId || res?.linkedSourceId || preWireLinkedSourceId || ''
+    ).trim();
+    const settledSessionId =
+      (draftId && S.realIdBoundFromDraft?.(draftId)) ||
+      String(res?.out?.threadId || res?.out?.id || targetId || '').trim();
+    if (confirmedOutMode === 'chat' && settledSessionId && !settledSessionId.startsWith('draft-new-')) {
+      noteConfirmedLinkedChatSession(
+        settledSessionId,
+        confirmedOutSource,
+        targetParentId,
+        preWireLinkedDeviceId || answerOnlyFollowUpDeviceId
+      );
     }
 
     const queued = res.mode === 'cloud' || res.mode === 'queued';
@@ -20509,7 +21292,22 @@
         S.showRenewalDecision?.(res.out);
         // The send's own answer names the session: a certain bind.
         S.bindDraftThreadToRealSession(draftId, returnedRealId, provider, { certain: true });
+        if (confirmedOutMode === 'chat') {
+          noteConfirmedLinkedChatSession(
+            returnedRealId,
+            confirmedOutSource || targetParentId,
+            targetParentId,
+            preWireLinkedDeviceId
+          );
+        }
         migratePromptWorkingStart(draftId, returnedRealId);
+      } else if (confirmedOutMode === 'chat') {
+        noteConfirmedLinkedChatSession(
+          draftId,
+          confirmedOutSource || targetParentId,
+          targetParentId,
+          preWireLinkedDeviceId
+        );
       }
     }
 
@@ -20870,6 +21668,8 @@
     S.prefs.composerMode = 'reply';
     S.prefs.newSessionGroupId = '';
     S.prefs.newSessionParentId = '';
+    S.prefs.newSessionSourceId = '';
+    S.prefs.newSessionLinkedMode = '';
     S.noteSplitActiveThreadSelected?.(sid);
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     S.switchTab?.('chat');
@@ -21033,6 +21833,8 @@
       S.prefs.composerMode = 'reply';
       S.prefs.newSessionGroupId = '';
       S.prefs.newSessionParentId = '';
+      S.prefs.newSessionSourceId = '';
+      S.prefs.newSessionLinkedMode = '';
       S.noteSplitActiveThreadSelected?.(sid);
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       S.markNotificationsCheckedForSession?.(sid);
@@ -21056,7 +21858,10 @@
       S.closeFloatingUiMenus?.();
       const rawTid = famUnlinkBtn.dataset.familyUnlink;
       if (rawTid === '__new__') {
+        clearLinkedChatRejection();
         S.prefs.newSessionParentId = '';
+        S.prefs.newSessionSourceId = '';
+        S.prefs.newSessionLinkedMode = '';
         clearSavedNewDraftLinkMeta({ keepGroup: true });
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
         renderChatView(true);
@@ -21101,6 +21906,17 @@
       e.stopPropagation();
       S.closeFloatingUiMenus?.();
       S.openNotifModal?.();
+      return true;
+    }
+    if (e.target.closest('#btn-chat-more-new-linked')) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.closeFloatingUiMenus?.();
+      const sid = S.cleanTargetThreadId?.(S.prefs.selectedThreadId);
+      if (sid && !S.isPinLocked?.()) {
+        const row = (S.appState?.rows || []).find((r) => r && r.id === sid);
+        S.openNewLinkedSession?.(sid, row?.provider || '');
+      }
       return true;
     }
     if (e.target.closest('#btn-chat-more-link')) {
@@ -21403,6 +22219,19 @@
     inFlightEditThreadIds.add(tid);
 
     try {
+      const editChatBlock = linkedChatFollowUpBlockReason(tid);
+      if (editChatBlock) {
+        if (activeUserTurnEdit) {
+          activeUserTurnEdit.draftText = nextText;
+          activeUserTurnEdit.submitting = false;
+        }
+        lastLinkedChatRejection = { key: resolveComposerDraftKey(composerDraftKeyFor(tid)), message: editChatBlock };
+        syncComposerLinkedModeStrip();
+        holdPhoneSend(editChatBlock);
+        return false;
+      }
+      const editAnswerOnly = isAnswerOnlyLinkedChat(tid);
+      const editAnswerDevice = editAnswerOnly ? resolveOwningDeviceForSession(tid) : '';
       const activeRow = (S.appState?.rows || []).find((r) => r && r.id === tid) || null;
       const threadObj = S.threadsCache[tid] || null;
       const provKey = S.liveProviderOf((threadObj?.provider || activeRow?.provider));
@@ -21539,6 +22368,9 @@
           turnOrdinal: savedEditState.turnOrdinal,
           expectedText: savedEditState.originalCleanText,
           prompt: nextText,
+          ...(editAnswerOnly
+            ? { linkedMode: 'chat', ...(editAnswerDevice ? { targetDeviceId: editAnswerDevice } : {}) }
+            : {}),
           preservedAttachmentBlock: savedEditState.rawAttachBlock || '',
           revertCode: Boolean(savedEditState.revertCode),
           model: modelCfg.cliModel,
@@ -21684,6 +22516,50 @@
           if (inp) inp.focus();
         }
         return;
+      }
+      const linkedStrip = ev.target?.closest?.('#composer-linked-mode');
+      if (linkedStrip) {
+        if (S.isPinLocked?.()) return;
+        const modeBtn = ev.target.closest('[data-linked-mode-pick]');
+        if (modeBtn) {
+          ev.preventDefault();
+          const picked = modeBtn.getAttribute('data-linked-mode-pick') === 'worker' ? 'worker' : 'chat';
+          if (S.isNewSessionMode?.() && S.prefs.newSessionParentId) {
+            S.prefs.newSessionLinkedMode = picked;
+            lastLinkedChatRejection = null;
+            phoneSendNote = null;
+            setSavedNewDraftLinkMeta(
+              S.prefs.newSessionParentId,
+              S.prefs.newSessionGroupId,
+              undefined,
+              S.prefs.newSessionSourceId || S.prefs.newSessionParentId,
+              picked
+            );
+            S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
+            syncComposerLinkedModeStrip();
+            renderPhoneSendNote();
+            S.renderIdeSidebar?.();
+          }
+          return;
+        }
+        if (ev.target.closest('[data-linked-change-source]')) {
+          ev.preventDefault();
+          if (S.isNewSessionMode?.()) {
+            S.openLinkParentModal?.('__new__');
+          }
+          return;
+        }
+        const openParentBtn = ev.target.closest('[data-linked-open-parent]');
+        if (openParentBtn) {
+          ev.preventDefault();
+          const pid = String(openParentBtn.getAttribute('data-linked-open-parent') || '').trim();
+          if (pid) {
+            flushComposerDraftSave();
+            if (S.isPhoneHome?.()) S.switchPhoneThread(pid);
+            else S.activateEditorTabById?.(pid);
+          }
+          return;
+        }
       }
       const planStrip = ev.target?.closest?.('#composer-plan-strip');
       if (planStrip) {
@@ -22146,7 +23022,11 @@
       el.style.height = 'auto';
       el.style.height = `${Math.min(132, el.scrollHeight)}px`;
       slashPopoverActiveIdx = 0;
-      if (!voiceProgrammaticInput) phoneSendNote = null; // an edited draft is a new attempt
+      if (!voiceProgrammaticInput) {
+        phoneSendNote = null; // an edited draft is a new attempt
+        if (lastLinkedChatRejection) lastLinkedChatRejection = null;
+      }
+      syncComposerLinkedModeStrip();
       updateComposerActionButton({ skipRecSync: true });
       updateComposerSlashPopover();
       scheduleComposerDraftSave();
@@ -22688,6 +23568,14 @@
     syncSavedNewDraftModelOverride,
     clearSavedNewDraftModelOverride,
     clearSavedNewDraftLinkMeta,
+    clearNewDraftBodyKeepLink,
+    stripAutomaticLinkedContextFromDraft,
+    hasProtectedNewDraftContent,
+    sharedNewDraftProvider,
+    clearLinkedChatRejection,
+    noteConfirmedLinkedChatSession,
+    syncComposerLinkedModeStrip,
+    isAnswerOnlyLinkedChat,
     getSavedNewDraftLinkMeta,
     parkLinkedDraft,
     resumeLinkedDraft,

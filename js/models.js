@@ -2662,6 +2662,7 @@
   function isReadOnlySessionRecord(record) {
     if (!record || typeof record !== 'object') return false;
     if (!S.isReadOnlyProvider(providerOfFeature(record.provider, 'open_session_and_draft'))) return false;
+    if (record.linkedMode === 'chat' && record.linkedChatV1 === true && record.readOnly !== true) return false;
     return record.readOnly !== false;
   }
   S.isReadOnlySessionRecord = isReadOnlySessionRecord;
@@ -6275,10 +6276,14 @@
         }
         if (S.prefs) {
           S.prefs.composerMode = S.newSessionModeOf(cleanTarget) || 'new-antigravity';
+          S.prefs.newDraftTabProv = cleanTarget;
+          S.clearLinkedChatRejection?.();
           S.saveJson?.(S.STORAGE_KEYS.PREFS, S.prefs);
           S.updateComposerModePills?.();
         }
         setSessionModelConfig({ provider: cleanTarget, persistProviderDefault: false });
+        S.renderIdeSidebar?.();
+        S.renderSessionsView?.();
       }
       if (modPop) {
         modPop.hidden = false;

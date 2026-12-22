@@ -2916,8 +2916,13 @@
               ranModelAt: _dropPrevRanAt,
               orchestratorModel: _dropPrevOrch,
               releaseContinuity: _dropPrevRc,
+              linkedChatV1: _dropPrevLinkedChatV1,
+              planReview: _dropPrevPlanReview,
               ...prevBase
             } = prev;
+            if (r.linkedChatV1 !== true && S.threadsCache?.[r.id]?.linkedChatV1) {
+              delete S.threadsCache[r.id].linkedChatV1;
+            }
             rowMap.set(
               r.id,
               applyRowReleaseContinuity(
@@ -5305,6 +5310,8 @@
           : Number(remoteThread._fetchedAt || existing?._fetchedAt || 0);
         S.threadsCache[tid] = {
           ...remoteThread,
+          ...(remoteThread.linkedMode === undefined && existing?.linkedMode ? { linkedMode: existing.linkedMode } : {}),
+          ...(remoteThread.linkedSourceId === undefined && existing?.linkedSourceId ? { linkedSourceId: existing.linkedSourceId } : {}),
           ...(existing?.cloudSend ? { cloudSend: existing.cloudSend } : {}),
           ...(fetchedAt > 0 ? { _fetchedAt: fetchedAt } : {}),
           messages: [...existing.messages]
@@ -5397,6 +5404,8 @@
           : remoteThread.title;
       S.threadsCache[tid] = {
         ...remoteThread,
+        ...(remoteThread.linkedMode === undefined && existing?.linkedMode ? { linkedMode: existing.linkedMode } : {}),
+        ...(remoteThread.linkedSourceId === undefined && existing?.linkedSourceId ? { linkedSourceId: existing.linkedSourceId } : {}),
         ...(existing?.cloudSend ? { cloudSend: existing.cloudSend } : {}),
         ...(preservedTitle ? { title: preservedTitle } : {}),
         ...(fetchedAt > 0 ? { _fetchedAt: fetchedAt } : {}),
@@ -7898,8 +7907,19 @@
       Boolean((typeof cmdObj.prompt === 'string' && cmdObj.prompt.trim()) ||
         (Array.isArray(cmdObj.attachments) && cmdObj.attachments.length)) &&
       Boolean(cmdObj.newSession || targetThreadId);
-    let resolvedTargetDevice =
-      cmdObj?.targetDeviceId !== undefined
+    const isLinkedChatCmd = cmdObj?.linkedMode === 'chat';
+    let resolvedTargetDevice = isLinkedChatCmd
+      ? cmdObj?.newSession
+        ? String(cmdObj?.targetDeviceId || '').trim()
+        : String(
+            cmdObj?.targetDeviceId ||
+              matchedRow?.deviceId ||
+              startedHereDev ||
+              S.threadsCache?.[targetThreadId]?.deviceId ||
+              lastRowDeviceIdById.get(targetThreadId) ||
+              ''
+          ).trim()
+      : cmdObj?.targetDeviceId !== undefined
         ? String(cmdObj.targetDeviceId || '').trim()
         : matchedRow?.deviceId
           ? String(matchedRow.deviceId).trim()
@@ -7908,12 +7928,23 @@
             : cmdObj?.newSession
               ? composerPrefDev || activeFilterDev || newSessionStartDevice()
               : activeFilterDev;
+    if (isLinkedChatCmd && !resolvedTargetDevice) {
+      return {
+        id: cmdObj?.cmdId || cmdObj?.id || `cmd-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`,
+        ok: false,
+        noRetry: true,
+        blocked: 'linked_chat',
+        error: 'Connect to the computer that owns this conversation before sending in Linked chat.'
+      };
+    }
     // The one PC a v1 send is offered to. Pinned here, before files are staged, so a tab switch or a fleet
     // update cannot retarget it. With no concrete PC the send is not offered as v1 at all.
     let deliveryDevice = '';
     if (receiptEligible) {
       const chosen = concreteDeliveryDevice(cmdObj.targetDeviceId);
-      if (cmdObj.newSession) {
+      if (isLinkedChatCmd) {
+        deliveryDevice = concreteDeliveryDevice(resolvedTargetDevice);
+      } else if (cmdObj.newSession) {
         // The owner's choice first, then the linked PC or the one on screen. The automatic pick applies to
         // the direct offer only: a queued copy keeps its original target, so any PC may still claim it.
         deliveryDevice = chosen || concreteDeliveryDevice(composerPrefDev) ||
@@ -7974,7 +8005,10 @@
     }
 
     const wireDevice = deliveryDevice || resolvedTargetDevice;
-    const targetsAnotherHost = Boolean(wireDevice && localWsDevice?.id && wireDevice !== localWsDevice.id);
+    const targetsAnotherHost = Boolean(
+      wireDevice &&
+        (isLinkedChatCmd ? !localWsDevice?.id || wireDevice !== localWsDevice.id : localWsDevice?.id && wireDevice !== localWsDevice.id)
+    );
     // The linked PC takes a v1 offer only when it is known to be the pinned PC. The relay delivers to the
     // pinned PC by id.
     const linkedIsPinned = wantsReceipt && localWsDevice?.id === deliveryDevice;
@@ -8047,6 +8081,15 @@
           if (out.ok === true && out.started !== false) {
             try { S.sendTimings?.noteStarted?.(cmd.id, routeTag); } catch {}
             return { ok: true, mode, id: cmd.id, out };
+          }
+          const doneFail =
+            out.ok === false && (out.blocked === 'linked_chat' || out.blocked === 'plan_verification')
+              ? unwrapTerminalHostFailure(out, mode)
+              : null;
+          if (doneFail) {
+            try { S.responseReporter?.outcome(cmd.id, 'failed'); } catch {}
+            try { S.sendTimings?.noteOutcome?.(cmd.id, 'failed'); } catch {}
+            return doneFail;
           }
           try { S.sendTimings?.noteOutcome?.(cmd.id, 'uncertain'); } catch {}
           return unconfirmedSend();
@@ -8136,9 +8179,9 @@
       }
     }
 
-    // 3. Direct Local HTTP Bridge (not for a live-only command meant for another PC: the bridge PC would have
-    // to pass it on, and it must never end up in a queue)
-    if (connMode === 'local' && localBridgeBase && !(cmdObj?.liveOnly && targetsAnotherHost)) {
+    // 3. Direct Local HTTP Bridge (not for a live-only or pinned linked-chat command meant for another PC: the bridge
+    // PC would have to pass it on, and it must never execute on an unintended host)
+    if (connMode === 'local' && localBridgeBase && !((cmdObj?.liveOnly || isLinkedChatCmd) && targetsAnotherHost)) {
       if (cancelled()) return stopped;
       // The bridge PC takes the v1 offer only for itself. A prompt it must pass on keeps the original request.
       const offered = linkedIsPinned;
@@ -10740,6 +10783,7 @@
     connectEdgeWs,
     connectLocalWs,
     dispatchRemoteCommand,
+    lastKnownDeviceOfRow: (tid) => String(lastRowDeviceIdById.get(String(tid || '').trim()) || '').trim(),
     readCloudSendResult,
     readDeliveryStatus,
     cancelDelivery,

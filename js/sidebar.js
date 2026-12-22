@@ -496,7 +496,7 @@
   function getLinkedNewDraftRenderSig() {
     const row = getLinkedNewDraftRow();
     if (!row) return '';
-    return `${row.parentId}|${row.provider}|${row.title}|${isNewSessionMode() ? 1 : 0}`;
+    return `${row.parentId}|${S.prefs?.newSessionSourceId || ''}|${S.prefs?.newSessionLinkedMode || ''}|${row.provider}|${row.title}|${isNewSessionMode() ? 1 : 0}`;
   }
 
   function openLinkedNewDraftRow(provHint = '') {
@@ -1102,7 +1102,9 @@
       lastReplyThreadId: clean,
       composerMode: 'reply',
       newSessionGroupId: '',
-      newSessionParentId: ''
+      newSessionParentId: '',
+      newSessionSourceId: '',
+      newSessionLinkedMode: ''
     });
     S.noteSplitActiveThreadSelected?.(clean);
     if (!opts.skipMru) noteActiveEditorTabMru(clean);
@@ -4019,6 +4021,10 @@
     const groups = sortGroupsByOrder(S.appState?.groups, S.prefs.groupOrder).filter((g) => g?.id);
     const currentGroup = groups.find((g) => g.id === r.group);
     const effParentId = getEffectiveParentId(r);
+    const rootForMenu = effParentId
+      ? (S.appState?.rows || []).find((x) => x && x.id === effParentId) || null
+      : r;
+    const allowChildNewLinked = Boolean(effParentId && (isPlanRootRow(rootForMenu) || isPlanRootRow(r)));
     const linkedKids = !r.archived ? getLinkedChildrenForParent(r.id) : [];
     let sheetHeadHtml = '';
     if (isPhoneSheet) {
@@ -4083,6 +4089,7 @@
           isSessionOpenTab(r) && command('close-tab', 'Close Tab', 'close')
         )}
         ${section(
+          !r.archived && effParentId && allowChildNewLinked && command('new-linked', 'New Linked Session', 'branchPlus', 'Alt+L'),
           !r.archived && (effParentId
             ? action('unlink-parent', 'Unlink', 'branchMinus')
             : command('new-linked', 'New Linked Session', 'branchPlus', 'Alt+L')),
@@ -4484,6 +4491,32 @@
     if (!target || target.archived) return '';
     const root = resolveRowCanonicalParentId(target, rowById);
     return root || clean;
+  }
+
+  function isPlanRootRow(row) {
+    if (!row || typeof row !== 'object') return false;
+    if (row.linkedChatV1 === true) return true;
+    return typeof row.planReview === 'string' && Boolean(row.planReview.trim());
+  }
+
+  function isPlanLinkedPair(rootRow, sourceRow = null) {
+    return Boolean(isPlanRootRow(rootRow) || isPlanRootRow(sourceRow));
+  }
+
+  function isClaudeSupportedOnOwningPc(rootRow, sourceRow = null) {
+    const owningDev = String(sourceRow?.deviceId || rootRow?.deviceId || S.appState?.device?.id || '').trim();
+    const ctx =
+      typeof S.getContextualProviders === 'function'
+        ? S.getContextualProviders({ surface: 'composer', ...(owningDev ? { deviceId: owningDev } : {}) })
+        : { providers: S.appState?.providers || null };
+    if (!ctx?.providers) return Boolean(!S.hasProvidersHydrated);
+    if (typeof S.stateCanStartProvider === 'function') {
+      return Boolean(S.stateCanStartProvider({ providers: ctx.providers }, 'claude'));
+    }
+    const raw = ctx.providers.claude;
+    if (!raw) return false;
+    const list = Array.isArray(raw.accounts) && raw.accounts.length ? raw.accounts : [raw];
+    return list.some((c) => Boolean(S.isSignedInQuotaCard?.(c)));
   }
 
   function getLinkedChildrenForParent(parentId, allRows = S.appState?.rows || []) {
@@ -4925,15 +4958,18 @@
     const targetRow = isNewDraftTarget ? null : rows.find((r) => r && r.id === sid) || null;
     const effParentId = isNewDraftTarget
       ? S.prefs.newSessionParentId
-        ? getEffectiveParentIdOrSelf(S.prefs.newSessionParentId, rows)
+        ? getEffectiveParentIdOrSelf(S.prefs.newSessionParentId, rows) || String(S.prefs.newSessionParentId || '').trim()
         : ''
       : targetRow
         ? getEffectiveParentId(targetRow, rows)
         : '';
+    const effSourceId = isNewDraftTarget
+      ? String(S.prefs.newSessionSourceId || '').trim() || effParentId
+      : '';
     const subEl = S.$('link-parent-modal-sub');
     if (subEl) {
       subEl.textContent = isNewDraftTarget
-        ? 'Select parent plan for this new session draft'
+        ? 'Select parent plan or context session for this draft'
         : targetRow
           ? `Select parent plan for "${getCanonicalSessionTitle(targetRow, 'Session').slice(0, 48)}"`
           : 'Choose a parent plan session';
@@ -4945,29 +4981,60 @@
       S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
         ? String(S.prefs.selectedDeviceFilter).trim()
         : '';
-    // Candidates: non-archived, non-draft, visible in current host/Desktop scope, not self, not a child (show roots cleanly).
+    // Candidates: non-archived, non-draft, visible in current host/Desktop scope, not self.
+    // For a new draft, also allow choosing a child session as the selected context source under its family root.
     const candidates = rows.filter((r) => {
       if (!r || !r.id || r.archived || r.draft || r.id === sid || String(r.id).startsWith('draft-')) return false;
       if (hideDesktop && S.isClaudeDesktopRow?.(r)) return false;
       if (devFilter && r.deviceId && r.deviceId !== devFilter) return false;
       const cp = resolveRowCanonicalParentId(r, rowById);
-      if (cp) return false;
+      if (cp) {
+        if (!isNewDraftTarget) return false;
+        const pRow = rowById.get(cp);
+        if (!pRow || pRow.archived) return false;
+      }
       if (!q) return true;
-      return `${getCanonicalSessionTitle(r, '')} ${getSafeSessionAliases(r).join(' ')} ${r.folder || ''}`.toLowerCase().includes(q);
+      const parentTitle = cp ? getCanonicalSessionTitle(rowById.get(cp), '') : '';
+      return [getCanonicalSessionTitle(r, ''), ...getSafeSessionAliases(r), r.folder, parentTitle].join(' ').toLowerCase().includes(q);
     });
     // Rank per Hard Rule 11: pinned / plan-owning / usage frequency + recency, never alphabetical.
-    const ranked = typeof S.rankByFreq === 'function'
-      ? S.rankByFreq(candidates, 'threads', (r) => r.id)
-      : [...candidates];
-    ranked.sort((a, b) => {
-      const aPlan = a.phasePlan ? 1 : 0;
-      const bPlan = b.phasePlan ? 1 : 0;
+    const rootCandidates = candidates.filter((r) => !resolveRowCanonicalParentId(r, rowById));
+    const childCandidates = isNewDraftTarget
+      ? candidates.filter((r) => Boolean(resolveRowCanonicalParentId(r, rowById)))
+      : [];
+    const rankedRoots = typeof S.rankByFreq === 'function'
+      ? S.rankByFreq(rootCandidates, 'threads', (r) => r.id)
+      : [...rootCandidates];
+    const hasFamilyPlan = (root) =>
+      isPlanRootRow(root) ||
+      Boolean(root.phasePlan) ||
+      childCandidates.some((k) => resolveRowCanonicalParentId(k, rowById) === root.id && (isPlanRootRow(k) || Boolean(k.phasePlan)));
+    rankedRoots.sort((a, b) => {
+      const aPlan = hasFamilyPlan(a) ? 1 : 0;
+      const bPlan = hasFamilyPlan(b) ? 1 : 0;
       if (aPlan !== bPlan) return bPlan - aPlan;
       const aPin = S.isRowPinned(a) ? 1 : 0;
       const bPin = S.isRowPinned(b) ? 1 : 0;
       if (aPin !== bPin) return bPin - aPin;
       return 0;
     });
+    const ranked = [];
+    const placedIds = new Set();
+    for (const root of rankedRoots) {
+      ranked.push(root);
+      placedIds.add(root.id);
+      if (childCandidates.length) {
+        for (const kid of childCandidates) {
+          if (resolveRowCanonicalParentId(kid, rowById) === root.id && !placedIds.has(kid.id)) {
+            ranked.push(kid);
+            placedIds.add(kid.id);
+          }
+        }
+      }
+    }
+    for (const kid of childCandidates) {
+      if (!placedIds.has(kid.id)) ranked.push(kid);
+    }
 
     const unlinkHtml = effParentId
       ? `<button type="button" class="link-parent-item is-unlink" data-link-parent-pick="" role="option" aria-selected="false">
@@ -4975,14 +5042,21 @@
         </button>`
       : '';
     const rowsHtml = ranked
-      .slice(0, 40)
+      .slice(0, 60)
       .map((r) => {
-        const isCurrent = r.id === effParentId;
+        const cp = resolveRowCanonicalParentId(r, rowById);
+        const parentRow = cp ? rowById.get(cp) : null;
+        const isCurrent = isNewDraftTarget ? r.id === (effSourceId || effParentId) : r.id === effParentId;
         const provKey = S.providerOfFeature(r.provider, 'provider_ui_label');
-        const kidCount = getLinkedChildrenForParent(r.id, rows).length;
-        const planTag = r.phasePlan ? `${r.phasePlan.label || 'Plan'} ${r.phasePlan.finished || 0}/${r.phasePlan.total || 0}` : '';
-        const metaParts = [r.folder || '', planTag, kidCount > 0 ? `${kidCount} linked` : ''].filter(Boolean);
-        return `<button type="button" class="link-parent-item${isCurrent ? ' is-current' : ''}" data-link-parent-pick="${S.esc(r.id)}" role="option" aria-selected="${isCurrent ? 'true' : 'false'}">
+        const kidCount = cp ? 0 : getLinkedChildrenForParent(r.id, rows).length;
+        const planTag = r.phasePlan
+          ? `${r.phasePlan.label || 'Plan'} ${r.phasePlan.finished || 0}/${r.phasePlan.total || 0}`
+          : isPlanRootRow(r)
+            ? 'Checked plan'
+            : '';
+        const childPrefix = parentRow ? `↳ ${getCanonicalSessionTitle(parentRow, 'Plan').slice(0, 32)}` : '';
+        const metaParts = [childPrefix, r.folder || '', planTag, kidCount > 0 ? `${kidCount} linked` : ''].filter(Boolean);
+        return `<button type="button" class="link-parent-item${isCurrent ? ' is-current' : ''}${cp ? ' is-child-source' : ''}" data-link-parent-pick="${S.esc(r.id)}" role="option" aria-selected="${isCurrent ? 'true' : 'false'}">
           <span class="prov-glyph">${S.PROVIDER_ICONS[provKey]}</span>
           <span class="link-parent-item-main">
             <strong dir="auto">${S.esc(getCanonicalSessionTitle(r, 'Untitled Session'))}</strong>
@@ -6442,7 +6516,16 @@
     S.hideIdeMicroTip?.();
     const hoverCard = S.$('ide-hover-card');
     if (hoverCard) hoverCard.hidden = true;
-    if (S.resumeLinkedDraft(rootId)) return true;
+    S.clearLinkedChatRejection?.();
+    S.flushComposerDraftSave?.();
+    const savedMeta = S.getSavedNewDraftLinkMeta?.() || null;
+    const curLinkedRoot = String(
+      (isNewSessionMode() ? S.prefs.newSessionParentId : savedMeta?.parentId) || ''
+    ).trim();
+    if (curLinkedRoot && curLinkedRoot !== rootId) {
+      S.parkLinkedDraft?.(curLinkedRoot);
+    }
+    if (S.resumeLinkedDraft(rootId, sid)) return true;
     const safeTitle =
       (familyShortTitle(rootRow?.title || '') || '')
         .replace(/`/g, '')
@@ -6456,15 +6539,83 @@
     const tappedProv = rRow?.provider || fallbackProv || '';
     const startsHere = (row, p) =>
       S.isReadOnlyProvider(p) && Boolean(row) && !S.isReadOnlySessionRecord(row) && Boolean(S.canStartProviderSession?.(p));
-    const prov = !S.isReadOnlyProvider(rootProv) || startsHere(rootRow, rootProv)
-      ? rootProv
-      : tappedProv && (startsHere(rRow, tappedProv) || (!S.isReadOnlyProvider(tappedProv) && S.liveProviderOf(tappedProv) !== S.REFUSED_PROVIDER))
-        ? tappedProv
-        : 'claude';
-    enterNewSessionMode(prov, {
+    const tappedRunnable = Boolean(
+      tappedProv &&
+        (startsHere(rRow, tappedProv) ||
+          (!S.isReadOnlyProvider(tappedProv) && S.liveProviderOf(tappedProv) !== S.REFUSED_PROVIDER))
+    );
+    const prov = sid !== rootId && tappedRunnable
+      ? tappedProv
+      : !S.isReadOnlyProvider(rootProv) || startsHere(rootRow, rootProv)
+        ? rootProv
+        : tappedRunnable
+          ? tappedProv
+          : 'claude';
+    const sameRootExisting = Boolean(curLinkedRoot && curLinkedRoot === rootId);
+    const hasExplicitLiveOverride = Boolean(
+      isNewSessionMode() && S.newDraftModelOverride && !S.newDraftModelOverride.autoPrestaged
+    );
+    const hasExplicitSavedOverride = Boolean(
+      hasExplicitLiveOverride || (savedMeta?.modelOverride && !savedMeta.modelOverride.autoPrestaged)
+    );
+    const hasUserContent = Boolean(
+      sameRootExisting && (S.hasProtectedNewDraftContent?.(rootId) || hasExplicitSavedOverride)
+    );
+    const hasUnlinkedUserContent = Boolean(
+      !curLinkedRoot && (S.hasProtectedNewDraftContent?.('') || hasExplicitSavedOverride)
+    );
+    const effectiveSourceId = hasUserContent
+      ? String((isNewSessionMode() ? S.prefs.newSessionSourceId : savedMeta?.sourceId) || sid || rootId).trim()
+      : sid;
+    const effectiveSourceRow = rows.find((x) => x && x.id === effectiveSourceId) || rRow;
+    const existingMode = sameRootExisting
+      ? String((isNewSessionMode() ? S.prefs.newSessionLinkedMode : savedMeta?.linkedMode) || '').trim()
+      : '';
+    const hasExplicitSavedMode = existingMode === 'chat' || existingMode === 'worker';
+    const planLink = isPlanLinkedPair(rootRow, effectiveSourceRow) || hasExplicitSavedMode;
+    const nextPlanMode = existingMode === 'worker' ? 'worker' : 'chat';
+    const keptSavedProv =
+      hasUserContent || hasUnlinkedUserContent
+        ? (isNewSessionMode() ? S.newSessionProviderOfMode(S.prefs.composerMode) : '') ||
+          S.newDraftModelOverride?.provider ||
+          savedMeta?.modelOverride?.provider ||
+          S.sharedNewDraftProvider?.() ||
+          S.prefs.newDraftTabProv ||
+          ''
+        : '';
+    const preselectClaudeForFreshPlanChat = Boolean(
+      planLink &&
+        nextPlanMode === 'chat' &&
+        !hasUserContent &&
+        !hasUnlinkedUserContent &&
+        isClaudeSupportedOnOwningPc(rootRow, effectiveSourceRow)
+    );
+    const effectiveProv = preselectClaudeForFreshPlanChat
+      ? 'claude'
+      : (keptSavedProv && S.sessionProviderOf(keptSavedProv) !== S.REFUSED_PROVIDER ? keptSavedProv : '') || prov;
+    if (planLink) {
+      enterNewSessionMode(effectiveProv, {
+        parentId: rootId,
+        sourceId: effectiveSourceId,
+        linkedMode: nextPlanMode,
+        groupId: (hasUserContent && savedMeta?.groupId) || rootRow?.group || '',
+        preserveDraftContent: hasUserContent || hasUnlinkedUserContent,
+        stripAutoContext: true
+      });
+      return true;
+    }
+    enterNewSessionMode(effectiveProv, {
       parentId: rootId,
-      groupId: rootRow?.group || '',
-      prefillPrompt: `Context: [Plan: ${safeTitle}](conversation://${rootId})\n\n`
+      sourceId: effectiveSourceId,
+      linkedMode: '',
+      groupId: (hasUserContent && savedMeta?.groupId) || rootRow?.group || '',
+      preserveDraftContent: hasUserContent || hasUnlinkedUserContent,
+      ...(hasUserContent
+        ? {}
+        : {
+            prefillPrompt: `Context: [Plan: ${safeTitle}](conversation://${rootId})\n\n`,
+            ...(hasUnlinkedUserContent ? { replacePrefill: false, prefillPosition: 'prefix' } : {})
+          })
     });
     return true;
   }
@@ -6499,8 +6650,11 @@
       const pid = linkPickBtn.getAttribute('data-link-parent-pick') || '';
       closeLinkParentModal();
       if (sid === '__new__') {
+        S.clearLinkedChatRejection?.();
         if (!pid) {
           S.prefs.newSessionParentId = '';
+          S.prefs.newSessionSourceId = '';
+          S.prefs.newSessionLinkedMode = '';
           S.clearSavedNewDraftLinkMeta?.({ keepGroup: true });
           S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
           S.renderChatView?.(true);
@@ -6510,19 +6664,71 @@
           return true;
         }
         const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+        const pickedRow = rows.find((r) => r && r.id === pid && !r.archived) || null;
         const rootId = getEffectiveParentIdOrSelf(pid, rows) || pid;
         const rootRow = rows.find((r) => r && r.id === rootId && !r.archived) || null;
         if (!rootRow) {
           S.showToast?.('Move the parent session to recent before linking');
           return true;
         }
+        const sourceId = pickedRow ? pickedRow.id : rootId;
+        const hadExistingLinkBefore = Boolean(String(S.prefs.newSessionParentId || '').trim());
+        const savedDraftMetaForPick = S.getSavedNewDraftLinkMeta?.() || null;
+        const hasExplicitDraftChoice = Boolean(
+          (S.newDraftModelOverride && !S.newDraftModelOverride.autoPrestaged) ||
+            (savedDraftMetaForPick?.modelOverride && !savedDraftMetaForPick.modelOverride.autoPrestaged)
+        );
+        const isGenuinelyFreshUnlinkedDraft = Boolean(
+          !hadExistingLinkBefore &&
+            !hasExplicitDraftChoice &&
+            !S.hasProtectedNewDraftContent?.('*')
+        );
+        const prevSameRootMode =
+          S.prefs.newSessionParentId === rootId &&
+          (S.prefs.newSessionLinkedMode === 'chat' || S.prefs.newSessionLinkedMode === 'worker')
+            ? S.prefs.newSessionLinkedMode
+            : '';
+        const planLink = isPlanLinkedPair(rootRow, pickedRow) || Boolean(prevSameRootMode);
+        const keepWorker = Boolean(planLink && prevSameRootMode === 'worker');
+        const nextLinkedMode = planLink ? (keepWorker ? 'worker' : 'chat') : '';
+        if (
+          isGenuinelyFreshUnlinkedDraft &&
+          nextLinkedMode === 'chat' &&
+          isClaudeSupportedOnOwningPc(rootRow, pickedRow)
+        ) {
+          const claudeMode = S.newSessionModeOf('claude');
+          if (claudeMode && S.prefs.composerMode !== claudeMode) {
+            S.prefs.composerMode = claudeMode;
+            S.newDraftModelOverride = null;
+            S.syncSavedNewDraftModelOverride?.();
+            S.updateComposerModePills?.();
+          }
+        }
         const nextGroup = String(rootRow.group || '').trim();
         const gKey = nextGroup || 'ungrouped';
         S.prefs.newSessionParentId = rootId;
+        S.prefs.newSessionSourceId = sourceId;
+        S.prefs.newSessionLinkedMode = nextLinkedMode;
         S.prefs.newSessionGroupId = nextGroup;
         S.prefs.newDraftTabClosed = false;
         S.prefs.newDraftTabProv = S.newSessionProviderOfMode(S.prefs.composerMode) || S.SESSION_PROVIDERS[0];
-        S.setSavedNewDraftLinkMeta?.(rootId, nextGroup);
+        S.setSavedNewDraftLinkMeta?.(rootId, nextGroup, undefined, sourceId, nextLinkedMode);
+        if (planLink) {
+          S.stripAutomaticLinkedContextFromDraft?.();
+        } else {
+          S.stripAutomaticLinkedContextFromDraft?.();
+          if (!S.hasProtectedNewDraftContent?.('*')) {
+            const safeRootTitle =
+              (familyShortTitle(rootRow.title || '') || '')
+                .replace(/`/g, '')
+                .replace(/\s+/g, ' ')
+                .trim() || 'Parent Plan';
+            const prefilled = S.insertComposerPrefill?.(`Context: [Plan: ${safeRootTitle}](conversation://${rootId})\n\n`, {
+              position: 'prefix'
+            });
+            prefilled?.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }
         if (!S.prefs.collapsedSessionGroups || typeof S.prefs.collapsedSessionGroups !== 'object') {
           S.prefs.collapsedSessionGroups = {};
         }
@@ -6543,7 +6749,8 @@
             block: 'nearest'
           });
         }
-        S.showToast?.(`Linked draft under ${String(rootRow.title || 'plan').slice(0, 32)}`);
+        const chosenTitle = String((pickedRow || rootRow).title || 'plan').slice(0, 32);
+        S.showToast?.(`Linked draft under ${chosenTitle}`);
         return true;
       }
       if (sid) setSessionParent(sid, pid).catch(() => {});
@@ -7576,6 +7783,13 @@
         ${
           isOpenTab
             ? `<button type="button" class="ide-row-act close-tab is-extra" data-dp-key="act:close" data-close-editor-tab="${S.esc(r.id)}" data-micro-tip="Close open tab" aria-label="Close open tab">${S.UI_ICONS.close}</button>`
+            : ''
+        }
+        ${
+          !isArc &&
+          (subMeta?.isSubRow || subMeta?.orphanParentTitle) &&
+          (isPlanRootRow((S.appState?.rows || []).find((x) => x && x.id === subMeta?.parentId)) || isPlanRootRow(r))
+            ? `<button type="button" class="ide-row-act is-extra" data-dp-key="act:sub-new-linked" data-sess-act="new-linked" data-id="${S.esc(r.id)}" data-micro-tip="New linked session (Alt+L)" aria-label="New linked session">${S.UI_ICONS.branchPlus}</button>`
             : ''
         }
         ${
@@ -10290,26 +10504,43 @@
       return validGroupIds ? (validGroupIds.has(clean) ? clean : '') : clean;
     };
     const savedDraftMeta = !wasNewMode ? S.getSavedNewDraftLinkMeta?.() : null;
+    const preExistingModelOverride = wasNewMode
+      ? S.newDraftModelOverride
+        ? { ...S.newDraftModelOverride }
+        : S.getSavedNewDraftLinkMeta?.()?.modelOverride || null
+      : savedDraftMeta?.modelOverride || S.getSavedNewDraftLinkMeta?.()?.modelOverride || null;
     const savedNewLink = !wasNewMode && !explicitClearParent && opts.parentId === undefined
       ? savedDraftMeta
       : null;
     const restoredParentRaw =
       savedNewLink?.hasContent && savedNewLink?.parentId
-        ? getEffectiveParentIdOrSelf(savedNewLink.parentId)
+        ? getEffectiveParentIdOrSelf(savedNewLink.parentId) || String(savedNewLink.parentId).trim()
         : '';
-    const restoredParentArchived = Boolean(
-      restoredParentRaw && (S.appState?.rows || []).some((r) => r && r.id === restoredParentRaw && r.archived)
+    const restoredParentRow = restoredParentRaw
+      ? (S.appState?.rows || []).find((r) => r && r.id === restoredParentRaw) || null
+      : null;
+    const restoredSourceRaw =
+      savedNewLink?.hasContent && savedNewLink?.sourceId ? String(savedNewLink.sourceId).trim() : '';
+    const restoredSourceRow = restoredSourceRaw
+      ? (S.appState?.rows || []).find((r) => r && r.id === restoredSourceRaw) || null
+      : null;
+    const restoredParentArchived = Boolean(restoredParentRow?.archived);
+    const keepArchivedPlanParent = Boolean(
+      restoredParentArchived &&
+        (savedNewLink?.linkedMode || isPlanRootRow(restoredParentRow) || isPlanRootRow(restoredSourceRow))
     );
     const nextParentId =
       opts.parentId !== undefined
         ? opts.parentId
-          ? getEffectiveParentIdOrSelf(opts.parentId)
+          ? getEffectiveParentIdOrSelf(opts.parentId) || String(opts.parentId).trim()
           : ''
         : explicitClearParent
           ? ''
           : wasNewMode
-            ? getEffectiveParentIdOrSelf(S.prefs.newSessionParentId)
-            : restoredParentArchived
+            ? S.prefs.newSessionParentId
+              ? getEffectiveParentIdOrSelf(S.prefs.newSessionParentId) || String(S.prefs.newSessionParentId).trim()
+              : ''
+            : restoredParentArchived && !keepArchivedPlanParent
               ? ''
               : restoredParentRaw;
     const prevNewParentId = String(S.prefs.newSessionParentId || '').trim();
@@ -10323,22 +10554,16 @@
       S.activeOpusRouteWorkload = '';
       const canPreserveDraftMod =
         !explicitClearParent &&
-        opts.parentId === undefined &&
-        !opts.prefillPrompt &&
+        (Boolean(opts.preserveDraftContent) || (opts.parentId === undefined && !opts.prefillPrompt)) &&
         !wasOpusRoute;
-      const savedOv = savedNewLink?.hasContent ? savedNewLink.modelOverride : null;
-      const sameProvFallback = S.getSavedNewDraftLinkMeta?.()?.modelOverride;
-      const restoreSavedMod = canPreserveDraftMod
-        ? wasNewMode
-          ? S.newDraftModelOverride?.provider === prov
-            ? { ...S.newDraftModelOverride }
-            : sameProvFallback?.provider === prov
-              ? { ...sameProvFallback }
-              : null
-          : savedOv?.provider === prov
-            ? { ...savedOv }
+      const candidateOv = canPreserveDraftMod
+        ? opts.preserveDraftContent || wasNewMode
+          ? preExistingModelOverride
+          : savedNewLink?.hasContent
+            ? savedNewLink.modelOverride
             : null
         : null;
+      const restoreSavedMod = candidateOv && candidateOv.provider === prov ? { ...candidateOv } : null;
       if (restoreSavedMod && restoreSavedMod.autoPrestaged) {
         delete restoreSavedMod.accountId;
         delete restoreSavedMod.ownFolder;
@@ -10367,6 +10592,38 @@
     const parentRow = nextParentId
       ? (S.appState?.rows || []).find((r) => r && r.id === nextParentId) || null
       : null;
+    const resolveSourceForParent = (candidateSource) => {
+      const cleanSrc = String(candidateSource || '').trim();
+      if (!nextParentId) return '';
+      return cleanSrc || nextParentId;
+    };
+    const nextSourceId = !nextParentId
+      ? ''
+      : opts.sourceId !== undefined
+        ? resolveSourceForParent(opts.sourceId)
+        : wasNewMode && prevNewParentId === nextParentId
+          ? resolveSourceForParent(S.prefs.newSessionSourceId)
+          : resolveSourceForParent(savedNewLink?.sourceId);
+    const sourceRow = nextSourceId
+      ? (S.appState?.rows || []).find((r) => r && r.id === nextSourceId) || null
+      : null;
+    const linkIsPlan = isPlanLinkedPair(parentRow, sourceRow);
+    const rawLinkedMode = !nextParentId
+      ? ''
+      : opts.linkedMode !== undefined
+        ? String(opts.linkedMode || '').trim()
+        : wasNewMode && prevNewParentId === nextParentId
+          ? String(S.prefs.newSessionLinkedMode || '').trim()
+          : String(savedNewLink?.linkedMode || '').trim();
+    const nextLinkedMode = !nextParentId
+      ? ''
+      : linkIsPlan
+        ? rawLinkedMode === 'worker'
+          ? 'worker'
+          : 'chat'
+        : rawLinkedMode === 'chat' || rawLinkedMode === 'worker'
+          ? rawLinkedMode
+          : '';
     const nextGroupId =
       opts.groupId !== undefined
         ? validateExplicitGroup(opts.groupId)
@@ -10374,7 +10631,7 @@
           ? validateExplicitGroup(S.prefs.newSessionGroupId)
           : savedNewLink?.hasContent && savedNewLink?.groupId && !restoredParentArchived
             ? validateExplicitGroup(savedNewLink.groupId)
-            : nextParentId && parentRow?.group
+            : nextParentId && parentRow?.group && !parentRow.archived
               ? validateExplicitGroup(parentRow.group)
               : resolveCurrentActiveSessionGroupId();
     if (
@@ -10390,11 +10647,18 @@
     S.prefs.selectedThreadId = '__new__';
     S.prefs.newSessionGroupId = nextGroupId;
     S.prefs.newSessionParentId = nextParentId;
+    S.prefs.newSessionSourceId = nextSourceId;
+    S.prefs.newSessionLinkedMode = nextLinkedMode;
     S.prefs.newDraftTabProv = prov;
     S.prefs.newDraftTabClosed = false;
-    S.noteSplitEnteredNewSessionMode?.(nextMode, opts);
+    S.noteSplitEnteredNewSessionMode?.(nextMode, {
+      ...opts,
+      parentId: nextParentId,
+      sourceId: nextSourceId,
+      linkedMode: nextLinkedMode
+    });
     if (nextParentId || nextGroupId) {
-      S.setSavedNewDraftLinkMeta?.(nextParentId, nextGroupId);
+      S.setSavedNewDraftLinkMeta?.(nextParentId, nextGroupId, undefined, nextSourceId, nextLinkedMode);
     } else if (explicitClearParent) {
       S.clearSavedNewDraftLinkMeta?.();
     }
@@ -10416,7 +10680,7 @@
     if (opts.repoPrefix !== undefined) {
       S.prefs.composerRepoPrefix = opts.repoPrefix;
       S.syncSavedNewDraftRepoPrefix?.();
-    } else if (!wasNewMode && !opts.prefillPrompt && savedDraftMeta?.hasContent) {
+    } else if ((!wasNewMode || opts.preserveDraftContent) && !opts.prefillPrompt && savedDraftMeta?.hasContent) {
       if (savedDraftMeta.repoKnown) {
         S.prefs.composerRepoPrefix = savedDraftMeta.repoPrefix || '';
         S.syncSavedNewDraftRepoPrefix?.();
@@ -10430,10 +10694,15 @@
     S.switchTab('chat');
     S.updateComposerModePills();
     S.renderChatView(true);
-    if (opts.prefillPrompt) {
+    if (opts.clearPrefillForPlan || opts.stripAutoContext) {
+      S.stripAutomaticLinkedContextFromDraft?.();
+    } else if (opts.prefillPrompt) {
       const inpEl = S.$('composer-input');
       if (inpEl && opts.replacePrefill !== false) inpEl.value = '';
-      const prefilled = S.insertComposerPrefill?.(opts.prefillPrompt);
+      const prefilled = S.insertComposerPrefill?.(
+        opts.prefillPrompt,
+        opts.prefillPosition ? { position: opts.prefillPosition } : undefined
+      );
       prefilled?.dispatchEvent(new Event('input', { bubbles: true }));
       S.flushComposerDraftSave?.();
     }
@@ -10506,6 +10775,8 @@
       composerMode: 'reply',
       newSessionGroupId: '',
       newSessionParentId: '',
+      newSessionSourceId: '',
+      newSessionLinkedMode: '',
       composerRepoPrefix: homeRepo
     });
     S.noteSplitActiveThreadSelected?.('__home__');
@@ -10576,6 +10847,8 @@
     S.prefs.lastReplyThreadId = candidateId;
     S.prefs.newSessionGroupId = '';
     S.prefs.newSessionParentId = '';
+    S.prefs.newSessionSourceId = '';
+    S.prefs.newSessionLinkedMode = '';
     S.noteSplitExitedNewSessionMode?.(candidateId);
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     S.updateComposerModePills();
@@ -10865,13 +11138,21 @@
           !S.deliveryUncertain?.(resEntry) && resEntry.ok !== false && resEntry.started !== false && resEntry.status !== 'error' &&
           resEntry.result?.ok !== false && resEntry.result?.started !== false) {
         S.showRenewalDecision?.(resEntry);
-        applyPendingNewSessionLinkToRow(rows.find((r) => r && r.id === resolvedId), pendingNewSessionBind);
+        const matchedRow = rows.find((r) => r && r.id === resolvedId);
+        applyPendingNewSessionLinkToRow(matchedRow, pendingNewSessionBind);
+        const confirmedMode = resEntry?.linkedMode || resEntry?.result?.linkedMode || '';
+        const confirmedSource = String(
+          resEntry?.linkedSourceId || resEntry?.result?.linkedSourceId || ''
+        ).trim();
         bindDraftThreadToRealSession(
           pendingNewSessionBind.draftThreadId,
           resolvedId,
           wantProv,
           { certain: true, cmdId }
         );
+        if (confirmedMode === 'chat') {
+          S.noteConfirmedLinkedChatSession?.(resolvedId, confirmedSource || pendingNewSessionBind.linkedSourceId || pendingNewSessionBind.parentId);
+        }
         return;
       }
     }
@@ -12180,6 +12461,8 @@
     formatSearchSnippetHtml,
     getEffectiveParentId,
     getEffectiveParentIdOrSelf,
+    isPlanRootRow,
+    isPlanLinkedPair,
     getFilteredTranscriptHits,
     getLinkedChildrenForParent,
     getLinkedNewDraftRenderSig,

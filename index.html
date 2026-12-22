@@ -748,6 +748,10 @@
                     <button type="button" class="ctx-menu-item phone-only" id="phone-git" data-open-git-review="" role="menuitem">Git review</button>
                     <div class="ctx-menu-sep" role="separator"></div>
                     <div class="ctx-menu-group-label" id="chat-more-tools-label">Session tools</div>
+                    <button type="button" class="ctx-menu-item" id="btn-chat-more-new-linked" data-chat-more-act="new-linked" role="menuitem" hidden>
+                      <span>New linked session</span>
+                      <span class="meta-timestamp" id="chat-more-new-linked-meta">Alt+L</span>
+                    </button>
                     <button type="button" class="ctx-menu-item" id="btn-chat-more-link" data-chat-more-act="link-parent" role="menuitem">
                       <span>Link under Plan…</span>
                       <span class="meta-timestamp" id="chat-more-link-meta">Sub-session</span>
@@ -913,6 +917,7 @@
                   <!-- Floating VS Code Command Capsule Composer -->
                   <form class="chat-composer" id="chat-composer-form">
                 <div class="composer-readonly-note" id="composer-readonly-note" role="status" hidden></div>
+                <div class="composer-linked-strip" id="composer-linked-mode" role="region" aria-label="Linked session mode" hidden></div>
                 <div class="composer-plan-strip" id="composer-plan-strip" role="region" aria-label="Plan progress" hidden></div>
                 <div class="composer-git-strip tabular" id="composer-git-strip" hidden></div>
                 <div class="composer-standby-strip tabular" id="composer-standby-strip" role="region" aria-label="Standby account staging" hidden></div>

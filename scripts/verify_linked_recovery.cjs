@@ -45,8 +45,9 @@ function exercise(mobile) {
   prefs[filter] = 'claude';
   draw([root, ...waves]);
   check(count() === 0 && !heading(), 'provider filter excludes parent');
-  const pills = document.querySelectorAll(mobile ? '.session-card .ide-orphan-parent-pill' : '#ide-sidebar-tree .ide-orphan-parent-pill');
-  check(pills.length === 12, 'filtered children retain parent labels');
+  const labels = document.querySelectorAll(mobile ? '.session-card .phone-state' : '#ide-sidebar-tree .ide-orphan-parent-pill');
+  const expected = mobile ? 'Linked to ' + root.title : root.title;
+  check(labels.length === 12 && [...labels].every(el => el.textContent.includes(expected) && !el.querySelector('review')), 'filtered children retain parent labels');
   prefs[filter] = 'all';
   draw([{ ...waves[0], parentId: '' }, ...waves.slice(1)]);
   check(count() === 36, 'unlink');
