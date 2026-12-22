@@ -8365,7 +8365,9 @@
         const title = editorTabTitle(thread);
         const provider = S.providerOfFeature(thread.provider, 'provider_ui_label');
         const label = row ? 'History' : delivery?.state === 'failed' ? 'Saved prompt' :
-          S.deliverySummary?.(id)?.label || (id.startsWith('draft-new-') ? 'Draft' : 'Cached');
+          S.deliverySummary?.(id)?.label || (id.startsWith('draft-new-') ? 'Draft' : '');
+        // Keep cache-only conversations in the tab strip until the Hub lists them.
+        if (!label) continue;
         localCandidates.push({ id, title, provider, label });
       }
     }

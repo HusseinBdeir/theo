@@ -53,9 +53,15 @@ module.exports = {
       const local = id => `#ide-sidebar-tree [data-local-tab="${id}"]`;
       const click = selector => evalJs(`document.querySelector(${JSON.stringify(selector)}).click()`);
       const count = selector => evalJs(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
-      assert.strictEqual(await count(local(ids[4])), 1, 'partial snapshot shows cached tab');
+      const cachedTab = '#ide-editor-tabs [data-editor-tab-id="' + ids[4] + '"]';
+      const confirmedRow = '#ide-sidebar-tree [data-ide-open-session="' + ids[4] + '"]';
+      assert.strictEqual(await count(cachedTab), 1, 'cached conversation keeps its tab');
+      assert.strictEqual(await count(local(ids[4])), 0, 'All hides cache-only conversations');
+      assert.strictEqual(await count(confirmedRow), 0, 'no session row before Hub confirmation');
       assert.strictEqual(await count(local(draft)), 1, 'All shows a failed start');
       await click('[data-side-filter="open"]');
+      assert.strictEqual(await count(local(ids[4])), 0, 'Open hides cache-only conversations');
+      assert.strictEqual(await count(cachedTab), 1, 'Open keeps the cached tab accessible');
       assert.strictEqual(await count(local(draft)), 1, 'Open shows the failed start');
       await click(local(draft));
       assert.ok(await evalJs(`document.querySelector('#ide-editor-tabs [data-editor-tab-id="${draft}"]').textContent.includes('timeouts')`));
@@ -65,7 +71,8 @@ module.exports = {
       assert.strictEqual(await count(local(draft)), 0, 'dismiss removes local row');
       assert.ok(!(await saved()).includes(draft), 'dismiss removes the corresponding tab');
       await redraw(rows);
-      assert.strictEqual(await count(local(ids[4])), 0, 'a host row replaces the local entry');
+      assert.strictEqual(await count(confirmedRow), 1, 'Hub confirmation shows one session row');
+      assert.strictEqual(await count(local(ids[4])), 0, 'no duplicate local entry');
       await boot(strip, false);
       assert.deepStrictEqual(await saved(), strip, '#142 cold start keeps all tabs');
       assert.deepStrictEqual(await redraw(rows), strip, '#142 original order when the full list arrives');
