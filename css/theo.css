@@ -16683,6 +16683,8 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
 /* On rows with another badge, keep that click target stationary while the account
    and actions share the same space. The account can shrink to its glyph. */
 .ide-tree-row.has-end-pill .ide-account-end {
+  /* Four 20px actions, three 2px gaps, a 6px gutter and an 18px account icon. */
+  flex-shrink: 0;
   width: 110px;
 }
 
@@ -30308,10 +30310,6 @@ html[data-theme="light"].phone-home #sessions-full-list .sess-bgtask-pill.is-sil
 
 #ide-sidebar-tree .ide-tree-row.has-modern-title.has-end-pill {
   gap: 4px;
-}
-
-#ide-sidebar-tree .ide-tree-row.has-modern-title.has-end-pill .ide-account-end {
-  width: 90px;
 }
 
 html:not(.compact-session-rows) #ide-sidebar-tree .ide-tree-row.has-modern-title:not(.is-compact-row):has(> .ide-tree-sub:not(:empty)) {

@@ -164,6 +164,7 @@ module.exports = {
         },
         {
           id: 'mod-155-subagent',
+          accountMark: {label: 'example98', exact: true},
           title: 'Test Rename Conflicts',
           titleSource: 'generated',
           titleLocked: false,
@@ -430,6 +431,23 @@ module.exports = {
         } finally { row.style.width = saved; }
       })()`);
       assert.deepStrictEqual(idleLayout, {singleLine:true, height:28, fits:true}, '#156 linked session stays on one line with Live, account and age');
+
+      // The account glyph must stay clear of the task count when the four action slots appear.
+      const taskLayout = () => evalJs(`(() => {
+        const row = document.querySelector('.ide-tree-row[data-ide-open-session="mod-155-subagent"]');
+        const box = sel => row.querySelector(sel).getBoundingClientRect();
+        const badge = box('.bg-pill'), account = box('.acct-pill'), actions = box('.ide-tree-acts');
+        return {x: badge.x + badge.width / 2, y: badge.y + badge.height / 2,
+          before: account.left - badge.right, after: actions.left - account.right,
+          account: account.width, actions: actions.width, overflow: row.scrollWidth - row.clientWidth};
+      })()`);
+      const resting = await taskLayout();
+      await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: resting.x, y: resting.y});
+      const hovering = await taskLayout();
+      await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 700, y: 300});
+      assert.ok(hovering.actions >= 80 && hovering.account >= 18 && hovering.before >= 4 &&
+        hovering.after >= 4 && hovering.overflow <= 1 && hovering.x === resting.x,
+        '#156 stationary task count, separate account and actions ' + JSON.stringify({resting, hovering}));
 
       // Install isolated command mock for rename / titleResume / titlePreview / titleApply / titleUndo.
       await evalJs(`(() => {
