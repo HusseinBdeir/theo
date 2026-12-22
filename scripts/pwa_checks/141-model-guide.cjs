@@ -426,6 +426,19 @@ module.exports = {
 
         select(pickerWl, 'llm-training');
         await new Promise(r => setTimeout(r, 40));
+        // Editing from "Fine tune Llama 3..." to "Train Llama 3..." must NOT silently become 'none' or offer Opus
+        composer.value = 'Train Llama 3 on support tickets. — sentinel 141';
+        select(pickerTask, 'code');
+        const rewordedTrainRec = api.recommendAccountAndModel({ promptText: composer.value });
+        const rewordedTrainGuarded = pickerWl.value === '' &&
+          rewordedTrainRec.requiresWorkloadScope === true &&
+          rewordedTrainRec.recommended === null &&
+          (pickerDec?.textContent || '').includes('Select a workload scope') &&
+          !(pickerDec?.textContent || '').includes('Claude Opus 5.6');
+
+        // Re-select llm-training on current draft, then replace with pretraining or ambiguous text -> must require renewed scope
+        select(pickerWl, 'llm-training');
+        await new Promise(r => setTimeout(r, 40));
         composer.value = 'Research LLM pretraining optimizers. — sentinel 141';
         select(pickerTask, 'code');
         const incompatAfterEditRec = api.recommendAccountAndModel({ promptText: composer.value });
@@ -434,6 +447,13 @@ module.exports = {
           incompatAfterEditRec.recommended === null &&
           (pickerDec?.textContent || '').includes('Select a workload scope') &&
           !$('model-picker-body').querySelector('[data-model-group="matches"]');
+
+        composer.value = 'Adjust learning rate schedule for this run. — sentinel 141';
+        select(pickerTask, 'code');
+        const ambiguousEditRec = api.recommendAccountAndModel({ promptText: composer.value });
+        const ambiguousEditGuarded = pickerWl.value === '' &&
+          ambiguousEditRec.requiresWorkloadScope === true &&
+          ambiguousEditRec.recommended === null;
 
         check.trainingDraftGuard = unscopedRec.requiresWorkloadScope === true &&
           unscopedRec.recommended === null &&
@@ -445,7 +465,9 @@ module.exports = {
           scopedDecTxt.includes('LLM pretraining research') &&
           scopedDecTxt.includes('GPT-6.3 Astra') &&
           scopedDecTxt.includes('Excluded: Claude Opus 5.6') &&
-          incompatClearedScope;
+          rewordedTrainGuarded &&
+          incompatClearedScope &&
+          ambiguousEditGuarded;
 
         // Reset picker workload choice and restore sentinelDraft
         select(pickerWl, '');
@@ -516,6 +538,74 @@ module.exports = {
             oldApplyBlockedAfterReconnect?.applied === false &&
             oldApplyBlockedAfterReconnect?.staleRecommendation === true
           );
+
+          // Mixed local + Edge transport: local bridge connected to pc-local while pc-b is selected through Edge;
+          // replacing edgeWs with a new socket after 1 request must NOT retain 'ok' or permit the old suggestion.
+          let mixedWsCalls = 0;
+          const mixedTransport = {
+            connMode: 'local',
+            localBridgeBase: location.origin,
+            localWsDevice: { id: 'pc-local', online: true, name: 'Local Desk' },
+            prefs: { selectedDeviceFilter: 'pc-b' },
+            edgeWsAuthed: true,
+            edgeWs: { readyState: 1 },
+            getUnifiedFleetDevices: () => [{ id: 'pc-local', online: true, name: 'Local Desk' }, pcB],
+            authFetchLocal: async () => {
+              throw new Error('Mixed remote target must not query local bridge');
+            },
+            sendWsRpc: async (_, msg) => {
+              mixedWsCalls += 1;
+              const wl = msg.cmd?.workload || 'none';
+              const g = wl === 'none' ? withHost(v2NoneGuide, 'pc-b') : buildScopedGuide(wl, 'pc-b');
+              return { result: { ok: true, guide: g } };
+            }
+          };
+          await read(mixedTransport, 'none');
+          select(task, 'ui');
+          select(pickerTask, 'ui');
+          const mixedOldSuggestion = api.recommendAccountAndModel({ promptText: composer.value });
+          const mixedLiveBefore = mixedWsCalls === 1 &&
+            Boolean(mixedOldSuggestion.recommended) &&
+            dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-available');
+          mixedTransport.edgeWs = { readyState: 1 };
+          select(task, 'ui');
+          select(pickerTask, 'ui');
+          const mixedClearedOnSocketReplace = mixedWsCalls === 1 &&
+            pickerRank.hidden &&
+            dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-unverified') &&
+            !dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-available') &&
+            api.recommendAccountAndModel({ promptText: composer.value }).recommended === null;
+          const mixedOldApplyBlocked = api.applyModelRecommendation(mixedOldSuggestion);
+          edgeReconnectCleared = Boolean(
+            edgeReconnectCleared &&
+            mixedLiveBefore &&
+            mixedClearedOnSocketReplace &&
+            mixedOldApplyBlocked?.applied === false &&
+            mixedOldApplyBlocked?.staleRecommendation === true
+          );
+
+          await read(wsTransport, 'none');
+          // Same Edge socket: toggling selected remote PC offline then online must evict cache and reject prior offer
+          const sameSocketOffer = api.recommendAccountAndModel({ promptText: composer.value });
+          const sameSocketHadOffer = Boolean(sameSocketOffer.recommended) && wsCalls.length === 3;
+          pcB.online = false;
+          const whileOfflineCleared = api.recommendAccountAndModel({ promptText: composer.value }).recommended === null;
+          pcB.online = true;
+          select(pickerTask, 'ui');
+          select(task, 'ui');
+          const sameSocketApplyAfterOnline = api.applyModelRecommendation(sameSocketOffer);
+          const sameSocketNotRevived = wsCalls.length === 3 &&
+            pickerRank.hidden &&
+            dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-unverified') &&
+            api.recommendAccountAndModel({ promptText: composer.value }).recommended === null &&
+            sameSocketApplyAfterOnline?.applied === false &&
+            sameSocketApplyAfterOnline?.staleRecommendation === true;
+          edgeReconnectCleared = Boolean(
+            edgeReconnectCleared &&
+            sameSocketHadOffer &&
+            whileOfflineCleared &&
+            sameSocketNotRevived
+          );
           await read(wsTransport, 'none');
         } finally {
           composer.value = sentinelDraft;
@@ -529,7 +619,7 @@ module.exports = {
           dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-unverified') &&
           dialog.querySelector('[data-guide-slot="available"]').textContent.includes('Availability unverified') &&
           api.recommendAccountAndModel({ promptText: 'Fix bug' }).recommended === null;
-        check.wsHostAndOffline = wsCalls.length === 3 &&
+        check.wsHostAndOffline = wsCalls.length === 4 &&
           wsCalls[0][0] === 'pc-b' && wsCalls[0][1] === 'getModelGuide' && wsCalls[0][2] === 'llm-training' &&
           wsCalls[1][0] === 'pc-b' && wsCalls[1][1] === 'getModelGuide' && wsCalls[1][2] === 'none' &&
           liveBeforeOffline && edgeReconnectCleared && offlineInvalidated;

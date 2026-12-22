@@ -76,7 +76,8 @@ function mockGuideDom() {
     ['eval-project', mk('select')],
     ['eval-task', mk('select')],
     ['picker-task', mk('select')],
-    ['picker-workload', mk('select')]
+    ['picker-workload', mk('select')],
+    ['composer-input', Object.assign(mk('textarea'), { value: '' })]
   ]);
   return {
     createElement: (tag) => mk(tag),
@@ -366,6 +367,8 @@ check('Shared host decision moves an unpicked default (including effort upgrades
     effort: 'xhigh',
     restrictions: { 'llm-training': trainAllow, 'llm-pretraining': trainAllow, 'specialized-kernels': trainAllow }
   });
+  const fableInp = fableEnv.documentObj.getElementById('composer-input');
+  fableInp.value = 'Fine tune Llama 3 on support tickets';
   const pw = fableEnv.documentObj.getElementById('picker-workload');
   pw.value = 'llm-training';
   pw.onchange?.();
@@ -382,6 +385,108 @@ check('Shared host decision moves an unpicked default (including effort upgrades
   assert.equal(held.modelCfg.modelId, 'claude-haiku-5-5');
   assert.equal(held.modelCfg.effort, 'low');
   assert.equal(held.reasonCode, 'explicit_default');
+});
+
+check('Edited restricted workloads require renewed scope confirmation and block Auto fallback to excluded Opus', async () => {
+  const env = setup({ prefs: OWN_OPUS, seed: { isHeadlessBrowser: true } });
+  const inp = env.documentObj.getElementById('composer-input');
+  const pw = env.documentObj.getElementById('picker-workload');
+  const restr = {
+    'llm-training': {
+      'claude-opus-5-5': 'excluded',
+      'claude-sonnet-5-5': 'allowed',
+      'claude-haiku-5-5': 'allowed',
+      'claude-fable-5-2': 'allowed',
+      'gemini-4-carbon': 'allowed'
+    },
+    'llm-pretraining': {
+      'claude-opus-5-5': 'excluded',
+      'claude-sonnet-5-5': 'excluded',
+      'claude-fable-5-2': 'excluded',
+      'claude-haiku-5-5': 'allowed',
+      'gemini-4-carbon': 'allowed'
+    },
+    'specialized-kernels': {
+      'claude-opus-5-5': 'excluded',
+      'claude-sonnet-5-5': 'excluded',
+      'claude-fable-5-2': 'excluded',
+      'claude-haiku-5-5': 'allowed',
+      'gemini-4-carbon': 'unverified'
+    }
+  };
+  await seedPhoneGuide(env, { workload: 'none', model: 'claude-opus-5-5', provider: 'claude', effort: 'xhigh', restrictions: restr });
+  await seedPhoneGuide(env, { workload: 'llm-training', model: 'claude-sonnet-5-5', provider: 'claude', effort: 'high', restrictions: restr });
+  await seedPhoneGuide(env, { workload: 'llm-pretraining', model: 'claude-haiku-5-5', provider: 'claude', effort: 'high', restrictions: restr });
+
+  // Initial scoped draft: "Fine tune Llama 3 on support tickets." with llm-training selected -> selects Sonnet (never excluded OWN_OPUS)
+  inp.value = 'Fine tune Llama 3 on support tickets.';
+  pw.value = 'llm-training';
+  pw.onchange?.();
+  const initialSuggestion = env.S.recommendAccountAndModel({ promptText: inp.value, isNewDraft: true });
+  assert.equal(initialSuggestion.workload, 'llm-training');
+  assert.equal(initialSuggestion.recommended?.modelId, 'claude-sonnet-5-5');
+  const initialAuto = env.S.resolvePhoneDraftChoice({ deviceId: 'pc-1', provider: 'claude', promptText: inp.value, attachments: [] });
+  isChoice(initialAuto, 'scoped llm-training avoids excluded Opus');
+  assert.equal(initialAuto.modelCfg.modelId, 'claude-sonnet-5-5');
+
+  // Case 1: Replace with "Train Llama 3 on support tickets." -> scope MUST NOT silently become 'none' or select Opus
+  inp.value = 'Train Llama 3 on support tickets.';
+  const editedTrainRec = env.S.recommendAccountAndModel({ promptText: inp.value, isNewDraft: true });
+  assert.equal(editedTrainRec.requiresWorkloadScope, true, 'edited training draft requires renewed scope');
+  assert.equal(editedTrainRec.recommended, null, 'edited training draft suppresses Opus/stale suggestion');
+  const editedTrainAuto = env.S.resolvePhoneDraftChoice({ deviceId: 'pc-1', provider: 'claude', promptText: inp.value, attachments: [] });
+  isProblem(editedTrainAuto, 'model', false, 'Phone Auto refuses fallback to Opus on edited training draft');
+  const staleApplyAfterEdit = env.S.applyModelRecommendation(initialSuggestion);
+  assert.equal(staleApplyAfterEdit.applied, false);
+  assert.equal(staleApplyAfterEdit.staleRecommendation, true);
+
+  // Case 2: Replace with "Research LLM pretraining optimizers." -> picker requests scope AND Phone Auto refuses Opus fallback
+  inp.value = 'Research LLM pretraining optimizers.';
+  const editedPretrainRec = env.S.recommendAccountAndModel({ promptText: inp.value, isNewDraft: true });
+  assert.equal(editedPretrainRec.requiresWorkloadScope, true);
+  assert.equal(editedPretrainRec.recommended, null);
+  const editedPretrainAuto = env.S.resolvePhoneDraftChoice({ deviceId: 'pc-1', provider: 'claude', promptText: inp.value, attachments: [] });
+  isProblem(editedPretrainAuto, 'model', false, 'Phone Auto refuses excluded Opus fallback on pretraining edit');
+
+  // Case 3: Replace with specialized kernels or ambiguous keyword-free edit -> never silently clears scope to 'none' / Opus
+  for (const editedText of [
+    'Write specialized AI kernels for nonstandard ASIC chips.',
+    'Adjust learning rate schedule and warmup steps for this run.',
+    'Review inference only. Do not train an LLM.'
+  ]) {
+    inp.value = editedText;
+    const r = env.S.recommendAccountAndModel({ promptText: inp.value, isNewDraft: true });
+    assert.equal(r.requiresWorkloadScope, true, `requires scope for "${editedText}"`);
+    assert.equal(r.recommended, null, `no Opus suggestion for "${editedText}"`);
+    const auto = env.S.resolvePhoneDraftChoice({ deviceId: 'pc-1', provider: 'claude', promptText: inp.value, attachments: [] });
+    isProblem(auto, 'model', false, `Phone Auto blocks fallback for "${editedText}"`);
+  }
+
+  // Explicit manual model selection remains allowed while awaiting workload scope
+  const manualPick = env.S.resolvePhoneDraftChoice({
+    deviceId: 'pc-1',
+    provider: 'claude',
+    promptText: inp.value,
+    attachments: [],
+    manual: { provider: 'claude', modelId: 'claude-haiku-5-5', effort: 'high' }
+  });
+  isChoice(manualPick, 'explicit manual pick allowed');
+  assert.equal(manualPick.modelCfg.modelId, 'claude-haiku-5-5');
+
+  // Explicit opt-in workload confirmation ('llm-pretraining' or 'none') for the edited draft works immediately
+  inp.value = 'Research LLM pretraining optimizers.';
+  pw.value = 'llm-pretraining';
+  pw.onchange?.();
+  const confirmedPretrainAuto = env.S.resolvePhoneDraftChoice({ deviceId: 'pc-1', provider: 'claude', promptText: inp.value, attachments: [] });
+  isChoice(confirmedPretrainAuto, 'confirmed llm-pretraining');
+  assert.equal(confirmedPretrainAuto.modelCfg.modelId, 'claude-haiku-5-5');
+
+  inp.value = 'Review inference only. Do not train an LLM.';
+  pw.value = 'none';
+  pw.onchange?.();
+  const confirmedNoneAuto = env.S.resolvePhoneDraftChoice({ deviceId: 'pc-1', provider: 'claude', promptText: inp.value, attachments: [] });
+  isChoice(confirmedNoneAuto, 'explicit Standard work opt-in');
+  assert.equal(confirmedNoneAuto.modelCfg.modelId, 'claude-opus-5-5');
 });
 
 check('The open draft\'s override counts only when handed in', () => {

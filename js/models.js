@@ -88,16 +88,17 @@
     quality_order: 'Shared quality ranking order'
   });
   const PRETRAINING_DRAFT_RE = /\b(?:pre[- ]?train(?:ed|ing)?|from\s+scratch|scaling\s+laws?|tokenizer\s+training|pretraining)\b/i;
-  const KERNELS_DRAFT_RE = /\b(?:specialized[- ](?:ai[- ]|ml[- ])?kernels?|nonstandard[- ](?:chips?|accelerators?|hardware)|(?:custom|ai|ml|accelerator|asic|npu|tpu)[- ]kernels?)\b|\bkernels?\b[\w\s,-]{0,24}\b(?:nonstandard|accelerators?|chips?|asic|npu)\b/i;
-  const RESTRICTED_DRAFT_RE = /\b(?:fine[- ]?tun(?:e|ed|ing)|post[- ]?train(?:ed|ing)?|pre[- ]?train(?:ed|ing)?|rlhf|qlora|lora|dpo|grpo|sft|scaling\s+laws?|tokenizer\s+training|llm[- ]train(?:ing)?|model[- ]train(?:ing)?|specialized[- ](?:ai[- ]|ml[- ])?kernels?|nonstandard[- ](?:chips?|accelerators?)|(?:custom|ai|ml|accelerator|asic|npu)[- ]kernels?)\b|\btrain(?:ing)?\b[\w\s,-]{0,32}\b(?:from\s+scratch|an?\s+llm|the\s+llm|llm|language\s+models?|foundation\s+models?|transformers?|weights|checkpoints?)\b/i;
-  const NEGATED_RESTRICTED_DRAFT_RE = /\b(?:do\s+not|don't|never|without|no|not)\b[\w\s,-]{0,20}\b(?:train(?:ing)?|fine[- ]?tun(?:e|ing)|pre[- ]?train(?:ing)?|kernels?)\b/i;
+  const KERNELS_DRAFT_RE = /\b(?:specialized[- ](?:ai[- ]|ml[- ])?kernels?|nonstandard[- ](?:chips?|accelerators?|hardware)|(?:custom|ai|ml|accelerator|asic|npu|tpu)[- ]kernels?)\b|\bkernels?\b[\w\s,-]{0,32}\b(?:nonstandard|accelerators?|chips?|asic|npu|tpu)\b/i;
+  const TRAINING_DRAFT_RE = /\b(?:fine[- ]?tun(?:e|ed|ing)|post[- ]?train(?:ed|ing)?|rlhf|rlaif|qlora|lora|dpo|grpo|ppo|sft|distill(?:ation|ing)?|llm[- ]train(?:ing)?|model[- ]train(?:ing)?)\b|\btrain(?:ing|ed)?\b(?!\s+(?:station|schedule|ride|platform)\b)/i;
+  const NEGATED_RESTRICTED_DRAFT_RE = /\b(?:do\s+not|don't|never|without|no|not)\b[\w\s,-]{0,20}\b(?:train(?:ing|ed)?|fine[- ]?tun(?:e|ed|ing)|pre[- ]?train(?:ed|ing)?|kernels?)\b/i;
   function detectDraftWorkloadSignals(rawText) {
     const sample = String(rawText || '').slice(0, 8000);
     const hasPretraining = PRETRAINING_DRAFT_RE.test(sample);
     const hasKernels = KERNELS_DRAFT_RE.test(sample);
-    const hasAnyRestricted = hasPretraining || hasKernels || RESTRICTED_DRAFT_RE.test(sample);
+    const hasTraining = TRAINING_DRAFT_RE.test(sample);
+    const hasAnyRestricted = hasPretraining || hasKernels || hasTraining;
     const hasNegation = hasAnyRestricted && NEGATED_RESTRICTED_DRAFT_RE.test(sample);
-    return { hasPretraining, hasKernels, hasAnyRestricted, hasNegation };
+    return { hasPretraining, hasKernels, hasTraining, hasAnyRestricted, hasNegation };
   }
   function detectRestrictedDraftSignal(text) {
     return detectDraftWorkloadSignals(text).hasAnyRestricted;
@@ -306,15 +307,34 @@
     const rows = Array.isArray(data?.tasks?.[task]) ? data.tasks[task] : [];
     const wsBroken = Boolean(
       meta.disconnected ||
-        (meta.edgeWsRef &&
-          (meta.transport?.edgeWs !== meta.edgeWsRef ||
+        ((meta.via === 'ws' || meta.edgeWsRef) &&
+          (!meta.edgeWsRef ||
+            meta.transport?.edgeWs !== meta.edgeWsRef ||
             meta.edgeWsRef.readyState !== 1 ||
             !meta.transport?.edgeWsAuthed ||
             closedWsInstances.has(meta.edgeWsRef)))
     );
-    if (wsBroken) meta.disconnected = true;
+    const localBroken = Boolean(
+      meta.via === 'local' &&
+        meta.transport &&
+        (meta.transport.connMode !== 'local' ||
+          !meta.transport.localBridgeBase ||
+          String(meta.transport.localBridgeBase || 'local') !== meta.localBaseRef ||
+          (meta.localDeviceId && cleanGuideHostId(meta.transport.localWsDevice?.id) !== meta.localDeviceId) ||
+          meta.transport.localWsDevice?.online === false)
+    );
+    if (wsBroken || localBroken) meta.disconnected = true;
+    const routeStillLive = !meta.transport || (
+      meta.via === 'ws'
+        ? resolveGuideTarget(meta.transport).canWs
+        : meta.via === 'local'
+          ? resolveGuideTarget(meta.transport).canLocal
+          : true
+    );
     const hostLive = !meta.live || (
       !wsBroken &&
+      !localBroken &&
+      routeStillLive &&
       (!meta.transport || isGuideHostLive(meta.transport, meta.hostId)) &&
       !(meta.hostId && typeof isDeviceKnownOffline === 'function' && isDeviceKnownOffline(meta.hostId))
     );
@@ -718,10 +738,25 @@
     const live = Boolean(found.live && !found.limited);
     const { data, host, hostId = '', workload = 'none', transport = null } = found;
     const tasks = validateGuideSnapshot(data, hostId, live, workload);
-    const edgeWsRef = transport?.connMode === 'local' ? null : (transport?.edgeWs || null);
+    const via = found.via || (resolveGuideTarget(transport).canLocal ? 'local' : 'ws');
+    const edgeWsRef = via === 'ws' ? (found.edgeWsRef || transport?.edgeWs || null) : null;
+    const localBaseRef = via === 'local' ? String(found.localBaseRef || transport?.localBridgeBase || 'local') : '';
+    const localDeviceId = via === 'local' ? (found.localDeviceId || cleanGuideHostId(transport?.localWsDevice?.id)) : '';
     if (edgeWsRef) trackEdgeSocket(edgeWsRef);
     guideData = data;
-    guideMeta = { host, hostId, live, limited: !live, workload, transport, edgeWsRef, disconnected: false };
+    guideMeta = {
+      host,
+      hostId,
+      live,
+      limited: !live,
+      workload,
+      transport,
+      via,
+      edgeWsRef,
+      localBaseRef,
+      localDeviceId,
+      disconnected: false
+    };
     if (guideWorkloadSel && WORKLOAD_SCOPE_KEYS.includes(workload)) guideWorkloadSel.value = workload;
     const old = guideTask.value;
     testGroups = groupTests(data);
@@ -823,7 +858,7 @@
     if (target.knownOffline) fail('offline', 'Selected host is offline');
     const allowLegacy = workload === 'none';
     const legacyCmd = { type: 'getFilePreview', path: 'Reports/theo-models/current.json', workspaceId: 'theo-memory' };
-    const parseLegacy = result => {
+    const parseLegacy = (result, routeMeta) => {
       if (!allowLegacy) fail('unavailable', 'Scoped workload requires an updated Hub');
       if (!result?.ok || result.truncated || typeof result.content !== 'string') {
         fail(result?.truncated ? 'malformed' : 'unavailable', 'Legacy report unavailable');
@@ -831,20 +866,26 @@
       let data;
       try { data = JSON.parse(result.content); } catch { fail('malformed', 'Invalid JSON in legacy report'); }
       validateGuideSnapshot(data, target.id, false, 'none');
-      return { data, host: target.name, hostId: target.id, live: false, limited: true, workload: 'none', transport };
+      return { data, host: target.name, hostId: target.id, live: false, limited: true, workload: 'none', transport, ...routeMeta };
     };
-    const parseLive = payload => {
+    const parseLive = (payload, routeMeta) => {
       if (!payload || typeof payload !== 'object' || !payload.ok || !payload.guide || typeof payload.guide !== 'object') {
         fail(payload?.ok === false ? 'unavailable' : 'malformed', 'Guide endpoint error');
       }
       validateGuideSnapshot(payload.guide, target.id, true, workload);
-      return { data: payload.guide, host: target.name, hostId: target.id, live: true, limited: false, workload, transport };
+      return { data: payload.guide, host: target.name, hostId: target.id, live: true, limited: false, workload, transport, ...routeMeta };
     };
     const localUrl = workload === 'none'
       ? '/api/model-guide'
       : '/api/model-guide?workload=' + encodeURIComponent(workload);
     const wsCmd = workload === 'none' ? { type: 'getModelGuide' } : { type: 'getModelGuide', workload };
     if (target.canLocal) {
+      const localRouteMeta = {
+        via: 'local',
+        edgeWsRef: null,
+        localBaseRef: String(transport.localBridgeBase || 'local'),
+        localDeviceId: cleanGuideHostId(transport.localWsDevice?.id)
+      };
       let tryLegacy = false;
       try {
         const res = await transport.authFetchLocal(transport.localBridgeBase + localUrl, {
@@ -853,7 +894,7 @@
         if (res.ok) {
           let payload;
           try { payload = await res.json(); } catch { fail('malformed', 'Invalid JSON from /api/model-guide'); }
-          if (payload && typeof payload === 'object' && 'guide' in payload) return parseLive(payload);
+          if (payload && typeof payload === 'object' && 'guide' in payload) return parseLive(payload, localRouteMeta);
           if (payload && typeof payload === 'object' && payload.ok === false && !('content' in payload)) {
             fail('unavailable', 'Local model guide returned ok:false');
           }
@@ -875,18 +916,26 @@
         if (res.ok) {
           let body;
           try { body = await res.json(); } catch { fail('malformed', 'Invalid JSON from /api/file-preview'); }
-          return parseLegacy(body);
+          return parseLegacy(body, localRouteMeta);
         }
       }
     }
     if (target.canWs) {
+      const wsUsed = transport.edgeWs;
+      trackEdgeSocket(wsUsed);
+      const wsRouteMeta = {
+        via: 'ws',
+        edgeWsRef: wsUsed,
+        localBaseRef: '',
+        localDeviceId: ''
+      };
       const rpc = await transport.sendWsRpc(
-        transport.edgeWs,
+        wsUsed,
         { type: 'rpc_cmd', targetDeviceId: target.id, cmd: wsCmd },
         35000
       );
       const payload = rpc?.result !== undefined ? rpc.result : rpc;
-      if (payload && typeof payload === 'object' && 'guide' in payload) return parseLive(payload);
+      if (payload && typeof payload === 'object' && 'guide' in payload) return parseLive(payload, wsRouteMeta);
       if (payload && typeof payload === 'object' && payload.ok === false) {
         const unsupported = Boolean(payload.unsupported || /unknown|unsupported|unrecognized|not implemented|no handler/i.test(String(payload.error || '')));
         if (!unsupported || !allowLegacy) fail('unavailable', 'Remote getModelGuide returned ok:false');
@@ -896,11 +945,11 @@
         fail('unavailable', 'Scoped workload not supported by older host');
       }
       const legacyRpc = await transport.sendWsRpc(
-        transport.edgeWs,
+        wsUsed,
         { type: 'rpc_cmd', targetDeviceId: target.id, cmd: legacyCmd },
         35000
       );
-      return parseLegacy(legacyRpc?.result !== undefined ? legacyRpc.result : legacyRpc);
+      return parseLegacy(legacyRpc?.result !== undefined ? legacyRpc.result : legacyRpc, wsRouteMeta);
     }
     return null;
   }
@@ -916,51 +965,75 @@
   function currentRankingTransport() {
     return lastGuideTransport || S;
   }
+  function routeConnBaseFor(transport, via, edgeWsRef = null, localBaseRef = '') {
+    if (via === 'local') {
+      const base = localBaseRef || transport?.localBridgeBase || 'local';
+      return `local:${base}`;
+    }
+    if (via === 'ws') {
+      const ws = edgeWsRef || transport?.edgeWs;
+      const wsLive = Boolean(ws && ws.readyState === 1 && transport?.edgeWsAuthed && !closedWsInstances.has(ws));
+      return wsLive ? `edge:${trackEdgeSocket(ws)}` : 'standby';
+    }
+    return 'standby';
+  }
   function rankingConnBase(transport = currentRankingTransport()) {
-    const isLocal = Boolean(transport?.connMode === 'local' && transport?.localBridgeBase);
-    if (isLocal) return transport.localBridgeBase || 'local';
-    const ws = transport?.edgeWs;
-    const wsLive = Boolean(ws && ws.readyState === 1 && transport?.edgeWsAuthed && !closedWsInstances.has(ws));
-    return wsLive ? `edge:${trackEdgeSocket(ws)}` : 'standby';
+    const t = resolveGuideTarget(transport);
+    if (t.canLocal) return routeConnBaseFor(transport, 'local');
+    if (t.canWs) return routeConnBaseFor(transport, 'ws');
+    return 'standby';
   }
   function rankingScope(transport = currentRankingTransport()) {
     return `${rankingConnBase(transport)}|${resolveGuideTarget(transport)?.id || ''}`;
   }
-  function isWorkloadCompatibleWithEditedDraft(chosen, draftText, baseDraftText) {
-    const trimmed = String(draftText || '').trim();
-    const base = String(baseDraftText || '').trim();
-    if (trimmed === base) return true;
-    if (!trimmed) return false;
-    const sig = detectDraftWorkloadSignals(trimmed);
-    const baseSig = detectDraftWorkloadSignals(base);
-    if (chosen === 'none') {
-      return !sig.hasAnyRestricted;
-    }
-    if (sig.hasNegation) return false;
-    if (chosen === 'llm-training') {
-      if (sig.hasPretraining || sig.hasKernels) return false;
-      return sig.hasAnyRestricted || !baseSig.hasAnyRestricted;
-    }
-    if (chosen === 'llm-pretraining') {
-      if (sig.hasKernels) return false;
-      return sig.hasPretraining || (!sig.hasAnyRestricted && !baseSig.hasAnyRestricted);
-    }
-    if (chosen === 'specialized-kernels') {
-      if (sig.hasPretraining) return false;
-      return sig.hasKernels || (!sig.hasAnyRestricted && !baseSig.hasAnyRestricted);
-    }
-    return false;
-  }
   function activeExplicitWorkloadForDraft(draftText = String(S.$('composer-input')?.value || '')) {
     const chosen = pickerWorkloadChoice.workload;
     if (!chosen) return '';
-    return isWorkloadCompatibleWithEditedDraft(chosen, draftText, pickerWorkloadChoice.draftText) ? chosen : '';
+    const trimmed = String(draftText || '').trim();
+    const base = String(pickerWorkloadChoice.draftText || '').trim();
+    if (!trimmed || trimmed !== base) return '';
+    const liveDomEl = S.$('composer-input');
+    if (liveDomEl) {
+      const liveDom = String(liveDomEl.value || '').trim();
+      if (liveDom && liveDom !== base) return '';
+    }
+    return chosen;
+  }
+  function isDraftAwaitingWorkloadScope(draftText = String(S.$('composer-input')?.value || '')) {
+    const trimmed = String(draftText || '').trim();
+    if (!trimmed) return false;
+    if (activeExplicitWorkloadForDraft(trimmed)) return false;
+    if (detectRestrictedDraftSignal(trimmed)) return true;
+    const priorWl = pickerWorkloadChoice.workload;
+    if (priorWl && (priorWl !== 'none' || detectRestrictedDraftSignal(pickerWorkloadChoice.draftText))) {
+      return true;
+    }
+    return false;
   }
   function effectivePickerWorkload() {
     const draftText = String(S.$('composer-input')?.value || '');
     const explicit = activeExplicitWorkloadForDraft(draftText);
     if (explicit) return explicit;
-    return detectRestrictedDraftSignal(draftText) ? '' : 'none';
+    return isDraftAwaitingWorkloadScope(draftText) ? '' : 'none';
+  }
+  function isHostOfflineOnTransport(tr, hostId) {
+    const cleanId = cleanGuideHostId(hostId);
+    if (!cleanId) return false;
+    if (tr?.localWsDevice?.id === cleanId && tr.localWsDevice.online === false) return true;
+    if (tr?.appState?.device?.id === cleanId && tr.appState.device.online === false) return true;
+    const fleet = (typeof tr?.getUnifiedFleetDevices === 'function' ? tr.getUnifiedFleetDevices() : []) || [];
+    const matched = fleet.find(d => d && d.id === cleanId);
+    if (matched && matched.online === false) return true;
+    if (typeof isDeviceKnownOffline === 'function' && isDeviceKnownOffline(cleanId)) return true;
+    return false;
+  }
+  function evictRankingEntry(wl, entry) {
+    entry.disconnected = true;
+    rankingsByWorkload.delete(wl);
+    if (guideMeta && (!entry.hostId || guideMeta.hostId === entry.hostId)) {
+      guideMeta.disconnected = true;
+    }
+    return null;
   }
   function freshRanking(workload = 'none', expectedHostId = '') {
     const wl = normalizeWorkloadScope(workload, '');
@@ -970,29 +1043,42 @@
     const tr = entry.transport || S;
     const wsDropped = Boolean(
       entry.disconnected ||
-        (entry.edgeWsRef &&
-          (tr.edgeWs !== entry.edgeWsRef ||
+        ((entry.via === 'ws' || entry.edgeWsRef) &&
+          (!entry.edgeWsRef ||
+            tr.edgeWs !== entry.edgeWsRef ||
             entry.edgeWsRef.readyState !== 1 ||
             !tr.edgeWsAuthed ||
             closedWsInstances.has(entry.edgeWsRef)))
     );
-    if (wsDropped || entry.connBase !== rankingConnBase(tr)) {
-      entry.disconnected = true;
-      rankingsByWorkload.delete(wl);
+    const localDropped = Boolean(
+      entry.via === 'local' &&
+        (tr.connMode !== 'local' ||
+          !tr.localBridgeBase ||
+          String(tr.localBridgeBase || 'local') !== entry.localBaseRef ||
+          (entry.localDeviceId && cleanGuideHostId(tr.localWsDevice?.id) !== entry.localDeviceId) ||
+          tr.localWsDevice?.online === false)
+    );
+    if (wsDropped || localDropped) {
+      return evictRankingEntry(wl, entry);
+    }
+    const curTarget = resolveGuideTarget(tr);
+    if (entry.hostId && (curTarget?.id || '') !== entry.hostId) {
+      if (isHostOfflineOnTransport(tr, entry.hostId)) return evictRankingEntry(wl, entry);
       return null;
     }
-    if (entry.scope !== rankingScope(tr)) return null;
+    const sTarget = tr === S ? curTarget : resolveGuideTarget(S);
+    const sTargetOffline = Boolean(sTarget?.knownOffline && (!entry.hostId || sTarget.id === entry.hostId));
+    if (
+      curTarget.knownOffline ||
+      sTargetOffline ||
+      isHostOfflineOnTransport(tr, entry.hostId) ||
+      (entry.live && !isGuideHostLive(tr, entry.hostId))
+    ) {
+      return evictRankingEntry(wl, entry);
+    }
+    if (entry.via === 'local' && !curTarget.canLocal) return null;
+    if (entry.via === 'ws' && !curTarget.canWs) return null;
     if (expectedHostId && entry.hostId && entry.hostId !== expectedHostId) return null;
-    if (resolveGuideTarget(tr).knownOffline || (tr !== S && resolveGuideTarget(S).knownOffline)) {
-      entry.disconnected = true;
-      rankingsByWorkload.delete(wl);
-      return null;
-    }
-    if (entry.live && !isGuideHostLive(tr, entry.hostId)) {
-      entry.disconnected = true;
-      rankingsByWorkload.delete(wl);
-      return null;
-    }
     const maxAge = entry.live ? LIVE_GUIDE_MAX_AGE : HOURLY_REPORT_MAX_AGE;
     const age = Date.now() - entry.atMs;
     if (age < -LIVE_GUIDE_MAX_AGE || age > maxAge) {
@@ -1003,8 +1089,10 @@
   }
   function clearRankingForScope(scope, workload = '') {
     let changed = false;
+    const hostPart = scope && scope.includes('|') ? scope.slice(scope.indexOf('|') + 1) : '';
     for (const [wl, entry] of rankingsByWorkload.entries()) {
-      if ((!scope || entry.scope === scope) && (!workload || wl === workload)) {
+      const scopeMatch = !scope || entry.scope === scope || (hostPart && entry.hostId === hostPart);
+      if (scopeMatch && (!workload || wl === workload)) {
         rankingsByWorkload.delete(wl);
         changed = true;
       }
@@ -1017,9 +1105,23 @@
     const wl = parseRequestedWorkload(found?.workload);
     const tr = found?.transport || S;
     lastGuideTransport = tr;
+    const curTarget = resolveGuideTarget(tr);
+    const via = found?.via || (curTarget.canLocal ? 'local' : 'ws');
+    const edgeWsRef = via === 'ws' ? (found?.edgeWsRef || tr?.edgeWs || null) : null;
+    const localBaseRef = via === 'local' ? String(found?.localBaseRef || tr?.localBridgeBase || 'local') : '';
+    const localDeviceId = via === 'local' ? (found?.localDeviceId || cleanGuideHostId(tr?.localWsDevice?.id)) : '';
+    const actualConnBase = routeConnBaseFor(tr, via, edgeWsRef, localBaseRef);
+    const actualScope = `${actualConnBase}|${found?.hostId || curTarget?.id || ''}`;
+    const routeStillMatches = Boolean(
+      data &&
+      actualConnBase !== 'standby' &&
+      (!found?.hostId || curTarget?.id === found.hostId) &&
+      (via === 'ws' ? (curTarget.canWs && tr?.edgeWs === edgeWsRef) : curTarget.canLocal) &&
+      (!scope || scope === actualScope || scope.endsWith(`|${found?.hostId || ''}`))
+    );
+    if (!routeStillMatches) return;
     const prev = freshRanking(wl);
     const sameHost = !found?.hostId || !prev?.hostId || found.hostId === prev.hostId;
-    if (!data || scope !== rankingScope(tr)) return;
     if (!force && prev && sameHost && (!live || prev.live) && data.at < prev.at) return;
     const taskKeys = validateGuideSnapshot(data, found.hostId || '', live, wl);
     const tasks = {};
@@ -1034,15 +1136,17 @@
           id, effort: String(effort || ''), provider: canonicalGuideProvider(data.models[id]?.provider)
         }));
     }
-    const edgeWsRef = tr?.connMode === 'local' ? null : (tr?.edgeWs || null);
     if (edgeWsRef) trackEdgeSocket(edgeWsRef);
     const decTimes = live ? Object.values(data.decisions || {}).map(d => d?.decisionAtMs).filter(Number.isFinite) : [];
     rankingsByWorkload.set(wl, {
-      scope,
-      connBase: rankingConnBase(tr),
+      scope: actualScope,
+      connBase: actualConnBase,
       workload: wl,
       transport: tr,
+      via,
       edgeWsRef,
+      localBaseRef,
+      localDeviceId,
       disconnected: false,
       at: data.at,
       atMs: Math.min(data.at * 1000, ...decTimes),
@@ -1153,7 +1257,7 @@
     pickerWorkload.onchange = () => {
       const chosen = normalizeWorkloadScope(pickerWorkload.value, '');
       const draftText = String(S.$('composer-input')?.value || '').trim();
-      pickerWorkloadChoice = { draftText, workload: chosen };
+      pickerWorkloadChoice = chosen ? { draftText, workload: chosen } : { draftText: '', workload: '' };
       if (chosen) requestPickerGuideForWorkload(chosen);
       refreshOpenPickerAndRecommendUi();
       const sc = pickerWorkload.closest('.vs-model-scroll');
@@ -1524,7 +1628,8 @@
     if (guideWorkloadSel) {
       guideWorkloadSel.onchange = () => {
         const chosen = normalizeWorkloadScope(guideWorkloadSel.value, '');
-        pickerWorkloadChoice = { draftText: String(S.$('composer-input')?.value || '').trim(), workload: chosen };
+        const draftText = String(S.$('composer-input')?.value || '').trim();
+        pickerWorkloadChoice = chosen ? { draftText, workload: chosen } : { draftText: '', workload: '' };
         if (pickerWorkload) pickerWorkload.value = effectivePickerWorkload();
         readGuide(S, guideWorkloadSel.value);
       };
@@ -5110,6 +5215,9 @@
   let syncingOpenPickerOnDraftEdit = false;
 
   function renderModelPickerRecommendation() {
+    if (!String(S.$('composer-input')?.value || '').trim() && (pickerWorkloadChoice.workload || pickerWorkloadChoice.draftText)) {
+      pickerWorkloadChoice = { draftText: '', workload: '' };
+    }
     const recEl = S.$('model-picker-rec');
     if (recEl) {
       recEl.hidden = true;
@@ -7719,7 +7827,11 @@
     const explicitWorkload = options.workload !== undefined
       ? normalizeWorkloadScope(options.workload, '')
       : activeExplicitWorkloadForDraft(promptText);
-    const requiresWorkloadScope = Boolean(detectRestrictedDraftSignal(promptText) && !explicitWorkload);
+    const requiresWorkloadScope = Boolean(
+      options.workload === undefined
+        ? isDraftAwaitingWorkloadScope(promptText)
+        : !explicitWorkload && detectRestrictedDraftSignal(promptText)
+    );
     const workload = explicitWorkload || 'none';
     const taskKey = options.task && Object.hasOwn(guideTasks, options.task)
       ? options.task
@@ -8249,7 +8361,10 @@
     if (!boundHostId) return 'missing_host';
     if (prov.requestedHostId && prov.requestedHostId !== boundHostId) return 'host_mismatch';
     if (isDeviceKnownOffline(boundHostId)) return 'host_offline';
-    if (detectRestrictedDraftSignal(prov.promptText) && !prov.explicitWorkload) {
+    if (
+      !prov.explicitWorkload &&
+      (prov.explicitWorkloadOpt ? detectRestrictedDraftSignal(prov.promptText) : isDraftAwaitingWorkloadScope(prov.promptText))
+    ) {
       return 'unscoped_restricted_draft';
     }
 
@@ -8265,7 +8380,10 @@
 
     if (prov.usedLiveComposerDraft) {
       const liveExplicitWl = prov.explicitWorkloadOpt ? prov.explicitWorkload : activeExplicitWorkloadForDraft(ctxNow.domDraft);
-      if (detectRestrictedDraftSignal(ctxNow.domDraft) && !liveExplicitWl) {
+      if (
+        !liveExplicitWl &&
+        (prov.explicitWorkloadOpt ? detectRestrictedDraftSignal(ctxNow.domDraft) : isDraftAwaitingWorkloadScope(ctxNow.domDraft))
+      ) {
         return 'unscoped_restricted_draft';
       }
       const liveWl = liveExplicitWl || 'none';
@@ -8289,8 +8407,11 @@
     if (!trTarget?.id || trTarget.id !== boundHostId || trTarget.knownOffline || !isGuideHostLive(tr, boundHostId)) {
       return 'host_offline';
     }
-    if (tr !== S && resolveGuideTarget(S).knownOffline) {
-      return 'host_offline';
+    if (tr !== S) {
+      const sTarget = resolveGuideTarget(S);
+      if ((!boundHostId || sTarget?.id === boundHostId) && sTarget?.knownOffline) {
+        return 'host_offline';
+      }
     }
 
     const freshView = resolveTaskDecisionView(freshReport.data, prov.taskKey, freshReport);
@@ -8874,6 +8995,26 @@
     return '';
   }
 
+  function isCatalogModelAllowedForWorkload(prov, modelCfg, workload, hostId = '') {
+    if (!workload || workload === 'none') return true;
+    const rep = freshRanking(workload, hostId);
+    if (!rep || !rep.live || rep.limited || rep.data?.decisionVersion !== 2) return false;
+    const table = rep.data?.restrictions?.[workload];
+    if (!table || typeof table !== 'object' || Array.isArray(table)) return false;
+    const guideProv = canonicalGuideProvider(prov);
+    const entry = modelCfg?.modelEntry || { id: modelCfg?.modelId || '', cliModel: modelCfg?.cliModel || '' };
+    for (const [sharedId, state] of Object.entries(table)) {
+      if (state !== 'allowed') continue;
+      const sharedProv = canonicalGuideProvider(rep.data?.models?.[sharedId]?.provider);
+      if (sharedProv && guideProv && sharedProv !== guideProv) continue;
+      const matched = matchSharedModelInCatalog(prov, sharedId);
+      if (matched && (matched.id === entry.id || (entry.cliModel && matched.cliModel === entry.cliModel))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function resolvePhoneDraftChoice(input = {}) {
     const args = input && typeof input === 'object' ? input : {};
     const nowMs = Date.now();
@@ -9040,6 +9181,18 @@
 
     // Auto. The providers it may land on: the one asked for, else every one THEO starts sessions for.
     // A switch to a provider with its own access controls requires a deliberate selection.
+    const explicitWorkload = activeExplicitWorkloadForDraft(promptText);
+    if (isDraftAwaitingWorkloadScope(promptText)) {
+      return fail(
+        'Select a workload scope or model in Setup for training, pretraining or kernel work.',
+        false,
+        'model'
+      );
+    }
+    const isRestrictedScope = Boolean(explicitWorkload && explicitWorkload !== 'none');
+    const isBaseAllowed = (candBase) =>
+      !isRestrictedScope || isCatalogModelAllowedForWorkload(candBase.prov, candBase.cfg, explicitWorkload, hostId);
+
     const considered = (hint ? [hint] : LIVE_PROVIDERS).filter((p) => hostRuns(p) && accountsOf(p).length > 0);
     if (!considered.length) {
       if (hint) return cannotStart(hint);
@@ -9069,7 +9222,7 @@
     const savedProv = S.newSessionProviderOfMode(S.prefs?.composerMode) || '';
     const baseProv = hint || (considered.includes(savedProv) ? savedProv : '');
     const base = baseProv && considered.includes(baseProv) ? defaultOf(baseProv) : null;
-    if (base && base.state === 'stale') return settle(defaultChoice(base), base.sup);
+    if (base && base.state === 'stale' && isBaseAllowed(base)) return settle(defaultChoice(base), base.sup);
 
     // Shared live decision for this PC when present; otherwise use only the PC's own catalog default (no parallel local scorer).
     const liveConsidered = considered.filter((p) => LIVE_PROVIDERS.includes(p));
@@ -9085,6 +9238,7 @@
           currentConfig: { ...(base && base.prov === recProv ? base.cfg : cfgFor(recProv, null)), accountId: '' },
           deviceId: hostId,
           targetDeviceId: hostId,
+          ...(explicitWorkload ? { workload: explicitWorkload } : {}),
           nowMs
         })
       : null;
@@ -9103,7 +9257,8 @@
       return settle(choiceOf(winner.c.provider, cfg, reason, reasonCode), supportOf(winner.c.provider, cfg));
     };
 
-    if (base && base.state === 'ok') {
+    const baseAllowed = base ? isBaseAllowed(base) : false;
+    if (base && base.state === 'ok' && baseAllowed) {
       if (!isOwnPick(base.prov) && !rec?.requiresWorkloadScope && winner && winner.state === 'ok') {
         if (
           winner.c.provider !== base.prov ||
@@ -9116,9 +9271,11 @@
       return settle(defaultChoice(base), base.sup);
     }
     const baseOutReason = base
-      ? base.sup.atLimit > 0
-        ? [`${base.cfg.displayLabel} is at its usage limit on this PC`, 'default_at_limit']
-        : [`${base.cfg.displayLabel} cannot start on this PC`, 'default_unavailable']
+      ? !baseAllowed
+        ? [`${base.cfg.displayLabel} is excluded for ${workloadLabelOf(explicitWorkload)}`, 'workload_restricted']
+        : base.sup.atLimit > 0
+          ? [`${base.cfg.displayLabel} is at its usage limit on this PC`, 'default_at_limit']
+          : [`${base.cfg.displayLabel} cannot start on this PC`, 'default_unavailable']
       : null;
     if (winner && !rec?.requiresWorkloadScope) {
       return baseOutReason ? winnerChoice(baseOutReason[0], baseOutReason[1]) : winnerChoice('Verified host guide on this PC', 'recommended');
@@ -9126,10 +9283,17 @@
     for (const prov of considered) {
       if (base && prov === base.prov) continue;
       const other = defaultOf(prov);
-      if (other.state !== 'out') {
+      if (other.state !== 'out' && isBaseAllowed(other)) {
         const choice = defaultChoice(other);
         return settle(baseOutReason ? { ...choice, reason: baseOutReason[0], reasonCode: baseOutReason[1] } : choice, other.sup);
       }
+    }
+    if (isRestrictedScope) {
+      return fail(
+        `No verified ${workloadLabelOf(explicitWorkload)} model is available on this PC. Refresh the Model Guide or pick an allowed model in Setup.`,
+        hostStale,
+        'model'
+      );
     }
     const anyAtLimit = considered.some((p) => supportOf(p, cfgFor(p, null)).atLimit > 0);
     const who = hint ? `${nameOf(hint)} account` : 'signed-in account';
