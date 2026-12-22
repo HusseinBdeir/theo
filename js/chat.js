@@ -19409,15 +19409,9 @@
           noRetry: true,
           error: outcome.error || outcome.reason || receipt.error || 'The computer did not accept this prompt.'
         };
-      } else if (receiptFailed(outcome)) {
-        const defaultErr = outcome?.accepted === false
-          ? 'The computer did not accept this prompt.'
-          : 'The computer could not start this prompt.';
-        result = {
-          ...(outcome || {}),
-          ok: false,
-          error: outcome?.error || outcome?.reason || receipt.error || defaultErr
-        };
+      } else if (receiptFailed(outcome) && !deliveryUncertain(outcome) && (outcome?.error || outcome?.reason || receipt.error)) {
+        // Keep a concrete failure. A bare negative acknowledgement still needs a status check.
+        result = { ...outcome, ok: false, noRetry: true, error: outcome.error || outcome.reason || receipt.error };
       } else if (!isVerifiedStartResult(outcome)) {
         result = { ok: false, noRetry: true, blocked: 'delivery_unknown' };
       } else {
