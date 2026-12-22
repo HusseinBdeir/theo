@@ -4906,15 +4906,22 @@
   // Resolve the same destination for the tool label, attachment transport and send.
   // A list filter is never a delivery instruction. Do not switch away from an offline pin.
   function phoneDraftDestination(devices = S.getUnifiedFleetDevices()) {
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
     const parentId = S.prefs.newSessionParentId;
-    const parent = parentId && S.appState?.rows?.find(r => r.id === parentId);
+    const parent = parentId && rows.find(r => r && r.id === parentId);
+    const planState = parentId
+      ? resolveLinkedPlanState(parentId, S.prefs.newSessionSourceId, S.prefs.newSessionLinkedMode, rows)
+      : null;
+    const isPinnedLinkedChat = Boolean(planState?.isPlanLink && planState.explicitMode !== 'worker');
     const configured = String(S.prefs.composerTargetDevice || 'auto').trim();
     const explicit = configured === 'auto' ? '' : configured;
     const hosts = devices.filter(d => d?.id && d.id !== 'all' && d.id !== 'auto');
     const available = hosts.filter(d => d.online !== false);
     // Keep the destination shown for this draft even if the fleet changes before Send.
     const retained = !parentId && S.prefs.phoneDraftDeviceId;
-    const deviceId = parent?.deviceId || retained || explicit || (available.length === 1 ? available[0].id : '');
+    const deviceId = isPinnedLinkedChat
+      ? planState.owningDeviceId
+      : parent?.deviceId || retained || explicit || (available.length === 1 ? available[0].id : '');
     const host = hosts.find(d => d.id === deviceId);
     const workspace = String(S.prefs.composerRepoPrefix || '').trim();
     const folders = (S.appState?.workspaces || []).filter(w => w &&
@@ -4922,15 +4929,18 @@
     const matches = folders.filter(w => workspace &&
       [w.name, w.id].some(label => label && String(label).toLowerCase() === workspace.toLowerCase()));
     const problem = parentId && !parent ? 'Reconnect to the linked session before sending.'
-      : !deviceId ? 'Choose a computer for this message.'
-      : !host || host.online === false ? 'This computer is unavailable. Reconnect or change the destination.'
-      : workspace && !matches.length ? 'This workspace is unavailable on the selected computer. Choose a workspace.'
-      : matches.length > 1 ? 'Several workspaces share this name. Choose a unique workspace.'
-      : '';
+      : isPinnedLinkedChat && !deviceId
+        ? (planState.blockReason || 'Connect to the computer that owns this conversation before sending in Linked chat.')
+        : !deviceId ? 'Choose a computer for this message.'
+        : !host || host.online === false ? 'This computer is unavailable. Reconnect or change the destination.'
+        : workspace && !matches.length ? 'This workspace is unavailable on the selected computer. Choose a workspace.'
+        : matches.length > 1 ? 'Several workspaces share this name. Choose a unique workspace.'
+        : '';
     // The step that clears it (holdPhoneSend): pair when no computer is known, wait out a connection, or choose again
-    const act = !problem ? '' : parentId && !parent ? 'retry' : !deviceId ? (hosts.length ? 'route' : 'pair')
+    const act = !problem ? '' : (parentId && !parent) || (isPinnedLinkedChat && !deviceId) ? 'retry'
+      : !deviceId ? (hosts.length ? 'route' : 'pair')
       : !host || host.online === false ? 'retry' : 'route';
-    return { deviceId, workspace, host, folders, problem, act, linked: Boolean(parent?.deviceId) };
+    return { deviceId, workspace, host, folders, problem, act, linked: Boolean(isPinnedLinkedChat || parent?.deviceId) };
   }
 
   function isPhoneDraftManual() {
@@ -5002,10 +5012,30 @@
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     }
     if (devSel && document.activeElement !== devSel) {
+      const desktopLinkedPlan =
+        !destination && isNewDraft && S.prefs.newSessionParentId
+          ? resolveLinkedPlanState(
+              S.prefs.newSessionParentId,
+              S.prefs.newSessionSourceId,
+              S.prefs.newSessionLinkedMode
+            )
+          : null;
+      const isDesktopPinnedLinkedChat = Boolean(
+        desktopLinkedPlan?.isPlanLink && desktopLinkedPlan.explicitMode !== 'worker'
+      );
+      const pinnedReplyDev = !isNewDraft
+        ? activeRow?.deviceId ||
+          (isAnswerOnlyLinkedChat(S.prefs.selectedThreadId)
+            ? resolveOwningDeviceForSession(S.prefs.selectedThreadId)
+            : '')
+        : '';
       const fixedHost = destination && (destination.linked || (!S.prefs.phoneAutoDraft && S.prefs.phoneDraftDeviceId));
-      const wantDev = (fixedHost && destination.deviceId) || (!isNewDraft && activeRow?.deviceId
-        ? activeRow.deviceId
-        : S.prefs.composerTargetDevice || 'auto');
+      const wantDev =
+        (fixedHost && destination.deviceId) ||
+        (isDesktopPinnedLinkedChat && desktopLinkedPlan.owningDeviceId) ||
+        pinnedReplyDev ||
+        S.prefs.composerTargetDevice ||
+        'auto';
       const opts = [
         `<option value="auto" ${wantDev === 'auto' ? 'selected' : ''}>Auto (${S.esc(S.localWsDevice?.name || 'Active Host')})</option>`
       ];
@@ -5016,7 +5046,7 @@
         );
       }
       devSel.innerHTML = opts.join('');
-      devSel.disabled = Boolean((!isNewDraft && activeRow?.deviceId) || destination?.linked);
+      devSel.disabled = Boolean(pinnedReplyDev || destination?.linked || isDesktopPinnedLinkedChat);
       if (destination) {
         devSel.options[0].textContent = destination.host && wantDev === 'auto'
           ? 'Auto (' + hostLabel(destination.host) + ')' : 'Choose computer';
@@ -6852,12 +6882,21 @@
     const rootRow = rootId ? rows.find((r) => r && r.id === rootId) || row : null;
     flushComposerDraftSave();
     const savedMeta = getSavedNewDraftLinkMeta();
-    const prevSameRootMode =
-      rootId && savedMeta?.parentId === rootId && (savedMeta.linkedMode === 'chat' || savedMeta.linkedMode === 'worker')
-        ? savedMeta.linkedMode
+    const prevSourceId =
+      rootId && savedMeta?.parentId === rootId
+        ? String(savedMeta.sourceId || rootId).trim()
         : rootId && S.isNewSessionMode?.() && S.prefs.newSessionParentId === rootId
-          ? String(S.prefs.newSessionLinkedMode || '').trim()
+          ? String(S.prefs.newSessionSourceId || rootId).trim()
           : '';
+    const hasSameRootProtected = Boolean(rootId && hasProtectedNewDraftContent(rootId));
+    const prevSameRootMode =
+      rootId && (hasSameRootProtected || prevSourceId === id)
+        ? savedMeta?.parentId === rootId && (savedMeta.linkedMode === 'chat' || savedMeta.linkedMode === 'worker')
+          ? savedMeta.linkedMode
+          : S.isNewSessionMode?.() && S.prefs.newSessionParentId === rootId
+            ? String(S.prefs.newSessionLinkedMode || '').trim()
+            : ''
+        : '';
     const planLink = Boolean(
       rootId &&
         (S.isPlanRootRow?.(rootRow) ||
@@ -15256,7 +15295,7 @@
     if (!sid || sid === '__new__' || sid === '__home__' || sid.startsWith('draft-')) return false;
     const row = (S.appState?.rows || []).find((r) => r && r.id === sid) || null;
     if (row?.linkedMode === 'chat') return true;
-    const detail = S.threadsCache?.[sid] || null;
+    const detail = S.threadsCache?.[sid] || S.historicalThreadWindowById?.get?.(sid) || null;
     return detail?.linkedMode === 'chat';
   }
 
@@ -15283,7 +15322,13 @@
   }
 
   function hasRowPlanReviewText(row) {
-    return Boolean(row && typeof row.planReview === 'string' && row.planReview.trim());
+    return Boolean(
+      row &&
+        row.linkedMode !== 'chat' &&
+        S.threadsCache?.[row.id]?.linkedMode !== 'chat' &&
+        typeof row.planReview === 'string' &&
+        row.planReview.trim()
+    );
   }
 
   function resolveLinkedPlanState(rawParentId, rawSourceId, rawExplicitMode = '', rows = S.appState?.rows || []) {
@@ -15324,6 +15369,18 @@
     const rootDev = rootId && rootRow ? resolveOwningDeviceForSession(rootId, list) : '';
     const crossDeviceMismatch = Boolean(sourceDev && rootDev && sourceDev !== rootDev);
     const owningDeviceId = crossDeviceMismatch ? '' : sourceDev || rootDev;
+    const rootOwnsCheckedPlan = Boolean(
+      rootRow &&
+        rootRow.linkedChatV1 === true &&
+        rootRow.linkedMode !== 'chat' &&
+        S.threadsCache?.[rootRow.id]?.linkedMode !== 'chat'
+    );
+    const sourceOwnsCheckedPlan = Boolean(
+      sourceRow &&
+        sourceRow.linkedChatV1 === true &&
+        sourceRow.linkedMode !== 'chat' &&
+        S.threadsCache?.[sourceRow.id]?.linkedMode !== 'chat'
+    );
     const positiveCap = Boolean(
       !crossDeviceMismatch &&
         !invalidSourceReason &&
@@ -15331,7 +15388,7 @@
         rootRow &&
         !rootRow.archived &&
         (!sourceRow || !sourceRow.archived) &&
-        (rootRow.linkedChatV1 === true || sourceRow?.linkedChatV1 === true)
+        (rootOwnsCheckedPlan || sourceOwnsCheckedPlan)
     );
     const legacyPlanWithoutCap = Boolean(
       !positiveCap && (hasRowPlanReviewText(rootRow) || hasRowPlanReviewText(sourceRow))
@@ -15350,8 +15407,13 @@
     } else if (!owningDeviceId) {
       blockReason = 'Connect to the computer that owns this conversation before sending in Linked chat.';
     } else if (!positiveCap) {
+      const sourceIsAnswerOnly = Boolean(
+        sourceRow && (sourceRow.linkedMode === 'chat' || S.threadsCache?.[sourceRow.id]?.linkedMode === 'chat')
+      );
       blockReason =
-        'Update THEO Hub on this computer to ask questions in Linked chat under a plan, or switch to Planned worker (THEO verify worker <ID>).';
+        sourceIsAnswerOnly && !S.isPlanRootRow?.(rootRow)
+          ? 'An answer-only linked chat does not own a checked plan. Choose the checked-plan session in Change source, or detach this draft.'
+          : 'Update THEO Hub on this computer to ask questions in Linked chat under a plan, or switch to Planned worker (THEO verify worker <ID>).';
     }
     return {
       rootId,
@@ -15380,13 +15442,29 @@
     const srcId = String(detail.linkedSourceId || pid).trim();
     return Boolean(
       (pid || srcId) &&
-        rows.some((r) => r && !r.archived && (r.id === pid || r.id === srcId) && r.linkedChatV1 === true)
+        rows.some(
+          (r) =>
+            r &&
+            !r.archived &&
+            (r.id === pid || r.id === srcId) &&
+            r.linkedChatV1 === true &&
+            r.linkedMode !== 'chat'
+        )
     );
   }
 
   function linkedChatFollowUpBlockReason(sessionId) {
     const sid = String(sessionId || '').trim();
     if (!isAnswerOnlyLinkedChat(sid)) return '';
+    const rows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+    const row = rows.find((r) => r && r.id === sid) || null;
+    const detail = S.threadsCache?.[sid] || S.historicalThreadWindowById?.get?.(sid) || null;
+    const archivedOnCapableHub = row
+      ? Boolean(row.archived) && row.linkedChatV1 === true
+      : Boolean(detail?.archived) && detail?.linkedChatV1 === true && rows.some((r) => r && r.linkedChatV1 === true);
+    if (archivedOnCapableHub) {
+      return 'This linked chat is in History. Move it to recent before asking follow-up questions.';
+    }
     if (!hasLinkedChatCapabilityForExisting(sid)) {
       return 'Update THEO Hub on this computer to continue this linked chat. Answer-only mode is unavailable on the connected Hub.';
     }
@@ -20227,6 +20305,42 @@
       }
     }
 
+    let preWireLinkedMode = '';
+    let preWireLinkedSourceId = '';
+    let preWireLinkedDeviceId = '';
+    if (isNewPre && S.prefs.newSessionParentId && !(S.prefs.selectedThreadId === '__home__' && !S.isNewSessionMode?.())) {
+      const preRows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
+      const exactVerifyPre = isExactTheoVerifyWorkerPrompt(rawText);
+      const planState = resolveLinkedPlanState(
+        S.prefs.newSessionParentId,
+        S.prefs.newSessionSourceId,
+        S.prefs.newSessionLinkedMode,
+        preRows
+      );
+      if (planState.isPlanLink) {
+        if (planState.rootRow?.archived) {
+          lastLinkedChatRejection = { key: draftOwnerKey, message: planState.blockReason };
+          syncComposerLinkedModeStrip();
+          holdPhoneSend(planState.blockReason);
+          return;
+        }
+        if (!exactVerifyPre && planState.explicitMode !== 'worker') {
+          if (!planState.hasCapability || !planState.owningDeviceId) {
+            const blockMsg =
+              planState.blockReason ||
+              'Update THEO Hub on this computer to ask questions in Linked chat under a plan, or switch to Planned worker.';
+            lastLinkedChatRejection = { key: draftOwnerKey, message: blockMsg };
+            syncComposerLinkedModeStrip();
+            holdPhoneSend(blockMsg);
+            return;
+          }
+          preWireLinkedMode = 'chat';
+          preWireLinkedSourceId = planState.sourceId || planState.rootId;
+          preWireLinkedDeviceId = planState.owningDeviceId;
+        }
+      }
+    }
+
     // A new session for a provider that starts only where a PC runs it (Codex): with none that can start it now (the
     // PC went away, another PC was chosen, the account signed out) nothing is sent, as that provider or any other; the
     // text stays in the box.
@@ -20260,11 +20374,16 @@
 
     const repoRefs = composerAttachments.filter((a) => a.kind === 'repo');
     const fileRefs = composerAttachments.filter((a) => a.kind !== 'repo');
-    const targetDevPre = phoneTarget ? phoneTarget.deviceId : isNewPre
-      ? S.prefs.composerTargetDevice && S.prefs.composerTargetDevice !== 'auto'
-        ? S.prefs.composerTargetDevice
-        : ''
-      : activeRowPre?.deviceId || '';
+    const targetDevPre =
+      preWireLinkedMode === 'chat' && preWireLinkedDeviceId
+        ? preWireLinkedDeviceId
+        : phoneTarget
+          ? phoneTarget.deviceId
+          : isNewPre
+            ? S.prefs.composerTargetDevice && S.prefs.composerTargetDevice !== 'auto'
+              ? S.prefs.composerTargetDevice
+              : ''
+            : activeRowPre?.deviceId || '';
     const liveWsPre = S.hasLiveAttachmentTransport(targetDevPre);
     let preparedFileAttachments = fileRefs.map((f) => ({
       name: f.name,
@@ -20307,42 +20426,6 @@
           S.showToast?.('This draft is a new session of its own: check it here, then send.');
         }
         return;
-      }
-    }
-
-    let preWireLinkedMode = '';
-    let preWireLinkedSourceId = '';
-    let preWireLinkedDeviceId = '';
-    if (isNewPre && S.prefs.newSessionParentId) {
-      const preRows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
-      const exactVerifyPre = isExactTheoVerifyWorkerPrompt(rawText);
-      const planState = resolveLinkedPlanState(
-        S.prefs.newSessionParentId,
-        S.prefs.newSessionSourceId,
-        S.prefs.newSessionLinkedMode,
-        preRows
-      );
-      if (planState.isPlanLink) {
-        if (planState.rootRow?.archived) {
-          lastLinkedChatRejection = { key: draftOwnerKey, message: planState.blockReason };
-          syncComposerLinkedModeStrip();
-          holdPhoneSend(planState.blockReason);
-          return;
-        }
-        if (!exactVerifyPre && planState.explicitMode !== 'worker') {
-          if (!planState.hasCapability || !planState.owningDeviceId) {
-            const blockMsg =
-              planState.blockReason ||
-              'Update THEO Hub on this computer to ask questions in Linked chat under a plan, or switch to Planned worker.';
-            lastLinkedChatRejection = { key: draftOwnerKey, message: blockMsg };
-            syncComposerLinkedModeStrip();
-            holdPhoneSend(blockMsg);
-            return;
-          }
-          preWireLinkedMode = 'chat';
-          preWireLinkedSourceId = planState.sourceId || planState.rootId;
-          preWireLinkedDeviceId = planState.owningDeviceId;
-        }
       }
     }
 
@@ -20759,17 +20842,21 @@
         ]
       };
       saveDelivery(draftId, { ...recovery, message: S.threadsCache[draftId].messages[0] });
-      const chosenDev = phoneTarget ? phoneTarget.deviceId :
-        S.prefs.composerTargetDevice && S.prefs.composerTargetDevice !== 'auto'
-          ? String(S.prefs.composerTargetDevice).trim()
-          : S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
-            ? String(S.prefs.selectedDeviceFilter).trim()
-            : '';
+      const pinnedLinkedDev = preWireLinkedMode === 'chat' && preWireLinkedDeviceId ? preWireLinkedDeviceId : '';
+      const chosenDev = pinnedLinkedDev
+        ? pinnedLinkedDev
+        : phoneTarget
+          ? phoneTarget.deviceId
+          : S.prefs.composerTargetDevice && S.prefs.composerTargetDevice !== 'auto'
+            ? String(S.prefs.composerTargetDevice).trim()
+            : S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
+              ? String(S.prefs.selectedDeviceFilter).trim()
+              : '';
       // A provider only some PCs run (Codex) starts on a PC that runs it, decided here once: the message, a Stop
       // before the session has its id, and everything sent to it before its PC's row arrives go to that same PC
       // (red-team 2026-12-13: Stop went to the linked PC and the screen said stopped while the turn ran on).
       newSessionStartDev = chosenDev || (S.LIVE_PROVIDERS.includes(provider) ? '' : S.stateStartDeviceFor(S.appState, provider, '').deviceId);
-      const boundDev = newSessionStartDev;
+      const boundDev = pinnedLinkedDev || newSessionStartDev;
       if (newSessionStartDev && !S.LIVE_PROVIDERS.includes(provider)) S.noteSessionStartDevice(draftId, newSessionStartDev);
       // A grouping button's text sent as this new session: its start is held against the draft until the real id.
       noteGroupingSessionSend(rawText || text, draftId, provider);
@@ -23637,7 +23724,7 @@
     slashPopoverItems: { get: () => slashPopoverItems, set: (v) => { slashPopoverItems = v; }, enumerable: true, configurable: true }
   });
   // The automated browser check reads which session the box belongs to and changes the selection without a render.
-  if (S.isHeadlessBrowser) {
+  if (S.isHeadlessBrowser || (typeof window !== 'undefined' && window.__THEO_ALLOW_PROBE_MOCK_FETCH)) {
     try {
       window.__theoComposerDrafts = {
         boundKey: () => composerDraftBoundKey,
@@ -23680,7 +23767,12 @@
           } : null;
         },
         threadOf: (cmdId) => deliveryThreadOf(cmdId),
-        pending: () => Array.from(S.pendingNewSessionBinds?.values?.() || [], (b) => ({ draftThreadId: b.draftThreadId, cmdId: b.cmdId })),
+        pending: () =>
+          Array.from(S.pendingNewSessionBinds?.values?.() || [], (b) => ({
+            draftThreadId: b.draftThreadId,
+            cmdId: b.cmdId,
+            targetDeviceId: b.targetDeviceId || ''
+          })),
         timings: () => deliveryTimings.snapshot(),
         sendTimings: () => (S.sendTimings?.snapshot ? S.sendTimings.snapshot() : []),
         traces: () => (S.sendTimings?.traces ? S.sendTimings.traces() : []),

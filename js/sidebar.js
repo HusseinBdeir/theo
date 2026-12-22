@@ -4495,7 +4495,8 @@
 
   function isPlanRootRow(row) {
     if (!row || typeof row !== 'object') return false;
-    if (row.linkedChatV1 === true) return true;
+    if (row.linkedMode === 'chat' || S.threadsCache?.[row.id]?.linkedMode === 'chat') return false;
+    if (row.linkedChatV1 === true && row.linkedMode !== 'chat') return true;
     return typeof row.planReview === 'string' && Boolean(row.planReview.trim());
   }
 
@@ -6568,9 +6569,13 @@
       ? String((isNewSessionMode() ? S.prefs.newSessionSourceId : savedMeta?.sourceId) || sid || rootId).trim()
       : sid;
     const effectiveSourceRow = rows.find((x) => x && x.id === effectiveSourceId) || rRow;
-    const existingMode = sameRootExisting
-      ? String((isNewSessionMode() ? S.prefs.newSessionLinkedMode : savedMeta?.linkedMode) || '').trim()
+    const prevSourceId = sameRootExisting
+      ? String((isNewSessionMode() ? S.prefs.newSessionSourceId : savedMeta?.sourceId) || curLinkedRoot).trim()
       : '';
+    const existingMode =
+      sameRootExisting && (hasUserContent || prevSourceId === effectiveSourceId)
+        ? String((isNewSessionMode() ? S.prefs.newSessionLinkedMode : savedMeta?.linkedMode) || '').trim()
+        : '';
     const hasExplicitSavedMode = existingMode === 'chat' || existingMode === 'worker';
     const planLink = isPlanLinkedPair(rootRow, effectiveSourceRow) || hasExplicitSavedMode;
     const nextPlanMode = existingMode === 'worker' ? 'worker' : 'chat';
@@ -6683,12 +6688,14 @@
             !hasExplicitDraftChoice &&
             !S.hasProtectedNewDraftContent?.('*')
         );
+        const prevSourceForPick = String(S.prefs.newSessionSourceId || S.prefs.newSessionParentId || '').trim();
         const prevSameRootMode =
           S.prefs.newSessionParentId === rootId &&
           (S.prefs.newSessionLinkedMode === 'chat' || S.prefs.newSessionLinkedMode === 'worker')
             ? S.prefs.newSessionLinkedMode
             : '';
-        const planLink = isPlanLinkedPair(rootRow, pickedRow) || Boolean(prevSameRootMode);
+        const pairIsPlan = isPlanLinkedPair(rootRow, pickedRow);
+        const planLink = pairIsPlan || Boolean(prevSameRootMode && prevSourceForPick === sourceId);
         const keepWorker = Boolean(planLink && prevSameRootMode === 'worker');
         const nextLinkedMode = planLink ? (keepWorker ? 'worker' : 'chat') : '';
         if (
@@ -11151,7 +11158,12 @@
           { certain: true, cmdId }
         );
         if (confirmedMode === 'chat') {
-          S.noteConfirmedLinkedChatSession?.(resolvedId, confirmedSource || pendingNewSessionBind.linkedSourceId || pendingNewSessionBind.parentId);
+          S.noteConfirmedLinkedChatSession?.(
+            resolvedId,
+            confirmedSource || pendingNewSessionBind.linkedSourceId || pendingNewSessionBind.parentId,
+            pendingNewSessionBind.parentId || '',
+            resEntry?.deviceId || matchedRow?.deviceId || pendingNewSessionBind.targetDeviceId || ''
+          );
         }
         return;
       }

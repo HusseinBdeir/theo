@@ -110,6 +110,7 @@ function createSyntheticHubHarness() {
           workerLaunches: 0,
           planMutations: 0,
           sentCommands: [],
+          statusChecks: [],
           deliveries: {},
           rows: [
             {
@@ -620,12 +621,22 @@ function createSyntheticHubHarness() {
             error: 'Selected context source does not belong to this plan family.'
           };
         }
-        if (parentRow.linkedChatV1 !== true && sourceRow.linkedChatV1 !== true) {
+        const rowHasCheckedPlan = (r) =>
+          Boolean(r && r.linkedChatV1 === true && r.linkedMode !== 'chat' && !r.syntheticChatOnly);
+        if (!rowHasCheckedPlan(parentRow) && !rowHasCheckedPlan(sourceRow)) {
           return {
             ok: false,
             blocked: 'linked_chat',
             noRetry: true,
-            error: 'Linked chat requires a checked plan with linkedChatV1 capability.'
+            error: 'This parent has no checked plan on this PC. Reload, then use a normal linked session.'
+          };
+        }
+        if (cmd.targetDeviceId && cmd.targetDeviceId !== device.id) {
+          return {
+            ok: false,
+            blocked: 'linked_chat',
+            noRetry: true,
+            error: `Wrong target PC (${cmd.targetDeviceId}); conversation belongs to ${device.id}.`
           };
         }
         if (String(cmd.provider || '').toLowerCase() !== 'claude') {
@@ -863,7 +874,7 @@ function createSyntheticHubHarness() {
       }
       send(raw) {
         const frame = JSON.parse(raw);
-        if (frame.type === 'auth') {
+        if (frame.type === 'auth' || frame.type === 'auth_client') {
           this.reply({ type: 'auth_ok', device, state: buildSnapshot() });
           return;
         }
@@ -881,6 +892,18 @@ function createSyntheticHubHarness() {
         }
         if (cmd.type === 'deliveryStatus') {
           const cid = cmd.deliveryId || cmd.cmdId;
+          const targetDev = String(cmd.targetDeviceId || frame.targetDeviceId || device.id).trim();
+          window.__synthHub.statusChecks = window.__synthHub.statusChecks || [];
+          window.__synthHub.statusChecks.push({ targetDeviceId: targetDev, deliveryId: cid });
+          sessionStorage.setItem(stateKey, JSON.stringify(window.__synthHub));
+          if (targetDev !== device.id) {
+            this.reply({
+              type: 'rpc_res',
+              reqId,
+              result: { ok: true, deliveryVersion: 1, cmdId: cid, deviceId: targetDev, revision: 1, state: 'uncertain' }
+            });
+            return;
+          }
           const rec = window.__synthHub.deliveries[cid];
           if (!rec) {
             this.reply({
@@ -1782,12 +1805,200 @@ test('Contract v1 linked session questions', async (t) => {
     assert.equal(checkedChildCmd.targetDeviceId, 'pc-synth-v1', 'Must pin delivery to owning PC, never composerTargetDevice pc-other-v1');
     await wait('document.getElementById("chat-stream").innerText.includes("Build 903 staged")', '903 reply from checked-child');
     assert.doesNotMatch(await js('document.getElementById("chat-stream").innerText'), /950/, 'No ordinary-root 950 text mixed into checked-child answer');
+    const childPlanChatId = await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId');
+    assert.match(childPlanChatId, /^synth-chat-/);
     await js(`(() => {
       window.__synthHub.extraDevices = [];
       const p = window.__theoTestWs.getModelRecommenderApi().getPrefs();
       p.composerTargetDevice = 'auto';
       window.__pushHubState();
     })()`);
+
+    // 7c. V Finding 2 regressions: answer-only linked chats (linkedChatV1:true, linkedMode:'chat') must NEVER be classified as checked-plan owners!
+    // (a) Link Picker must NOT tag answer-only linked chats ('createdChatId' under 'root' or 'childPlanChatId' under 'ordinary-root') as "Checked plan", while genuine checked-plan owners ('root', 'checked-child') keep "Checked plan".
+    await js('window.__theoTestWs.openNewLinkedSession("checked-child", "claude")');
+    await wait('document.getElementById("composer-linked-mode").dataset.linkedSource === "checked-child"', 'linked draft on checked-child');
+    await js('document.querySelector("#composer-linked-mode [data-linked-change-source]").click()');
+    await wait('!document.getElementById("link-parent-modal").hidden', 'link picker open for Finding 2 label check');
+    const pickerPlanTags = await js(`((chatUnderRoot, chatUnderOrdinary) => ({
+      rootText: document.querySelector('#link-parent-list [data-link-parent-pick="root"]')?.innerText || '',
+      checkedChildText: document.querySelector('#link-parent-list [data-link-parent-pick="checked-child"]')?.innerText || '',
+      chatUnderRootText: document.querySelector('#link-parent-list [data-link-parent-pick="' + chatUnderRoot + '"]')?.innerText || '',
+      chatUnderOrdinaryText: document.querySelector('#link-parent-list [data-link-parent-pick="' + chatUnderOrdinary + '"]')?.innerText || ''
+    }))(${JSON.stringify(createdChatId)}, ${JSON.stringify(childPlanChatId)})`);
+    assert.match(pickerPlanTags.rootText, /Checked plan/, 'Genuine checked root stays tagged Checked plan');
+    assert.match(pickerPlanTags.checkedChildText, /Checked plan/, 'Source-owned checked child stays tagged Checked plan');
+    assert.ok(pickerPlanTags.chatUnderRootText.length > 0, 'Answer-only chat under root listed in Link Picker');
+    assert.doesNotMatch(pickerPlanTags.chatUnderRootText, /Checked plan/, 'Answer-only linked chat under root must not be tagged Checked plan');
+    assert.ok(pickerPlanTags.chatUnderOrdinaryText.length > 0, 'Answer-only chat under ordinary-root listed in Link Picker');
+    assert.doesNotMatch(pickerPlanTags.chatUnderOrdinaryText, /Checked plan/, 'Answer-only linked chat under ordinary-root must not be tagged Checked plan');
+
+    // (c1) Picking answer-only 'childPlanChatId' under 'ordinary-root' in Link Picker switches to an ordinary link (preserving any typed draft text) and never submits a failing linkedMode:'chat' send against (ordinary-root, childPlanChatId)!
+    await js('document.getElementById("link-parent-close").click()');
+    await setComposerText('Draft kept when switching source from checked-child to answer-only sibling');
+    await js('document.querySelector("#composer-linked-mode [data-linked-change-source]").click()');
+    await wait('!document.getElementById("link-parent-modal").hidden', 'reopened picker to select childPlanChatId');
+    await js(`document.querySelector('#link-parent-list [data-link-parent-pick="${childPlanChatId}"]').click()`);
+    await wait('document.getElementById("composer-linked-mode").hidden === true',
+      'picking answer-only chat under non-plan root exits Linked chat mode');
+    assert.equal(await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().newSessionParentId'), 'ordinary-root');
+    assert.equal(await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().newSessionLinkedMode'), '');
+    assert.equal(await js('document.getElementById("composer-input").value'),
+      'Draft kept when switching source from checked-child to answer-only sibling');
+    const sentBeforeChildChatOrdinary = await js('window.__synthHub.sentCommands.length');
+    await submitComposer();
+    await wait(`window.__synthHub.sentCommands.length === ${sentBeforeChildChatOrdinary + 1}`,
+      'ordinary link from answer-only child under ordinary-root sent cleanly');
+    const childChatOrdinaryCmd = await js('window.__synthHub.sentCommands.at(-1)');
+    assert.equal(childChatOrdinaryCmd.parentId, 'ordinary-root');
+    assert.equal(childChatOrdinaryCmd.linkedMode, undefined, 'Must not send failing linkedMode:chat against ordinary-root + answer-only chat');
+
+    // (c2) Context menu, sub-row action, Chat More, and Alt+L / openNewLinkedSession on 'childPlanChatId' under 'ordinary-root':
+    // menus do not misclassify 'childPlanChatId' as a plan owner, protected checked-child drafts stay protected, and fresh openNewLinkedSession(childPlanChatId) opens an ordinary link!
+    const childChatMenuFlags = await js(`((cid) => {
+      const row = document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="' + cid + '"]');
+      const inlineNewLinked = Boolean(row?.querySelector('[data-ide-sess-act="new-linked"]'));
+      row?.click();
+      const chatMoreNewLinkedHidden = Boolean(document.getElementById('btn-chat-more-new-linked')?.hidden);
+      row?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 95 }));
+      const ctxNewLinked = Boolean(document.querySelector('#ide-context-menu:not([hidden]) [data-ctx-menu-act="new-linked"][data-id="' + cid + '"]'));
+      document.body.click();
+      return { inlineNewLinked, chatMoreNewLinkedHidden, ctxNewLinked };
+    })(${JSON.stringify(childPlanChatId)})`);
+    assert.deepEqual(childChatMenuFlags, {
+      inlineNewLinked: false,
+      chatMoreNewLinkedHidden: true,
+      ctxNewLinked: false
+    }, 'Answer-only linked chat under ordinary-root must not offer plan-owner child New Linked Session');
+
+    // Protected draft on (ordinary-root, checked-child) stays protected if openNewLinkedSession(childPlanChatId) is invoked!
+    await js('window.__theoTestWs.openNewLinkedSession("checked-child", "claude")');
+    await setComposerText('Protected checked-child draft');
+    await js(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${childPlanChatId}"]')?.click()`);
+    await wait(`window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === ${JSON.stringify(childPlanChatId)}`,
+      'viewing childPlanChatId with saved checked-child draft');
+    await js(`window.__theoTestWs.openNewLinkedSession(${JSON.stringify(childPlanChatId)}, "claude")`);
+    await wait('window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === "__new__"', 'reopened saved same-root draft');
+    assert.equal(await js('document.getElementById("composer-linked-mode").dataset.linkedSource'), 'checked-child',
+      'Protected checked-child draft keeps checked-child source');
+    assert.equal(await js('document.getElementById("composer-input").value'), 'Protected checked-child draft');
+    await setComposerText('');
+
+    // With empty draft, Alt+L / openNewLinkedSession on 'childPlanChatId' opens an ordinary link under 'ordinary-root' (never failing linkedMode:'chat')!
+    await js(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${childPlanChatId}"]')?.click()`);
+    await wait(`window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === ${JSON.stringify(childPlanChatId)}`,
+      'focused childPlanChatId for Alt+L');
+    await js(`(() => {
+      document.activeElement?.blur?.();
+      (document.getElementById('view-chat') || document.body).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'l', code: 'KeyL', altKey: true, bubbles: true, cancelable: true })
+      );
+    })()`);
+    await wait('window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === "__new__"', 'Alt+L on childPlanChatId opened draft');
+    assert.equal(await js('document.getElementById("composer-linked-mode").hidden'), true);
+    assert.equal(await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().newSessionLinkedMode'), '');
+    assert.match(await js('document.getElementById("composer-input").value'),
+      /^Context: \[Plan: Ordinary family root\]\(conversation:\/\/ordinary-root\)/);
+    await setComposerText('');
+
+    // Defense-in-depth: if prefs carry stale (ordinary-root, childPlanChatId, linkedMode:'chat'), resolveLinkedPlanState blocks locally without sending!
+    await js(`((cid) => {
+      const p = window.__theoTestWs.getModelRecommenderApi().getPrefs();
+      p.newSessionParentId = 'ordinary-root';
+      p.newSessionSourceId = cid;
+      p.newSessionLinkedMode = 'chat';
+      window.__theoTestWs.renderAll();
+    })(${JSON.stringify(childPlanChatId)})`);
+    await wait('document.getElementById("composer-linked-mode").dataset.tone === "warn"',
+      'stale chat mode against (ordinary-root, answer-only chat) warns locally');
+    const sentBeforeStaleChatSource = await js('window.__synthHub.sentCommands.length');
+    await setComposerText('Blocked locally instead of Hub refusal loop');
+    await submitComposer();
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(await js('window.__synthHub.sentCommands.length'), sentBeforeStaleChatSource,
+      'Must block locally and never send failing linkedMode:chat against ordinary-root + answer-only chat');
+    assert.equal(await js('document.getElementById("composer-input").value'), 'Blocked locally instead of Hub refusal loop');
+    await setComposerText('');
+
+    // (b) Unlinked answer-only linked chat: unlinking leaves it as a root with linkedChatV1:true, linkedMode:'chat'; Link Picker does not tag it "Checked plan" and New Linked Session opens an ordinary link!
+    await js(`((cid) => {
+      const r = window.__synthHub.rows.find((x) => x.id === cid);
+      delete r.parentId;
+      delete r.parentUpdatedAt;
+      window.__pushHubState();
+    })(${JSON.stringify(childPlanChatId)})`);
+    await js('window.__theoTestWs.openNewLinkedSession("plain-root", "claude")');
+    await js('document.getElementById("btn-chat-more").click()');
+    await js('document.getElementById("btn-chat-more-link").click()');
+    await wait('!document.getElementById("link-parent-modal").hidden', 'picker open for unlinked answer-only chat');
+    const unlinkedPickerLabel = await js(`document.querySelector('#link-parent-list [data-link-parent-pick="${childPlanChatId}"]')?.innerText || ''`);
+    assert.ok(unlinkedPickerLabel.length > 0, 'Unlinked answer-only chat visible in Link Picker');
+    assert.doesNotMatch(unlinkedPickerLabel, /Checked plan/, 'Unlinked answer-only chat must not be tagged Checked plan');
+    await js('document.getElementById("link-parent-close").click()');
+    await setComposerText('');
+    await js(`window.__theoTestWs.openNewLinkedSession(${JSON.stringify(childPlanChatId)}, "claude")`);
+    await wait('window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === "__new__"',
+      'New Linked Session on unlinked answer-only chat');
+    assert.equal(await js('document.getElementById("composer-linked-mode").hidden'), true,
+      'Unlinked answer-only chat must open an ordinary link, not Linked chat');
+    assert.equal(await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().newSessionParentId'), childPlanChatId);
+    assert.equal(await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().newSessionLinkedMode'), '');
+    assert.match(await js('document.getElementById("composer-input").value'),
+      new RegExp('^Context: \\[Plan: .*\\]\\(conversation://' + childPlanChatId + '\\)'));
+    const sentBeforeUnlinkedChatChild = await js('window.__synthHub.sentCommands.length');
+    await setComposerText(`Context: [Plan: Is this live?](conversation://${childPlanChatId})\n\nOrdinary follow-on from unlinked chat`);
+    await submitComposer();
+    await wait(`window.__synthHub.sentCommands.length === ${sentBeforeUnlinkedChatChild + 1}`,
+      'ordinary link under unlinked answer-only chat sent');
+    const unlinkedChatChildCmd = await js('window.__synthHub.sentCommands.at(-1)');
+    assert.equal(unlinkedChatChildCmd.parentId, childPlanChatId);
+    assert.equal(unlinkedChatChildCmd.linkedMode, undefined);
+
+    // 7d. V Finding 4 regression: archived answer-only linked chat opened from History on an up-to-date Hub shows History restore guidance (never false "Update THEO Hub"), blocks send while preserving draft, and resumes once moved to recent!
+    await js(`((cid) => {
+      const r = window.__synthHub.rows.find((x) => x.id === cid);
+      r.archived = true;
+      window.__pushHubState();
+      document.querySelector('#history-desktop [data-history-toggle]')?.click();
+    })(${JSON.stringify(createdChatId)})`);
+    await wait(`Boolean(document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${createdChatId}"]'))`,
+      'archived answer-only chat visible in History');
+    await js(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${createdChatId}"]').click()`);
+    await wait(`window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === ${JSON.stringify(createdChatId)}`,
+      'opened archived answer-only chat from History');
+    const archivedStripBeforeSend = await js(`({
+      hidden: document.getElementById('composer-linked-mode').hidden,
+      tone: document.getElementById('composer-linked-mode').dataset.tone || '',
+      copy: document.querySelector('#composer-linked-mode .composer-linked-copy')?.textContent || ''
+    })`);
+    assert.equal(archivedStripBeforeSend.hidden, false);
+    assert.equal(archivedStripBeforeSend.tone, 'warn');
+    assert.equal(
+      archivedStripBeforeSend.copy,
+      'This linked chat is in History. Move it to recent before asking follow-up questions.'
+    );
+    assert.doesNotMatch(archivedStripBeforeSend.copy, /Update THEO Hub/i);
+    const sentBeforeArchivedChatFollowUp = await js('window.__synthHub.sentCommands.length');
+    await setComposerText('Follow-up while linked chat is in History');
+    await submitComposer();
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(await js('window.__synthHub.sentCommands.length'), sentBeforeArchivedChatFollowUp,
+      'Archived linked chat must block follow-up send locally');
+    assert.equal(await js('document.getElementById("composer-input").value'), 'Follow-up while linked chat is in History');
+    assert.equal(
+      await js('document.querySelector("#composer-linked-mode .composer-linked-copy")?.textContent || ""'),
+      'This linked chat is in History. Move it to recent before asking follow-up questions.'
+    );
+    // Restore to recent -> History warning clears immediately!
+    await js(`((cid) => {
+      const r = window.__synthHub.rows.find((x) => x.id === cid);
+      r.archived = false;
+      window.__pushHubState();
+      document.querySelector('#ide-sidebar-filters [data-side-filter="all"]')?.click();
+    })(${JSON.stringify(createdChatId)})`);
+    await wait('!document.getElementById("composer-linked-mode").dataset.tone',
+      'restoring linked chat from History clears warning');
+    await setComposerText('');
 
     // Mixed-version legacy child ('mixed-legacy-child' has planReview without linkedChatV1 under 'ordinary-root') warns & blocks Linked chat locally.
     await js('window.__theoTestWs.openNewLinkedSession("mixed-legacy-child", "claude")');
@@ -1969,6 +2180,63 @@ test('Contract v1 linked session questions', async (t) => {
     assert.equal(ordinaryOfflineNote.actHidden, false, 'Ordinary offline noRetry refusal must keep Retry connection button');
     assert.equal(ordinaryOfflineNote.actLabel, 'Retry connection');
     assert.equal(ordinaryOfflineNote.box, 'keep this');
+    await setComposerText('');
+
+    // V Finding 1 phone control regression: even with multi-PC fleet, composerTargetDevice='pc-other-v1', phoneDraftDeviceId='pc-other-v1', selectedDeviceFilter='pc-other-v1', and an ordinary root without row.deviceId, Linked chat on checked-child pins selector, sendRequest, cloudSend, and pendingNewSessionBind to 'pc-synth-v1'!
+    await js(`(() => {
+      window.__THEO_TEST_QUARANTINE_RES = (cmd) => {
+        const hub = window.__synthHub;
+        if (hub.holdNextDelivery) {
+          hub.holdNextDelivery = false;
+          return new Promise((resolve) => {
+            window.__releasePhonePinHold = () => {
+              const out = { ok: true, started: true, accepted: true, threadId: 'synth-phone-pin-1', id: 'synth-phone-pin-1', linkedMode: 'chat', linkedSourceId: 'checked-child' };
+              hub.sentCommands.push(JSON.parse(JSON.stringify(cmd)));
+              resolve({ ok: true, mode: 'local_ws', out });
+            };
+          });
+        }
+        return { ok: true, mode: 'local_ws' };
+      };
+      window.__synthHub.extraDevices = [{ id: 'pc-other-v1', name: 'Other PC', online: true }];
+      const ord = window.__synthHub.rows.find((r) => r.id === 'ordinary-root');
+      if (ord) delete ord.deviceId;
+      window.__pushHubState();
+      window.__theoTestWs.openNewLinkedSession('checked-child', 'claude');
+      const p = window.__theoTestWs.getModelRecommenderApi().getPrefs();
+      p.composerTargetDevice = 'pc-other-v1';
+      p.phoneDraftDeviceId = 'pc-other-v1';
+      p.selectedDeviceFilter = 'pc-other-v1';
+      window.__theoTestWs.renderAll();
+      window.__synthHub.holdNextDelivery = true;
+    })()`);
+    const phoneSelectorState = await js(`({
+      disabled: Boolean(document.getElementById('composer-device-select')?.disabled),
+      value: document.getElementById('composer-device-select')?.value || ''
+    })`);
+    assert.deepEqual(phoneSelectorState, { disabled: true, value: 'pc-synth-v1' },
+      'Phone destination selector must stay disabled and pinned to source device pc-synth-v1');
+    await setComposerText('Phone multi-PC pinned send');
+    await submitComposer();
+    await wait('Object.keys(window.__theoTestWs.getThreadsCache()).some(k => k.startsWith("draft-new-"))',
+      'phone draft created in flight');
+    const phoneInFlightPin = await js(`(() => {
+      const draftId = Object.keys(window.__theoTestWs.getThreadsCache()).find((k) => k.startsWith('draft-new-'));
+      const saved = draftId ? window.__theoTestWs.getThreadsCache()[draftId]?.cloudSend : null;
+      const stored = saved?.cmdId ? JSON.parse(localStorage.getItem('theo_delivery_v1:' + saved.cmdId) || '{}') : {};
+      const bind = (window.__theoDelivery?.pending?.() || []).find((b) => b.draftThreadId === draftId);
+      return {
+        cloudTarget: saved?.targetDeviceId || '',
+        storedTarget: stored.targetDeviceId || '',
+        bindTarget: bind?.targetDeviceId || ''
+      };
+    })()`);
+    assert.equal(phoneInFlightPin.cloudTarget, 'pc-synth-v1');
+    assert.equal(phoneInFlightPin.storedTarget, 'pc-synth-v1');
+    assert.equal(phoneInFlightPin.bindTarget, 'pc-synth-v1');
+    await js('window.__releasePhonePinHold()');
+    await wait('window.__synthHub.sentCommands.at(-1)?.prompt === "Phone multi-PC pinned send"', 'phone pinned command recorded');
+    assert.equal(await js('window.__synthHub.sentCommands.at(-1).targetDeviceId'), 'pc-synth-v1');
 
     assert.deepEqual(await js('window.__hubFailures'), []);
     } finally {
@@ -2284,6 +2552,172 @@ test('Contract v1 linked session questions', async (t) => {
     })()`);
     assert.ok(['checking', 'uncertain'].includes(bareDoneState.state), `Expected checking/uncertain, got ${bareDoneState.state}`);
     assert.equal(bareDoneState.sentCount, bareDoneBeforeReload.sentCount, 'Bare {ok:false} done receipt after reload must never retry');
+
+    // 6. V Finding 1 wire WebSocket v1 multi-PC regression:
+    // With extraDevices:[{id:'pc-other-v1', online:true}], composerTargetDevice='pc-other-v1', and selectedDeviceFilter='pc-other-v1' (plus auto/all check),
+    // cloudSend.targetDeviceId and pendingNewSessionBind.targetDeviceId stay pinned to 'pc-synth-v1', v1 'received' receipts from 'pc-synth-v1' are accepted -> settled, and post-reload deliveryStatus targets 'pc-synth-v1' (never 'pc-other-v1')!
+    await js(`(async () => {
+      // Clear any leftover unconfirmed draft from 5b first
+      for (const k of Object.keys(localStorage)) {
+        if (k.startsWith('theo_delivery_v1:')) localStorage.removeItem(k);
+      }
+      const cache = window.__theoTestWs.getThreadsCache();
+      for (const k of Object.keys(cache)) {
+        if (k.startsWith('draft-new-')) delete cache[k];
+      }
+      window.__synthHub.extraDevices = [{ id: 'pc-other-v1', name: 'Other Workstation', online: true }];
+      window.__synthHub.statusChecks = [];
+      window.__pushHubState();
+      await window.__theoTestWs.connectEdgeWs('https://synth-edge.invalid');
+      window.__theoTestWs.openNewLinkedSession('checked-child', 'claude');
+      const p = window.__theoTestWs.getModelRecommenderApi().getPrefs();
+      p.composerTargetDevice = 'pc-other-v1';
+      p.selectedDeviceFilter = 'pc-other-v1';
+      localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+      window.__theoTestWs.renderAll();
+      window.__synthHub.holdNextDelivery = true;
+    })()`);
+    await setComposerText('Is this live?');
+    await submitComposer();
+    await wait('Object.keys(window.__theoTestWs.getThreadsCache()).some(k => k.startsWith("draft-new-"))',
+      'multi-PC v1 draft created');
+    await wait(`(() => {
+      const id = Object.keys(window.__theoTestWs.getThreadsCache()).find((k) => k.startsWith('draft-new-'));
+      return id && window.__theoTestWs.getThreadsCache()[id]?.cloudSend?.stage === 'received';
+    })()`, 'v1 received receipt from pc-synth-v1 accepted despite composerTargetDevice=pc-other-v1');
+    const multiPcInFlight = await js(`(() => {
+      const draftId = Object.keys(window.__theoTestWs.getThreadsCache()).find((k) => k.startsWith('draft-new-'));
+      const saved = window.__theoTestWs.getThreadsCache()[draftId]?.cloudSend || {};
+      const stored = saved.cmdId ? JSON.parse(localStorage.getItem('theo_delivery_v1:' + saved.cmdId) || '{}') : {};
+      const lastCmd = window.__synthHub.sentCommands.at(-1) || {};
+      const bind = (window.__theoDelivery?.pending?.() || []).find((b) => b.draftThreadId === draftId);
+      return {
+        draftId,
+        cmdId: saved.cmdId,
+        wireTarget: lastCmd.targetDeviceId || '',
+        cloudTarget: saved.targetDeviceId || '',
+        bindTarget: bind?.targetDeviceId || '',
+        cloudDevice: saved.deviceId || '',
+        stage: saved.stage || '',
+        storedTarget: stored.targetDeviceId || '',
+        devSelectVal: document.getElementById('composer-device-select')?.value || '',
+        devSelectDisabled: Boolean(document.getElementById('composer-device-select')?.disabled)
+      };
+    })()`);
+    assert.equal(multiPcInFlight.wireTarget, 'pc-synth-v1');
+    assert.equal(multiPcInFlight.cloudTarget, 'pc-synth-v1', 'cloudSend.targetDeviceId must never be overwritten with pc-other-v1');
+    assert.equal(multiPcInFlight.bindTarget, 'pc-synth-v1', 'pendingNewSessionBind.targetDeviceId must be pinned to pc-synth-v1');
+    assert.equal(multiPcInFlight.storedTarget, 'pc-synth-v1', 'persisted delivery targetDeviceId must stay pc-synth-v1');
+    assert.equal(multiPcInFlight.cloudDevice, 'pc-synth-v1');
+    assert.equal(multiPcInFlight.stage, 'received');
+
+    // Verify pendingNewSessionBind.targetDeviceId by releasing held v1 delivery and confirming clean settlement & bind!
+    await js('window.__releaseHeldDelivery()');
+    await wait('document.getElementById("chat-stream").innerText.includes("Build 903 staged")',
+      'multi-PC v1 receipt settled to checked-child answer');
+    const settledMultiPcId = await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId');
+    assert.match(settledMultiPcId, /^synth-chat-/);
+
+    // Also test composerTargetDevice='auto' + selectedDeviceFilter='all' pinning AND post-reload deliveryStatus targeting 'pc-synth-v1' BEFORE any receipt sets cloudSend.deviceId!
+    await js(`(() => {
+      window.__synthHub.statusChecks = [];
+      window.__theoTestWs.openNewLinkedSession('checked-child', 'claude');
+      const p = window.__theoTestWs.getModelRecommenderApi().getPrefs();
+      p.composerTargetDevice = 'auto';
+      p.selectedDeviceFilter = 'all';
+      localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+      window.__synthHub.holdReceiptOnlyNext = true;
+    })()`);
+    await setComposerText('Which build?');
+    await submitComposer();
+    await wait('Object.values(window.__synthHub.deliveries).some(d => d && d.held)', 'held receipt before reload');
+    // Switch prefs back to pc-other-v1 AND strip saved.deviceId from stored delivery to prove targetDeviceId alone pins post-reload deliveryStatus + pendingNewSessionBind to pc-synth-v1!
+    const reloadPinMeta = await js(`(() => {
+      const hub = window.__synthHub;
+      const lastCmd = hub.sentCommands.at(-1);
+      const cid = lastCmd.cmdId;
+      const outcome = {
+        ok: true,
+        started: true,
+        accepted: true,
+        threadId: 'synth-chat-reload-pin',
+        id: 'synth-chat-reload-pin',
+        linkedMode: 'chat',
+        linkedSourceId: 'checked-child'
+      };
+      const nowR = Date.now();
+      hub.rows.unshift({
+        id: 'synth-chat-reload-pin',
+        provider: 'claude',
+        title: 'Which build?',
+        folder: 'theo',
+        group: 'grp-rollout',
+        parentId: 'ordinary-root',
+        parentUpdatedAt: nowR,
+        status: 'idle',
+        turnComplete: true,
+        deviceId: 'pc-synth-v1',
+        deviceName: 'Synth Workstation',
+        at: nowR,
+        updatedAt: nowR,
+        open: true,
+        syntheticChatOnly: true,
+        linkedChatV1: true,
+        linkedMode: 'chat',
+        linkedSourceId: 'checked-child',
+        lastAssistantText: 'Build 903 is the only build in the selected conversation.'
+      });
+      hub.threads['synth-chat-reload-pin'] = {
+        id: 'synth-chat-reload-pin',
+        provider: 'claude',
+        title: 'Which build?',
+        folder: 'theo',
+        linkedMode: 'chat',
+        linkedSourceId: 'checked-child',
+        linkedChatV1: true,
+        messages: [
+          { id: 'u-rpin', role: 'user', text: 'Which build?', createdAt: new Date(nowR).toISOString() },
+          { id: 'a-rpin', role: 'assistant', text: 'Build 903 is the only build in the selected conversation.', createdAt: new Date(nowR).toISOString(), status: 'DONE' }
+        ]
+      };
+      hub.deliveries[cid] = { draftThreadId: lastCmd.draftThreadId, held: false, outcome };
+      hub.statusChecks = [];
+      sessionStorage.setItem('__synth_hub_store_v1', JSON.stringify(hub));
+
+      const rawDel = JSON.parse(localStorage.getItem('theo_delivery_v1:' + cid) || '{}');
+      const targetBeforeStrip = rawDel.targetDeviceId || '';
+      delete rawDel.deviceId;
+      rawDel.stage = 'transit';
+      rawDel.state = 'waiting';
+      localStorage.setItem('theo_delivery_v1:' + cid, JSON.stringify(rawDel));
+
+      const p = window.__theoTestWs.getModelRecommenderApi().getPrefs();
+      p.composerTargetDevice = 'pc-other-v1';
+      p.selectedDeviceFilter = 'pc-other-v1';
+      localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(p));
+      return { cid, draftId: lastCmd.draftThreadId, targetBeforeStrip };
+    })()`);
+    assert.equal(reloadPinMeta.targetBeforeStrip, 'pc-synth-v1',
+      'Even with composerTargetDevice=auto, cloudSend.targetDeviceId is pinned to pc-synth-v1');
+    assert.equal(
+      await js(`((did) => (window.__theoDelivery?.pending?.() || []).find((b) => b.draftThreadId === did)?.targetDeviceId || '')(${JSON.stringify(reloadPinMeta.draftId)})`),
+      'pc-synth-v1',
+      'Even with composerTargetDevice=auto, pendingNewSessionBind.targetDeviceId is pinned to pc-synth-v1'
+    );
+    await reload();
+    await js('window.__theoTestWs.connectEdgeWs("https://synth-edge.invalid")');
+    await wait(`(window.__synthHub.statusChecks || []).some((c) => c.deliveryId === ${JSON.stringify(reloadPinMeta.cid)})`,
+      'post-reload deliveryStatus poll fired');
+    const postReloadChecks = await js(
+      `(window.__synthHub.statusChecks || []).filter((c) => c.deliveryId === ${JSON.stringify(reloadPinMeta.cid)})`
+    );
+    assert.ok(postReloadChecks.length >= 1);
+    assert.ok(
+      postReloadChecks.every((c) => c.targetDeviceId === 'pc-synth-v1'),
+      `Expected post-reload deliveryStatus to target pc-synth-v1 only, got ${JSON.stringify(postReloadChecks)}`
+    );
+    await wait(`!window.__theoTestWs.getThreadsCache()[${JSON.stringify(reloadPinMeta.draftId)}]?.cloudSend`,
+      'post-reload deliveryStatus settled cleanly from pc-synth-v1');
 
     assert.deepEqual(await js('window.__hubFailures'), []);
     } finally {
