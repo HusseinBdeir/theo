@@ -73,6 +73,9 @@ test('Model performance is host-bound, private and responsive (legacy v1 Hub com
     assert.equal(await evaluate("calls[0].reportVersion"), 2);
     assert.equal(await evaluate("calls[0].days"), 30);
     assert.equal(await evaluate("$('eval-content').hidden"),false);
+    assert.equal(await evaluate(`$('eval-days-bar').hidden && ['model','provider','complexity','effort'].every(
+      field => $('eval-'+field).closest('label').hidden) &&
+      !$('eval-report').querySelector('[data-label-act],option[value="interruption"]')`),true);
     assert.equal(await evaluate("document.querySelectorAll('img').length"),0);
     assert.equal(await evaluate("$('eval-report').textContent.includes('Early recommendations')"),false);
     const report = () => evaluate("$('eval-report').textContent");
@@ -431,8 +434,8 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
     assert.match(lunaCardText, /Accepted median 38 s \(1\)/);
     assert.match(lunaCardText, /completed turn duration · thread total/);
     assert.match(lunaCardText, /All activity includes/);
-    assert.match(lunaCardText, /First response1\.4 s \(2\)/);
-    assert.match(lunaCardText, /Active work18 s \(2\)/);
+    assert.match(lunaCardText, /First response \(all sessions\)1\.4 s \(2\)/);
+    assert.match(lunaCardText, /Active work \(all sessions\)18 s \(2\)/);
     assert.match(lunaCardText, /2 requests \(1\)/);
 
     // Verify try card states missing evidence with zero fabricated 0% or 0s

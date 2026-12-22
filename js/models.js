@@ -767,7 +767,7 @@
       const note = view.reasonCodes.includes('frontier_unverified') ? 'Model tier unconfirmed' : '';
       cardsHtml = `<div class="guide-single"><div class="guide-model is-available is-unified" data-guide-slot="best" data-guide-state="available"><span>Recommended · Available now on ${S.esc(view.host)}</span><strong>${label(view.best.model)}</strong>${renderCandidateMeta(view.best, { availabilityNote: note })}</div></div>`;
     } else if (view.status === 'ok' && view.best && view.bestAvailable) {
-      const why = view.explanation?.change || availReasons.join(' · ') || 'Account constraint';
+      const why = [...new Set([view.explanation?.change, ...availReasons].filter(Boolean))].join(' · ') || 'Account constraint';
       const delta = `Changed from ${modelLabel(view.best.model)} (${formatGuideEffort(view.best.effort)}): ${why}.`;
       const bestCard = `<div class="guide-model" data-guide-slot="best" data-guide-state="best"><span>Best for the work</span><strong>${label(view.best.model)}</strong>${renderCandidateMeta(view.best)}</div>`;
       const availCard = `<div class="guide-model is-changed" data-guide-slot="available" data-guide-state="changed"><span>Best available · Availability change</span><strong>${label(view.bestAvailable.model)}</strong>${renderCandidateMeta(view.bestAvailable)}<small>${S.esc(delta)}</small></div>`;
@@ -1839,7 +1839,8 @@
         </div>
       </div>`;
     }
-    function assignment(row) {
+    function assignment(row, v2) {
+      const {interruption, ...legacyReasons} = reasons;
       const value = row.excluded ? 'exclude' : row.feedback;
       const rating = Object.hasOwn(ratings,value) ? ratings[value] : 'Rate result';
       const diffText = Object.hasOwn(levels, row.complexity) ? `${levels[row.complexity]} difficulty` : 'Unknown difficulty';
@@ -1851,16 +1852,13 @@
         ${typeof row.firstPass==='boolean' ? `<p>Passed on first review &middot; ${row.firstPass ? 'Yes' : 'No'}</p>` : ''}
         ${['firstCheck','testHint','taskTest','retrospective'].filter(k=>typeof row[k]==='boolean')
           .map(k=>`<p>${evidenceLabels[k]} &middot; ${row[k]?'Passed':'Failed'}</p>`).join('')}
-        ${renderRowSuggestion(row)}
+        ${v2 ? renderRowSuggestion(row) : ''}
         <div class="eval-fields">
           <label>Task<select data-field="task">${optionList(roles,row.task,'Unclassified')}</select></label>
           <label>Difficulty<select data-field="complexity">${optionList(levels,row.complexity,'Unknown')}</select></label>
-          <label>Reason<select data-field="reason">${optionList(reasons,row.reason,'Optional')}</select></label>
+          <label>Reason<select data-field="reason">${optionList(v2 ? reasons : legacyReasons,row.reason,'Optional')}</select></label>
         </div>
-        <div class="eval-actions">
-          <button type="button" data-label-act="save">Save labels</button>
-        </div>
-        <p>Interruptions, outages, changed scope and quota issues are excluded from scoring.</p>
+        ${v2 ? '<div class="eval-actions"><button type="button" data-label-act="save">Save labels</button></div><p>Interruptions, outages, changed scope and quota issues are excluded from scoring.</p>' : ''}
         <div class="eval-actions">${Object.entries(ratings).map(([k,title]) =>
           `<button type="button" data-feedback="${k}" aria-pressed="${k===value}">${title}</button>`).join('')}
           ${value ? '<button type="button" data-feedback="undo">Undo rating</button>' : ''}
@@ -1984,9 +1982,9 @@
         ? `${formatMeteredUse(m.subscription, m.subscriptionUnit)} (${m.subscriptionN})` : '—';
       const extraMetrics = [
         Number.isSafeInteger(m.firstMsN) && m.firstMsN > 0 && Number.isFinite(m.firstMs) && m.firstMs > 0
-          ? metric('First response', formatSampleDuration(m.firstMs, m.firstMsN)) : '',
+          ? metric('First response (all sessions)', formatSampleDuration(m.firstMs, m.firstMsN)) : '',
         Number.isSafeInteger(m.activeMsN) && m.activeMsN > 0 && Number.isFinite(m.activeMs) && m.activeMs > 0
-          ? metric('Active work', formatSampleDuration(m.activeMs, m.activeMsN)) : '',
+          ? metric('Active work (all sessions)', formatSampleDuration(m.activeMs, m.activeMsN)) : '',
         Number.isSafeInteger(m.repairsN) && m.repairsN > 0 && Number.isFinite(m.repairs)
           ? metric('Repairs', formatSampleCount(m.repairs, m.repairsN)) : '',
         Number.isSafeInteger(m.retriesN) && m.retriesN > 0 && Number.isFinite(m.retries)
@@ -2099,6 +2097,12 @@
       const {settings, coverage = {}, summaries = [], rows = [], receipt} = data;
       const perf = data.performance && typeof data.performance === 'object' && data.performance.version === 2
         ? data.performance : null;
+      if (daysBar) daysBar.hidden = !perf;
+      for (const select of [complexitySel, providerSel, effortSel, modelSel]) {
+        const label = select?.closest('label');
+        if (label) label.hidden = !perf;
+        if (!perf && select) select.value = '';
+      }
       lastProjectLabels = perf?.projectLabels && typeof perf.projectLabels === 'object' ? perf.projectLabels : {};
       if (perf && [7, 30, 90].includes(perf.days)) days = perf.days;
       syncDaysButtons();
@@ -2181,15 +2185,15 @@
           ${receipt.baseline && receipt.baseline!==receipt.winner ? ` · Baseline ${esc(modelLabel(receipt.baseline))}`:''}
           ${Number.isFinite(receipt.gap)?` · ${receipt.gap.toFixed(1)} pt gap`:''}
           ${Number.isFinite(receipt.personalWeight)?` · ${pct(receipt.personalWeight)} personal`:''}</p>`:''}
-        ${current?assignment(current):''}
+        ${current?assignment(current, perf):''}
         ${settings.ranking && data.previews?.length ? `<h3>Early recommendations</h3>
           <p>For comparison only. This preview does not change automatic selection. The smaller sample sets the weight for both models.</p>
           ${data.previews.map(earlyComparison).join('')}` : ''}
         ${modelsSectionHtml}
         <h3 id="eval-sessions">Session feedback <small>Page ${index+1}${activeModelFilter ? ' · ' + esc(modelLabel(activeModelFilter)) : ''}</small></h3>
         ${activeModelFilter ? `<div class="eval-actions"><button type="button" data-control="clear-model">Show all models</button></div>` : ''}
-        <p>Open a session to confirm or correct labels, rate the result or see why an entry was excluded.</p>
-        ${recent.map(assignment).join('') || '<p>No other sessions in this view.</p>'}
+        <p>Open a session to ${perf ? 'confirm or correct labels, ' : ''}rate the result or see why an entry was excluded.</p>
+        ${recent.map(row => assignment(row, perf)).join('') || '<p>No other sessions in this view.</p>'}
         <div class="eval-actions">
           ${index?'<button type="button" data-control="prev">Previous sessions</button>':''}
           ${data.more?'<button type="button" data-control="next">Next sessions</button>':''}</div>

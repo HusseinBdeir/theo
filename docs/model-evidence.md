@@ -42,7 +42,7 @@ For example, Luna has a preset Quick tasks preference and Helium has provider sp
 
 ## Reading public results
 
-The model totals follow the selected filters. History coverage reports all projects on the host, including reasons for excluded sessions. A session can supply timing or test signals without a verified quality rating. Use Session feedback to record an outcome you have checked.
+The model totals follow the selected filters. History coverage reports all projects on the host, including reasons for excluded sessions. First response and active work cover all measured sessions, including unsuccessful ones. Accepted completion times exclude interruptions, errors and rollbacks. A session can supply timing or test signals without a verified quality rating. Use Session feedback to record an outcome you have checked.
 
 In Benchmarks, compare percentages within one publisher's row. The [Anthropic release](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6) used XHigh for Opus and Sonnet on FrontierCode Main. Displayed effort is a recommendation for THEO, not the setting of every test.
 
@@ -86,4 +86,4 @@ These additional test and retrospective signals only affect previews. The automa
 
 Run the Hub evaluation and guide tests and the app's isolated guide checks. Use the Hub's `node scripts/evaluation-replay.cjs` for an aggregate replay. Verify the signed Hub and live app with a current model, a historical model, an unavailable route and a comparison with limited evidence. Confirm that filters leave the session and account unchanged.
 
-The private report uses version 2 on updated hosts. Older clients can still request the 90-day summary. To roll back, restore the last compatible app and signed Hub through the normal release process and revert the matching guide revision. Keep owner ratings, project exclusions and erasure records.
+The private report uses version 2 on updated hosts. Older clients can still request the 90-day summary. To roll back, restore the last compatible app and signed Hub through the normal release process and revert the matching guide revision. Keep owner ratings, project exclusions and erasure records. Before restoring a Hub that predates worktree aliases, pause collection. Verify exclusions under both project names before resuming. Leave collection paused if the previous Hub cannot protect the same work.
