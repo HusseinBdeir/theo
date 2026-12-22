@@ -270,7 +270,7 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
         // Rich multi-state matrix: active empty evidence, temporarily unavailable quota route, contradictory fast-failure model, stale unknown picker, and 2 searchable history models
         return [
           {
-            model: 'gemini-4-carbon', group: 'current', available: true, lastAt: nowMs - 1800000,
+            model: 'gemini-4-carbon', group: 'current', offered: true, available: null, lastAt: nowMs - 1800000,
             providers: ['antigravity'], efforts: ['high'], total: 707, verified: 0, roots: 0,
             accepted: null, firstPass: null, firstPassN: 0, defects: null, defectsN: 0,
             corrections: null, correctionsN: 0, medianMs: null, msN: 0,
@@ -524,6 +524,8 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
     // Empty evidence card (707 sessions, 0 verified) shows '—' and never fabricates 0% or 0 s
     const emptyCardText = await evaluate(`document.querySelector('[data-model-card="gemini-4-carbon"]').textContent`);
     assert.match(emptyCardText, /707 sessions · 0 verified/);
+    assert.match(emptyCardText, /In picker · Access unverified/);
+    assert.doesNotMatch(emptyCardText, /Picker stale/);
     assert.doesNotMatch(emptyCardText, /\b0%|\b0 s\b/);
 
     // Temporarily unavailable + contradictory fast-failure model stays in Models in use with safeguard warning

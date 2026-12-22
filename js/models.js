@@ -1932,7 +1932,7 @@
         pillText = m.offered ? 'Inactive' : 'Historical model';
       } else if (group === 'unknown' || m.available === null || m.available === undefined) {
         pillClass = ' is-warn';
-        pillText = 'Status unknown · Picker stale';
+        pillText = group === 'current' && m.offered === true ? 'In picker · Access unverified' : 'Status unknown · Picker stale';
       } else if (m.available === false) {
         pillClass = ' is-warn';
         pillText = `Temporarily unavailable${reasonSuffix}`;
