@@ -1417,9 +1417,18 @@
     <section class="guide-scroll" id="guide-private" hidden aria-label="Model performance">
       <div id="eval-status" role="status"></div>
       <div id="eval-content" hidden>
-        <div class="guide-selectors">
+        <div class="eval-period-bar" id="eval-days-bar" role="group" aria-label="Evaluation time window">
+          <button type="button" data-eval-days="7" aria-pressed="false">7 days</button>
+          <button type="button" data-eval-days="30" aria-pressed="true">30 days</button>
+          <button type="button" data-eval-days="90" aria-pressed="false">90 days</button>
+        </div>
+        <div class="guide-selectors eval-selectors">
           <label>Project<select id="eval-project"></select></label>
           <label>Task<select id="eval-task"></select></label>
+          <label>Difficulty<select id="eval-complexity"></select></label>
+          <label>Provider<select id="eval-provider"></select></label>
+          <label>Effort<select id="eval-effort"></select></label>
+          <label>Model<select id="eval-model"></select></label>
         </div>
         <div id="eval-report"></div>
       </div>

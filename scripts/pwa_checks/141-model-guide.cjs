@@ -296,20 +296,26 @@ module.exports = {
         check.noParallelPickerEngine = Boolean(pickerRec && pickerRec.hidden && pickerRec.textContent === '' &&
           !pickerPop.querySelector('[data-apply-model-rec], [data-picker-newchat-rec]'));
 
-        // 2. Visible v2 Two-Output answers in #model-guide under workload:none + explicit workload scoping (?workload=llm-training & specialized-kernels)
+        // 2. Visible v2 unified vs two-output answers in #model-guide under workload:none + explicit workload scoping (?workload=llm-training & specialized-kernels)
+        const statusCard = () => dialog.querySelector('[data-guide-slot="available"]') || dialog.querySelector('[data-guide-slot="best"]');
         select(task, 'systems');
+        const sysCards = dialog.querySelectorAll('.guide-model');
         const sysBest = dialog.querySelector('[data-guide-slot="best"]')?.textContent || '';
-        const sysAvail = dialog.querySelector('[data-guide-slot="available"]')?.textContent || '';
-        check.v2Systems = sysBest.includes('Claude Opus 5.6') && sysBest.includes('Extra high effort') &&
-          sysBest.includes('Compared benchmarks') && sysAvail.includes('Matches best') &&
-          sysAvail.includes('Available now on Desk 141') &&
+        check.v2Systems = sysCards.length === 1 &&
+          sysCards[0].classList.contains('is-available') &&
+          sysCards[0].classList.contains('is-unified') &&
+          sysBest.includes('Claude Opus 5.6') && sysBest.includes('Extra high effort') && sysBest.split('Available now').length === 2 &&
+          sysBest.includes('Compared benchmarks') &&
+          sysBest.includes('Available now on Desk 141') &&
           $('guide-result').textContent.includes('GPT-6.3 Astra') &&
           $('guide-result').textContent.includes('90%');
 
         select(task, 'quick');
+        const quickCards = dialog.querySelectorAll('.guide-model');
         const quickBest = dialog.querySelector('[data-guide-slot="best"]')?.textContent || '';
         const quickAvail = dialog.querySelector('[data-guide-slot="available"]')?.textContent || '';
-        check.v2QuickQuota = quickBest.includes('GPT-7 Luna') && quickBest.includes('Extra high effort') &&
+        check.v2QuickQuota = quickCards.length === 2 &&
+          quickBest.includes('GPT-7 Luna') && quickBest.includes('Extra high effort') &&
           quickAvail.includes('Availability change') && quickAvail.includes('Gemini 4 Hydrogen') &&
           quickAvail.includes('Extra high effort') && quickAvail.includes('Quota exhausted');
 
@@ -318,10 +324,12 @@ module.exports = {
         select(task, 'ui');
         const uiBest = dialog.querySelector('[data-guide-slot="best"]')?.textContent || '';
         select(task, 'reason');
-        const reasonAvail = dialog.querySelector('[data-guide-slot="available"]')?.textContent || '';
+        const reasonCards = dialog.querySelectorAll('.guide-model');
+        const reasonAvail = statusCard()?.textContent || '';
         check.v2VisualUiReason = visBest.includes('GPT-6.1 Terra') && visBest.includes('Extra high effort') &&
           uiBest.includes('Gemini 4 Carbon') && uiBest.includes('High effort') && uiBest.includes('Role-based fit') &&
-          reasonAvail.includes('Availability unverified');
+          reasonCards.length === 1 && reasonCards[0].classList.contains('is-unverified') &&
+          reasonAvail.includes('GPT-6.3 Astra') && reasonAvail.includes('Availability unverified');
 
         // Explicit workload requests over actual ?workload=... transport
         requestedUrls.length = 0;
@@ -334,8 +342,8 @@ module.exports = {
         const kernUrl = new URL(requestedUrls[1]);
         const kernGuideWl = guideWl.value;
         select(task, 'review');
+        const revCards = dialog.querySelectorAll('.guide-model');
         const revBest = dialog.querySelector('[data-guide-slot="best"]')?.textContent || '';
-        const revAvail = dialog.querySelector('[data-guide-slot="available"]')?.textContent || '';
         check.v2ScopedWorkloads = trainUrl.pathname === '/api/model-guide' &&
           trainUrl.searchParams.get('workload') === 'llm-training' &&
           trainGuideWl === 'llm-training' &&
@@ -344,8 +352,9 @@ module.exports = {
           codeTrainTxt.includes('LLM training') && codeTrainTxt.includes('Excluded options (1)') &&
           codeTrainTxt.includes('Claude Opus 5.6') &&
           kernUrl.searchParams.get('workload') === 'specialized-kernels' &&
-          revBest.includes('No eligible model') && revAvail.includes('No eligible route') &&
-          revAvail.includes('Restricted by workload policy');
+          revCards.length === 1 && revCards[0].classList.contains('is-blocked') &&
+          revBest.includes('No eligible model') && revBest.includes('No eligible route') &&
+          revBest.includes('Restricted by workload policy');
 
         await read(liveDeskTransport, 'none');
 
@@ -528,7 +537,7 @@ module.exports = {
           select(task, 'ui');
           const notRevivedAfterReconnect = pickerRank.hidden &&
             wsCalls.length === 2 &&
-            dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-unverified') &&
+            statusCard().classList.contains('is-unverified') &&
             api.recommendAccountAndModel({ promptText: composer.value }).recommended === null;
           const oldApplyBlockedAfterReconnect = api.applyModelRecommendation(wsOldSuggestion);
           edgeReconnectCleared = Boolean(
@@ -566,14 +575,14 @@ module.exports = {
           const mixedOldSuggestion = api.recommendAccountAndModel({ promptText: composer.value });
           const mixedLiveBefore = mixedWsCalls === 1 &&
             Boolean(mixedOldSuggestion.recommended) &&
-            dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-available');
+            statusCard().classList.contains('is-available');
           mixedTransport.edgeWs = { readyState: 1 };
           select(task, 'ui');
           select(pickerTask, 'ui');
           const mixedClearedOnSocketReplace = mixedWsCalls === 1 &&
             pickerRank.hidden &&
-            dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-unverified') &&
-            !dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-available') &&
+            statusCard().classList.contains('is-unverified') &&
+            !statusCard().classList.contains('is-available') &&
             api.recommendAccountAndModel({ promptText: composer.value }).recommended === null;
           const mixedOldApplyBlocked = api.applyModelRecommendation(mixedOldSuggestion);
           edgeReconnectCleared = Boolean(
@@ -596,7 +605,7 @@ module.exports = {
           const sameSocketApplyAfterOnline = api.applyModelRecommendation(sameSocketOffer);
           const sameSocketNotRevived = wsCalls.length === 3 &&
             pickerRank.hidden &&
-            dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-unverified') &&
+            statusCard().classList.contains('is-unverified') &&
             api.recommendAccountAndModel({ promptText: composer.value }).recommended === null &&
             sameSocketApplyAfterOnline?.applied === false &&
             sameSocketApplyAfterOnline?.staleRecommendation === true;
@@ -613,11 +622,11 @@ module.exports = {
           wsTransport.edgeWs = { readyState: 1 };
           await read(wsTransport, 'none');
           select(task, 'systems');
-          const sysAvailAfterImmediateRefresh = dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-available') &&
-            !dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-unverified');
+          const sysAvailAfterImmediateRefresh = statusCard().classList.contains('is-available') &&
+            !statusCard().classList.contains('is-unverified');
           select(task, 'ui');
           select(pickerTask, 'ui');
-          const uiAvailAfterImmediateRefresh = dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-available') &&
+          const uiAvailAfterImmediateRefresh = statusCard().classList.contains('is-available') &&
             !pickerRank.hidden &&
             Boolean(api.recommendAccountAndModel({ promptText: composer.value }).recommended);
           const preImmediateApplyBlocked = api.applyModelRecommendation(preImmediateRefreshOffer);
@@ -638,8 +647,9 @@ module.exports = {
         select(pickerTask, 'systems');
         select(task, 'systems');
         const offlineInvalidated = pickerRank.hidden &&
-          dialog.querySelector('[data-guide-slot="available"]').classList.contains('is-unverified') &&
-          dialog.querySelector('[data-guide-slot="available"]').textContent.includes('Availability unverified') &&
+          dialog.querySelectorAll('.guide-model').length === 1 &&
+          statusCard().classList.contains('is-unverified') &&
+          statusCard().textContent.includes('Availability unverified') &&
           api.recommendAccountAndModel({ promptText: 'Fix bug' }).recommended === null;
         check.wsHostAndOffline = wsCalls.length === 5 &&
           wsCalls[0][0] === 'pc-b' && wsCalls[0][1] === 'getModelGuide' && wsCalls[0][2] === 'llm-training' &&
@@ -655,11 +665,12 @@ module.exports = {
         }));
         select(task, 'systems');
         select(pickerTask, 'systems');
-        const limitedV2AvailEl = dialog.querySelector('[data-guide-slot="available"]');
+        const limitedV2AvailEl = statusCard();
         const limitedV2AvailTxt = limitedV2AvailEl?.textContent || '';
         const limitedV2PickerTxt = pickerDec?.textContent || '';
         check.limitedV2NeverVerified = v2FilePreviewPath === 'Reports/theo-models/current.json' &&
           $('guide-status').textContent.includes('Limited (legacy host)') &&
+          dialog.querySelectorAll('.guide-model').length === 1 &&
           limitedV2AvailEl.classList.contains('is-unverified') &&
           !limitedV2AvailEl.classList.contains('is-available') &&
           limitedV2AvailTxt.includes('Availability unverified') &&
@@ -677,8 +688,9 @@ module.exports = {
         select(task, 'ui');
         check.legacyHourlyFallback = $('guide-status').textContent.includes('Limited (legacy host)') &&
           $('guide-status').textContent.includes('Older Desk') &&
+          dialog.querySelectorAll('.guide-model').length === 1 &&
           dialog.querySelector('[data-guide-slot="best"]').textContent.includes('Gemini 9 Test') &&
-          dialog.querySelector('[data-guide-slot="available"]').textContent.includes('Availability unverified') &&
+          dialog.querySelector('[data-guide-slot="best"]').textContent.includes('Availability unverified') &&
           !dialog.querySelector('img') &&
           $('guide-log').textContent.toLowerCase().includes('<img src=x onerror=alert(1)>');
 
@@ -863,6 +875,96 @@ module.exports = {
           okMissingDecHostRejected && okMissingClientHostRejected && okWrongHostRejected && offlineRejected
         );
 
+        // 8.25. Decision explanation v1 prose, peer-switch top-card stability, rate_coverage null-rate guard, skipped prose, and legacy fallback
+        const explainGuide = freshNone();
+        explainGuide.models = {
+          ...explainGuide.models,
+          'gpt-6-luna': { provider: 'codex', rates: [0.1, 0.5] },
+          'gemini-helium': { provider: 'gemini', rates: [1.5, 7.5] },
+          'claude-unpriced-5-5': { provider: 'claude', rates: null }
+        };
+        for (const wlKey of ['llm-training', 'llm-pretraining', 'specialized-kernels']) {
+          explainGuide.restrictions = {
+            ...explainGuide.restrictions,
+            [wlKey]: {
+              ...explainGuide.restrictions[wlKey],
+              'gpt-6-luna': 'allowed',
+              'gemini-helium': 'allowed',
+              'claude-unpriced-5-5': 'allowed'
+            }
+          };
+        }
+        explainGuide.tasks = {
+          ...explainGuide.tasks,
+          quick: [
+            ['gpt-6-luna', 'xhigh', 2, 0, true],
+            ['gemini-helium', 'xhigh', 1, 0, true],
+            ['claude-unpriced-5-5', 'high', 2, 0, false]
+          ]
+        };
+        explainGuide.decisions = {
+          ...explainGuide.decisions,
+          quick: {
+            schemaVersion: 2, policyVersion: 1, task: 'quick', decisionAtMs: Date.now() - 1000,
+            workload: 'none', workloads: [], hostId: 'desk-141', catalogRevision: 'sample-a', evidenceRevision: 'sample-e',
+            status: 'ok',
+            best: { model: 'gpt-6-luna', provider: 'codex', effort: 'xhigh', confidence: 'role-only', evidence: [] },
+            bestAvailable: { model: 'gpt-6-luna', provider: 'codex', effort: 'xhigh', confidence: 'role-only', evidence: [] },
+            reasonCodes: [], excluded: [], skipped: [{ model: 'gpt-7-luna', reason: 'quota' }],
+            explanation: {
+              v: 1,
+              order: ['fit', 'project', 'price4to1', 'net', 'family', 'version', 'id'],
+              fresh: { host: 'current', catalog: 'current', rates: 'unknown' },
+              change: null,
+              peers: [
+                {
+                  model: 'gemini-helium',
+                  decisive: 'fit',
+                  basis: ['family_rule', 'provider_speed'],
+                  shared: [],
+                  project: 'not_requested',
+                  confidence: 'limited',
+                  missing: ['quick_time', 'corrections', 'subscription_use']
+                },
+                {
+                  model: 'claude-unpriced-5-5',
+                  decisive: 'rate_coverage',
+                  basis: ['family_rule', 'family_rule'],
+                  shared: [],
+                  project: 'insufficient',
+                  confidence: 'limited',
+                  missing: ['quick_time', 'corrections', 'rates', 'project_outcomes', 'subscription_use']
+                }
+              ]
+            }
+          }
+        };
+        await read(transportForDesk(desk, () => new Response(JSON.stringify({ ok: true, guide: explainGuide }))), 'none');
+        select(task, 'quick');
+        select(peer, 'gemini-helium');
+        const topCardRef = dialog.querySelector('[data-guide-slot="best"]');
+        const heliumTxt = $('guide-result').textContent;
+        const quickApprovedMatch = dialog.querySelectorAll('.guide-model').length === 1 &&
+          topCardRef.textContent.includes('GPT-6 Luna') && topCardRef.textContent.includes('Extra high effort') && topCardRef.textContent.split('Available now').length === 2 &&
+          heliumTxt.includes('Why Luna over Gemini Helium?') &&
+          heliumTxt.includes('THEO gives Luna priority by default for quick tasks. The provider describes Helium as fast.') &&
+          heliumTxt.includes("Luna's published input and output rates are each one fifteenth of Helium's.") &&
+          heliumTxt.includes('Price breaks ties within a fit level. It did not decide this comparison.') &&
+          heliumTxt.includes('Limited confidence.') &&
+          heliumTxt.includes('No shared quick-task test establishes which finishes sooner or needs fewer corrections. Subscription usage may differ.') &&
+          heliumTxt.includes('Skipped on host: GPT-7 Luna (Quota exhausted on higher-ranked route).') &&
+          !/(family_rule|provider_speed|price4to1|rate_coverage|quick_time|subscription_use)/.test(heliumTxt);
+        select(peer, 'claude-unpriced-5-5');
+        const topCardAfterPeerSwitch = dialog.querySelector('[data-guide-slot="best"]');
+        const unpricedTxt = $('guide-result').textContent;
+        const peerPinAndNullRateGuard = topCardRef === topCardAfterPeerSwitch &&
+          unpricedTxt.includes('Why Luna over Claude Unpriced 5.5?') &&
+          unpricedTxt.includes('has published reference rates while') &&
+          unpricedTxt.includes('has no verified rate') &&
+          !/fifteenth|lower 4:1|cheaper|saves/i.test(unpricedTxt) &&
+          !/(family_rule|rate_coverage|project_outcomes)/.test(unpricedTxt);
+        check.v2ExplanationAndPeerPin = Boolean(quickApprovedMatch && peerPinAndNullRateGuard);
+
         // 8.5. Revalidate recommendation provenance against current host, scope, draft/selection, fresh shared choice, and live catalog effort support
         const st141 = window.__theoTestWs.getState();
         const savedProvs141 = st141 ? st141.providers : undefined;
@@ -1044,7 +1146,7 @@ module.exports = {
       'v2VisualUiReason', 'v2ScopedWorkloads', 'v2Restrictions', 'v2Benchmarks',
       'pickerShared', 'responsiveLayout', 'trainingDraftGuard', 'wsHostAndOffline',
       'limitedV2NeverVerified', 'legacyHourlyFallback', 'freshnessRules',
-      'v2HostLimitedEffort', 'strictLiveV2',
+      'v2HostLimitedEffort', 'strictLiveV2', 'v2ExplanationAndPeerPin',
       'staleProvenanceGuard', 'draftPreserved'
     ]) {
       assert.strictEqual(result[k], true, '#141 model guide ' + k + ': ' + JSON.stringify(result));

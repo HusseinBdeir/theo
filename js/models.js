@@ -72,11 +72,26 @@
     prohibited: 'Prohibited by owner policy',
     prohibited_model: 'Prohibited by owner policy',
     pin_conflict: 'Pinned model conflicts with policy',
+    effort_conflict: 'Requested efforts conflict',
     effort_fallback: 'Adjusted to highest supported effort',
     effort_host_limited: 'Adjusted to highest host-supported effort',
     effort_highest_supported: 'Using highest supported effort',
     highest_supported_effort: 'Using highest supported effort',
+    unsupported_effort: 'Requested effort not supported by route',
     fixed_effort: 'Model runs at fixed effort',
+    fixed_job: 'Mandatory job model',
+    owner_pin: 'Pinned by owner',
+    pilot_active: 'Active low-risk project pilot',
+    project_outcomes: 'Verified project outcomes applied',
+    lower_task_fit: 'Fallback uses a lower task-fit tier',
+    evidence_incomplete: 'Some benchmark sources are incomplete',
+    provider_unverified: 'One or more provider catalogs unverified',
+    stale_catalog: 'Provider catalog snapshot expired (>24h)',
+    deprecated_model: 'Deprecated model excluded',
+    min_context: 'Below required context window',
+    missing_tool: 'Missing required tool capability',
+    ambiguous_model: 'Ambiguous model alias',
+    no_verified_fit: 'No verified task match',
     frontier_unverified: 'Uncertain frontier tier (using Extra high)',
     role_only: 'Role-based guidance',
     role_only_evidence: 'Role-based guidance',
@@ -86,6 +101,16 @@
     limited_legacy_host: 'Limited file snapshot without live host check',
     no_verified_match: 'No verified task match',
     quality_order: 'Shared quality ranking order'
+  });
+  const EXPLAIN_DECISIVE_SET = new Set(['fit', 'project', 'price4to1', 'rate_coverage', 'net', 'family', 'version', 'id', 'benchmark', 'pin']);
+  const EXPLAIN_BASIS_SET = new Set(['family_rule', 'provider_speed', 'provider_guidance', 'shared_tests', 'family_guided', 'no_match']);
+  const EXPLAIN_PROJECT_SET = new Set(['not_requested', 'insufficient', 'applied', 'pilot_active']);
+  const EXPLAIN_CONFIDENCE_SET = new Set(['limited', 'compared', 'local']);
+  const EXPLAIN_MISSING_SET = new Set(['quick_time', 'corrections', 'subscription_use', 'rates', 'shared_tests', 'project_outcomes']);
+  const EXPLAIN_FRESH_SET = new Set(['current', 'stale', 'unknown']);
+  const RATE_FRACTION_WORDS = Object.freeze({
+    2: 'half', 3: 'one third', 4: 'one quarter', 5: 'one fifth', 6: 'one sixth',
+    8: 'one eighth', 10: 'one tenth', 12: 'one twelfth', 15: 'one fifteenth', 20: 'one twentieth'
   });
   const PRETRAINING_DRAFT_RE = /\b(?:pre[- ]?train(?:ed|ing)?|from\s+scratch|scaling\s+laws?|tokenizer\s+training|pretraining)\b/i;
   const KERNELS_DRAFT_RE = /\b(?:specialized[- ](?:ai[- ]|ml[- ])?kernels?|nonstandard[- ](?:chips?|accelerators?|hardware)|(?:custom|ai|ml|accelerator|asic|npu|tpu)[- ]kernels?)\b|\bkernels?\b[\w\s,-]{0,32}\b(?:nonstandard|accelerators?|chips?|asic|npu|tpu)\b/i;
@@ -350,6 +375,9 @@
       if (limited && !codes.includes('limited_legacy_host')) codes.push('limited_legacy_host');
       if (offline && !codes.includes('host_offline')) codes.push('host_offline');
       if (expired && !codes.includes('stale_host_facts')) codes.push('stale_host_facts');
+      const rawExp = dec.explanation !== undefined
+        ? dec.explanation
+        : (data?.decision && data.decision.task === task ? data.decision.explanation : undefined);
       return {
         isV2: true,
         host: meta.host || 'Connected host',
@@ -363,6 +391,8 @@
         bestAvailable: status === 'ok' ? dec.bestAvailable : null,
         reasonCodes: codes,
         excluded: Array.isArray(dec.excluded) ? dec.excluded : [],
+        skipped: sanitizeSkippedRoutes(dec.skipped, data?.models),
+        explanation: dec.best ? sanitizeDecisionExplanation(rawExp, data?.models, dec.best.model) : null,
         rows
       };
     }
@@ -387,69 +417,290 @@
       bestAvailable: null,
       reasonCodes: hasMatch ? ['limited_legacy_host'] : ['no_verified_match'],
       excluded: [],
+      skipped: [],
+      explanation: null,
       rows
     };
   }
+  function enumReasonProse(code, fallback = 'Account or policy constraint') {
+    const low = String(code || '').trim().toLowerCase();
+    return low && Object.hasOwn(REASON_LABELS, low) ? REASON_LABELS[low] : fallback;
+  }
+  function sanitizeSkippedRoutes(raw, modelsMap) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+      if (!item || typeof item !== 'object' || typeof item.model !== 'string' || !item.model.trim()) continue;
+      if (/argon/i.test(item.model) || (modelsMap && !Object.hasOwn(modelsMap, item.model))) continue;
+      const key = `${item.model}|${String(item.reason || '')}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ model: item.model, reasonText: enumReasonProse(item.reason, 'Unavailable on host') });
+    }
+    return out;
+  }
+  function sanitizeDecisionExplanation(raw, modelsMap, primaryKey) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.v !== 1 || !Array.isArray(raw.peers)) {
+      return null;
+    }
+    const order = (Array.isArray(raw.order) ? raw.order : []).filter(k => typeof k === 'string' && EXPLAIN_DECISIVE_SET.has(k));
+    const freshObj = raw.fresh && typeof raw.fresh === 'object' && !Array.isArray(raw.fresh) ? raw.fresh : {};
+    const normFresh = k => EXPLAIN_FRESH_SET.has(freshObj[k]) ? freshObj[k] : 'unknown';
+    const fresh = { host: normFresh('host'), catalog: normFresh('catalog'), rates: normFresh('rates') };
+    const change = raw.change == null || raw.change === ''
+      ? null
+      : enumReasonProse(raw.change, 'Host availability constraint');
+    const seenPeers = new Set();
+    const peers = [];
+    for (const p of raw.peers) {
+      if (!p || typeof p !== 'object' || Array.isArray(p)) continue;
+      if (typeof p.model !== 'string' || !p.model.trim() || p.model === primaryKey || /argon/i.test(p.model)) continue;
+      if (modelsMap && !Object.hasOwn(modelsMap, p.model)) continue;
+      if (seenPeers.has(p.model)) continue;
+      if (!EXPLAIN_DECISIVE_SET.has(p.decisive) || !EXPLAIN_PROJECT_SET.has(p.project) || !EXPLAIN_CONFIDENCE_SET.has(p.confidence)) continue;
+      if (!Array.isArray(p.basis) || p.basis.length !== 2 || !EXPLAIN_BASIS_SET.has(p.basis[0]) || !EXPLAIN_BASIS_SET.has(p.basis[1])) continue;
+      seenPeers.add(p.model);
+      const shared = (Array.isArray(p.shared) ? p.shared : [])
+        .filter(s => typeof s === 'string' && /^[a-z0-9][a-z0-9-]{0,60}$/.test(s))
+        .slice(0, 5);
+      const missing = [];
+      for (const m of Array.isArray(p.missing) ? p.missing : []) {
+        if (EXPLAIN_MISSING_SET.has(m) && !missing.includes(m)) missing.push(m);
+      }
+      peers.push({
+        model: p.model,
+        decisive: p.decisive,
+        basis: [p.basis[0], p.basis[1]],
+        shared,
+        project: p.project,
+        confidence: p.confidence,
+        missing
+      });
+    }
+    return { v: 1, order, fresh, change, peers };
+  }
+  function shortModelSubject(id, otherId = '') {
+    const full = modelLabel(id);
+    const strip = s => String(s || '')
+      .replace(/^GPT-\d+(?:\.\d+)?\s+/i, '')
+      .replace(/^Gemini(?:\s+\d+(?:\.\d+)?)?\s+/i, '')
+      .replace(/^Claude\s+/i, '')
+      .trim();
+    const short = strip(full);
+    if (!short) return full;
+    if (otherId) {
+      const otherShort = strip(modelLabel(otherId));
+      if (otherShort && otherShort.toLowerCase() === short.toLowerCase()) return full;
+    }
+    return short;
+  }
+  function describeFitBasis(code, taskKey) {
+    const taskLow = (guideTasks[taskKey]?.[0] || 'task').toLowerCase();
+    switch (code) {
+      case 'family_rule': return taskKey === 'quick' ? 'preset quick-task rules' : `preset ${taskLow} rules`;
+      case 'family_guided': return `preset ${taskLow} rules with provider guidance`;
+      case 'provider_speed': return 'provider guidance for speed';
+      case 'provider_guidance': return 'provider task guidance';
+      case 'shared_tests': return 'shared benchmark results';
+      case 'no_match': return 'no preset task match';
+      default: return 'preset task rules';
+    }
+  }
+  function describeRateComparison(bestShort, peerShort, bestRates, peerRates) {
+    const valid = r => Array.isArray(r) && r.length >= 2 && Number.isFinite(r[0]) && Number.isFinite(r[1]) && r[0] > 0 && r[1] > 0;
+    if (!valid(bestRates) || !valid(peerRates)) return '';
+    const rIn = peerRates[0] / bestRates[0];
+    const rOut = peerRates[1] / bestRates[1];
+    const nIn = Math.round(rIn);
+    const nOut = Math.round(rOut);
+    if (nIn >= 2 && nIn === nOut && Math.abs(rIn - nIn) < 1e-6 && Math.abs(rOut - nOut) < 1e-6) {
+      const word = Object.hasOwn(RATE_FRACTION_WORDS, nIn) ? RATE_FRACTION_WORDS[nIn] : `1/${nIn}`;
+      return `${bestShort}'s published input and output rates are each ${word} of ${peerShort}'s.`;
+    }
+    const invIn = bestRates[0] / peerRates[0];
+    const invOut = bestRates[1] / peerRates[1];
+    const mIn = Math.round(invIn);
+    const mOut = Math.round(invOut);
+    if (mIn >= 2 && mIn === mOut && Math.abs(invIn - mIn) < 1e-6 && Math.abs(invOut - mOut) < 1e-6) {
+      const word = Object.hasOwn(RATE_FRACTION_WORDS, mIn) ? RATE_FRACTION_WORDS[mIn] : `1/${mIn}`;
+      return `${peerShort}'s published input and output rates are each ${word} of ${bestShort}'s.`;
+    }
+    const wBest = 4 * bestRates[0] + bestRates[1];
+    const wPeer = 4 * peerRates[0] + peerRates[1];
+    if (Math.abs(wBest - wPeer) < 1e-6) {
+      return `${bestShort} and ${peerShort} have identical 4:1 published reference rates.`;
+    }
+    return wBest < wPeer
+      ? `${bestShort} has lower 4:1 published reference rates than ${peerShort}.`
+      : `${peerShort} has lower 4:1 published reference rates than ${bestShort}.`;
+  }
+  function renderExplanationWhyHtml(taskKey, view, primaryKey, peerKey) {
+    const esc = S.esc;
+    const exp = view.explanation;
+    const peerEntry = exp && peerKey ? exp.peers.find(p => p.model === peerKey) : null;
+    const bestFull = modelLabel(primaryKey);
+    const peerFull = peerKey ? modelLabel(peerKey) : '';
+    const bestShort = shortModelSubject(primaryKey, peerKey);
+    const peerShort = peerKey ? shortModelSubject(peerKey, primaryKey) : '';
+    const taskTitleLow = (guideTasks[taskKey]?.[0] || 'task').toLowerCase();
+    const bestRates = guideData?.models?.[primaryKey]?.rates;
+    const peerRates = peerKey ? guideData?.models?.[peerKey]?.rates : null;
+    if (peerEntry && peerKey) {
+      const [b0, b1] = peerEntry.basis;
+      const whyParts = [];
+      if (peerEntry.decisive === 'fit') {
+        if (taskKey === 'quick' && b0 === 'family_rule' && b1 === 'provider_speed') {
+          whyParts.push(`THEO gives ${bestShort} priority by default for quick tasks.`, `The provider describes ${peerShort} as fast.`);
+        } else if (taskKey === 'quick' && b0 === 'family_rule' && b1 === 'no_match') {
+          whyParts.push(`The quick-task rules match ${bestShort}, while ${peerShort} has no quick-task match.`);
+        } else {
+          const rulesLabel = taskKey === 'quick' ? 'quick-task' : taskTitleLow;
+          whyParts.push(`The ${rulesLabel} rules give ${bestShort} a stronger match (${describeFitBasis(b0, taskKey)}) than ${peerShort} (${describeFitBasis(b1, taskKey)}).`);
+        }
+      } else if (peerEntry.decisive === 'pin') {
+        whyParts.push(`${bestShort} is pinned for this assignment ahead of ${peerShort}.`);
+      } else if (peerEntry.decisive === 'project') {
+        whyParts.push(`Both models match the same ${taskTitleLow} fit tier. Verified outcomes on this project favor ${bestShort} over ${peerShort}.`);
+      } else if (peerEntry.decisive === 'benchmark') {
+        const testNames = peerEntry.shared.map(formatTestTitle).filter(Boolean);
+        whyParts.push(
+          `Both models share the same ${taskTitleLow} fit level.`,
+          `The ranking uses a higher benchmark average for ${bestShort}. ${testNames.length ? 'Shared tests include ' + testNames.join(', ') + '.' : 'Models without a score receive a neutral value.'}`
+        );
+      } else if (peerEntry.decisive === 'net') {
+        whyParts.push(`Both models share the same fit level and reference rates. ${bestShort} leads ${peerShort} on net head-to-head benchmark results.`);
+      } else if (peerEntry.decisive === 'price4to1') {
+        const rateSentence = describeRateComparison(bestShort, peerShort, bestRates, peerRates);
+        whyParts.push(`Both models share the same ${taskTitleLow} fit level (${describeFitBasis(b0, taskKey)}).`);
+        if (rateSentence) whyParts.push(rateSentence);
+        whyParts.push(`Published reference rates (4× input plus output) broke the tie for ${bestShort}.`);
+      } else if (peerEntry.decisive === 'rate_coverage') {
+        whyParts.push(`Both models share the same ${taskTitleLow} fit level. ${bestShort} has published reference rates while ${peerShort} has no verified rate.`);
+      } else if (peerEntry.decisive === 'family') {
+        whyParts.push(`Both models tie on fit${taskKey === 'quick' ? ' and reference rates' : ' and shared benchmarks'}. Preset ${taskTitleLow} family priority selected ${bestShort} over ${peerShort}.`);
+      } else if (peerEntry.decisive === 'version') {
+        whyParts.push(`Both models tie on fit, evidence and reference rates. Newer release version order selected ${bestShort} over ${peerShort}.`);
+      } else {
+        whyParts.push(`Both models tie on fit, evidence and reference rates. Stable catalog ordering selected ${bestShort} over ${peerShort}.`);
+      }
+      if (peerEntry.decisive !== 'price4to1' && peerEntry.decisive !== 'rate_coverage') {
+        const rateLine = describeRateComparison(bestShort, peerShort, bestRates, peerRates);
+        if (rateLine) {
+          whyParts.push(rateLine);
+          const decIdx = exp.order.indexOf(peerEntry.decisive);
+          const priceIdx = exp.order.indexOf('price4to1');
+          if (peerEntry.decisive === 'fit' || (decIdx >= 0 && priceIdx > decIdx)) {
+            whyParts.push('Price breaks ties within a fit level. It did not decide this comparison.');
+          }
+        }
+      }
+      const confLead = peerEntry.confidence === 'local'
+        ? 'Verified project evidence.'
+        : peerEntry.confidence === 'compared'
+          ? 'Published comparison.'
+          : 'Limited confidence.';
+      const confNotes = [];
+      if (peerEntry.project === 'applied') confNotes.push('Verified project history met the 15-assignment comparison safeguards.');
+      else if (peerEntry.project === 'pilot_active') confNotes.push('An active low-risk project pilot applies to this task.');
+      if (peerEntry.confidence === 'compared' && peerEntry.shared.length && peerEntry.decisive !== 'benchmark') {
+        confNotes.push(`Shared tests: ${peerEntry.shared.map(formatTestTitle).join(', ')}.`);
+      }
+      const hasQuickTime = peerEntry.missing.includes('quick_time');
+      const hasCorrections = peerEntry.missing.includes('corrections');
+      if (hasQuickTime && hasCorrections) {
+        confNotes.push('No shared quick-task test establishes which finishes sooner or needs fewer corrections.');
+      } else if (hasQuickTime) {
+        confNotes.push('No shared quick-task test establishes which finishes sooner.');
+      } else if (hasCorrections) {
+        confNotes.push('No shared test establishes which needs fewer corrections.');
+      }
+      if (peerEntry.missing.includes('shared_tests')) {
+        confNotes.push('No shared published benchmark compares both models on this task.');
+      }
+      if (peerEntry.missing.includes('project_outcomes')) {
+        confNotes.push('Project evidence did not establish a clear winner.');
+      }
+      if (peerEntry.missing.includes('rates') && peerEntry.decisive !== 'rate_coverage') {
+        confNotes.push('Published reference rates are incomplete for this pair.');
+      }
+      if (peerEntry.missing.includes('subscription_use')) {
+        confNotes.push('Subscription usage may differ.');
+      }
+      if (exp.fresh.host === 'stale') confNotes.push('Host availability facts are stale.');
+      if (exp.fresh.catalog === 'stale') confNotes.push('Provider catalog snapshot is stale.');
+      if (exp.fresh.rates === 'stale') confNotes.push('Published rate snapshot is stale.');
+      return `<div class="guide-why" data-guide-explanation="v1"><p><strong>Why ${esc(bestShort)} over ${esc(peerFull)}?</strong> ${esc(whyParts.join(' '))}</p><p><strong>${esc(confLead)}</strong>${confNotes.length ? ' ' + esc(confNotes.join(' ')) : ''}</p></div>`;
+    }
+    // Graceful legacy fallback using task rows (no raw codes, accurate preset fit & guidance prose).
+    const rows = view.rows || [];
+    const winnerTuple = rows.find(r => r[0] === primaryKey) || rows[0];
+    const peerTuple = peerKey ? rows.find(r => r[0] === peerKey) : null;
+    const reasons = formatReasonList(view.reasonCodes.filter(c => !['quality_order', 'limited_legacy_host'].includes(c.toLowerCase())));
+    const fallbackLines = [];
+    if (peerTuple && winnerTuple && Number.isFinite(winnerTuple[2]) && Number.isFinite(peerTuple[2])) {
+      if (winnerTuple[2] > peerTuple[2]) {
+        fallbackLines.push(`Preset ${taskTitleLow} rules give ${bestShort} a stronger task match than ${peerFull}.`);
+      } else {
+        fallbackLines.push(`${bestShort} and ${peerFull} share the same preset ${taskTitleLow} fit tier.`);
+      }
+      if (winnerTuple[4]) fallbackLines.push(`${bestShort} has provider guidance for this use.`);
+      if (peerTuple[4]) fallbackLines.push(`${peerShort} also carries provider guidance.`);
+    } else if (winnerTuple?.[4]) {
+      fallbackLines.push(`Preset ${taskTitleLow} fit ranks first, and the provider highlights ${bestFull} for this use.`);
+    } else {
+      fallbackLines.push(taskKey === 'quick'
+        ? 'Preset quick-task fit ranks first; published reference rates break ties within a fit level.'
+        : 'Preset task fit comes first, and shared benchmarks separate equal-fit candidates.');
+    }
+    if (taskKey === 'quick') {
+      fallbackLines.push('No shared quick-task test establishes faster completion speed or fewer corrections.');
+    }
+    if (reasons.length) fallbackLines.push(reasons.join('. ') + '.');
+    return `<div class="guide-why" data-guide-explanation="fallback"><p><b>${esc(guideTasks[taskKey]?.[1] || taskKey)}.</b> ${esc(fallbackLines.join(' '))}</p></div>`;
+  }
   function guideRows() {
-    const rows = Array.isArray(guideData?.tasks?.[guideTask.value]) ? guideData.tasks[guideTask.value] : [];
-    const dec = guideData?.decisionVersion === 2 ? guideData.decisions?.[guideTask.value] : null;
+    const taskKey = guideTask.value;
+    const rows = Array.isArray(guideData?.tasks?.[taskKey]) ? guideData.tasks[taskKey] : [];
+    const dec = guideData?.decisionVersion === 2 ? guideData.decisions?.[taskKey] : null;
     const excludedIds = new Set((Array.isArray(dec?.excluded) ? dec.excluded.map(e => e?.model) : []).filter(Boolean));
     const filtered = rows.filter(r => Array.isArray(r) && !excludedIds.has(r[0]));
+    const seen = new Set(filtered.map(r => r[0]));
+    const exp = dec?.best ? sanitizeDecisionExplanation(dec.explanation, guideData?.models, dec.best.model) : null;
+    if (exp) {
+      for (const p of exp.peers) {
+        if (!seen.has(p.model) && !excludedIds.has(p.model) && Object.hasOwn(guideData?.models || {}, p.model)) {
+          seen.add(p.model);
+          filtered.push([p.model, 'high', 0, 0, false]);
+        }
+      }
+    }
     const bestId = dec?.best?.model || '';
     if (!bestId || !filtered.some(r => r[0] === bestId)) return filtered;
     return [filtered.find(r => r[0] === bestId), ...filtered.filter(r => r[0] !== bestId)];
   }
-  function renderCandidateMeta(cand) {
+  function renderCandidateMeta(cand, opts = {}) {
     if (!cand) return '';
-    const line1 = [`${formatGuideEffort(cand.effort)} effort`, guideProviderName(cand.provider)].filter(Boolean).join(' · ');
+    const line1 = [
+      opts.omitEffort ? '' : `${formatGuideEffort(cand.effort)} effort`,
+      guideProviderName(cand.provider),
+      opts.availabilityNote || ''
+    ].filter(Boolean).join(' · ');
     const ev = (Array.isArray(cand.evidence) ? cand.evidence : []).map(formatEvidenceMetric).filter(Boolean).slice(0, 3).join(', ');
     const line2 = [formatConfidenceLabel(cand.confidence), ev].filter(Boolean).join(' · ');
-    return `<small>${S.esc(line1)}</small>${line2 ? `<small>${S.esc(line2)}</small>` : ''}`;
+    return `${line1 ? `<small>${S.esc(line1)}</small>` : ''}${line2 ? `<small>${S.esc(line2)}</small>` : ''}`;
   }
-  function guideCompare() {
-    const out = S.$('guide-result');
-    if (testGroups.has(guideTask.value)) return guideTests(testGroups.get(guideTask.value), out);
-    if (isWorkloadKey(guideData, guideTask.value)) return guideWorkload(guideTask.value, out);
-    const taskKey = guideTask.value;
-    const view = resolveTaskDecisionView(guideData, taskKey, guideMeta);
-    const rows = guideRows();
-    if (!view.isV2 && !view.best) {
-      out.textContent = 'No verified task match. Check the provider list before choosing.';
-      return;
-    }
+  let openPerformanceView = null;
+  function renderGuidePeerSectionHtml(taskKey, view, rows) {
     const label = k => S.esc(modelLabel(k));
-    const reasons = formatReasonList(view.reasonCodes);
-    const availReasons = formatReasonList(view.reasonCodes.filter(c => c.toLowerCase() !== 'quality_order'));
-    const sameRoute = Boolean(
-      view.best && view.bestAvailable &&
-      view.best.model === view.bestAvailable.model &&
-      view.best.effort.toLowerCase() === view.bestAvailable.effort.toLowerCase()
-    );
-    const bestCard = view.best
-      ? `<div class="guide-model" data-guide-slot="best"><span>Best for the work</span><strong>${label(view.best.model)}</strong>${renderCandidateMeta(view.best)}</div>`
-      : `<div class="guide-model is-blocked" data-guide-slot="best"><span>Best for the work · Blocked</span><strong>No eligible model</strong><small>${S.esc(reasons.join(' · ') || 'No policy-eligible model.')}</small></div>`;
-    let availCard = '';
-    if (view.status === 'ok' && view.bestAvailable) {
-      const why = availReasons.join('; ') || 'Account constraint';
-      const delta = sameRoute
-        ? `Available now on ${view.host}.${availReasons.length ? ' ' + availReasons.join('; ') + '.' : ''}`
-        : `Changed from ${modelLabel(view.best.model)} (${formatGuideEffort(view.best.effort)}): ${why}.`;
-      availCard = `<div class="guide-model ${sameRoute ? 'is-available' : 'is-changed'}" data-guide-slot="available"><span>${sameRoute ? 'Best available · Matches best' : 'Best available · Availability change'}</span><strong>${label(view.bestAvailable.model)}</strong>${renderCandidateMeta(view.bestAvailable)}<small>${S.esc(delta)}</small></div>`;
-    } else if (view.status === 'blocked') {
-      availCard = `<div class="guide-model is-blocked" data-guide-slot="available"><span>Best available · Blocked</span><strong>No eligible route</strong><small>${S.esc(reasons.join(' · ') || 'Blocked by workload policy.')}</small></div>`;
-    } else {
-      const why = view.offline
-        ? 'Host disconnected or offline · reconnect and reload to verify.'
-        : view.limited
-          ? 'Limited file snapshot · live host availability was not checked.'
-          : view.expired
-            ? 'Host availability check expired (>2m) · reload to refresh.'
-            : (reasons.join(' · ') || 'Live host availability was not supplied.');
-      availCard = `<div class="guide-model is-unverified" data-guide-slot="available"><span>Best available · Unverified</span><strong>Availability unverified</strong><small>${S.esc(why)}</small></div>`;
-    }
     const primaryKey = view.best?.model || rows[0]?.[0] || '';
+    if (!primaryKey) return '<p>Comparing models leaves your session and account unchanged.</p>';
     const peerRow = rows.find(r => r[0] === guidePeer.value && r[0] !== primaryKey) || null;
-    const peerKey = peerRow ? peerRow[0] : (view.bestAvailable && view.bestAvailable.model !== primaryKey ? view.bestAvailable.model : '');
+    const peerKey = peerRow
+      ? peerRow[0]
+      : (view.bestAvailable && view.bestAvailable.model !== primaryKey
+        ? view.bestAvailable.model
+        : (rows.find(r => r[0] !== primaryKey)?.[0] || ''));
     const compareKeys = [primaryKey, peerKey].filter((k, i, a) => k && Object.hasOwn(guideData.models, k) && a.indexOf(k) === i);
     const price = n => Number.isFinite(n) ? '$' + Number(n.toFixed(3)) : '—';
     const rates = compareKeys.map(k => guideData.models[k]?.rates);
@@ -464,23 +715,85 @@
       : [];
     const benchmark = scores.map(([name, values]) =>
       `<div class="guide-row"><span>${testHeading(name)}</span>${compareKeys.map(k => `<div>${Number(values[k])}%</div>`).join('')}</div>`).join('');
-    const winnerTuple = rows.find(r => r[0] === primaryKey) || rows[0];
-    const summary = reasons.length
-      ? reasons.join('. ') + '.'
-      : (taskKey === 'quick' ? 'Reference cost comes first among strong task matches.' : 'Task fit comes first. Shared evidence separates similar matches.');
-    const excludedHtml = view.excluded.length
-      ? `<details class="guide-excluded"${view.status === 'blocked' ? ' open' : ''}><summary>Excluded options (${view.excluded.length})</summary>${view.excluded.map(ex => `<div class="guide-score is-excluded"><span>${label(ex.model)}</span><strong>${S.esc(formatReasonCode(ex.reason))}</strong></div>`).join('')}</details>`
-      : '';
-    setPickerHtml(out, `<div class="guide-pair">${bestCard}${availCard}</div>
-      <p><b>${S.esc(guideTasks[taskKey]?.[1] || taskKey)}.</b> ${S.esc(summary)}${winnerTuple?.[4] ? ' The provider also highlights this use.' : ''}</p>
-      ${view.workload ? `<p><b>Active workload:</b> ${S.esc(workloadLabelOf(view.workload))}.</p>` : ''}${excludedHtml}
+    const whyHtml = renderExplanationWhyHtml(taskKey, view, primaryKey, peerKey);
+    const rateFreshNote = view.explanation?.fresh?.rates === 'unknown'
+      ? ' Rate refresh timestamp unverified.'
+      : view.explanation?.fresh?.rates === 'stale'
+        ? ' Rate table is older than the daily check window.'
+        : '';
+    const evidenceActions = `<div class="guide-evidence-actions">
+      <button type="button" class="guide-evidence-btn" data-guide-evidence="${S.esc(primaryKey)}" data-guide-task="${S.esc(taskKey)}">Inspect ${label(primaryKey)} performance</button>
+      ${peerKey && peerKey !== primaryKey ? `<button type="button" class="guide-evidence-btn" data-guide-evidence="${S.esc(peerKey)}" data-guide-task="${S.esc(taskKey)}">Inspect ${label(peerKey)} performance</button>` : ''}
+    </div>`;
+    return `${whyHtml}${evidenceActions}
       ${compareKeys.length ? `<h3>API prices <small>USD per million tokens</small></h3>
         <div class="guide-row guide-labels"><span>Tokens</span>${compareKeys.map(k => `<div>${label(k)}</div>`).join('')}</div>
-        ${prices}<p>Reference rates only. Subscription limits and available quota can differ.</p>` : ''}
+        ${prices}<p>Reference rates only. Subscription limits and available quota can differ.${S.esc(rateFreshNote)}</p>` : ''}
       ${compareKeys.length === 2 ? `<h3>Shared benchmarks <small>Higher is better</small></h3>
         ${benchmark ? `<p>Published tests span tasks and effort levels. Compare within a row. These scores are separate from local results.</p><div class="guide-row guide-labels"><span>Test</span><div>${label(compareKeys[0])}</div><div>${label(compareKeys[1])}</div></div>${benchmark}`
         : '<p>No comparable results for these models in the same published test.</p>'}` : ''}
-      <p>Comparing models leaves your session and account unchanged.</p>`);
+      <p>Comparing models leaves your session and account unchanged.</p>`;
+  }
+  function guideCompare(peerOnly = false) {
+    const out = S.$('guide-result');
+    if (testGroups.has(guideTask.value)) return guideTests(testGroups.get(guideTask.value), out);
+    if (isWorkloadKey(guideData, guideTask.value)) return guideWorkload(guideTask.value, out);
+    const taskKey = guideTask.value;
+    const view = resolveTaskDecisionView(guideData, taskKey, guideMeta);
+    const rows = guideRows();
+    if (!view.isV2 && !view.best) {
+      out.textContent = 'No verified task match. Check the provider list before choosing.';
+      return;
+    }
+    if (peerOnly) {
+      const existingPeerSlot = out.querySelector?.('#guide-peer-slot');
+      const existingTopSlot = out.querySelector?.('#guide-top-slot');
+      if (existingPeerSlot && existingTopSlot && existingTopSlot.dataset?.task === taskKey) {
+        setPickerHtml(existingPeerSlot, renderGuidePeerSectionHtml(taskKey, view, rows));
+        return;
+      }
+    }
+    const label = k => S.esc(modelLabel(k));
+    const reasons = formatReasonList(view.reasonCodes);
+    const availReasons = formatReasonList(view.reasonCodes.filter(c => c.toLowerCase() !== 'quality_order'));
+    const sameRoute = Boolean(
+      view.status === 'ok' && view.best && view.bestAvailable &&
+      view.best.model === view.bestAvailable.model &&
+      view.best.effort.toLowerCase() === view.bestAvailable.effort.toLowerCase()
+    );
+    let cardsHtml = '';
+    if (sameRoute) {
+      const note = view.reasonCodes.includes('frontier_unverified') ? 'Model tier unconfirmed' : '';
+      cardsHtml = `<div class="guide-single"><div class="guide-model is-available is-unified" data-guide-slot="best" data-guide-state="available"><span>Recommended · Available now on ${S.esc(view.host)}</span><strong>${label(view.best.model)}</strong>${renderCandidateMeta(view.best, { availabilityNote: note })}</div></div>`;
+    } else if (view.status === 'ok' && view.best && view.bestAvailable) {
+      const why = view.explanation?.change || availReasons.join(' · ') || 'Account constraint';
+      const delta = `Changed from ${modelLabel(view.best.model)} (${formatGuideEffort(view.best.effort)}): ${why}.`;
+      const bestCard = `<div class="guide-model" data-guide-slot="best" data-guide-state="best"><span>Best for the work</span><strong>${label(view.best.model)}</strong>${renderCandidateMeta(view.best)}</div>`;
+      const availCard = `<div class="guide-model is-changed" data-guide-slot="available" data-guide-state="changed"><span>Best available · Availability change</span><strong>${label(view.bestAvailable.model)}</strong>${renderCandidateMeta(view.bestAvailable)}<small>${S.esc(delta)}</small></div>`;
+      cardsHtml = `<div class="guide-pair">${bestCard}${availCard}</div>`;
+    } else if (view.status === 'blocked') {
+      const why = reasons.join(' · ') || 'Blocked by workload or account policy.';
+      cardsHtml = view.best
+        ? `<div class="guide-single"><div class="guide-model is-blocked" data-guide-slot="best" data-guide-state="blocked"><span>Best for the work · Blocked</span><strong>${label(view.best.model)}</strong>${renderCandidateMeta(view.best)}<small>No eligible usable route · ${S.esc(why)}</small></div></div>`
+        : `<div class="guide-single"><div class="guide-model is-blocked" data-guide-slot="best" data-guide-state="blocked"><span>Blocked · No eligible model</span><strong>No eligible route</strong><small>${S.esc(why)}</small></div></div>`;
+    } else {
+      const why = view.offline
+        ? 'Host disconnected or offline · reconnect and reload to verify.'
+        : view.limited
+          ? 'Limited file snapshot · live host availability was not checked.'
+          : view.expired
+            ? 'Host availability check expired (>2m) · reload to refresh.'
+            : (reasons.join(' · ') || 'Live host availability was not supplied.');
+      cardsHtml = `<div class="guide-single"><div class="guide-model is-unverified" data-guide-slot="best" data-guide-state="unverified"><span>Best for the work · Availability unverified</span><strong>${label(view.best.model)}</strong>${renderCandidateMeta(view.best)}<small>Availability unverified · ${S.esc(why)}</small></div></div>`;
+    }
+    const skippedHtml = view.skipped?.length
+      ? `<p class="guide-skipped"><b>Skipped on host:</b> ${S.esc(view.skipped.map(s => `${modelLabel(s.model)} (${s.reasonText})`).join(', '))}.</p>`
+      : '';
+    const excludedHtml = view.excluded.length
+      ? `<details class="guide-excluded"${view.status === 'blocked' ? ' open' : ''}><summary>Excluded options (${view.excluded.length})</summary>${view.excluded.map(ex => `<div class="guide-score is-excluded"><span>${label(ex.model)}</span><strong>${S.esc(enumReasonProse(ex.reason, 'Excluded by policy'))}</strong></div>`).join('')}</details>`
+      : '';
+    const topHtml = `${cardsHtml}${view.workload ? `<p><b>Active workload:</b> ${S.esc(workloadLabelOf(view.workload))}.</p>` : ''}${skippedHtml}${excludedHtml}`;
+    setPickerHtml(out, `<div id="guide-top-slot" data-task="${S.esc(taskKey)}">${topHtml}</div><div id="guide-peer-slot">${renderGuidePeerSectionHtml(taskKey, view, rows)}</div>`);
   }
   function guideSelect(preferred) {
     const tests = testGroups.get(guideTask.value);
@@ -494,15 +807,19 @@
       guidePeer.disabled = policy;
       guidePeer.replaceChildren(new Option('All tested models', ''), ...ids.map(id => new Option(modelLabel(id), id)));
       if (ids.includes(preferred)) guidePeer.value = preferred;
-      guideCompare();
+      guideCompare(false);
       return;
     }
-    const peers = guideRows().slice(1);
+    const view = resolveTaskDecisionView(guideData, guideTask.value, guideMeta);
+    const primaryKey = view.best?.model || '';
+    const peers = guideRows().filter(r => r[0] !== primaryKey);
     guidePeer.replaceChildren(...peers.map(([key]) => new Option(modelLabel(key), key)));
     guidePeer.disabled = peers.length < 1;
     if (guidePeer.disabled) guidePeer.add(new Option('No alternative', ''));
+    const fallbackPeer = view.bestAvailable && view.bestAvailable.model !== primaryKey ? view.bestAvailable.model : '';
     if (preferred && peers.some(r => r[0] === preferred)) guidePeer.value = preferred;
-    guideCompare();
+    else if (fallbackPeer && peers.some(r => r[0] === fallbackPeer)) guidePeer.value = fallbackPeer;
+    guideCompare(false);
   }
   function verifyHostLimitedEffort(choice, preferredEffort) {
     const ceiling = RANKED_DECISION_EFFORTS.indexOf(preferredEffort);
@@ -1330,16 +1647,65 @@
     const publicPage = S.$('guide-public'), page = S.$('guide-private');
     const report = S.$('eval-report'), status = S.$('eval-status'), content = S.$('eval-content');
     const project = S.$('eval-project'), task = S.$('eval-task');
+    const complexitySel = S.$('eval-complexity'), providerSel = S.$('eval-provider');
+    const effortSel = S.$('eval-effort'), modelSel = S.$('eval-model');
+    const daysBar = S.$('eval-days-bar');
     const benchmarks = S.$('guide-benchmarks'), performance = S.$('guide-performance');
     const ratings = {accepted:'Accepted', fixes:'Needed fixes', unusable:'Unusable', exclude:'Exclude'};
     const roles = Object.fromEntries(Object.entries(guideTasks).map(([k,v]) => [k, v[0]]));
-    const reasons = {quality:'Quality', outage:'Outage', scope:'Changed scope', quota:'Quota', other:'Other'};
+    const reasons = {quality:'Quality', outage:'Outage', scope:'Changed scope', quota:'Quota', interruption:'Interruption', other:'Other'};
     const levels = {low:'Low', medium:'Medium', high:'High'};
+    const suggestionConfLabels = {high:'High', medium:'Medium', low:'Low'};
     const esc = S.esc;
-    let host, version = 0, index = 0, limit = 5;
+    let host, version = 0, index = 0, limit = 5, days = 30, historyQuery = '', lastProjectLabels = {};
     const label = key => esc(Object.hasOwn(roles,key) ? roles[key] : 'Unclassified');
+    const projectText = key => {
+      if (!key) return 'Unknown project';
+      return Object.hasOwn(lastProjectLabels, key) && typeof lastProjectLabels[key] === 'string' && lastProjectLabels[key].trim()
+        ? lastProjectLabels[key].trim()
+        : String(key);
+    };
     const compact = n => Number.isFinite(n) ? n.toLocaleString(undefined,{notation:'compact'}) : '—';
     const pct = n => Number.isFinite(n) ? Math.round(n*100)+'%' : '—';
+    function formatDurationMs(ms) {
+      if (!Number.isFinite(ms) || ms <= 0) return '—';
+      if (ms < 1000) return `${Math.round(ms)} ms`;
+      const sec = ms / 1000;
+      if (sec < 10) return `${sec.toFixed(1).replace(/\.0$/, '')} s`;
+      if (sec < 60) return `${Math.round(sec)} s`;
+      const mins = Math.floor(sec / 60);
+      const rem = Math.round(sec % 60);
+      return rem ? `${mins}m ${rem}s` : `${mins}m`;
+    }
+    function formatMeteredUse(val, unit) {
+      if (!Number.isFinite(val) || val <= 0 || typeof unit !== 'string' || !unit.trim()) return '—';
+      const u = unit.trim().toLowerCase();
+      if (u === 'usd') return `$${val < 1 ? val.toFixed(3) : val.toFixed(2)}`;
+      if (u === 'credits') return `${compact(val)} ${val === 1 ? 'credit' : 'credits'}`;
+      if (u === 'requests') return `${compact(val)} ${val === 1 ? 'request' : 'requests'}`;
+      return `${compact(val)} ${u}`;
+    }
+    function formatSampleRate(val, n) {
+      if (!Number.isFinite(val) || !Number.isSafeInteger(n) || n <= 0) return '—';
+      if (!Number.isInteger(val) && val > 0 && val < 1) return `${Math.round(val * 100)}% (${n})`;
+      if (val > n && val <= 100) return `${Math.round(val)}% (${n})`;
+      if (val >= 0 && val <= n) return `${Math.round(val)}/${n} (${Math.round((val / n) * 100)}%)`;
+      return '—';
+    }
+    function formatSampleCount(val, n) {
+      if (!Number.isFinite(val) || !Number.isSafeInteger(n) || n <= 0) return '—';
+      return `${Math.round(val)} (${n})`;
+    }
+    function formatSampleDuration(ms, n) {
+      if (!Number.isFinite(ms) || ms <= 0 || !Number.isSafeInteger(n) || n <= 0) return '—';
+      return `${formatDurationMs(ms)} (${n})`;
+    }
+    function syncDaysButtons() {
+      if (!daysBar) return;
+      for (const btn of daysBar.querySelectorAll?.('[data-eval-days]') || []) {
+        btn.setAttribute('aria-pressed', String(Number(btn.dataset.evalDays) === days));
+      }
+    }
     function target() {
       const tid = S.prefs?.selectedThreadId;
       const isDraft = !tid || tid === '__new__' || tid === '__home__' || Boolean(S.isNewSessionMode?.());
@@ -1386,17 +1752,18 @@
       Object.entries(items).map(([k,name]) => `<option value="${esc(k)}"${k===chosen?' selected':''}>${esc(name)}</option>`).join('');
     const evidenceLabels = {firstCheck:'First observed test after an edit',testHint:'Latest observed checks',
       taskTest:'Task acceptance test',retrospective:'Independent retrospective review',quality:'Verified outcomes'};
+    const evidenceNames = {accepted:'acceptance',firstPass:'first pass',review:'review',feedback:'owner feedback',regression:'regressions',tokens:'tokens',ms:'time'};
     function earlyComparison(view) {
       const [first,second] = view.scores;
       const tied = first.blended === second.blended;
       const title = tied ? 'Tied scores' : modelLabel(first.model) + ' leads';
       const context = view.complexity === 'unknown' ? 'Difficulty unknown' : view.complexity+' difficulty';
       return `<details><summary>${esc(title)}
-        <small>${esc(view.project)} &middot; ${label(view.task)} &middot; ${esc(context)}</small>
+        <small>${esc(projectText(view.project))} &middot; ${label(view.task)} &middot; ${esc(context)}</small>
         <small>${pct(1-view.personalWeight)} benchmarks &middot; ${pct(view.personalWeight)} session results</small></summary>
         <p>${esc(evidenceLabels[view.source])} &middot; ${pct(view.discount)} confidence weight</p>
         ${view.source==='firstCheck'?'<p>Early tests can fail by design. Final acceptance is scored separately.</p>':''}
-        ${view.scores.map(r=>`<p><strong>${esc(modelLabel(r.model))} &middot; ${esc(r.effort)}</strong><br>
+        ${view.scores.map(r=>`<p><strong>${esc(modelLabel(r.model))} &middot; ${esc(formatGuideEffort(r.effort))}</strong><br>
           ${esc(r.blended)}/100 combined &middot; ${esc(r.benchmark)} benchmark &middot; ${esc(r.personal)} personal<br>
           ${esc(r.roots)} independent ${r.roots===1?'assignment':'assignments'}</p>`).join('')}
         </details>`;
@@ -1412,23 +1779,83 @@
       const delivery = Number.isSafeInteger(c.delivered)
         ? ` &middot; ${esc(c.delivered)} deployed${c.slower ? ` (${esc(c.slower)} with slowdowns)` : ''}`
         : '';
-      return `<p>${esc(key)} &middot; ${esc(c.found)} found &middot; ${esc(c.imported)} imported &middot; ${esc(c.excluded)} excluded<br>
+      const exclReasons = c.reasons && typeof c.reasons === 'object'
+        ? Object.entries(c.reasons).filter(([,n]) => Number.isFinite(n) && n > 0)
+            .map(([rk, n]) => `${rk.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} (${n})`).join(', ')
+        : '';
+      return `<p>${esc(guideProviderName(key) || key)} &middot; ${esc(c.found)} found &middot; ${esc(c.imported)} imported &middot; ${esc(c.excluded)} excluded${exclReasons ? ` (${esc(exclReasons)})` : ''}<br>
         ${esc(c.verified)} with verified quality evidence &middot; ${esc(c.hints || 0)} with test or review signals${delivery} &middot; ${esc(c.usageOnly)} usage only</p>`;
+    }
+    function renderRowTelemetry(row) {
+      const lines = [];
+      if (row.excluded) {
+        const why = row.reason && Object.hasOwn(reasons, row.reason) ? reasons[row.reason] : 'Excluded by owner';
+        lines.push(`<p><strong>Excluded from scoring</strong> &middot; ${esc(why)}. Use Undo rating below to restore.</p>`);
+      }
+      const t = row.timing && typeof row.timing === 'object' ? row.timing : null;
+      if (t) {
+        const tParts = [
+          Number.isFinite(t.firstMs) && t.firstMs > 0 && `First response ${formatDurationMs(t.firstMs)}`,
+          Number.isFinite(t.activeMs) && t.activeMs > 0 && `Active work ${formatDurationMs(t.activeMs)}`,
+          Number.isFinite(t.completionMs) && t.completionMs > 0 && `Completed ${formatDurationMs(t.completionMs)}`
+        ].filter(Boolean);
+        if (tParts.length) lines.push(`<p>Observed timing &middot; ${esc(tParts.join(' · '))}</p>`);
+      }
+      const ops = row.ops && typeof row.ops === 'object' ? row.ops : null;
+      const opParts = [
+        Number.isSafeInteger(ops?.retries) && ops.retries > 0 && `${ops.retries} ${ops.retries === 1 ? 'retry' : 'retries'}`,
+        Number.isSafeInteger(ops?.interruptions) && ops.interruptions > 0 && `${ops.interruptions} ${ops.interruptions === 1 ? 'interruption' : 'interruptions'}`
+      ].filter(Boolean);
+      if (opParts.length) lines.push(`<p>Session events &middot; ${esc(opParts.join(' · '))} (interruptions do not count as model faults)</p>`);
+      const fixParts = [
+        Number.isSafeInteger(row.corrections) && row.corrections >= 0 && `${row.corrections} ${row.corrections === 1 ? 'correction' : 'corrections'}`,
+        Number.isSafeInteger(row.repairs) && row.repairs > 0 && `${row.repairs} ${row.repairs === 1 ? 'repair round' : 'repair rounds'}`
+      ].filter(Boolean);
+      if (fixParts.length) lines.push(`<p>Review repairs &middot; ${esc(fixParts.join(' · '))}</p>`);
+      if (Number.isFinite(row.subscription) && row.subscription > 0 && row.subscriptionUnit) {
+        lines.push(`<p>Direct metered use &middot; ${esc(formatMeteredUse(row.subscription, row.subscriptionUnit))}</p>`);
+      }
+      return lines.join('');
+    }
+    function renderRowSuggestion(row) {
+      const sugTask = Object.hasOwn(roles, row.suggestedTask) ? row.suggestedTask : '';
+      const sugComp = Object.hasOwn(levels, row.suggestedComplexity) ? row.suggestedComplexity : '';
+      if (!sugTask && !sugComp) return '';
+      const alreadyConfirmed = (!sugTask || row.task === sugTask) && (!sugComp || row.complexity === sugComp);
+      if (alreadyConfirmed) return '';
+      const confKey = String(row.suggestionConfidence || '').toLowerCase();
+      const confText = Object.hasOwn(suggestionConfLabels, confKey) ? suggestionConfLabels[confKey] : 'Low';
+      const parts = [
+        sugTask && `Task: ${roles[sugTask]}`,
+        sugComp && `Difficulty: ${levels[sugComp]}`
+      ].filter(Boolean);
+      return `<div class="eval-suggestion" data-row-suggestion>
+        <div><strong>Suggested label</strong> (unverified &middot; ${esc(confText)} confidence): ${esc(parts.join(' · '))}</div>
+        <div class="eval-actions">
+          <button type="button" data-label-act="confirm-suggestion" data-sug-task="${esc(sugTask)}" data-sug-complexity="${esc(sugComp)}">Confirm suggestion</button>
+        </div>
+      </div>`;
     }
     function assignment(row) {
       const value = row.excluded ? 'exclude' : row.feedback;
       const rating = Object.hasOwn(ratings,value) ? ratings[value] : 'Rate result';
-      return `<details data-dp-key="eval-${esc(row.id)}" data-row="${esc(row.id)}"><summary>${row.current?'Current session · ':''}${esc(modelLabel(row.model))} · ${esc(row.effort)}
-        <small>${esc(row.project)} · ${label(row.task)} · ${esc(guideDate(row.at/1000))} · ${esc(rating)}</small></summary>
+      const diffText = Object.hasOwn(levels, row.complexity) ? `${levels[row.complexity]} difficulty` : 'Unknown difficulty';
+      return `<details data-dp-key="eval-${esc(row.id)}" data-row="${esc(row.id)}"><summary>${row.current?'Current session · ':''}${esc(modelLabel(row.model))} · ${esc(formatGuideEffort(row.effort))}
+        <small>${esc(projectText(row.project))} · ${label(row.task)} · ${esc(diffText)} · ${esc(guideDate(row.at/1000))} · ${esc(rating)}</small></summary>
         ${deliveryEvidence(row)}
+        ${renderRowTelemetry(row)}
         ${typeof row.review==='boolean' ? `<p>Independent review &middot; ${row.review ? 'Passed' : 'Changes requested'}</p>` : ''}
         ${typeof row.firstPass==='boolean' ? `<p>Passed on first review &middot; ${row.firstPass ? 'Yes' : 'No'}</p>` : ''}
         ${['firstCheck','testHint','taskTest','retrospective'].filter(k=>typeof row[k]==='boolean')
           .map(k=>`<p>${evidenceLabels[k]} &middot; ${row[k]?'Passed':'Failed'}</p>`).join('')}
+        ${renderRowSuggestion(row)}
         <div class="eval-fields">
           <label>Task<select data-field="task">${optionList(roles,row.task,'Unclassified')}</select></label>
-          <label>Complexity<select data-field="complexity">${optionList(levels,row.complexity,'Unknown')}</select></label>
+          <label>Difficulty<select data-field="complexity">${optionList(levels,row.complexity,'Unknown')}</select></label>
           <label>Reason<select data-field="reason">${optionList(reasons,row.reason,'Optional')}</select></label>
+        </div>
+        <div class="eval-actions">
+          <button type="button" data-label-act="save">Save labels</button>
         </div>
         <p>Outages, changed scope and quota issues are excluded from scoring.</p>
         <div class="eval-actions">${Object.entries(ratings).map(([k,title]) =>
@@ -1436,14 +1863,13 @@
           ${value ? '<button type="button" data-feedback="undo">Undo rating</button>' : ''}
         </div></details>`;
     }
-    function summary(row) {
-      const evidenceNames = {accepted:'acceptance',firstPass:'first pass',review:'review',feedback:'owner feedback',regression:'regressions',tokens:'tokens',ms:'time'};
+    function legacySummary(row) {
       const rate = key => pct(Number.isFinite(row.signals?.[key]?.score) ? row.signals[key].score/100 : null);
       const metric = (name,value) => `<div><small>${name}</small>${esc(value)}</div>`;
       const score = Number.isFinite(row.score) ? Math.round(row.score)+'/100' : 'Unscored';
       const trend = Number.isFinite(row.trend) ? (row.trend>0?'+':'')+Math.round(row.trend)+' pts' : '—';
-      return `<details><summary><span class="eval-score">${score}</span>${esc(modelLabel(row.model))} · ${esc(row.effort)}
-        <small>${esc(row.project)} · ${label(row.task)} · ${esc(row.complexity)} complexity</small>
+      return `<details data-model-card="${esc(row.model)}"><summary><span class="eval-score">${score}</span>${esc(modelLabel(row.model))} · ${esc(formatGuideEffort(row.effort))}
+        <small>${esc(projectText(row.project))} · ${label(row.task)} · ${esc(row.complexity)} complexity</small>
         <small>${esc(row.roots)} independent · ${esc(row.verified)} verified of ${esc(row.total)} · ${pct(row.personalWeight)} personal weight</small></summary>
         <div class="eval-metrics">
           ${metric('Accepted',compact(row.accepted))}${metric('First pass',rate('firstPass'))}${metric('Defects',row.signals?.regression?.n ? row.defects : '—')}
@@ -1451,35 +1877,290 @@
         </div>
         ${row.missing?.length ? `<p>Missing evidence · ${esc(row.missing.map(k=>evidenceNames[k]||k).join(', '))}</p>` : ''}</details>`;
     }
+    function describeCanonicalConfidence(m) {
+      if (!m.verified) return 'No verified outcomes';
+      const matched = (m.details || []).filter(d => d.task !== 'unknown' && d.complexity !== 'unknown' && d.project !== 'unknown');
+      const count = Math.max(0, ...matched.map(d => d.roots || 0));
+      return count < 15 ? 'Limited evidence. Personal ranking needs 15 independent assignments per model in the same project, task and difficulty.'
+        : 'Check matched results. Sample size alone cannot establish a winner.';
+    }
+    function describeCanonicalTrend(details) {
+      const trends = details.filter(d => Number.isFinite(d.trend));
+      if (!trends.length) return 'No comparable prior period';
+      if (trends.length > 1) return 'See changes by task and effort below';
+      const d = trends[0], v = Math.round(d.trend);
+      return `${v > 0 ? '+' : ''}${v} pts (${roles[d.task] || 'Unclassified'})`;
+    }
+    function renderStratumDetail(d) {
+      const taskValid = Object.hasOwn(roles, d.task);
+      const taskName = taskValid ? roles[d.task] : 'Unclassified task';
+      const diffName = Object.hasOwn(levels, d.complexity) ? `${levels[d.complexity]} difficulty` : 'Unknown difficulty';
+      const provName = guideProviderName(d.provider) || d.provider || '';
+      const effName = d.effort ? formatGuideEffort(d.effort) : '';
+      const head = [projectText(d.project), taskName, diffName, effName, provName].filter(Boolean).join(' · ');
+      const trendTxt = Number.isFinite(d.trend) ? `${d.trend > 0 ? '+' : ''}${Math.round(d.trend)} pts trend` : 'Trend —';
+      const verified = Number.isSafeInteger(d.verified) ? d.verified : 0;
+      const total = Number.isSafeInteger(d.total) ? d.total : 0;
+      const roots = Number.isSafeInteger(d.roots) ? d.roots : 0;
+      const observed = [];
+      if (d.acceptedN > 0) observed.push(`${d.accepted}/${d.acceptedN} accepted`);
+      if (d.signals?.firstPass?.n) observed.push(`${d.firstPass}/${d.signals.firstPass.n} passed first review`);
+      if (d.signals?.regression?.n) observed.push(`${d.defects} regressions in ${d.signals.regression.n} checks`);
+      if (!taskValid || !Object.hasOwn(levels,d.complexity)) observed.push('Missing context for personal ranking');
+      const insight = observed.join(' · ');
+      const missingTxt = Array.isArray(d.missing) && d.missing.length
+        ? `Missing: ${d.missing.map(k => evidenceNames[k] || k).join(', ')}`
+        : '';
+      return `<div class="eval-stratum">
+        <div><strong>${esc(head)}</strong></div>
+        <div>${esc(`${verified}/${total} verified · ${roots} independent · ${trendTxt}`)}</div>
+        ${insight ? `<div>${esc(insight)}</div>` : ''}
+        ${missingTxt ? `<div><small>${esc(missingTxt)}</small></div>` : ''}
+      </div>`;
+    }
+    function renderCanonicalModelCard(m, windowDays) {
+      const group = ['current', 'try', 'history', 'unknown'].includes(m.group) ? m.group : 'unknown';
+      const title = modelLabel(m.model);
+      const provList = (Array.isArray(m.providers) ? m.providers : []).map(p => guideProviderName(p) || p).filter(Boolean);
+      const effList = (Array.isArray(m.efforts) ? m.efforts : []).map(formatGuideEffort).filter(Boolean);
+      const reason = m.reason || m.routes?.find(r => r.available === false)?.reason;
+      const reasonSuffix = reason ? ` · ${enumReasonProse(reason, 'Unavailable')}` : '';
+      let pillClass = '';
+      let pillText = '';
+      if (group === 'history') {
+        pillText = m.offered ? 'Inactive' : 'Historical model';
+      } else if (group === 'unknown' || m.available === null || m.available === undefined) {
+        pillClass = ' is-warn';
+        pillText = 'Status unknown · Picker stale';
+      } else if (m.available === false) {
+        pillClass = ' is-warn';
+        pillText = `Temporarily unavailable${reasonSuffix}`;
+      } else if (group === 'try') {
+        pillClass = ' is-try';
+        pillText = 'Available to try';
+      } else {
+        pillClass = ' is-ok';
+        pillText = 'Available now';
+      }
+      const total = Number.isSafeInteger(m.total) ? m.total : 0;
+      const verified = Number.isSafeInteger(m.verified) ? m.verified : 0;
+      const roots = Number.isSafeInteger(m.roots) ? m.roots : 0;
+      const firstPassStr = formatSampleRate(m.firstPass, m.firstPassN);
+      const medianStr = formatSampleDuration(m.medianMs, m.msN);
+      const lastUsedStr = Number.isFinite(m.lastAt) && m.lastAt > 0 ? `Last used ${guideDate(m.lastAt / 1000)}` : 'Unused in window';
+      const searchTokens = [m.model, title, ...provList, ...effList].join(' ').toLowerCase();
+      const historyAttr = group === 'history' ? ` data-history-card="1" data-model-search="${esc(searchTokens)}"` : '';
+      if (group === 'try' && total === 0) {
+        const routeLine = [provList.join(', '), effList.length && `Efforts: ${effList.join(', ')}`].filter(Boolean).join(' · ');
+        return `<details data-model-card="${esc(m.model)}" data-model-group="try"><summary>
+          <div class="eval-card-head"><span class="eval-card-title">${esc(title)}</span><span class="eval-pill${pillClass}">${esc(pillText)}</span></div>
+          <small>0 sessions in last ${esc(windowDays)} days${routeLine ? ' · ' + esc(routeLine) : ''}</small></summary>
+          <p>No verified sample for these filters. A personal comparison requires at least 15 independent assignments per model with a shared quality measure.</p>
+        </details>`;
+      }
+      const confText = describeCanonicalConfidence(m);
+      const details = Array.isArray(m.details) ? m.details : [];
+      const trendText = describeCanonicalTrend(details);
+      const metric = (name, value) => `<div><small>${esc(name)}</small>${esc(value)}</div>`;
+      const acceptedStr = Number.isFinite(m.accepted) && m.acceptedN > 0 ? `${Math.round(m.accepted)}/${m.acceptedN}` : '—';
+      const corrStr = formatSampleCount(m.corrections, m.correctionsN);
+      const regStr = formatSampleCount(m.defects, m.defectsN);
+      const tokStr = Number.isFinite(m.tokens) && m.tokens > 0 && Number.isSafeInteger(m.tokensN) && m.tokensN > 0
+        ? `${compact(m.tokens)} (${m.tokensN})` : '—';
+      const subStr = Number.isFinite(m.subscription) && m.subscription > 0 && Number.isSafeInteger(m.subscriptionN) && m.subscriptionN > 0 && m.subscriptionUnit
+        ? `${formatMeteredUse(m.subscription, m.subscriptionUnit)} (${m.subscriptionN})` : '—';
+      const extraMetrics = [
+        Number.isSafeInteger(m.firstMsN) && m.firstMsN > 0 && Number.isFinite(m.firstMs) && m.firstMs > 0
+          ? metric('First response', formatSampleDuration(m.firstMs, m.firstMsN)) : '',
+        Number.isSafeInteger(m.activeMsN) && m.activeMsN > 0 && Number.isFinite(m.activeMs) && m.activeMs > 0
+          ? metric('Active work', formatSampleDuration(m.activeMs, m.activeMsN)) : '',
+        Number.isSafeInteger(m.repairsN) && m.repairsN > 0 && Number.isFinite(m.repairs)
+          ? metric('Repairs', formatSampleCount(m.repairs, m.repairsN)) : '',
+        Number.isSafeInteger(m.retriesN) && m.retriesN > 0 && Number.isFinite(m.retries)
+          ? metric('Retries', formatSampleCount(m.retries, m.retriesN)) : ''
+      ].filter(Boolean).join('');
+      const routeMeta = [provList.join(', '), effList.length && `Efforts: ${effList.join(', ')}`].filter(Boolean).join(' · ');
+      return `<details data-model-card="${esc(m.model)}" data-model-group="${esc(group)}"${historyAttr}><summary>
+        <div class="eval-card-head"><span class="eval-card-title">${esc(title)}</span><span class="eval-pill${pillClass}">${esc(pillText)}</span></div>
+        <small>${esc(lastUsedStr)} · ${esc(total)} ${total === 1 ? 'session' : 'sessions'} · ${esc(verified)} verified${m.firstPassN ? ' · First pass ' + esc(firstPassStr) : ''}${m.msN ? ' · Median ' + esc(medianStr) : ''}</small>
+        </summary>
+        ${routeMeta ? `<p><small>${esc(routeMeta)} · ${esc(confText)}</small></p>` : `<p><small>${esc(confText)}</small></p>`}
+        ${m.defects > 0 && m.defectsN > 0 ? '<div class="eval-safeguard" role="note">Regressions were recorded. Check the affected assignments before comparing completion times.</div>' : ''}
+        ${group === 'history' ? `<p><small>Scores remain attached to ${esc(title)} and never transfer to newer models.</small></p>` : ''}
+        ${group === 'unknown' ? `<p><small>Refresh the provider list to check availability.</small></p>` : ''}
+        <div class="eval-metrics eval-metrics-v2">
+          ${metric('Verified', `${verified}/${total} (${roots} independent)`)}
+          ${metric('Accepted', acceptedStr)}
+          ${metric('First pass', firstPassStr)}
+          ${metric('Median time', medianStr)}
+          ${metric('Corrections', corrStr)}
+          ${metric('Regressions', regStr)}
+          ${metric('Tokens', tokStr)}
+          ${metric('Subscription', subStr)}
+          ${extraMetrics}
+        </div>
+        <p><small>Prior-period trend · ${esc(trendText)}</small></p>
+        ${m.detailsTotal > details.length ? `<p>Showing ${details.length} of ${esc(m.detailsTotal)} groups. Narrow the filters to see more.</p>` : ''}
+        ${details.length ? `<div class="eval-strata">${details.map(renderStratumDetail).join('')}</div>` : '<p><small>No matching assignments yet.</small></p>'}
+        ${total > 0 ? `<div class="eval-actions"><button type="button" data-control="inspect-model" data-model="${esc(m.model)}">Inspect supporting sessions (${esc(total)})</button></div>` : ''}
+      </details>`;
+    }
+    function applyHistorySearchFilter() {
+      const box = report.querySelector?.('#eval-history-group');
+      if (!box) return;
+      const q = String(historyQuery || '').trim().toLowerCase();
+      let visible = 0;
+      for (const card of box.querySelectorAll?.('[data-history-card]') || []) {
+        const hay = String(card.dataset.modelSearch || '').toLowerCase();
+        const show = !q || hay.includes(q);
+        card.hidden = !show;
+        if (show) visible++;
+      }
+      const emptyEl = box.querySelector?.('#eval-history-empty');
+      if (emptyEl) emptyEl.hidden = visible > 0;
+    }
+    function populateV2Selects(data, perf) {
+      const selectedProject = project.value;
+      const summaries = Array.isArray(data.summaries) ? data.summaries : [];
+      const rows = Array.isArray(data.rows) ? data.rows : [];
+      const labelKeys = perf?.projectLabels && typeof perf.projectLabels === 'object' ? Object.keys(perf.projectLabels) : [];
+      const projects = [...new Set([
+        ...(data.projects || []),
+        ...(data.settings?.excludedProjects || []),
+        ...labelKeys,
+        ...summaries.map(s => s.project),
+        ...rows.map(r => r.project),
+        selectedProject
+      ].filter(Boolean))].sort((a, b) => projectText(a).localeCompare(projectText(b)));
+      project.replaceChildren(new Option('All projects', ''), ...projects.map(p => new Option(projectText(p), p)));
+      project.value = selectedProject;
+      if (complexitySel && !complexitySel.options.length) {
+        complexitySel.replaceChildren(
+          new Option('All difficulties', ''),
+          ...Object.entries(levels).map(([k, name]) => new Option(name, k)),
+          new Option('Unknown', 'unknown')
+        );
+      }
+      if (providerSel) {
+        const curProv = providerSel.value;
+        const provOpts = [...new Set([
+          ...(Array.isArray(perf?.options?.providers) ? perf.options.providers : ['antigravity', 'claude', 'codex']),
+          curProv
+        ].filter(Boolean))];
+        providerSel.replaceChildren(
+          new Option('All providers', ''),
+          ...provOpts.map(p => new Option(guideProviderName(p) || p, p))
+        );
+        providerSel.value = curProv;
+      }
+      if (effortSel) {
+        const curEff = effortSel.value;
+        const effOpts = [...new Set([
+          ...(Array.isArray(perf?.options?.efforts) ? perf.options.efforts : ['low', 'medium', 'high', 'xhigh', 'fixed']),
+          curEff
+        ].filter(Boolean))];
+        effortSel.replaceChildren(
+          new Option('All efforts', ''),
+          ...effOpts.map(e => new Option(e === 'unknown' ? 'Unknown' : formatGuideEffort(e), e))
+        );
+        effortSel.value = curEff;
+      }
+      if (modelSel) {
+        const curMod = modelSel.value;
+        const modOpts = [...new Set([
+          ...(Array.isArray(perf?.options?.models) ? perf.options.models : []),
+          ...(Array.isArray(perf?.models) ? perf.models.map(m => m?.model) : []),
+          curMod
+        ].filter(Boolean))];
+        modelSel.replaceChildren(
+          new Option('All models', ''),
+          ...modOpts.map(m => new Option(modelLabel(m), m))
+        );
+        modelSel.value = curMod;
+      }
+    }
     function render(data) {
-      const {settings,coverage,summaries,rows,receipt} = data;
-      const totals = Object.values(coverage).reduce((acc,c) => ({
-        imported:acc.imported + (Number.isSafeInteger(c.imported) ? c.imported : 0),
-        verified:acc.verified + (Number.isSafeInteger(c.verified) ? c.verified : 0)
+      const {settings, coverage = {}, summaries = [], rows = [], receipt} = data;
+      const perf = data.performance && typeof data.performance === 'object' && data.performance.version === 2
+        ? data.performance : null;
+      lastProjectLabels = perf?.projectLabels && typeof perf.projectLabels === 'object' ? perf.projectLabels : {};
+      if (perf && [7, 30, 90].includes(perf.days)) days = perf.days;
+      syncDaysButtons();
+      populateV2Selects(data, perf);
+
+      const covTotals = Object.values(coverage).reduce((acc,c) => ({
+        imported:acc.imported + (Number.isSafeInteger(c?.imported) ? c.imported : 0),
+        verified:acc.verified + (Number.isSafeInteger(c?.verified) ? c.verified : 0)
       }), {imported:0, verified:0});
       const selected = project.value;
-      const projects = [...new Set([...(data.projects || []), ...settings.excludedProjects,
-        ...summaries.map(s=>s.project), ...rows.map(r=>r.project), selected].filter(Boolean))].sort();
-      project.replaceChildren(new Option('All projects',''),...projects.map(p=>new Option(p,p)));
-      project.value = selected;
       const excluded = settings.excludedProjects.includes(selected);
       const toggle = (id,name,state) => `<button type="button" data-control="${id}" aria-pressed="${state}">${name} ${state?'on':'off'}</button>`;
       const pilot = settings.pilot;
       const eligible = selected && !excluded && task.value && task.value !== 'unknown';
       const current = rows.find(r=>r.current);
       const recent = rows.filter(r=>!r.current);
-      const projectsLabel = selected ? esc(selected) : 'Select a project to exclude it or erase its history.';
+      const projectsLabel = selected ? esc(projectText(selected)) : 'Select a project to exclude it or erase its history.';
+      const activeModelFilter = modelSel ? modelSel.value : '';
+
+      let modelsSectionHtml = '';
+      if (perf && Array.isArray(perf.models)) {
+        const deduped = [];
+        const seenModels = new Set();
+        for (const item of perf.models) {
+          if (!item || typeof item !== 'object' || typeof item.model !== 'string' || !item.model.trim() || /argon/i.test(item.model)) continue;
+          if (seenModels.has(item.model)) continue;
+          seenModels.add(item.model);
+          deduped.push(item);
+        }
+        const inUse = deduped.filter(m => m.group === 'current');
+        const statusUnknown = deduped.filter(m => m.group === 'unknown');
+        const toTry = deduped.filter(m => m.group === 'try');
+        const historyModels = deduped.filter(m => m.group === 'history');
+        const totTotal = Number.isSafeInteger(perf.totals?.total) ? perf.totals.total : covTotals.imported;
+        const totVerified = Number.isSafeInteger(perf.totals?.verified) ? perf.totals.verified : covTotals.verified;
+        const openHistory = Boolean(historyQuery.trim()) || (activeModelFilter && historyModels.some(m => m.model === activeModelFilter));
+        modelsSectionHtml = `
+          <h3 id="eval-models-heading">Models in use <small>Last ${esc(days)} days</small></h3>
+          <p><b>Selected period</b> &middot; ${esc(totTotal)} ${totTotal === 1 ? 'session' : 'sessions'} &middot; ${esc(totVerified)} with verified quality evidence. Usage alone earns no score.</p>
+          <div data-eval-group="current">
+            ${inUse.length ? inUse.map(m => renderCanonicalModelCard(m, days)).join('') : '<p>No active picker models used in this filter window.</p>'}
+          </div>
+          ${statusUnknown.length ? `<h3 id="eval-unknown-heading">Status unknown <small>Stale provider picker (${esc(statusUnknown.length)})</small></h3>
+            <div data-eval-group="unknown">${statusUnknown.map(m => renderCanonicalModelCard(m, days)).join('')}</div>` : ''}
+          <h3 id="eval-try-heading">Available to try <small>${esc(toTry.length)} eligible</small></h3>
+          <div data-eval-group="try">
+            ${toTry.length ? toTry.map(m => renderCanonicalModelCard(m, days)).join('') : '<p>All eligible current models have activity in this view.</p>'}
+          </div>
+          <details class="eval-history-box" id="eval-history-group"${openHistory ? ' open' : ''}>
+            <summary>History &middot; Retired &amp; inactive models (${esc(historyModels.length)})</summary>
+            <label class="eval-history-search-wrap">Search retired models
+              <input type="search" id="eval-history-search" value="${esc(historyQuery)}" placeholder="Filter retired or inactive models…" aria-label="Search retired and inactive models">
+            </label>
+            <div id="eval-history-list" data-eval-group="history">
+              ${historyModels.length ? historyModels.map(m => renderCanonicalModelCard(m, days)).join('') : '<p>No retired or inactive models in this window.</p>'}
+            </div>
+            <p id="eval-history-empty" hidden>No retired models match this search.</p>
+          </details>`;
+      } else {
+        modelsSectionHtml = `
+          <h3 id="eval-models-heading">Model results <small>Last 90 days</small></h3>
+          <p><b>All projects on this host</b> &middot; ${covTotals.imported} imported sessions &middot; ${covTotals.verified} with verified quality evidence. See History coverage for exclusions.</p>
+          <p>Scores estimate performance from verified work. Usage alone earns no score. The weight shown here is based on the verified sample for each model. Comparisons use evidence shared by the models.</p>
+          ${summaries.length ? summaries.slice(0,limit).map(legacySummary).join('') : '<p>No comparable results for these filters.</p>'}
+          ${summaries.length>limit ? '<button type="button" data-control="more">Show more models</button>':''}`;
+      }
+
       setPickerHtml(report,`<details class="eval-options" id="eval-privacy">
         <summary>Privacy and routing<small>Collection ${settings.collection?'on':'off'} · Personal ranking ${settings.ranking?'on':'off'}${excluded?' · Project excluded':''}</small></summary>
         <div class="eval-actions">${toggle('collection','Collection',settings.collection)}${toggle('ranking','Personal ranking',settings.ranking)}</div>
-        <p>Only for low-risk work. ${pilot?`Pilot · ${esc(pilot.project)} · ${label(pilot.task)}`:'No pilot selected.'} Select a project and task to run a pilot when the evidence qualifies.</p>
+        <p>Only for low-risk work. ${pilot?`Pilot · ${esc(projectText(pilot.project))} · ${label(pilot.task)}`:'No pilot selected.'} Select a project and task to run a pilot when the evidence qualifies.</p>
         <div class="eval-actions">
           ${eligible && !(pilot?.project === selected && pilot.task === task.value) ? '<button data-control="pilot" type="button">Use selected group</button>':''}
           ${pilot ? '<button data-control="clear" type="button">Clear pilot</button>':''}</div>
         <p>${projectsLabel}</p>
         ${selected ? `<div class="eval-actions"><button type="button" data-control="exclude" aria-pressed="${excluded}">${excluded?'Include':'Exclude'} project</button>
           <button type="button" data-control="erase">Erase project history</button></div>` : ''}</details>
-        ${receipt ? `<p>Latest decision · ${esc(receipt.project)} · ${label(receipt.task)}<br>
+        ${receipt ? `<p>Latest decision · ${esc(projectText(receipt.project))} · ${label(receipt.task)}<br>
           ${receipt.winner ? esc(modelLabel(receipt.winner)) : 'Existing guide'} · ${esc(String(receipt.reason).replaceAll('_',' '))}
           ${receipt.baseline && receipt.baseline!==receipt.winner ? ` · Baseline ${esc(modelLabel(receipt.baseline))}`:''}
           ${Number.isFinite(receipt.gap)?` · ${receipt.gap.toFixed(1)} pt gap`:''}
@@ -1488,25 +2169,42 @@
         ${settings.ranking && data.previews?.length ? `<h3>Early recommendations</h3>
           <p>For comparison only. This preview does not change automatic selection. The smaller sample sets the weight for both models.</p>
           ${data.previews.map(earlyComparison).join('')}` : ''}
-        <h3>Model results <small>Last 90 days</small></h3>
-        <p><b>All projects on this host</b> &middot; ${totals.imported} imported sessions &middot; ${totals.verified} with verified quality evidence. See History coverage for exclusions.</p>
-        <p>Scores estimate performance from verified work. Usage alone earns no score. The weight shown here is based on the verified sample for each model. Comparisons use evidence shared by the models.</p>
-        ${summaries.length ? summaries.slice(0,limit).map(summary).join('') : '<p>No comparable results for these filters.</p>'}
-        ${summaries.length>limit ? '<button type="button" data-control="more">Show more models</button>':''}
-        <h3 id="eval-sessions">Session feedback <small>Page ${index+1}</small></h3>
-        <p>Open a session to rate the result, correct a rating or exclude an unrelated failure.</p>
+        ${modelsSectionHtml}
+        <h3 id="eval-sessions">Session feedback <small>Page ${index+1}${activeModelFilter ? ' · ' + esc(modelLabel(activeModelFilter)) : ''}</small></h3>
+        ${activeModelFilter ? `<div class="eval-actions"><button type="button" data-control="clear-model">Show all models</button></div>` : ''}
+        <p>Open a session to confirm or correct labels, rate the result or see why an entry was excluded.</p>
         ${recent.map(assignment).join('') || '<p>No other sessions in this view.</p>'}
         <div class="eval-actions">
           ${index?'<button type="button" data-control="prev">Previous sessions</button>':''}
           ${data.more?'<button type="button" data-control="next">Next sessions</button>':''}</div>
         <details><summary>History coverage · All projects</summary>
-        ${Object.values(coverage).some(c=>c.delivered>0) ? '<p>Deployed sessions can also have quality evidence or test signals. Deployment alone earns no quality score.</p>' : ''}
+        ${Object.values(coverage).some(c=>c?.delivered>0) ? '<p>Deployed sessions can also have quality evidence or test signals. Deployment alone earns no quality score.</p>' : ''}
         ${Object.entries(coverage).map(coverageLine).join('')}</details>`);
+      applyHistorySearchFilter();
+    }
+    function buildReadQuery(bound) {
+      const q = {
+        op: 'read',
+        reportVersion: 2,
+        days,
+        page: index,
+        sessionId: bound.sessionId
+      };
+      if (project.value) q.project = project.value;
+      if (task.value) q.task = task.value;
+      if (complexitySel?.value) q.complexity = complexitySel.value;
+      if (providerSel?.value) q.provider = providerSel.value;
+      if (effortSel?.value) q.effort = effortSel.value;
+      if (modelSel?.value) q.model = modelSel.value;
+      return q;
     }
     function reset() {
       version++;
       index = 0;
       limit = 5;
+      days = 30;
+      historyQuery = '';
+      lastProjectLabels = {};
       host = null;
       content.hidden = true;
       content.inert = false;
@@ -1514,20 +2212,24 @@
       setPickerHtml(report,'');
       project.replaceChildren();
       task.value = '';
+      if (complexitySel) complexitySel.value = '';
+      if (providerSel) providerSel.replaceChildren(new Option('All providers', ''));
+      if (effortSel) effortSel.replaceChildren(new Option('All efforts', ''));
+      if (modelSel) modelSel.replaceChildren(new Option('All models', ''));
+      syncDaysButtons();
       page.hidden = true;
       publicPage.hidden = false;
       benchmarks.setAttribute('aria-pressed','true');
       performance.setAttribute('aria-pressed','false');
     }
-    async function update(change,focus) {
+    async function update(change, focus) {
       const seq = ++version, bound = host;
       content.inert = true;
       status.textContent = change ? 'Saving…' : 'Reading private history…';
       try {
         if (change) await request(bound, change);
         if (seq !== version) return;
-        const data = await request(bound,{op:'read',page:index,sessionId:bound.sessionId,
-          project:project.value || undefined,task:task.value || undefined});
+        const data = await request(bound, buildReadQuery(bound));
         if (seq !== version) return;
         render(data);
         status.textContent = [change && 'Saved',bound.name,'Private to this host'].filter(Boolean).join(' · ');
@@ -1535,13 +2237,34 @@
         content.inert = false;
         if (focus === 'privacy') {
           const privacy = S.$('eval-privacy');
-          privacy.open = true;
-          privacy.querySelector('summary').focus();
+          if (privacy) {
+            privacy.open = true;
+            privacy.querySelector('summary')?.focus();
+          }
         } else if (focus === 'sessions') {
           const heading = report.querySelector('#eval-sessions');
-          heading.tabIndex = -1;
-          heading.focus();
-        } else if (focus) focus.focus();
+          if (heading) {
+            heading.tabIndex = -1;
+            heading.focus();
+          }
+        } else if (focus && typeof focus === 'object' && focus.modelCard) {
+          const cards = [...(report.querySelectorAll?.('[data-model-card]') || [])];
+          const card = cards.find(el => el.dataset?.modelCard === focus.modelCard);
+          if (card) {
+            const histBox = card.closest?.('#eval-history-group');
+            if (histBox) histBox.open = true;
+            card.open = true;
+            card.querySelector('summary')?.focus();
+          } else {
+            const heading = report.querySelector('#eval-models-heading');
+            if (heading) {
+              heading.tabIndex = -1;
+              heading.focus();
+            }
+          }
+        } else if (focus && typeof focus.focus === 'function') {
+          focus.focus();
+        }
       } catch {
         if (seq !== version) return;
         content.hidden = true;
@@ -1549,7 +2272,7 @@
           'Connect to the selected host with an updated Hub, then reload.';
       }
     }
-    function open() {
+    function open(opts = null) {
       reset();
       host = target();
       page.hidden = false;
@@ -1557,20 +2280,75 @@
       benchmarks.setAttribute('aria-pressed','false');
       performance.setAttribute('aria-pressed','true');
       page.scrollTop = 0;
+      if (opts && typeof opts === 'object') {
+        if (opts.task && Object.hasOwn(roles, opts.task)) task.value = opts.task;
+        return update(null, opts.model ? { modelCard: opts.model } : null);
+      }
       update();
     }
+    function reload() {
+      host = target();
+      index = 0;
+      update();
+    }
+    openPerformanceView = open;
     task.replaceChildren(new Option('All tasks',''),...Object.entries(roles).map(([key,name])=>new Option(name,key)),new Option('Unclassified','unknown'));
-    project.onchange = task.onchange = e => {
+    if (complexitySel) {
+      complexitySel.replaceChildren(
+        new Option('All difficulties', ''),
+        ...Object.entries(levels).map(([k, name]) => new Option(name, k)),
+        new Option('Unknown', 'unknown')
+      );
+    }
+    const onFilterChange = e => {
       index = 0;
       limit = 5;
-      update(null,e.target);
+      update(null, e.target);
     };
+    project.onchange = task.onchange = onFilterChange;
+    if (complexitySel) complexitySel.onchange = onFilterChange;
+    if (providerSel) providerSel.onchange = onFilterChange;
+    if (effortSel) effortSel.onchange = onFilterChange;
+    if (modelSel) modelSel.onchange = onFilterChange;
+    if (daysBar) {
+      daysBar.addEventListener('click', e => {
+        const btn = e.target.closest?.('[data-eval-days]');
+        if (!btn || content.inert) return;
+        const nextDays = Number(btn.dataset.evalDays);
+        if (![7, 30, 90].includes(nextDays) || nextDays === days) return;
+        days = nextDays;
+        index = 0;
+        syncDaysButtons();
+        update(null, btn);
+      });
+    }
+    report.addEventListener('input', e => {
+      if (e.target?.id === 'eval-history-search') {
+        historyQuery = e.target.value || '';
+        applyHistorySearchFilter();
+      }
+    });
     report.addEventListener('click', e => {
       const button = e.target.closest('button');
       if (!button || content.inert) return;
-      const {feedback,control} = button.dataset;
+      const {feedback, control, labelAct} = button.dataset;
       const selected = project.value;
       const pressed = button.getAttribute('aria-pressed') === 'true';
+      if (labelAct) {
+        const row = button.closest('[data-row]');
+        if (!row) return;
+        if (labelAct === 'confirm-suggestion') {
+          const change = { op: 'label', id: row.dataset.row };
+          if (button.dataset.sugTask) change.task = button.dataset.sugTask;
+          if (button.dataset.sugComplexity) change.complexity = button.dataset.sugComplexity;
+          return update(change, 'sessions');
+        }
+        if (labelAct === 'save') {
+          const taskVal = row.querySelector('[data-field="task"]')?.value || 'unknown';
+          const compVal = row.querySelector('[data-field="complexity"]')?.value || 'unknown';
+          return update({ op: 'label', id: row.dataset.row, task: taskVal, complexity: compVal }, 'sessions');
+        }
+      }
       if (feedback) {
         const row = button.closest('[data-row]');
         const change = {op:'feedback',id:row.dataset.row,feedback};
@@ -1580,6 +2358,22 @@
           }
         }
         return update(change,'sessions');
+      }
+      if (control === 'inspect-model') {
+        const mKey = button.dataset.model || '';
+        if (modelSel && mKey) {
+          if (![...modelSel.options].some(o => o.value === mKey)) {
+            modelSel.add(new Option(modelLabel(mKey), mKey));
+          }
+          modelSel.value = mKey;
+        }
+        index = 0;
+        return update(null, 'sessions');
+      }
+      if (control === 'clear-model') {
+        if (modelSel) modelSel.value = '';
+        index = 0;
+        return update(null, 'sessions');
       }
       if (control === 'next' || control === 'prev') {
         index = Math.max(0,index+(control==='next'?1:-1));
@@ -1594,19 +2388,19 @@
       }
       if (control === 'clear') return update({op:'settings',pilot:null},'privacy');
       if (!selected) return;
-      if (control === 'pilot' && task.value && confirm(`Use personalized routing for low-risk ${roles[task.value]} work in ${selected} when eligible? This replaces the previous pilot.`)) {
+      if (control === 'pilot' && task.value && confirm(`Use personalized routing for low-risk ${roles[task.value]} work in ${projectText(selected)} when eligible? This replaces the previous pilot.`)) {
         return update({op:'settings',pilot:{project:selected,task:task.value}},'privacy');
       }
       if (control === 'exclude') return update({op:'exclude',project:selected,excluded:!pressed},'privacy');
-      if (control === 'erase' && confirm(`Permanently erase the evaluation history for every task in ${selected} on ${host.name}? This cannot be undone.`)) {
+      if (control === 'erase' && confirm(`Permanently erase the evaluation history for every task in ${projectText(selected)} on ${host.name}? This cannot be undone.`)) {
         index = 0;
         return update({op:'erase',project:selected},'privacy');
       }
     });
-    performance.onclick = open;
+    performance.onclick = () => open();
     benchmarks.onclick = reset;
     guide.addEventListener('close',reset);
-    S.$('guide-refresh').onclick = () => page.hidden ? readGuide(S, guideWorkloadSel?.value || 'none') : open();
+    S.$('guide-refresh').onclick = () => page.hidden ? readGuide(S, guideWorkloadSel?.value || 'none') : reload();
   }
   if (guide) {
     document.querySelectorAll('[data-model-guide]').forEach(btn => btn.addEventListener('click', e => {
@@ -1617,7 +2411,16 @@
       readGuide(S, initWl);
     }));
     guide.addEventListener('keydown', e => e.stopPropagation());
-    guide.addEventListener('click', e => e.stopPropagation());
+    guide.addEventListener('click', e => {
+      e.stopPropagation();
+      const evBtn = e.target?.closest?.('[data-guide-evidence]');
+      if (evBtn && typeof openPerformanceView === 'function') {
+        openPerformanceView({
+          task: evBtn.dataset.guideTask || '',
+          model: evBtn.dataset.guideEvidence || ''
+        });
+      }
+    });
     guide.addEventListener('close', () => {
       guideVersion++;
       guideData = null;
@@ -1640,7 +2443,7 @@
         readGuide(S, guideWorkloadSel.value);
       };
     }
-    guidePeer.onchange = guideCompare;
+    guidePeer.onchange = () => guideCompare(true);
   }
   // What a provider name means to this app (the same rule as theo-hub compat/provider-capabilities.cjs).
   // PROVIDERS: every provider THEO knows. LIVE_PROVIDERS: the ones this app lists, opens and sends to. Codex is
