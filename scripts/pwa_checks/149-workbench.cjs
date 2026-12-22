@@ -563,7 +563,7 @@ module.exports = {
         }
       }
     }
-    // Wave 4 (docs/theo-mobile-next.md): the tools from a phone. A reply's changed file opens over the conversation
+    // Phone tools. A reply's changed file opens over the conversation
     // at full width, shows its diff and goes back to the line it was opened from. A file that cannot be shown, a
     // deleted one and a very long path each say what they are and offer nothing that needs the file.
     const fits = () => page(() => {
@@ -678,6 +678,25 @@ module.exports = {
       assert.strictEqual(await evalJs(stops + '.length'), 2, '#149 declining stops nothing');
       assert.deepStrictEqual(await evalJs('actions149'), [], '#149 a declined stop never reaches transport');
       assert.ok(panel.targets.every(t => t[3]), '#149 each Stop is a 44px touch target on a phone ' + JSON.stringify(panel.targets));
+      if (await visible('#btn-stop-all-bgtasks')) {
+        await click('#btn-stop-all-bgtasks', true);
+        assert.match(await evalJs('confirmations149.at(-1)'), /Stop all 2 running tasks.*Prepare browser plan/i);
+      }
+      // A task which disappeared during a refresh cannot be stopped by an old button.
+      const stale = await page(() => {
+        const button = all149('[data-bg-act="stop-task"][data-task-id="other149"]').find(b => !b.closest('#chat-live-bgtasks'));
+        const count = confirmations149.length;
+        button.dataset.taskId = 'gone149';
+        button.click();
+        button.dataset.taskId = 'other149';
+        return confirmations149.length === count && !actions149.length;
+      });
+      assert.ok(stale, '#149 stale Stop offers no decision and sends nothing');
+      const beforePulse = await evalJs('confirmations149.length');
+      await page(() => q149('#btn-pulse-stop-all-bg').click());
+      assert.strictEqual(await evalJs('confirmations149.length'), beforePulse + 1);
+      assert.match(await evalJs('confirmations149.at(-1)'), /Stop all 2 running tasks.*Prepare browser plan/i);
+      assert.deepStrictEqual(await evalJs('actions149'), [], '#149 declining a group stop sends nothing');
     }
 
     async function phoneNoTasks() {
