@@ -5525,7 +5525,7 @@
   let otherWindowTabs = new Set();
   const tabPeers = new Map();
   const peerBeatMs = 1500;
-  let tabChannel, peerTimer;
+  let tabChannel, peerTimer, lastWakeReply;
 
   function refreshOtherWindowTabs() {
     const now = Date.now();
@@ -5567,7 +5567,17 @@
       if (type === 'leave') tabPeers.delete(wid);
       else {
         if (type !== 'query' && type !== 'reply') return;
-        if (!Number.isFinite(at) || !Array.isArray(ids) || Date.now() - at >= 3 * peerBeatMs) return;
+        const now = Date.now();
+        if (!Number.isFinite(at) || at > now || !Array.isArray(ids)) return;
+        if (now - at >= 3 * peerBeatMs) {
+          // A suspended page may wake after its peers stopped polling. Answer
+          // the backlog once with current tabs, never revive the sender's old ids.
+          if (type === 'query' && (lastWakeReply == null || now - lastWakeReply >= peerBeatMs || now < lastWakeReply)) {
+            lastWakeReply = now;
+            announceTabs('reply');
+          }
+          return;
+        }
         tabPeers.set(wid, { at, ids: ids.slice(0, PWA_TABS_MAX_IDS).filter(id => typeof id === 'string' && PWA_TABS_ID_RE.test(id)) });
         if (type === 'query') announceTabs('reply');
       }

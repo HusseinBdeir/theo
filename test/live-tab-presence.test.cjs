@@ -79,3 +79,37 @@ test('a lone page or unavailable channel cannot light a peer badge', () => {
   assert.deepEqual(b.page('b', ['remote'], false).tabs(), []);
   assert.equal(b.timers.size, 0);
 });
+
+test('showing a page after both were hidden rediscovers its peer', () => {
+  const b = browser();
+  const a = b.page('a', ['local']);
+  const peer = b.page('b', ['remote']);
+  a.background(true);
+  peer.background(true);
+  assert.equal(b.timers.size, 0);
+  for (let i = 0; i < 5; i++) b.tick();
+  a.background(false);
+  assert.deepEqual(a.tabs(), ['remote']);
+});
+
+test('a stalled peer answers queued queries once without restoring stale ids', () => {
+  const b = browser();
+  const a = b.page('a', ['local']);
+  const peer = b.page('b', ['remote']);
+  peer.background(true);
+  const channel = [...b.channels].at(-1);
+  const deliver = channel.onmessage;
+  const backlog = [];
+  channel.onmessage = event => backlog.push(event);
+  for (let i = 0; i < 8; i++) b.tick();
+  assert.deepEqual(a.tabs(), []);
+  assert.equal(b.timers.size, 0);
+  peer.background(true);
+  const replies = [];
+  const post = channel.postMessage.bind(channel);
+  channel.postMessage = msg => { replies.push(msg.type); post(msg); };
+  backlog.forEach(deliver);
+  assert.deepEqual(replies, ['reply']);
+  assert.deepEqual(peer.tabs(), []);
+  assert.deepEqual(a.tabs(), ['remote']);
+});
