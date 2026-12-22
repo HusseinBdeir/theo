@@ -561,11 +561,18 @@
     return Boolean(t && t !== 'Session');
   }
 
-  // A linked session needs an explicit open. Check the raw link even when
-  // its parent is absent from this snapshot. Saved tabs remain eligible.
-  function canAutoOpenTab(row) {
+  // Use the link even when the parent is on another page or outside the current filter.
+  function isTopLevelSession(row) {
     const parent = String(row?.parentId || '').trim();
     return !parent || parent === row.id;
+  }
+
+  // Linked sessions need an explicit open. Saved tabs remain eligible.
+  const canAutoOpenTab = isTopLevelSession;
+
+  // Workers keep their own unread dots. Only a parent's own unread flag counts.
+  function isUnreadConversation(row) {
+    return Boolean(row?.id && row.unread && !row.archived && !row.draft && isTopLevelSession(row));
   }
 
   function syncAndRenderEditorTabs() {
@@ -5809,7 +5816,7 @@
   }
 
   function isRowUnreadInGroup(r) {
-    if (!r || !r.id || r.archived || r.draft || !r.unread || r.releaseHold) return false;
+    if (!isUnreadConversation(r) || r.releaseHold) return false;
     if (isRowActivelyWorkedOn(r)) return false;
     if (isRowNeedsInputInGroup(r)) return false;
     return true;
@@ -8564,7 +8571,7 @@
     // filter but carries no count, because the Needs you row above is the one place that counts waiting requests.
     const filterChipCounts = {
       working: provActiveRows.filter(isRunningSession).length,
-      unread: provActiveRows.filter((r) => Boolean(r.unread)).length
+      unread: provActiveRows.filter(isUnreadConversation).length
     };
     const FILTER_CHIP_LABELS = {
       all: 'All',
@@ -8633,7 +8640,7 @@
       if (!S.rowInProviderScope(r, provScope)) return false;
       if (S.prefs.sidebarFilter === 'working' && !isRunningSession(r)) return false;
       if (S.prefs.sidebarFilter === 'needs_input' && !isRowNeedsInput(r)) return false;
-      if (S.prefs.sidebarFilter === 'unread' && !r.unread) return false;
+      if (S.prefs.sidebarFilter === 'unread' && !isUnreadConversation(r)) return false;
       if (S.prefs.sidebarFilter === 'open' && !isSidebarTab(r) && !(linkedDraftAllowOrphan && r.id === linkedDraftParentId)) return false;
       if (draftsFilterOn) {
         // Like Smart Fold's hover freeze: a row drawn last time stays while the pointer is in the tree, so a
@@ -10872,6 +10879,7 @@
     isRunningSession,
     isRowActivelyWorkedOn,
     isRowNeedsInputInGroup,
+    isUnreadConversation,
     isRowUnreadInGroup,
     isSessionOpenTab,
     isSmartFoldEnabled,

@@ -5341,7 +5341,7 @@
     }
 
     const workingCount = rows.filter((r) => !r.archived && !isRowHostOffline(r) && r.status === 'working').length;
-    const unreadCount = rows.filter((r) => r.unread && !r.archived).length;
+    const unreadCount = rows.filter(S.isUnreadConversation).length;
     const openCount = rows.filter((r) => r.open && !r.archived).length;
 
     const kpisEl = S.$('pulse-kpis');
@@ -7912,7 +7912,7 @@
       const own = phoneRequests.has(row.id) ? 'Needs you' :
         S.isRowPinned(row) ? 'Pinned' : resume(row) ? 'Pick up again' :
         runningIds.has(row.id) ? 'Running' : keepPhoneRow(row) || isRowHostOffline(row) ? 'Check status' :
-        row.unread ? 'Unread' : '';
+        S.isUnreadConversation(row) ? 'Unread' : '';
       // Keep routine workers beside their parent without counting a finished
       // worker as running, pinned or unread when its family expands.
       const section = own || family.get(meta?.parentId) || 'Recent';
@@ -8315,7 +8315,7 @@
         (!devFilterVal || !r.deviceId || r.deviceId === devFilterVal) && S.rowInProviderScope(r, S.prefs.sessProvider || 'all'));
       S.$('phone-waiting').textContent = scoped.filter(r => phoneRequests.has(r.id)).length + pendingSessions.length || '';
       S.$('phone-running').textContent = scoped.filter(isWorkingRow).length || '';
-      const unread = scoped.filter(r => r.unread).length;
+      const unread = scoped.filter(S.isUnreadConversation).length;
       S.$('phone-unread-count').textContent = unread > 99 ? '99+' : unread;
       S.$('phone-unread').setAttribute('aria-label', 'Unread sessions, ' + unread);
       const filters = [
@@ -8337,7 +8337,7 @@
       all: provRows.filter((r) => !r.archived).length,
       needs_input: provRows.filter((r) => !r.archived && r.status === 'waiting').length,
       working: provRows.filter(isWorkingRow).length,
-      unread: provRows.filter((r) => !r.archived && r.unread).length,
+      unread: provRows.filter(S.isUnreadConversation).length,
       open: provRows.filter((r) => !r.archived && S.isSessionOpenTab(r)).length
     };
     const chipLabels = {
@@ -8377,7 +8377,7 @@
         if (r.archived && !(q && S.prefs.sessStatus === 'all')) return false;
         if (S.prefs.sessStatus === 'needs_input' && (phone ? !phoneRequests.has(r.id) : r.status !== 'waiting')) return false;
         if (S.prefs.sessStatus === 'working' && !isWorkingRow(r)) return false;
-        if (S.prefs.sessStatus === 'unread' && !r.unread) return false;
+        if (S.prefs.sessStatus === 'unread' && !S.isUnreadConversation(r)) return false;
         if (S.prefs.sessStatus === 'open' && !S.isSessionOpenTab(r) && !(linkedDraftAllowOrphan && r.id === linkedDraftParentId)) return false;
         if (S.prefs.sessActiveOnly && !isActiveSessRow(r)) return false;
         if (S.prefs.sessDraftsOnly && !isDraftSessRow(r)) return false;

@@ -73,6 +73,8 @@ Open a **Cut off** session. Choose **Resume** to continue the work or **Mark as 
 
 Within a date or project, open sessions appear ahead of closed sessions. The sidebar counts tabs in other THEO windows in the same browser profile while their reports are fresh (three minutes). The **Open** filter includes them too. Closing a tab only affects the current window. For idle, read sessions, a grey dot means the tab is open here. Overlapping windows mean it is open only in another THEO browser tab or window. Activity and unread indicators take priority. Linked sessions stay with their parent, and pinned sessions keep their priority. Subsessions open as tabs only when you open them. Startup, replacement tabs and automatic split view choices skip them. Tabs you already opened are restored.
 
+**Unread** and the date and group badges count only standalone sessions and parents with their own unread updates. The Unread filter follows the same rule. Linked workers keep their own unread dots and requests for input.
+
 ## Sessions on a phone
 
 Sessions opens in **Grouped**. Tap the Sessions heading to jump to a group, including a collapsed one. Tap the worker count to expand a conversation. A worker waiting for an answer stays visible when you collapse its family. Swipe a row or tap **⋯** for actions.

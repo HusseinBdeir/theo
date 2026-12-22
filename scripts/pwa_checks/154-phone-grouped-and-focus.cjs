@@ -274,6 +274,14 @@ module.exports = {
       await tap('#phone-clear');
       assert.deepStrictEqual(await ids(), expected(() => true), '#154 clearing an empty filter restores the list');
       assert.deepStrictEqual(await evalJs('t154.filters()'), { query: '', project: '', unread: 'false' });
+      const next = state();
+      next.rows.push(row('worker154', 'Unread linked worker', 3, { ...unread, parentId: 'feedback154' }));
+      await refresh(next, 't154.ids().includes("worker154")', 'linked worker visible with its parent');
+      await choose('Focus');
+      assert.strictEqual(await text('#phone-unread-count'), '34', '#154 the linked worker adds no unread conversation');
+      assert.match(await text('.phone-focus-section:has([data-session-id="feedback154"]) h2'), /Unread\s+34/, '#154 Focus counts the parent once');
+      await tap('#phone-unread');
+      await scope(null, 'all projects with an unread worker');
       await quiet('filtering across projects');
     }
 

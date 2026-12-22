@@ -16185,6 +16185,20 @@ async function main() {
           at: now40 - 60000
         },
         {
+          id: 'u40-worker',
+          key: 'claude:u40-worker',
+          deviceId: 'u40-dev-local',
+          provider: 'claude',
+          title: 'Unread worker under a read parent',
+          parentId: 'u40-grp-idle-read',
+          group: 'grp-u40-a',
+          status: 'failed',
+          dot: 'failed',
+          unread: true,
+          open: false,
+          at: now40 - 6500
+        },
+        {
           id: 'u40-arc-unread',
           key: 'claude:u40-arc-unread',
           deviceId: 'u40-dev-local',
@@ -16345,6 +16359,10 @@ async function main() {
         })`);
         assert.strictEqual(expandedU.ideBadges, 0, 'Expanded groups and collapsed Archived must render 0 .ide-group-unread-badge');
         assert.strictEqual(expandedU.arcBadges, 0);
+        assert.strictEqual(await evalJs(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-open-session="u40-worker"].is-unread'))`),
+          true, 'The linked worker retains its own unread mark');
+        assert.strictEqual(await evalJs(`document.querySelector('[data-side-filter="unread"] .ide-fchip-cnt')?.textContent`),
+          '6', 'The desktop unread count excludes the linked worker');
 
         // 2. Collapse grp-u40-a (1 running, 1 unread, 1 pin) & ungrouped (2 unread incl. offline peer) -> slot order work -> unread -> pin
         await evalJs(`(() => {
