@@ -27928,6 +27928,63 @@ html.phone-home.sessions-kb-open:has(#view-sessions.active:not(.is-select-mode))
 }
 .phone-home #view-chat #phone-thread.no-switch #chat-session-title { max-width:100%; }
 .phone-home #phone-thread small { order:1; flex:0 0 100%; color:var(--text-secondary); font-size:var(--fs-sm); }
+.phone-home #phone-thread small:not(:empty) {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+.phone-home #phone-thread small bdi {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phone-home #phone-thread small bdi + bdi { flex-shrink: 0; max-width: 45%; }
+.phone-home #view-chat :is(.vs-live-activity-bar, .tools-details:not(.is-live-work) > summary) {
+  min-height: 44px;
+  margin: 0;
+  padding-inline: 4px;
+  text-align: start;
+  color: var(--text-secondary);
+}
+.phone-home #view-chat .vs-live-activity-bar {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+.phone-home #view-chat .vs-live-activity-bar :is(.vs-live-verb, .vs-live-target-text, .vs-live-thought-sub) {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.phone-home #view-chat .vs-live-activity-bar .vs-live-verb { flex-shrink: 1; }
+.phone-home #view-chat .vs-live-activity-bar .vs-live-meta { margin-inline: auto 0; }
+.phone-home #view-chat .phone-live-file {
+  flex: 0 1 auto;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 46%;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: var(--r-md);
+  color: var(--text-primary);
+  background: var(--code-inline-bg);
+  font-size: var(--fs-lg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  unicode-bidi: isolate;
+}
+.phone-home #view-chat :is(.phone-live-file, .vs-live-activity-bar):focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 1px;
+}
+/* The live line opens the full step log. Keep it within reach while typing. */
+.phone-home #view-chat .turn-bubble.assistant:has(> .vs-live-activity-row) > .tools-details.is-tail {
+  display: none;
+}
 .phone-home #view-chat #btn-chat-more { height:44px; width:44px; }
 .phone-home #view-chat #btn-chat-stop { min-height:44px; }
 .phone-home #chat-more-menu .ctx-menu-item { min-height:44px; }
@@ -28028,7 +28085,7 @@ html.phone-home.sessions-kb-open:has(#view-sessions.active:not(.is-select-mode))
   position:relative; padding:4px 0; min-height:44px; cursor:pointer;
 }
 .phone-home #phone-thread::after {
-  content:""; flex:none; margin:0 0 3px 10px; width:7px; height:7px;
+  content:""; flex:none; margin:0 0 3px; margin-inline-start:10px; width:7px; height:7px;
   border:solid var(--brass); border-width:0 2px 2px 0; transform:rotate(45deg);
 }
 .phone-sheet { overscroll-behavior:contain; }
@@ -28037,7 +28094,7 @@ html.phone-home.sessions-kb-open:has(#view-sessions.active:not(.is-select-mode))
   font-size:var(--fs-md); color:var(--text-secondary); font-weight:600; margin:10px 0 2px;
 }
 #phone-switch-list button {
-  display:block; width:100%; padding:11px 4px; text-align:left; background:transparent;
+  display:block; width:100%; padding:11px 4px; text-align:start; background:transparent;
   border:0; border-bottom:1px solid var(--border-subtle); color:inherit; font:inherit; cursor:pointer;
 }
 #phone-switch-list button:active { background:var(--bg-elevated); }
@@ -28218,7 +28275,7 @@ html.phone-home.composer-kb-open #view-chat #chat-composer-form > :is(.composer-
   max-height: 96px;
 }
 
-/* The setup line: one button the full width of the box. The workspace leads, then the computer when it needs saying,
+/* The setup line: one button the full width of the box. The workspace leads, then the computer,
    the model, a pinned account and raised access. It wraps instead of clipping (narrow phones, large text): 44 px is
    its least height, never its limit. A send that was held, a nearly full context window and the recording controls
    each take a line of their own in the same place. */
@@ -28258,8 +28315,9 @@ html.phone-home #phone-tools > #phone-auto {
   flex-wrap: wrap;
   align-items: center;
   min-width: 0;
-  padding: 6px 30px 6px 10px;
-  text-align: left;
+  padding: 6px 0;
+  padding-inline: 10px 30px;
+  text-align: start;
   color: var(--text-secondary);
 }
 html.phone-home #phone-auto > span {
@@ -28286,7 +28344,7 @@ html.phone-home #phone-auto > :is(#phone-pin-label, #phone-access-label) {
 html.phone-home #phone-auto > .ui-chev {
   position: absolute;
   top: 50%;
-  right: 10px;
+  inset-inline-end: 10px;
   width: 12px;
   height: 12px;
   margin-top: -6px;
@@ -28357,7 +28415,7 @@ html.phone-home #view-chat #composer-box > #phone-send-note {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px;
   align-items: start;
-  padding-left: 12px;
+  padding-inline-start: 12px;
   border: 1px solid color-mix(in srgb, var(--amber) 36%, transparent);
   border-radius: var(--r-lg);
   background: var(--amber-soft);
@@ -28366,19 +28424,25 @@ html.phone-home #phone-send-note-text {
   grid-area: 1 / 1;
   align-self: center;
   min-width: 0;
+  max-height: clamp(68px, 24dvh, 160px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px 0;
   color: var(--text-primary);
   font-size: var(--fs-lg);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+html.phone-home.composer-kb-open #phone-send-note-text {
+  max-height: clamp(68px, calc(var(--kb-vv-h, 100dvh) * .22), 120px);
+}
 html.phone-home #phone-send-note > #phone-send-note-act {
   grid-area: 2 / 1 / 3 / 3;
   justify-self: start;
-  margin-left: -12px;
+  margin-inline-start: -12px;
   padding: 0 12px;
   color: var(--brass);
-  text-align: left;
+  text-align: start;
   overflow-wrap: anywhere;
 }
 html.phone-home #phone-send-note > #phone-send-note-close {
@@ -29136,8 +29200,9 @@ html.phone-home #phone-send-note[data-kind="queued"] > #phone-send-note-act {
 }
 
 /* The composer owns the action until its note is dismissed. The status stays with the waiting message. */
+.phone-home #view-chat:has(#phone-send-note[data-kind="unconfirmed"]:not([hidden])) #chat-stream [data-delivery-action="check"],
 .phone-home #view-chat:has(#phone-send-note[data-kind="queued"]:not([hidden])) #chat-stream [data-delivery-stage="saved"] [data-delivery-action="cancel"],
-.phone-home #view-chat:has(#phone-send-note[data-kind="failed"]:not([hidden])) #chat-stream [data-cloud-send="failed"] [data-delivery-action="restore"] { display: none; }
+.phone-home #view-chat:has(#phone-send-note[data-kind="failed"]:not([hidden])) #chat-stream [data-delivery-action="restore"] { display: none; }
 .phone-home #view-chat #chat-stream .turn-bubble[data-delivery-stage="saved"] {
   padding: 8px 12px;
   border-radius: var(--r-md);

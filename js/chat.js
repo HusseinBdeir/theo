@@ -2650,6 +2650,7 @@
   // finished turn's "Worked for" line count the same way.
   function renderLiveActivityBarHtml(liveAct, turnIdKey, isExpanded = false, countsHtml = '') {
     if (!liveAct) return '';
+    const phoneFile = S.isPhoneHome?.() && liveAct.file;
     const targetBadgeHtml = liveAct.file
       ? `<span class="vs-live-target-chip mono" data-preview-file="${S.esc(liveAct.relPath || liveAct.file)}">${S.esc(liveAct.file)}${liveAct.lineRange ? `<span class="vs-live-range">#${S.esc(liveAct.lineRange)}</span>` : ''}</span>`
       : liveAct.target
@@ -2665,7 +2666,7 @@
         <button type="button" class="vs-live-activity-bar${isExpanded ? ' is-expanded' : ''}" aria-expanded="${isExpanded ? 'true' : 'false'}" data-toggle-live-trace="${S.esc(turnIdKey)}">
           <span class="vs-live-spinner" aria-hidden="true"></span>
           <span class="vs-live-verb vs-shimmer-text">${S.esc(liveAct.verb)}</span>
-          ${targetBadgeHtml}
+          ${phoneFile ? '' : targetBadgeHtml}
           ${subPreview}
           <span class="vs-live-meta tabular">
             <span class="vs-live-elapsed" data-micro-tip="Elapsed turn time" data-live-elapsed-start="${Number(liveAct.startMs || Date.now())}">${S.esc(liveAct.elapsedLabel)}</span>
@@ -2679,6 +2680,7 @@
           </span>
           <span class="vs-thought-chev" aria-hidden="true">${S.CHEVRON_RIGHT_SVG}</span>
         </button>
+        ${phoneFile ? `<button type="button" class="phone-live-file mono" data-preview-file="${S.esc(liveAct.relPath || liveAct.file)}" aria-label="Preview ${S.esc(liveAct.file)}">${S.esc(liveAct.file)}${liveAct.lineRange ? '#' + S.esc(liveAct.lineRange) : ''}</button>` : ''}
       </div>
     `;
   }
@@ -3321,13 +3323,14 @@
       }
     }
     if (!open && phoneCaret && S.$('model-picker-popover')?.hidden) {
-      const { input, start, end, draft } = phoneCaret;
+      const { input, start, end, direction, top, draft } = phoneCaret;
       phoneCaret = null;
       if (S.isPhoneHome() && !S.isPinLocked() && draft === currentComposerDraftKey() &&
           S.prefs.activeTab === 'chat' && (document.activeElement === document.body ||
           S.$('model-picker-popover').contains(document.activeElement))) {
         input.focus({ preventScroll: true });
-        input.setSelectionRange(start, end);
+        input.setSelectionRange(start, end, direction);
+        input.scrollTop = top;
       }
     }
     S.$('phone-auto')?.setAttribute('aria-expanded', String(open));
@@ -3428,12 +3431,7 @@
     renderPhoneSendNote();
   }
 
-  // A prompt of the open thread that has not been delivered is said beside the box as well as in the thread: still
-  // in this device's outbox (queued: nothing has reached a computer, so there is nothing to stop), or not sent after
-  // a failure. Its text, files and destination stay with the thread's own status, which holds the one handler for
-  // each step ("Cancel queued send", "Restore draft"): the note presses that button, so nothing is sent, replayed
-  // or restored by a second path. A delivery that is only unconfirmed gets no shortcut here: its status says to
-  // check the session first.
+  // Mirror the open thread's recovery action beside the keyboard. Both surfaces use the same command id.
   const phoneDeliveryNoteDismissed = new Set();
   function phoneDeliveryNote() {
     if (S.isNewSessionMode?.()) return null;
@@ -3441,20 +3439,28 @@
     const d = tid ? S.threadsCache?.[tid]?.cloudSend : null;
     if (!d?.cmdId) return null;
     const queued = Boolean(S.outbox?.some((c) => c && c.id === d.cmdId));
-    const failed = !queued && d.state === 'failed' && Boolean(d.message);
-    if (!queued && !failed) return null;
-    const key = d.cmdId + ':' + (queued ? 'queued' : 'failed');
+    const check = !queued && deliveryNeedsCheck(d);
+    const failed = !queued && canRestoreDelivery(d);
+    if (!queued && !check && !failed) return null;
+    const kind = queued ? 'queued' : check ? 'unconfirmed' : 'failed';
+    const key = d.cmdId + ':' + kind;
     if (phoneDeliveryNoteDismissed.has(key)) return null;
+    const busy = check && deliveryManualChecks.has(d.cmdId);
+    const offline = check && deliveryCheckOffline();
+    const missingFiles = failed && d.reattach?.length && !deliveryFiles.has(d.cmdId);
     return {
       key,
+      kind,
       tid,
       cmdId: d.cmdId,
-      queued,
+      busy,
       message: queued
         ? `Queued on this phone. Not sent yet. It goes to ${deliveryPcName(d.deviceId || d.targetDeviceId)} when the connection is back.`
-        : String(d.text || 'This message was not sent.').trim() + (/\bsaved\b/i.test(String(d.text || '')) ? '' : ' Your message and files are saved.'),
-      action: queued ? 'cancel' : 'restore',
-      label: queued ? 'Cancel queued send' : 'Restore draft'
+        : check ? (offline ? 'Offline. Delivery unconfirmed. Reconnect to check.' : 'Delivery unconfirmed. Check before sending again.')
+        : String(d.text || 'This message was not sent.').trim() + (missingFiles
+          ? ' Reattach files after restoring.' : ''),
+      action: queued ? 'cancel' : check ? 'check' : 'restore',
+      label: queued ? 'Cancel queued send' : check ? (busy ? 'Checking…' : 'Check status') : 'Restore draft'
     };
   }
 
@@ -3480,7 +3486,7 @@
     const delivery = phone && !phoneSendNote ? phoneDeliveryNote() : null;
     const show = Boolean(phone && (phoneSendNote || delivery));
     if (note.hidden !== !show) note.hidden = !show;
-    const kind = !show ? '' : phoneSendNote ? 'held' : delivery.queued ? 'queued' : 'failed';
+    const kind = !show ? '' : phoneSendNote ? 'held' : delivery.kind;
     if (note.dataset.kind !== kind) note.dataset.kind = kind;
     if (!show) return;
     const text = S.$('phone-send-note-text');
@@ -3491,6 +3497,8 @@
     if (act) {
       const label = phoneSendNote ? PHONE_SEND_ACTS[phoneSendNote.act] || '' : delivery.label;
       act.hidden = !label;
+      act.dataset.deliveryKey = delivery?.key || '';
+      act.disabled = Boolean(delivery?.busy);
       if (act.textContent !== label) act.textContent = label;
     }
   }
@@ -3498,7 +3506,8 @@
   function runPhoneSendNoteAct() {
     if (!phoneSendNote) {
       const delivery = phoneDeliveryNote();
-      if (!delivery || S.isPinLocked?.() || S.isShellNavigationBlocked?.()) return;
+      if (!delivery || delivery.key !== S.$('phone-send-note-act')?.dataset.deliveryKey ||
+          S.isPinLocked?.() || S.isShellNavigationBlocked?.()) return;
       // Use the same guarded action even when the reader has scrolled away from the status row.
       return performDeliveryAction(delivery.tid, delivery.cmdId, delivery.action);
     }
@@ -3860,7 +3869,7 @@
     const input = S.$('composer-input');
     if (input && document.activeElement === input && (document.documentElement.classList.contains('composer-kb-open') ||
         !window.matchMedia('(pointer: coarse)').matches)) {
-      phoneCaret = { input, start: input.selectionStart, end: input.selectionEnd, draft: currentComposerDraftKey() };
+      phoneCaret = { input, ...phoneDraftSelection(input), draft: currentComposerDraftKey() };
     }
     releaseComposerKeyboardForSheet();
     phoneSheetFrom = from;
@@ -3870,7 +3879,10 @@
     modPop.setAttribute('aria-modal', 'true');
     showPhoneChoice();
     const host = S.$('composer-device-select');
-    const focus = from === 'route' && host?.offsetWidth && !host.disabled ? host : S.$('btn-close-model-picker');
+    const route = from === 'route' && phoneDraftDestination();
+    const field = route && route.host && route.host.online !== false && route.workspace
+      ? S.$('composer-repo-select') : host;
+    const focus = route && field?.offsetWidth && !field.disabled ? field : S.$('btn-close-model-picker');
     focus?.focus({ preventScroll:true });
     const scroller = modPop.querySelector('.vs-model-scroll');
     if (scroller) scroller.scrollTop = 0; // the Host and Repo selects lead the sheet
@@ -3897,12 +3909,12 @@
         if (isPhoneSettingsSheetOpen()) showPhoneChoice();
       }).catch(() => {});
     });
-    // A press on the setup line, + or its menu never takes focus from the text: the selection is kept, an insertion
-    // lands at the caret, and a keyboard the owner dismissed is not brought back.
+    // Keep the keyboard fitted until the field itself loses focus. Otherwise a quick refusal can land
+    // below the keyboard when Send takes focus and then disappears as the field empties.
     const keepFocus = (ev) => {
       if (S.isPhoneHome?.() && document.activeElement === S.$('composer-input')) ev.preventDefault();
     };
-    for (const el of [tools, S.$('phone-send-note'), S.$('btn-composer-attach'), S.$('composer-plus-menu')]) {
+    for (const el of [tools, S.$('phone-send-note'), S.$('composer-send-btn'), S.$('btn-composer-attach'), S.$('composer-plus-menu')]) {
       el?.addEventListener('pointerdown', keepFocus);
       el?.addEventListener('mousedown', keepFocus);
     }
@@ -3913,7 +3925,7 @@
       ev.preventDefault();
       ev.stopPropagation();
       if (S.isPinLocked?.()) return;
-      if (btn.id === 'phone-auto') openPhoneSettingsSheet('auto');
+      if (btn.id === 'phone-auto') openPhoneSettingsSheet(btn.classList.contains('needs-route') ? 'route' : 'auto');
       else if (btn.id === 'phone-voice-cancel') cancelPhoneVoice();
       else if (btn.id === 'phone-voice-done') stopVoiceDictation({ abortImmediately: false });
       else if (btn.id === 'phone-context-warn') {
@@ -4893,18 +4905,19 @@
     const hosts = devices.filter(d => d?.id && d.id !== 'all' && d.id !== 'auto');
     const available = hosts.filter(d => d.online !== false);
     // Keep the destination shown for this draft even if the fleet changes before Send.
-    const retained = S.prefs.phoneAutoDraft && !parentId && S.prefs.phoneDraftDeviceId;
-    const deviceId = parent?.deviceId || explicit || retained || (available.length === 1 ? available[0].id : '');
+    const retained = !parentId && S.prefs.phoneDraftDeviceId;
+    const deviceId = parent?.deviceId || retained || explicit || (available.length === 1 ? available[0].id : '');
     const host = hosts.find(d => d.id === deviceId);
     const workspace = String(S.prefs.composerRepoPrefix || '').trim();
     const folders = (S.appState?.workspaces || []).filter(w => w &&
       (w.deviceId ? w.deviceId === deviceId : deviceId === S.appState?.device?.id || hosts.length === 1));
-    const missingFolder = workspace && !folders.some(w =>
+    const matches = folders.filter(w => workspace &&
       [w.name, w.id].some(label => label && String(label).toLowerCase() === workspace.toLowerCase()));
     const problem = parentId && !parent ? 'Reconnect to the linked session before sending.'
       : !deviceId ? 'Choose a computer for this message.'
       : !host || host.online === false ? 'This computer is unavailable. Reconnect or change the destination.'
-      : missingFolder ? 'This workspace is unavailable on the selected computer. Choose a workspace.'
+      : workspace && !matches.length ? 'This workspace is unavailable on the selected computer. Choose a workspace.'
+      : matches.length > 1 ? 'Several workspaces share this name. Choose a unique workspace.'
       : '';
     // The step that clears it (holdPhoneSend): pair when no computer is known, wait out a connection, or choose again
     const act = !problem ? '' : parentId && !parent ? 'retry' : !deviceId ? (hosts.length ? 'route' : 'pair')
@@ -4966,6 +4979,14 @@
     const repoSel = S.$('composer-repo-select');
     const fleetDevices = S.getUnifiedFleetDevices();
     const destination = isNewDraft && S.isPhoneHome() ? phoneDraftDestination(fleetDevices) : null;
+    const hostLabel = device => {
+      const name = device.name || device.id;
+      if (!destination || !device.name) return name;
+      const peers = fleetDevices.filter(d => d.name === name && d.id !== device.id);
+      if (!peers.length) return name;
+      const short = String(device.id).slice(-6);
+      return name + ' · ' + (peers.some(d => String(d.id).endsWith(short)) ? device.id : short);
+    };
 
     if (destination?.deviceId && !destination.problem && !destination.linked && S.prefs.phoneAutoDraft &&
         !S.prefs.phoneDraftDeviceId && (!S.prefs.composerTargetDevice || S.prefs.composerTargetDevice === 'auto')) {
@@ -4973,7 +4994,8 @@
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     }
     if (devSel && document.activeElement !== devSel) {
-      const wantDev = (destination?.linked && destination.deviceId) || (!isNewDraft && activeRow?.deviceId
+      const fixedHost = destination && (destination.linked || (!S.prefs.phoneAutoDraft && S.prefs.phoneDraftDeviceId));
+      const wantDev = (fixedHost && destination.deviceId) || (!isNewDraft && activeRow?.deviceId
         ? activeRow.deviceId
         : S.prefs.composerTargetDevice || 'auto');
       const opts = [
@@ -4982,14 +5004,14 @@
       for (const d of fleetDevices) {
         const sel = wantDev === d.id ? 'selected' : '';
         opts.push(
-          `<option value="${S.esc(d.id)}" ${sel}>${d.online ? '● ' : '◐ '}${S.esc(d.name || d.id)}</option>`
+          `<option value="${S.esc(d.id)}" ${sel}>${d.online ? '● ' : '◐ '}${S.esc(hostLabel(d))}</option>`
         );
       }
       devSel.innerHTML = opts.join('');
       devSel.disabled = Boolean((!isNewDraft && activeRow?.deviceId) || destination?.linked);
       if (destination) {
         devSel.options[0].textContent = destination.host && wantDev === 'auto'
-          ? 'Auto (' + (destination.host.name || destination.deviceId) + ')' : 'Choose computer';
+          ? 'Auto (' + hostLabel(destination.host) + ')' : 'Choose computer';
         if (wantDev !== 'auto' && !destination.host) devSel.add(new Option('Unavailable computer', wantDev, true, true));
       }
     }
@@ -5017,9 +5039,7 @@
       if (destination && curRepo && !repoSel.value) repoSel.add(new Option(curRepo + ' (unavailable)', curRepo, true, true));
     }
 
-    // Keep the destination in one place, including the actual host selected by Auto. The workspace leads; the
-    // computer follows when there is more than one to tell apart, or no named workspace to go by. A reply's target is
-    // fixed and named in the header, so the line does not repeat it.
+    // Name the actual workspace and computer before typing. A reply's fixed target stays in the header.
     phoneDraftShown = Boolean(isNewDraft);
     const phoneTools = S.$('phone-tools');
     if (phoneTools) {
@@ -5027,13 +5047,12 @@
       if (phoneTools.dataset.draft !== wantDraft) phoneTools.dataset.draft = wantDraft;
       let routeLabel = '';
       if (isNewDraft && destination) {
-        const hostName = destination.host?.name || destination.deviceId || '';
-        const hostCount = fleetDevices.filter((d) => d?.id && d.id !== 'all' && d.id !== 'auto').length;
+        const hostName = destination.host ? hostLabel(destination.host) : destination.deviceId || '';
         routeLabel = destination.problem
-          ? 'Choose destination'
-          : [destination.workspace || 'Default workspace', (hostCount > 1 || !destination.workspace) && hostName]
-              .filter(Boolean)
-              .join(' · ');
+          ? destination.act === 'pair' ? 'Pair a computer'
+            : destination.act === 'retry' ? 'Reconnect' + (hostName ? ' · ' + hostName : '')
+            : destination.deviceId ? 'Choose workspace · ' + hostName : 'Choose computer'
+          : [destination.workspace || 'Default workspace', hostName].filter(Boolean).join(' · ');
       }
       setPhoneSetupPart('phone-route-label', routeLabel);
       S.$('phone-auto')?.classList.toggle('needs-route', Boolean(isNewDraft && destination?.problem));
@@ -7047,7 +7066,15 @@
     }
     // A new draft has no session menu on a phone: what it held is in setup (syncPhoneComposerLayout)
     S.$('chat-more-wrap')?.classList.toggle('is-draft', Boolean(isNewDraft));
-    phoneTitle.lastElementChild.textContent = isNewDraft ? '' : [folderLabel, activeRow?.deviceName, activeRow?.statusLabel].filter(Boolean).join(' \u00b7 ');
+    const phoneMeta = phoneTitle.querySelector('small');
+    const offline = S.isPhoneHome?.() && (S.isSurfaceOffline?.() || (activeRow && S.isRowHostOffline?.(activeRow)));
+    const status = offline ? 'Offline' : String(activeRow?.statusLabel || '').trim();
+    const target = [threadDetail?.folder || activeRow?.folder, activeRow?.deviceName || threadDetail?.deviceName]
+      .filter(Boolean).join(' · ');
+    const activity = /^(idle|done|completed)$/i.test(status) && target ? '' : status;
+    const meta = isNewDraft ? '' : [target, activity].filter(Boolean).map(part =>
+      `<bdi>${S.esc(part)}</bdi>`).join(' · ');
+    if (phoneMeta.innerHTML !== meta) phoneMeta.innerHTML = meta;
     renderChatPlanFamilySwitcher(activeRow, isNewDraft);
 
     const activeTidForCompact = S.cleanTargetThreadId(activeRow?.id || S.prefs.selectedThreadId);
@@ -7322,6 +7349,25 @@
     return true;
   }
 
+  // The title switcher is a round trip. Search hits, alerts and explicit jumps keep their own scroll rules.
+  const phoneReadingPositions = new Map();
+  function switchPhoneThread(tid) {
+    const stream = S.$('chat-stream');
+    const current = getSplitPaneState('left').lastRenderedThreadId;
+    if (current && stream?.clientHeight && !isSplitViewLayoutActive()) {
+      phoneReadingPositions.delete(current);
+      if (getChatStreamDistFromBottom(stream) > CHAT_JUMP_BOTTOM_THRESHOLD_PX) {
+        const anchor = captureStreamScrollAnchor(stream);
+        if (anchor) phoneReadingPositions.set(current, anchor);
+        if (phoneReadingPositions.size > 32) phoneReadingPositions.delete(phoneReadingPositions.keys().next().value);
+      }
+    }
+    if (S.activateEditorTabById(tid) && !isSplitViewLayoutActive() &&
+        getSplitPaneState('left').lastRenderedThreadId === tid && restoreStreamScrollAnchor(stream, phoneReadingPositions.get(tid))) {
+      syncChatJumpToBottomUi();
+    }
+  }
+
   function renderSingleStreamPane({ pane = 'left', streamEl, meta, forceScroll = false, isFocusedPane = true, splitActive = false }) {
     if (!streamEl || !meta) return;
     const paneState = getSplitPaneState(pane);
@@ -7408,7 +7454,10 @@
     const earlierVersion = Number(threadDetail?.earlierHistory?.version || 0);
     const earlierChanged =
       paneTid === paneState.lastRenderedThreadId && earlierVersion !== Number(paneState.lastEarlierVersion || 0);
-    const earlierScrollAnchor = earlierChanged && !wasNearBottom ? captureStreamScrollAnchor(streamEl) : null;
+    // Reconnects and live steps can also change the height of a turn above the reader.
+    const readingPhone = S.isPhoneHome?.() && !forceScroll && streamEl.clientHeight > 0 &&
+      paneTid === paneState.lastRenderedThreadId;
+    const readingAnchor = !wasNearBottom && (earlierChanged || readingPhone) ? captureStreamScrollAnchor(streamEl) : null;
     paneState.lastEarlierVersion = earlierVersion;
     const isSyncingThread =
       S.connMode === 'cloud' &&
@@ -8216,11 +8265,10 @@
         if (forceScroll || threadSwitched || initialHydration || wasNearBottom) {
           paneState.hasUnseenOffscreenStream = false;
           streamEl.scrollTop = streamEl.scrollHeight;
-        } else if (earlierScrollAnchor && restoreStreamScrollAnchor(streamEl, earlierScrollAnchor)) {
-          // Earlier messages went in above: nothing new below, so no "Jump to latest".
         } else {
-          streamEl.scrollTop = prevScrollTop;
-          if (messages.length > paneState.lastRenderedMsgCount || isThreadActivelyWorking) {
+          const restored = restoreStreamScrollAnchor(streamEl, readingAnchor);
+          if (!restored) streamEl.scrollTop = prevScrollTop;
+          if (!(earlierChanged && restored) && (messages.length > paneState.lastRenderedMsgCount || isThreadActivelyWorking)) {
             paneState.hasUnseenOffscreenStream = true;
           }
         }
@@ -11326,15 +11374,23 @@
     }
   }
 
+  // Keep selection with this page's in-memory entry. A caret move alone never writes to shared storage.
+  function phoneDraftSelection(input) {
+    return { start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection, top: input.scrollTop };
+  }
+
   // Box -> its session's draft. A box unchanged since it was loaded or saved writes nothing, so an idle window
   // never overwrites or deletes a draft another window saved for the same session.
   function stashComposerDraft(key) {
     const inp = S.$('composer-input');
     if (!inp || !key) return;
     const sig = composerDraftSig(inp.value, composerAttachments);
-    if (key === composerDraftBoundKey && sig === composerDraftBoundSig) return;
-    writeComposerDraftEntry(key, inp.value, composerAttachments);
-    if (key === composerDraftBoundKey) composerDraftBoundSig = sig;
+    if (key !== composerDraftBoundKey || sig !== composerDraftBoundSig) {
+      writeComposerDraftEntry(key, inp.value, composerAttachments);
+      if (key === composerDraftBoundKey) composerDraftBoundSig = sig;
+    }
+    const entry = composerDraftMemByKey.get(key);
+    if (S.isPhoneHome?.() && entry?.text === inp.value) entry.selection = phoneDraftSelection(inp);
   }
 
   // The caller has already bound the box to `key`.
@@ -11363,6 +11419,11 @@
     composerAttachments = entry ? entry.atts.slice() : [];
     composerDraftBoundSig = composerDraftSig(inp.value, composerAttachments);
     resizeComposerInput(inp);
+    if (S.isPhoneHome?.() && entry?.selection) {
+      const { start, end, direction, top } = entry.selection;
+      inp.setSelectionRange(start, end, direction);
+      inp.scrollTop = top;
+    }
     closeSlashPopover();
     renderComposerAttachments();
   }
@@ -11444,7 +11505,7 @@
   // Puts text (and attachments) back into one session's draft: into the box when the box belongs to that
   // session, otherwise into its saved draft. Restored text goes first and anything typed since is kept below it;
   // restored attachments go first unless `attachAtEnd`.
-  function mergeIntoComposerDraft(rawKey, text, attachments = [], { onlyIfEmpty = false, attachAtEnd = false } = {}) {
+  function mergeIntoComposerDraft(rawKey, text, attachments = [], { onlyIfEmpty = false, attachAtEnd = false, restoredSelection } = {}) {
     const key = rawKey ? resolveComposerDraftKey(rawKey) : rawKey;
     const addText = String(text || '');
     const addAtts = Array.isArray(attachments) ? attachments.filter(Boolean) : [];
@@ -11464,13 +11525,19 @@
       if (id) seenIds.add(id);
       nextAtts.push(a);
     }
+    const caret = S.isPhoneHome?.() && (curText.trim() ? (isLive ? phoneDraftSelection(inp) : cur?.selection) : restoredSelection);
+    const shift = curText.trim() ? nextText.length - curText.length : 0;
+    const selection = caret && { ...caret, start: caret.start + shift, end: caret.end + shift };
     if (isLive) {
       inp.value = nextText;
+      if (selection) inp.setSelectionRange(selection.start, selection.end, selection.direction);
       composerAttachments = nextAtts;
       resizeComposerInput(inp);
+      if (selection) inp.scrollTop = selection.top;
       renderComposerAttachments();
     }
     writeComposerDraftEntry(key, nextText, nextAtts);
+    if (selection) composerDraftMemByKey.get(key).selection = selection;
     if (isLive) composerDraftBoundSig = composerDraftSig(nextText, nextAtts);
   }
 
@@ -11557,7 +11624,7 @@
     const moved = readComposerDraftEntry(from);
     if (!moved || (!moved.text.trim() && !moved.atts.length)) return;
     writeComposerDraftEntry(from, '', []);
-    mergeIntoComposerDraft(to, moved.text, moved.atts);
+    mergeIntoComposerDraft(to, moved.text, moved.atts, { restoredSelection: moved.selection });
   }
 
   // Another window changed saved drafts (sent one, typed one): this page forgets its copy of each session that
@@ -12900,6 +12967,13 @@
   function syncComposerPlaceholder(isNewDraft = S.isNewSessionMode?.()) {
     const compInpEl = S.$('composer-input');
     if (!compInpEl) return;
+    if (S.isPhoneHome?.()) {
+      compInpEl.setAttribute('aria-label', 'Message');
+      compInpEl.setAttribute('aria-describedby', isNewDraft ? 'phone-route-label' : 'phone-thread');
+      compInpEl.dir = 'auto';
+    } else if (compInpEl.hasAttribute('aria-describedby')) {
+      for (const attr of ['aria-label', 'aria-describedby', 'dir']) compInpEl.removeAttribute(attr);
+    }
     const activeOpusSpec =
       isNewDraft && S.activeOpusRouteWorkload
         ? (S.OPUS_WORKLOAD_ROUTES || []).find((w) => w.id === S.activeOpusRouteWorkload)
@@ -17430,7 +17504,7 @@
       btn.removeAttribute('title');
       btn.setAttribute(
         'aria-label',
-        shouldShowStop ? 'Stop running session' : shouldShowQueue ? 'Queue Next follow-up prompt' : 'Dispatch Prompt'
+        shouldShowStop ? 'Stop running session' : shouldShowQueue ? 'Queue Next follow-up prompt' : phoneBox ? 'Send' : 'Dispatch Prompt'
       );
     }
     // Both ways for a running turn: Steer (into it now) beside the send button's Queue (after it ends).
@@ -18354,9 +18428,31 @@
     return pcHoldsDelivery(d) ? d.stage : 'transit';
   }
 
+  function canRestoreDelivery(d) {
+    return Boolean(d.message && (d.state === 'failed' || (d.state === 'cancelled' &&
+      (d.stage === 'saving' || ['failed', 'cancelled'].includes(d.receiptState)))));
+  }
+
+  function deliveryNeedsCheck(d) {
+    return ['checking', 'uncertain', 'delayed'].includes(d.state) ||
+      (d.state === 'sending' && d.delayedConfirm && !pcHoldsDelivery(d)) ||
+      (d.state === 'cancelled' && d.receiptState !== 'done' && !canRestoreDelivery(d));
+  }
+
+  function deliveryCheckOffline() {
+    return S.connMode === 'offline' || Boolean(S.isSurfaceOffline?.()) ||
+      (typeof navigator !== 'undefined' && navigator.onLine === false);
+  }
+
   // The session list's one-word answer for a session's waiting prompt (js/sidebar.js), or null.
   function deliverySummary(tid) {
-    const stage = deliveryStage(S.threadsCache?.[tid]?.cloudSend);
+    const d = S.threadsCache?.[tid]?.cloudSend;
+    const stage = deliveryStage(d);
+    if (stage && S.isPhoneHome?.() && stage !== 'saved') {
+      if (deliveryNeedsCheck(d)) return { stage: 'attention', label: 'Check delivery', unconfirmed: true };
+      if (d.state === 'cancelled' && d.receiptState === 'done') return { stage: 'attention', label: 'Check session' };
+      if (stage === 'attention') return { stage, label: 'Not sent' };
+    }
     return stage ? { stage, label: DELIVERY_STAGE_LABELS[stage] } : null;
   }
 
@@ -18415,6 +18511,7 @@
     deliverySurfacesQueued = true;
     Promise.resolve().then(() => {
       deliverySurfacesQueued = false;
+      if (S.isPhoneHome?.()) renderPhoneSendNote();
       S.renderIdeSidebar?.();
       S.syncAndRenderEditorTabs?.();
     });
@@ -18479,14 +18576,16 @@
     if (!DELIVERY_PC_STAGES.includes(state) && !DELIVERY_TERMINAL.includes(state)) return false;
     if (receipt.cmdId && receipt.cmdId !== id) return false;
     const deviceId = String(receipt.deviceId || '').trim().slice(0, 160);
-    if (saved.deviceId && deviceId && deviceId !== saved.deviceId) return false;
+    // Before the first receipt only the requested destination is known. A different PC cannot unlock recovery.
+    const expectedDevice = saved.deviceId || saved.targetDeviceId;
+    if (expectedDevice && deviceId && deviceId !== expectedDevice) return false;
     const revision = Number(receipt.revision) || 0;
     if (revision <= Number(saved.revision || 0)) return false;
     deliveryTimings.mark(id, state);
     S.sendTimings?.noteHubTiming?.(id, receipt.timing, { late: !deliveryInFlight.has(id) });
     S.sendTimings?.mark?.(id, 'receipt');
     S.sendTimings?.noteStage?.(id, state);
-    const known = { revision, receiptState: state, delayedConfirm: false, ...(deviceId ? { deviceId } : {}) };
+    const known = { revision, receiptState: state, delayedConfirm: false, offlineSaved: false, ...(deviceId ? { deviceId } : {}) };
     patchOutbox(id, known);
     const next = { ...saved, ...known };
     if (['cancelled', 'failed'].includes(saved.state)) {
@@ -18659,6 +18758,9 @@
     const thread = S.threadsCache[tid];
     const saved = thread?.cloudSend;
     if (!saved || saved.cmdId !== cmdId || saved.state === 'cancelled') return true;
+    const expectedDevice = saved.deviceId || saved.targetDeviceId;
+    if ([receipt, receipt?.result].some(r => (r?.cmdId && r.cmdId !== cmdId) ||
+        (r?.deviceId && expectedDevice && r.deviceId !== expectedDevice))) return false;
     const isNew = tid.startsWith('draft-new-');
     const run = isNew && S.appState?.activeDirectRuns?.find(r => r?.draftId === tid && r.provider === thread.provider);
     const failed = receiptFailed(receipt);
@@ -18669,9 +18771,7 @@
       if (receipt && !failed) S.showRenewalDecision?.(receipt);
       // A result that names another draft, command or PC is not this prompt's (js/sidebar.js refuses the bind): the
       // prompt keeps its saved copy and its place.
-      const mine = [receipt, receipt?.result].every(r => !r ||
-        ((!r.draftId || r.draftId === (saved.originalDraftId || tid)) && (!r.cmdId || r.cmdId === cmdId) &&
-          (!r.deviceId || !saved.deviceId || r.deviceId === saved.deviceId)));
+      const mine = [receipt, receipt?.result].every(r => !r?.draftId || r.draftId === (saved.originalDraftId || tid));
       if (mine && S.bindDraftThreadToRealSession(tid, real, thread.provider, { certain: true, cmdId }) !== false) {
         notePromptWorkingStart(real, cmdId, saved.message?.id || '');
         clearDelivery(tid, cmdId);
@@ -18879,13 +18979,14 @@
         '<button type="button" class="' + cls + '" data-delivery-action="' + action +
         '" data-delivery-id="' + S.esc(d.cmdId) + '" data-delivery-thread="' + S.esc(tid) + '"' +
         (busy ? ' disabled aria-busy="true"' : '') + '>' + label + '</button>';
-      const needsCheck = !offline && (d.state === 'checking' || d.state === 'uncertain' || d.state === 'delayed' ||
-        (!pcHoldsDelivery(d) && d.delayedConfirm && d.state === 'sending'));
+      const needsCheck = !offline && deliveryNeedsCheck(d);
       const checkBtnHtml = button('check', checkingBusy ? 'Checking…' : 'Check status', 'btn prompt-status-act', checkingBusy);
       // A prompt the PC holds but has not started can be cancelled there (Stop does the same).
       // Unconfirmed or delayed states offer Check status against the same command, never a resend.
       const actions = offline
         ? button('cancel', 'Cancel queued send')
+        : S.isPhoneHome?.() && needsCheck ? checkBtnHtml
+        : S.isPhoneHome?.() && recover && !canRestoreDelivery(d) ? button('dismiss', 'Dismiss')
         : recover
           ? (['delayed', 'uncertain'].includes(d.state) ? checkBtnHtml + ' ' : '') +
             button('restore', 'Restore draft') + ' ' + button('dismiss', 'Dismiss')
@@ -19039,10 +19140,9 @@
       const saved = thread?.cloudSend;
       if (!saved || saved.cmdId !== cmdId || deliveryManualChecks.has(cmdId)) return;
       if (S.outbox?.some(c => c.id === cmdId)) return;
-      const isOfflineNow = S.connMode === 'offline' ||
-        Boolean(S.isSurfaceOffline?.()) ||
-        (typeof navigator !== 'undefined' && navigator.onLine === false);
-      if (isOfflineNow) {
+      if (S.isPhoneHome?.() && !deliveryNeedsCheck(saved)) return;
+      if (deliveryCheckOffline()) {
+        if (S.isPhoneHome?.()) renderPhoneSendNote();
         if (!['failed', 'cancelled', 'uncertain', 'delayed'].includes(saved.state)) {
           saveDelivery(tid, { ...saved, delayedConfirm: true, offlineCheckNote: true });
           renderChatView(false);
@@ -19054,6 +19154,7 @@
       }
       const wasRecover = ['uncertain', 'delayed'].includes(saved.state);
       deliveryManualChecks.add(cmdId);
+      if (S.isPhoneHome?.()) renderPhoneSendNote();
       for (const el of findAnyPromptStatusDomEls(cmdId)) {
         const b = el.querySelector('[data-delivery-action="check"]');
         if (b) {
@@ -19087,6 +19188,7 @@
         }
       } finally {
         deliveryManualChecks.delete(cmdId);
+        if (S.isPhoneHome?.()) renderPhoneSendNote();
         for (const el of findAnyPromptStatusDomEls(cmdId)) {
           const b = el.querySelector('[data-delivery-action="check"]');
           if (b) {
@@ -19107,6 +19209,10 @@
     const thread = S.threadsCache[tid];
     const saved = thread?.cloudSend;
     if (!saved || saved.cmdId !== cmdId) return;
+    if (S.isPhoneHome?.() && (action === 'restore' || action === 'dismiss')) {
+      if (deliveryNeedsCheck(saved) || S.outbox?.some(c => c.id === cmdId)) return;
+      if (action === 'restore' && !canRestoreDelivery(saved)) return;
+    }
     if (action === 'cancel') {
       if (S.outbox.some(c => c.id === cmdId)) stopActiveSession(tid);
       else if (pcHoldsDelivery(saved)) cancelHeldDelivery(tid);
@@ -19126,6 +19232,12 @@
         }
         S.enterNewSessionMode(thread.provider, { parentId: saved.parentId || '', groupId: saved.groupId || '',
           repoPrefix: sanitizeSavedDraftRepoPrefix(saved.repoPrefix) });
+        const device = saved.deviceId || saved.targetDeviceId;
+        if (S.isPhoneHome?.() && device && !saved.parentId) {
+          // Recover this draft's computer without changing the default for the next New.
+          S.prefs.phoneDraftDeviceId = device;
+          S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        }
         S.newDraftModelOverride = sanitizeSavedDraftModelOverride(saved.modelOverride);
       } else if (saved.pickedExistingAccountId) {
         const cfg = S.prefs.threadModelConfig?.[tid];
@@ -19276,17 +19388,20 @@
     // the owner had just moved away from); the text stays in the box.
     const pillSid = S.isNewSessionMode?.() ? '' : String(S.prefs.selectedThreadId || '');
     if (pillSid && sessionAccessPending.has(pillSid)) {
+      const before = composerDraftSig(inp.value, composerAttachments);
       let pillTook = false;
       try {
         pillTook = (await sessionAccessPending.get(pillSid)) === true;
       } catch {}
       if (String(S.prefs.selectedThreadId || '') !== pillSid || S.isNewSessionMode?.()) return;
+      if (before !== composerDraftSig(inp.value, composerAttachments) || sessionAccessPending.has(pillSid)) return;
       if (!pillTook) {
         S.showToast('How much this session asks did not change, so your message was not sent. It is still in the box.');
         return;
       }
     }
     const draftOwnerKey = composerDraftBoundKey !== null ? composerDraftBoundKey : currentComposerDraftKey();
+    if (S.isPhoneHome?.() && phoneSendNote?.key === draftOwnerKey && tappedAt - lastComposerSendAt < 700) return;
     const sendBtn = S.$('composer-send-btn');
     const rawText = inp.value.trim();
     if (!rawText && composerAttachments.length === 0) {
@@ -19311,6 +19426,14 @@
     );
 
     if (!isNewPre && S.threadsCache[S.prefs.selectedThreadId]?.cloudSend?.message) {
+      if (S.isPhoneHome?.()) {
+        const pending = S.threadsCache[S.prefs.selectedThreadId].cloudSend;
+        phoneSendNote = null;
+        for (const kind of ['queued', 'failed', 'unconfirmed']) phoneDeliveryNoteDismissed.delete(pending.cmdId + ':' + kind);
+        renderPhoneSendNote();
+        if (!phoneDeliveryNote()) S.showToast('Waiting for the previous prompt. Your draft is kept.');
+        return;
+      }
       holdPhoneSend('A previous prompt still needs confirmation. Check its delivery status first.');
       return;
     }
@@ -19449,6 +19572,7 @@
     const prevActiveOpusRouteWorkload = S.activeOpusRouteWorkload || '';
     const optMsgId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
+    const restoredSelection = S.isPhoneHome?.() ? phoneDraftSelection(inp) : null;
     composerAttachments = [];
     renderComposerAttachments();
     // From here the message is on its way: a held-send reason no longer applies, and a second press that lands where
@@ -19588,7 +19712,7 @@
             (m) => !(m && m.optimistic && m.kind === 'steer' && m.text === steerShownText)
           );
         }
-        mergeIntoComposerDraft(resolveComposerDraftKey(draftOwnerKey), rawText, sentAttachments);
+        mergeIntoComposerDraft(resolveComposerDraftKey(draftOwnerKey), rawText, sentAttachments, { restoredSelection });
         S.persistCache();
         renderComposerAttachments();
         updateComposerActionButton();
@@ -19657,7 +19781,7 @@
           else delete targetDetail.queuedFollowUp;
         }
         const draftOwnerNow = resolveComposerDraftKey(draftOwnerKey);
-        mergeIntoComposerDraft(draftOwnerNow, rawText, sentAttachments);
+        mergeIntoComposerDraft(draftOwnerNow, rawText, sentAttachments, { restoredSelection });
         S.persistCache();
         renderComposerAttachments();
         updateComposerModePills();
@@ -19806,9 +19930,10 @@
         title: cleanTitle,
         model: modelCfg.displayLabel,
         effort: modelCfg.effort,
+        ...(phoneTarget ? { deviceName: phoneTarget.host?.name || phoneTarget.deviceId } : {}),
         folder: S.prefs.composerRepoPrefix
           ? `Scope: ${S.prefs.composerRepoPrefix}`
-          : 'BHFIRMS Workspace',
+          : phoneTarget ? 'Default workspace' : 'BHFIRMS Workspace',
         contextWindow: {
           usedTokens: Math.max(120, Math.round(text.length / 4)),
           limitTokens: S.inferDefaultContextLimit(provider, modelCfg.displayLabel),
@@ -20144,6 +20269,14 @@
     }
     const sendFailed = receiptFailed(res) || receiptFailed(res.out);
     if (sendFailed) {
+      // A different conversation (or a fresh New) now owns the box. Keep this refusal and its files
+      // in the original tab for explicit recovery instead of rolling navigation and routing back.
+      if (S.isPhoneHome() && isNew && deliveryId === draftId && S.prefs.selectedThreadId !== draftId &&
+          S.threadsCache[draftId]?.cloudSend?.cmdId === cmdId) {
+        settleDelivery(draftId, cmdId, receiptFailed(res.out) ? res.out : res);
+        renderDeliverySurfaces();
+        return;
+      }
       clearDelivery(deliveryId, cmdId);
       // Give the text back to the session it was written for, even if another session is open by now.
       // A draft session that got its real id while this send was in flight answers to that id now.
@@ -20152,7 +20285,7 @@
       if (draftOwnerNow === COMPOSER_DRAFT_NEW_KEY && (prevNewSessionParentId || prevNewSessionGroupId || prevComposerRepoPrefix)) {
         setSavedNewDraftLinkMeta(prevNewSessionParentId, prevNewSessionGroupId, prevComposerRepoPrefix);
       }
-      mergeIntoComposerDraft(draftOwnerNow, rawText, sentAttachments);
+      mergeIntoComposerDraft(draftOwnerNow, rawText, sentAttachments, { restoredSelection });
       // The account picked for this chat goes with the resend: the message never ran.
       if (pickedExistingAccountId && targetId) {
         const cfgNow = S.prefs.threadModelConfig?.[targetId];
@@ -20235,7 +20368,7 @@
       S.persistCache();
       renderComposerAttachments();
       updateComposerModePills();
-      renderChatView(true);
+      renderChatView(!S.isPhoneHome() || draftOwnerNow === currentComposerDraftKey());
       S.renderIdeSidebar();
       S.renderSessionsView?.();
       if ((res?.busy || res?.out?.busy) && !S.isHeadlessBrowser) {
@@ -22454,6 +22587,7 @@
     handleQuestionOptToggle,
     forgetQuestionAnswered,
     syncChatJumpToBottomUi,
+    switchPhoneThread,
     syncComposerDraftBinding,
     syncComposerPlaceholder,
     syncComposerQueuedStrip,

@@ -7259,7 +7259,7 @@
         switcher.close();
         if (btn.dataset.switchSession === '__new__') {
           S.flushComposerDraftSave?.();
-          S.activateEditorTabById('__new__');
+          S.switchPhoneThread('__new__');
           return;
         }
         const row = phoneSwitchRows().find(r => r.id === btn.dataset.switchSession);
@@ -7267,7 +7267,7 @@
         S.noteOwnerNavigation?.();
         S.clearChatSearchHighlight?.();
         S.clearHistoricalThreadWindow?.(row.id);
-        S.activateEditorTabById(row.id);
+        S.switchPhoneThread(row.id);
         return;
       }
       if (btn.matches('[data-approve-act]') && stalePhoneRequest(btn.dataset.sessId)) {
@@ -7471,22 +7471,34 @@
       r.id !== current && !(hideDesktop && S.isClaudeDesktopRow(r));
   }
 
+  // An unbound New has a local transcript and receipt, but no PC session row yet.
+  function phonePendingThreads() {
+    const current = S.$('phone-thread').dataset.thread;
+    return (S.prefs.openEditorTabs || []).filter(id => id !== current && String(id).startsWith('draft-new-'))
+      .map(id => S.threadsCache?.[id]).filter(thread => thread?.cloudSend?.message);
+  }
+
   function phoneSwitchRows() {
-    return (S.appState?.rows || []).filter(phoneSwitchFilter());
+    const rows = (S.appState?.rows || []).filter(phoneSwitchFilter());
+    for (const thread of phonePendingThreads()) {
+      if (!rows.some(r => r.id === thread.id)) rows.push(thread);
+    }
+    return rows;
   }
 
   S.canSwitchPhoneSession = () => (S.appState?.rows || []).some(phoneSwitchFilter()) ||
-    Boolean(!S.isNewSessionMode() && S.getParkedNewDraftProv());
+    Boolean(!S.isNewSessionMode() && S.getParkedNewDraftProv()) || phonePendingThreads().length > 0;
 
   // Snapshot order while the sheet is open so a live update can't move a target under a finger.
   function showPhoneSwitcher(sheet) {
     const list = S.$('phone-switch-list');
     const requests = collectPhoneRequests();
-    const groups = new Map(['Needs you', 'Unsent drafts', 'Open tabs', 'Running', 'Recent'].map(name => [name, []]));
+    const groups = new Map(['Needs you', 'Unsent drafts', 'Delivery', 'Open tabs', 'Running', 'Recent'].map(name => [name, []]));
     const parked = !S.isNewSessionMode() && S.getParkedNewDraftProv();
     if (parked) groups.get('Unsent drafts').push({id:'__new__', title:'New session', provider:parked});
     for (const row of phoneSwitchRows().sort((a,b) => S.getRowLastWorkedMs(b) - S.getRowLastWorkedMs(a))) {
-      const group = requests.has(row.id) ? 'Needs you' : S.sessionHasComposerDraft?.(row.id) ? 'Unsent drafts' :
+      const group = requests.has(row.id) ? 'Needs you' : S.deliverySummary?.(row.id) ? 'Delivery' :
+        S.sessionHasComposerDraft?.(row.id) ? 'Unsent drafts' :
         S.isSessionOpenTab(row) ? 'Open tabs' : phoneRunning(row) ? 'Running' : 'Recent';
       groups.get(group).push(row);
     }
@@ -7503,7 +7515,8 @@
         const title = document.createElement('strong');
         title.textContent = r.title || 'Untitled session';
         const detail = document.createElement('small');
-        detail.textContent = r.id === '__new__' ? S.providerLabel(parked) : [r.folder, r.deviceName, S.providerLabel(r.provider), phoneState(r, requests),
+        const delivery = label === 'Delivery' && S.deliverySummary?.(r.id);
+        detail.textContent = r.id === '__new__' ? S.providerLabel(parked) : [delivery?.label, r.folder, r.deviceName, S.providerLabel(r.provider), !delivery && phoneState(r, requests),
           S.shortSidebarAge(S.getRowLastWorkedMs(r))].filter(Boolean).join(' · ');
         btn.append(title, detail);
         list.append(btn);
@@ -7766,7 +7779,8 @@
     // One status per row, the most useful one (Wave 4): a request leads (phoneState), then a prompt that did not
     // go out or is still on this device, then live activity, then an unsent draft, then the routine state.
     const delivery = phone && !request ? S.deliverySummary?.(r.id) : null;
-    const pendingState = delivery ? (delivery.stage === 'attention' ? 'Not sent' : delivery.stage === 'saved' ? 'Queued on this phone' : '') : '';
+    const pendingState = delivery?.stage === 'attention' ? delivery.label
+      : delivery?.stage === 'saved' ? 'Queued on this phone' : '';
     const draftState = phone && !request && r.id && S.sessionHasComposerDraft?.(r.id) ? 'Draft' : '';
     const routineState = phone && phoneState(r, phoneRequests, !rcDisplaces && (sessBgRunning > 0 || S.isSessionActivelyRunning?.(r.id)));
     const state = phone && (pendingState || activity ||
@@ -7786,7 +7800,7 @@
     ).filter(Boolean).join(' · ');
     const ageHtml = ageStr ? `<span class="sess-meta-item sess-age">${S.esc(ageStr)}</span>` : '';
     const metaItems = phone ? [
-      `<span class="sess-meta-item phone-state${request ? ' is-request' : ''}${pendingState === 'Not sent' ? ' is-attention' : ''}">${phoneMeta}</span>`
+      `<span class="sess-meta-item phone-state${request ? ' is-request' : ''}${delivery?.stage === 'attention' ? ' is-attention' : ''}">${phoneMeta}</span>`
     ] : [
       r.folder ? `<span class="sess-meta-item">${S.esc(r.folder)}</span>` : '',
       nonDefaultBranch ? `<span class="sess-meta-item">⎇ ${S.esc(nonDefaultBranch)}</span>` : '',

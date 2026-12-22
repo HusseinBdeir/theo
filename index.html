@@ -968,13 +968,13 @@
                   <div class="composer-attachments" id="composer-attachments" hidden></div>
 
                   <!-- Phone setup line (html.phone-home): one button above the message field that says where the message
-                       goes and how: the workspace, the computer when it needs saying, the model, then a pinned account
+                       goes and how: the workspace, the computer, the model, then a pinned account
                        and raised access. It opens the setup sheet (#composer-model-btn's own click). Insertions are on
                        +. The line gives way to one reason a send was held, or to the recording controls. -->
-                  <div class="phone-only" id="phone-send-note" role="status" hidden>
+                  <div class="phone-only" id="phone-send-note" role="status" aria-atomic="true" hidden>
                     <span id="phone-send-note-text"></span>
                     <button type="button" id="phone-send-note-act" hidden></button>
-                    <button type="button" id="phone-send-note-close" aria-label="Dismiss">
+                    <button type="button" id="phone-send-note-close" aria-label="Dismiss notice">
                       <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
                     </button>
                   </div>
