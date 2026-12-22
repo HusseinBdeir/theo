@@ -16,14 +16,14 @@ function fixture(limits) {
   const document = { getElementById: () => null, addEventListener() {}, querySelector: () => null };
   const account = { id: 'codex:test', account: { available: true }, usage: { at: now, limits } };
   const S = {
-    esc: String, UI_ICONS: {}, PROVIDER_ICONS: {}, prefs: {}, isQuotaCardCollapsed: () => false,
+    $: () => ({ addEventListener() {} }), esc: String, UI_ICONS: {}, PROVIDER_ICONS: {}, prefs: {}, isQuotaCardCollapsed: () => false,
     phoneAccount: account, appState: { providers: { codex: { accounts: [account] } } }
   };
   for (const [file, render] of [['models', 'renderAutoAccountButton'], ['views', 'renderQuotaCardHtml']]) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8');
     // Expose the private renderers only in this offline sandbox.
     vm.runInNewContext(src.replace('Object.assign(S, {', 'Object.assign(S, {' + render + ','), {
-      window, document, Date: class extends Date { static now() { return now; } }
+      window, document, matchMedia: () => ({ matches: false, addEventListener() {} }), Date: class extends Date { static now() { return now; } }
     }, { filename: file });
   }
   for (const [, init] of window.__theoConsumeModules()) init(S);
