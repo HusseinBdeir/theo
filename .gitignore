@@ -4,6 +4,7 @@ scripts/*
 scripts/efficiency/*
 !scripts/efficiency/*.py
 !scripts/verify_theo_pwa.cjs
+!scripts/pwa-spacing.json
 !scripts/verify_wait_watch.cjs
 !scripts/verify_renewal_warning.cjs
 !scripts/_pwa_checks.cjs

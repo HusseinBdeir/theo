@@ -1,0 +1,109 @@
+{
+  "schema": 1,
+  "app": "theo",
+  "start": "./?thread=demo",
+  "themes": {
+    "light": {
+      "localStorage": {
+        "theo_remote_prefs_v1": "{\"theme\": \"light\", \"themeUserSet\": true, \"activeTab\": \"chat\"}"
+      }
+    },
+    "dark": {
+      "localStorage": {
+        "theo_remote_prefs_v1": "{\"theme\": \"dark\", \"themeUserSet\": true, \"activeTab\": \"chat\"}"
+      }
+    }
+  },
+  "screens": [
+    {
+      "id": "chat",
+      "kind": "long",
+      "steps": [
+        {
+          "eval": "const t=window.__theoTestWs; t.disconnectAll(); const p=t.getModelRecommenderApi().getPrefs(); const now=Date.now(), rows=['demo','notes'].map(id=>({id,title:id==='demo'?'Demo chat':'Notes',provider:'codex',readOnly:false,status:'idle',cwd:'C:/demo',updatedAt:new Date(now).toISOString()})); t.setAppStateForTest({...(t.getState()||{}),rows,generatedAt:new Date(now).toISOString()}); for(const row of rows)t.getThreadsCache()[row.id]={...row,messages:Array.from({length:28},(_,i)=>({id:'msg-'+i,role:i%2?'assistant':'user',text:i%2?'Example reply for item '+i+'.':'Review sample '+(i+1),createdAt:new Date(now-100000+i*1000).toISOString()}))}; Object.assign(p,{selectedThreadId:'demo',composerMode:'reply',openEditorTabs:['demo','notes'],activeTab:'chat'});t.renderAll(); t.renderChatView(true);await new Promise(r=>setTimeout(r,220));const input=document.querySelector('#composer-input'); input.value='Example draft';input.dispatchEvent(new Event('input',{bubbles:true})); if(!input.getClientRects().length) throw Error('Reply field unavailable');"
+        }
+      ],
+      "scroller": "#chat-stream",
+      "header": "#ide-workbench-topbar",
+      "blocking": [
+        "#chat-composer-form, #session-activity, #mobile-bottom-dock"
+      ],
+      "controls": "html.ios-standalone:not(.phone-home) #ide-editor-tabs-add, html.ios-standalone:not(.phone-home) #btn-split-editor, #mobile-bottom-dock button,#phone-auto,#composer-input,#composer-send-btn,#btn-composer-attach,#btn-chat-more,#ide-workbench-topbar [data-phone-back]",
+      "last": "#chat-stream .turn-bubble"
+    },
+    {
+      "id": "short",
+      "kind": "short",
+      "steps": [
+        {
+          "eval": "const t=window.__theoTestWs; t.disconnectAll(); const p=t.getModelRecommenderApi().getPrefs(); const now=Date.now(), rows=['demo','notes'].map(id=>({id,title:id==='demo'?'Demo chat':'Notes',provider:'codex',readOnly:false,status:'idle',cwd:'C:/demo',updatedAt:new Date(now).toISOString()})); t.setAppStateForTest({...(t.getState()||{}),rows,generatedAt:new Date(now).toISOString()}); for(const row of rows)t.getThreadsCache()[row.id]={...row,messages:Array.from({length:2},(_,i)=>({id:'msg-'+i,role:i%2?'assistant':'user',text:i%2?'Example reply for item '+i+'.':'Review sample '+(i+1),createdAt:new Date(now-100000+i*1000).toISOString()}))}; Object.assign(p,{selectedThreadId:'demo',composerMode:'reply',openEditorTabs:['demo','notes'],activeTab:'chat'});t.renderAll(); t.renderChatView(true);await new Promise(r=>setTimeout(r,220));const input=document.querySelector('#composer-input'); input.value='Example draft';input.dispatchEvent(new Event('input',{bubbles:true})); if(!input.getClientRects().length) throw Error('Reply field unavailable');"
+        },
+        {
+          "eval": "if (innerWidth<=1024){const v=visualViewport, input=document.querySelector('#composer-input'), box=()=>document.querySelector('#chat-composer-form').getBoundingClientRect(), settle=()=>new Promise(r=>setTimeout(r,180));const old=box().bottom, h=innerHeight-(innerWidth>innerHeight?126:288);input.focus({preventScroll:true});Object.defineProperty(v,'height',{configurable:true,value:h});v.dispatchEvent(new Event('resize'));await settle();if(Math.abs(box().bottom-h)>1 || document.querySelector('#mobile-bottom-dock').offsetHeight)throw Error('Keyboard covers the composer');delete v.height;input.blur();v.dispatchEvent(new Event('resize'));await settle();if(Math.abs(box().bottom-old)>1)throw Error('Composer did not return');}"
+        }
+      ],
+      "scroller": "#chat-stream",
+      "header": "#ide-workbench-topbar",
+      "blocking": [
+        "#chat-composer-form, #session-activity, #mobile-bottom-dock"
+      ],
+      "controls": "html.ios-standalone:not(.phone-home) #ide-editor-tabs-add, html.ios-standalone:not(.phone-home) #btn-split-editor, #mobile-bottom-dock button,#phone-auto,#composer-input,#composer-send-btn,#btn-composer-attach,#btn-chat-more,#ide-workbench-topbar [data-phone-back]",
+      "last": "#chat-stream .turn-bubble"
+    },
+    {
+      "id": "actions",
+      "kind": "sheet",
+      "steps": [
+        {
+          "eval": "const t=window.__theoTestWs; t.disconnectAll(); const p=t.getModelRecommenderApi().getPrefs(); const now=Date.now(), rows=['demo','notes'].map(id=>({id,title:id==='demo'?'Demo chat':'Notes',provider:'codex',readOnly:false,status:'idle',cwd:'C:/demo',updatedAt:new Date(now).toISOString()})); t.setAppStateForTest({...(t.getState()||{}),rows,generatedAt:new Date(now).toISOString()}); for(const row of rows)t.getThreadsCache()[row.id]={...row,messages:Array.from({length:2},(_,i)=>({id:'msg-'+i,role:i%2?'assistant':'user',text:i%2?'Example reply for item '+i+'.':'Review sample '+(i+1),createdAt:new Date(now-100000+i*1000).toISOString()}))}; Object.assign(p,{selectedThreadId:'demo',composerMode:'reply',openEditorTabs:['demo','notes'],activeTab:'chat'});t.renderAll(); t.renderChatView(true);await new Promise(r=>setTimeout(r,220));const input=document.querySelector('#composer-input'); input.value='Example draft';input.dispatchEvent(new Event('input',{bubbles:true})); if(!input.getClientRects().length) throw Error('Reply field unavailable');"
+        },
+        {
+          "click": "#btn-chat-more"
+        }
+      ],
+      "scroller": "#chat-more-menu",
+      "header": null,
+      "blocking": [
+        "#chat-more-backdrop"
+      ],
+      "controls": "#chat-more-menu button",
+      "sizes": "phone",
+      "noHeader": "The session action sheet opens over the current chat.",
+      "last": "#chat-more-menu button"
+    },
+    {
+      "id": "sessions",
+      "kind": "long",
+      "steps": [
+        {
+          "eval": "const t=window.__theoTestWs; t.disconnectAll(); const p=t.getModelRecommenderApi().getPrefs(); const now=Date.now(), rows=['demo','notes'].map(id=>({id,title:id==='demo'?'Demo chat':'Notes',provider:'codex',readOnly:false,status:'idle',cwd:'C:/demo',updatedAt:new Date(now).toISOString()})); t.setAppStateForTest({...(t.getState()||{}),rows,generatedAt:new Date(now).toISOString()}); for(const row of rows)t.getThreadsCache()[row.id]={...row,messages:Array.from({length:2},(_,i)=>({id:'msg-'+i,role:i%2?'assistant':'user',text:i%2?'Example reply for item '+i+'.':'Review sample '+(i+1),createdAt:new Date(now-100000+i*1000).toISOString()}))}; Object.assign(p,{selectedThreadId:'demo',composerMode:'reply',openEditorTabs:['demo','notes'],activeTab:'chat'});t.renderAll(); t.renderChatView(true);await new Promise(r=>setTimeout(r,220));const input=document.querySelector('#composer-input'); input.value='Example draft';input.dispatchEvent(new Event('input',{bubbles:true})); if(!input.getClientRects().length) throw Error('Reply field unavailable');"
+        },
+        {
+          "eval": "const t=__theoTestWs, state=t.getState(); state.rows=Array.from({length:30},(_,i)=>({...state.rows[0],id:'sample-'+i,title:'Sample session '+(i+1),at:Date.now()-i*10000,open:true,folder:'Practice'})); document.querySelector('#view-chat [data-phone-back]').click();t.renderAll();"
+        }
+      ],
+      "scroller": "#view-container",
+      "header": ".mobile-topbar",
+      "blocking": [
+        "#phone-toolbar"
+      ],
+      "controls": "#btn-sess-new-session, #sess-search-input, #phone-more",
+      "sizes": "phone",
+      "last": "#sessions-full-list .session-card"
+    },
+    {
+      "id": "verify",
+      "kind": "fixed",
+      "steps": [
+        {
+          "eval": "window.__THEO_TEST_ENFORCE_AUTH_GATE=true; __theoTestWs.clearPairingForTest();document.querySelector('[data-numpad-digit]').click();"
+        }
+      ],
+      "scroller": "#auth-first-gate",
+      "header": null,
+      "blocking": [],
+      "controls": "#auth-first-gate button",
+      "noHeader": "The unpaired shell opens a separate verification card."
+    }
+  ]
+}

@@ -339,9 +339,9 @@ html.ios-standalone,
 html.ios-standalone body,
 html.ios-standalone .app-shell,
 html.ios-standalone .main-stage {
-  height: 100vh !important;
-  min-height: 100vh !important;
-  max-height: 100vh !important;
+  height: var(--app-screen, 100vh) !important;
+  min-height: var(--app-screen, 100vh) !important;
+  max-height: var(--app-screen, 100vh) !important;
 }
 
 .tabular {
@@ -4466,7 +4466,7 @@ html[data-theme="dark"] .composer-send-btn.is-ready {
   flex-shrink: 0;
   width: 100%;
   min-height: 0;
-  padding: 6px max(6px, env(safe-area-inset-left, 6px)) 22px max(6px, env(safe-area-inset-right, 6px));
+  padding: 4px max(4px, env(safe-area-inset-right, 0px)) calc(4px + env(safe-area-inset-bottom, 0px)) max(4px, env(safe-area-inset-left, 0px));
   background: var(--bg-glass);
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
@@ -4651,7 +4651,7 @@ html[data-theme="light"] .mobile-bottom-dock {
   overflow: hidden;
 }
 #model-guide[open] { display: flex; flex-direction: column; max-height: min(850px, 90dvh); }
-html.ios-standalone #model-guide[open] { max-height: calc(100vh - var(--ios-pwa-top-clear, 0px) - 16px); }
+html.ios-standalone #model-guide[open] { max-height: calc(var(--app-screen, 100vh) - var(--ios-pwa-top-clear, 0px) - 16px); }
 #model-guide::backdrop { background: var(--scrim); }
 #model-guide header { display:flex; align-items:center; gap:8px; padding:12px 16px; border-bottom:1px solid var(--border-subtle); }
 #model-guide header strong { flex:1; color:var(--text-heading); font-size:var(--fs-lg); }
@@ -5683,7 +5683,6 @@ html[data-theme="dark"] .toast-cta {
     padding: 5px 8px;
   }
   .mobile-bottom-dock {
-    padding: 4px max(4px, env(safe-area-inset-left, 4px)) max(6px, env(safe-area-inset-bottom, 6px)) max(4px, env(safe-area-inset-right, 4px));
     gap: 2px;
   }
   .dock-btn {
@@ -7559,6 +7558,8 @@ html.auth-unpaired-boot #auth-first-gate {
   box-shadow: none !important;
 }
 
+.auth-first-gate :is(button, input) { min-height: 44px; min-width: 44px; }
+
 .auth-first-gate .pin-title {
   letter-spacing: 0.01em;
 }
@@ -7641,8 +7642,8 @@ html.auth-unpaired-boot #auth-first-gate {
     gap: 6px;
     margin: 6px 0;
   }
+  .auth-numpad { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .auth-numpad-key {
-    min-height: 36px;
     font-size: var(--fs-xl);
   }
 }
@@ -7676,8 +7677,8 @@ html.auth-kb-open #auth-first-gate {
 html.ios-standalone .app-shell,
 html.ios-standalone .cmd-modal,
 html.ios-standalone .pin-overlay {
-  height: 100vh !important;
-  min-height: 100vh !important;
+  height: var(--app-screen, 100vh) !important;
+  min-height: var(--app-screen, 100vh) !important;
   bottom: auto !important;
 }
 
@@ -7685,9 +7686,6 @@ html.ios-standalone .cmd-dialog {
   max-height: calc(100vh - 28px);
 }
 
-html.ios-standalone .mobile-bottom-dock {
-  padding-bottom: 22px !important;
-}
 
 /* Popover Height Clamp & Native Select Intrinsic Width Reset */
 .ctx-Popover {
@@ -7836,7 +7834,7 @@ html[data-theme="light"] .code-diff-stat .diff-add {
     gap: 6px;
   }
   .pin-pad button {
-    height: 34px;
+    height: 44px;
     border-radius: var(--r-lg);
     font-size: var(--fs-xl);
   }
@@ -7856,10 +7854,10 @@ html[data-theme="light"] .code-diff-stat .diff-add {
   }
   .mobile-bottom-dock {
     padding-top: 2px;
-    padding-bottom: 2px !important;
+    padding-bottom: calc(4px + env(safe-area-inset-bottom, 0px));
   }
   .dock-btn {
-    min-height: 32px;
+    min-height: 44px;
     flex-direction: row;
     gap: 5px;
     font-size: var(--fs-xs);
@@ -12858,7 +12856,7 @@ html[data-theme="light"] .q-dock-btn.primary {
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  max-height: min(76vh, calc(100vh - var(--ios-pwa-top-clear, 44px) - 24px));
+  max-height: min(76vh, calc(var(--app-screen, 100vh) - var(--ios-pwa-top-clear, 44px) - 24px));
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
@@ -12866,13 +12864,9 @@ html[data-theme="light"] .q-dock-btn.primary {
   border-left: none;
   border-right: none;
   border-bottom: none;
-  padding: 8px 12px max(14px, env(safe-area-inset-bottom, 14px));
+  padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px));
   gap: 2px;
   z-index: 140;
-}
-
-html.ios-standalone .ide-context-menu.is-phone-sheet {
-  padding-bottom: 24px;
 }
 
 .ctx-sheet-head {
@@ -13111,6 +13105,7 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-box > * {
 html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-footer-bar,
 html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-footer-left {
   display: contents;
+  overflow: visible;
 }
 
 html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-footer-left > :not(#btn-composer-attach) {
@@ -20321,7 +20316,7 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 }
 
 #view-chat .composer-box {
-  padding: 8px 12px 6px;
+  padding: 4px 12px;
   gap: 4px;
   box-shadow: none;
 }
@@ -25058,6 +25053,24 @@ ol.md-list {
   gap: 16px;
 }
 
+/* Chat, status and composer share a flex column. Only the last gap belongs to the stream. */
+#view-chat :is(#chat-stream, #chat-split-stream) { padding-bottom: 16px; }
+
+/* Keep the last reply's hover actions in a compact, stable row. Touch keeps its visible 44px controls. */
+@media (hover: hover) and (pointer: fine) {
+  #view-chat :is(#chat-stream, #chat-split-stream) > .turn-bubble.assistant:last-child {
+    padding-bottom: 0;
+  }
+  #view-chat :is(#chat-stream, #chat-split-stream) > .turn-bubble.assistant:last-child > .turn-foot {
+    min-height: 24px;
+    margin: 0 0 -4px;
+  }
+  #view-chat :is(#chat-stream, #chat-split-stream) > .turn-bubble.assistant:last-child > .turn-foot .turn-copy-btn {
+    width: 24px;
+    height: 24px;
+  }
+}
+
 .launchpad-stream-slot {
   display: flex;
   flex-direction: column;
@@ -27388,18 +27401,32 @@ html[data-theme="light"] .sess-bulk-link {
     }
   }
 }
+/* Older WebKit keeps white status icons over a light page. */
+@supports (-webkit-touch-callout: none) and (not (color: contrast-color(black))) {
+  html.ios-standalone[data-theme="light"] { --ios-clock-bg: var(--text-heading); }
+}
 @supports (-webkit-touch-callout: none) {
+  html.ios-standalone body::before {
+    content: "";
+    position: fixed;
+    inset: 0 0 auto 0;
+    height: env(safe-area-inset-top, 0px);
+    background: var(--ios-clock-bg, var(--bg-plate));
+    z-index: 2147483646;
+    pointer-events: none;
+  }
   html.ios-standalone {
-    --ios-pwa-top-clear: calc(max(env(safe-area-inset-top, 0px), 52px) + 28px);
+    --ios-pwa-top-clear: calc(env(safe-area-inset-top, 52px) + clamp(4px, var(--ios-top-inset) * 0.32, 18px));
+    --ios-top-inset: env(safe-area-inset-top, 0px);
   }
   @media (min-width: 744px) {
     html.ios-standalone {
-      --ios-pwa-top-clear: calc(max(env(safe-area-inset-top, 0px), 24px) + 20px);
+      --ios-pwa-top-clear: calc(env(safe-area-inset-top, 24px) + 8px);
     }
   }
   @media (orientation: landscape) and (max-height: 499px) {
     html.ios-standalone {
-      --ios-pwa-top-clear: calc(env(safe-area-inset-top, 0px) + 8px);
+      --ios-pwa-top-clear: calc(env(safe-area-inset-top, 0px) + 4px);
     }
   }
   html.ios-standalone .mobile-topbar {
@@ -27452,7 +27479,7 @@ html[data-theme="light"] .sess-bulk-link {
     padding-top: var(--ios-pwa-top-clear);
   }
   html.ios-standalone .cmd-dialog {
-    max-height: calc(100vh - var(--ios-pwa-top-clear) - 12px);
+    max-height: calc(var(--app-screen, 100vh) - var(--ios-pwa-top-clear) - 12px);
   }
 }
 
@@ -28170,10 +28197,10 @@ html:not(.phone-home) .phone-only,
   content:""; position:absolute; bottom:-1px; inset-inline:6px; height:2px; background:var(--brass);
 }
 .phone-home #phone-clear { text-align:left; font-size:var(--fs-md); }
-.phone-home .view-container:has(#view-sessions.active) { padding-bottom:12px; }
+.phone-home .view-container:has(#view-sessions.active) { padding-bottom:16px; }
 .phone-home:has(#view-sessions.active:not(.is-select-mode)) #phone-toolbar {
   display:flex !important; flex:0 0 auto; flex-flow:row nowrap; gap:8px;
-  padding:8px max(12px, env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  padding:4px max(12px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left));
   background:var(--bg-obsidian); border-top:1px solid var(--border-subtle); margin:0; position:relative;
 }
 .phone-home #phone-toolbar .sess-top-split { width:auto; flex:none; }
@@ -28370,7 +28397,7 @@ html.phone-home.sessions-kb-open:has(#view-sessions.active:not(.is-select-mode))
 .phone-home #ide-workbench-topbar:not(:has(#btn-bg-tasks:not([hidden]))) #phone-tasks { display:none; }
 .phone-sheet {
   margin:auto auto 0; width:min(100%,540px); max-width:100%; max-height:88dvh; overflow:auto;
-  padding:10px 16px max(18px,env(safe-area-inset-bottom)); border:1px solid var(--border-subtle);
+  padding:8px 16px calc(16px + env(safe-area-inset-bottom, 0px)); border:1px solid var(--border-subtle);
   border-radius:var(--r-lg) var(--r-lg) 0 0; color:var(--text-primary); background:var(--bg-plate);
 }
 .phone-sheet::backdrop { background:var(--scrim-soft); }
@@ -28605,6 +28632,7 @@ html.phone-home #view-chat #composer-box > * {
 html.phone-home #view-chat #composer-box .composer-footer-bar,
 html.phone-home #view-chat #composer-box .composer-footer-left {
   display: contents;
+  overflow: visible;
 }
 /* Mode, model and context are not drawn on a phone (the tools row and the sheet stand for them), but each keeps a
    place at the box's top corner, so a menu or sheet that opens from one still opens just above the message box. */
@@ -28871,6 +28899,19 @@ html.phone-home .composer-send-btn:not(.is-queue) > .send-queue-label {
 .phone-home #model-picker-popover .vs-model-menu-head { flex-wrap:wrap; }
 .phone-home #model-picker-popover .vs-model-close-btn { flex:0 0 44px; }
 .phone-home #composer-plus-menu .composer-plus-item { font-size:var(--fs-lg); }
+@media (min-width: 700px) and (max-width: 1024px) {
+  /* The iPad workbench needs the full row in addition to the status bar. */
+  html.ios-standalone:not(.phone-home) #view-chat #ide-workbench-topbar {
+    height: auto;
+    min-height: calc(var(--ios-pwa-top-clear, 0px) + 44px);
+  }
+  html.ios-standalone:not(.phone-home) #ide-workbench-topbar :is(#ide-editor-tabs-add, #btn-split-editor),
+  html.ios-standalone:not(.phone-home) #view-chat #composer-input,
+  html.ios-standalone:not(.phone-home) #view-chat .composer-footer-bar button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 @media (min-width:700px) and (max-width:1024px) and (pointer:coarse) {
   html:not(.phone-home) #composer-action-slot,
   html:not(.phone-home) #composer-action-slot > button,
@@ -28923,6 +28964,18 @@ html.phone-home #view-chat #composer-box #composer-input {
 @media (orientation: landscape) and (max-height: 540px) {
   html.phone-home #view-chat #composer-box #composer-input {
     max-height: 64px;
+  }
+  /* Keep two lines and the last reply in view above a landscape keyboard.
+     An active operation or a pending request still keeps its status row. */
+  html.phone-home.composer-kb-open #view-chat .chat-stream {
+    min-height: 0;
+  }
+  html.phone-home.composer-kb-open #view-chat #session-activity[data-kind="idle"] {
+    display: none;
+  }
+  html.phone-home.composer-kb-open #view-chat #composer-box #composer-input {
+    max-height: 48px;
+    padding-block: 2px;
   }
 }
 html.phone-home #view-chat #composer-box .composer-footer-right {
@@ -29783,7 +29836,7 @@ html.phone-home #phone-send-note[data-kind="queued"] > #phone-send-note-act {
   max-width: none;
   max-height: min(82dvh, 680px);
   margin-inline: auto;
-  padding: 6px 12px max(12px, env(safe-area-inset-bottom));
+  padding: 6px 12px calc(16px + env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
   overscroll-behavior: contain;
   border-bottom: 0;
@@ -30181,9 +30234,16 @@ html[data-theme="light"].phone-home :is(#phone-scope #phone-waiting:not(:empty),
   margin-inline-start: -13px;
 }
 
+@media (pointer: coarse) {
+  html:not(.phone-home) #view-chat .turn-foot .turn-copy-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 /* A touched tablet: the chat's bar is 44 px high so Search, the panel switch and the session's actions are full
    boxes inside it, and the tabs beside them are as tall */
-@media (hover: none), (pointer: coarse) {
+@media (hover: none), (pointer: coarse), (display-mode: standalone) and (max-width: 1024px) {
   html:not(.phone-home) #view-chat .ide-workbench-topbar,
   html:not(.phone-home) #view-chat .ide-workbench-topbar .ide-editor-tabs-bar,
   html:not(.phone-home) #view-chat .ide-workbench-topbar .chat-header {
