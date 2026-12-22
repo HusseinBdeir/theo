@@ -1533,7 +1533,7 @@
   document.addEventListener('visibilitychange', refreshCalendar);
   setInterval(refreshCalendar, 30000);
 
-  function recentSections(rows, now = Date.now()) {
+  function recentSections(rows, now = Date.now(), keepVisible = null) {
     const today = new Date(now);
     today.setHours(0,0,0,0);
     const yesterday = new Date(today);
@@ -1550,7 +1550,7 @@
     }
     for (const family of families.values()) {
       const at = Math.max(...family.map(r => Math.max(getRowLastWorkedMs(r), Number(r.restoredAt || 0))));
-      const important = family.some(needsAttention);
+      const important = family.some(needsAttention) || (keepVisible && family.some(keepVisible));
       const key = family.some(S.isRowPinned) ? 'recent:pinned' :
         at >= today ? 'ungrouped' : at >= yesterday ? 'recent:yesterday' :
         important ? 'recent:attention' : !at || at > now - historyWeek ? 'recent:week' : 'archived';
@@ -4708,8 +4708,10 @@
       let subInput = 0;
       let subUnread = 0;
       for (const k of sortedKids) {
-        if (isRunningSession(k)) subWorking++;
-        else if (k.status === 'waiting' || getSessionPendingQuestionCount(k) > 0) subInput++;
+        const running = isRunningSession(k);
+        if (running) subWorking++;
+        if (opts.requests ? opts.requests.has(k.id) : !running &&
+            (k.status === 'waiting' || getSessionPendingQuestionCount(k) > 0)) subInput++;
         if (k.unread) subUnread++;
       }
       metaById.set(root.id, {
@@ -4717,12 +4719,15 @@
         missingParent: missingParents.has(root.id),
         subCount: sortedKids.length,
         subCollapsed: collapsed,
+        forceVisible: Boolean(opts.keepVisible && opts.forceExpand),
         subWorking,
         subInput,
         subUnread,
         orphanParentTitle
       });
-      if (!collapsed) {
+      // A phone fold hides routine workers only. Keep the original family
+      // count and order, including the workers that still need attention.
+      if (!collapsed || opts.keepVisible) {
         if (hasLinkedDraftForRoot) {
           linkedDraftPlaced = true;
           ordered.push(linkedDraft);
@@ -4734,6 +4739,7 @@
           });
         }
         for (const k of sortedKids) {
+          if (collapsed && !opts.keepVisible(k)) continue;
           ordered.push(k);
           metaById.set(k.id, {
             isSubRow: true,

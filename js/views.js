@@ -6642,7 +6642,7 @@
     for (const card of cards) {
       const id = String(card.dataset.sessionId || '').trim();
       if (!id || id === '__new__' || id.startsWith('draft-')) continue;
-      if (card.closest('.session-group-block.collapsed')) continue;
+      if (card.closest('.session-group-block.collapsed') && !card.hasAttribute('data-keep-visible')) continue;
       ids.push(id);
     }
     return ids;
@@ -6779,6 +6779,7 @@
   const phoneMedia = matchMedia('(max-width: 699px), (max-width: 1024px) and (max-height: 540px) and (orientation: landscape)');
   S.isPhoneHome = () => phoneMedia.matches;
   let phoneAnchor;
+  let phoneFocus = false;
   let beforeSearch;
   function resetPhoneSearch() {
     beforeSearch = null;
@@ -6919,6 +6920,29 @@
     controls[draft ? 0 : 1].focus({ preventScroll:true });
   }
 
+  // Touch browsers can hit-test the synthesized click after the pointerup
+  // redraw. Keep the row under the finger until click, or until the tap expires.
+  let phoneTapTimer = 0;
+  let phoneListDirty = false;
+  function bindPhoneTapEnd(list) {
+    function finish() {
+      clearTimeout(phoneTapTimer);
+      phoneTapTimer = 0;
+      if (phoneListDirty) {
+        phoneListDirty = false;
+        requestAnimationFrame(renderSessionsView);
+      }
+    }
+    list.addEventListener('pointerup', event => {
+      if (event.pointerType !== 'touch' || !phoneMedia.matches) return;
+      clearTimeout(phoneTapTimer);
+      phoneTapTimer = setTimeout(finish, 450);
+    }, true);
+    list.addEventListener('click', finish, true);
+    list.addEventListener('pointercancel', finish, true);
+    window.addEventListener('blur', finish);
+  }
+
   function bindPhoneSwipes(list) {
     let start;
     list.addEventListener('touchstart', e => {
@@ -6949,7 +6973,15 @@
   }
 
   function bindPhoneHome() {
+    bindPhoneTapEnd(S.$('sessions-full-list'));
     bindPhoneSwipes(S.$('sessions-full-list'));
+    S.$('sessions-full-list').addEventListener('keydown', e => {
+      if (!phoneMedia.matches || !e.target.matches('.sess-title[role=button]') ||
+          (e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) e.target.click();
+    });
     S.$('phone-delivery').onclick = () => {
       if (!S.isShellNavigationBlocked()) S.syncData({force:true, toast:true}).catch(() => {});
     };
@@ -6960,7 +6992,11 @@
     const review = S.$('phone-review');
     const body = S.$('phone-review-body');
     let reviewing;
-    const signature = it => JSON.stringify([it.sessionId, it.key, it.provider, it.deviceId, it.meta, it.approval]);
+    const signature = it => {
+      const row = S.appState?.rows?.find(r => r.id === it.sessionId);
+      return JSON.stringify([it.sessionId, it.key, it.provider, it.deviceId, it.meta, it.approval,
+        row?.provider, row?.deviceId, row?.folder, row?.archived]);
+    };
     review.addEventListener('close', () => {
       if (review.open) return;
       body.replaceChildren();
@@ -6973,7 +7009,7 @@
       const submit = e.target.closest('[data-q-submit],[data-approve-act],[data-q-skip]');
       if (!submit) return;
       const live = reviewing && S.collectInboxItems().find(it => it.key === reviewing.key && it.sessionId === reviewing.sessionId);
-      if (!review.open || !live || signature(live) !== reviewing.signature || S.isShellNavigationBlocked() ||
+      if (!review.open || !live || !canReviewOnPhone(live) || signature(live) !== reviewing.signature || S.isShellNavigationBlocked() ||
           stalePhoneRequest(live.sessionId)) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -7130,9 +7166,9 @@
       if (phoneMedia.matches) phoneNavigate(S.prefs.activeTab, S.prefs.activeTab);
       S.renderAll();
     });
-    S.$('phone-project').onchange = () => {
+    function changeProject(e) {
       const p = S.prefs;
-      const name = S.$('phone-project').value;
+      const name = e.target.value;
       const previous = p.phoneProject || '';
       const saved = Array.isArray(p.phoneScopes) ? p.phoneScopes.filter(x => x?.name !== previous) : [];
       if (previous) saved.unshift({name:previous, provider:p.sessProvider, host:p.selectedDeviceFilter,
@@ -7140,7 +7176,9 @@
       p.phoneScopes = saved.filter(x => x.name !== name).slice(0, 25);
       p.phoneProject = name;
       const scope = saved.find(x => x.name === name);
-      if (scope || previous) {
+      // Unread is a cross-project queue. A saved project scope must not
+      // silently replace it or add a drafts-only or host restriction.
+      if (p.sessStatus !== 'unread' && (scope || previous)) {
         p.sessProvider = scope?.provider || 'all';
         p.selectedDeviceFilter = scope?.host || 'all';
         p.sessStatus = scope?.status || 'all';
@@ -7152,7 +7190,9 @@
       S.renderSessionsView();
       const query = S.$('sess-search-input').value;
       if (query.trim().length >= 3) S.scheduleTranscriptSearch(query, {immediate:true, provider:p.sessProvider});
-    };
+    }
+    S.$('phone-project').onchange = changeProject;
+    S.$('phone-project-quick').onchange = changeProject;
     const groups = S.$('phone-groups');
     const groupButtons = () => [...S.$('sessions-full-list').querySelectorAll('.session-group-toggle[data-group-id]')];
     for (const sheet of [menu, filters, switcher, index, review, groups]) {
@@ -7182,18 +7222,34 @@
       }
       const sheet = btn.closest('.phone-sheet');
       if (sheet === filters && !btn.hasAttribute('data-phone-close')) S.$('view-container').scrollTop = 0;
+      if (btn.dataset.phoneLayout) {
+        phoneFocus = btn.dataset.phoneLayout === 'focus';
+        for (const choice of S.$('phone-layout').querySelectorAll('button')) {
+          choice.setAttribute('aria-pressed', String(choice.dataset.phoneLayout === btn.dataset.phoneLayout));
+        }
+        list.scrollTop = 0;
+        S.renderSessionsView();
+        return;
+      }
       if (btn.dataset.reviewRequest) {
         e.preventDefault();
         e.stopImmediatePropagation();
         const it = S.collectInboxItems().find(item => item.key === btn.dataset.reviewRequest &&
           item.sessionId === btn.closest('[data-session-id]')?.dataset.sessionId);
-        if (!it || !canReviewOnPhone(it)) { S.renderSessionsView(); return; }
+        if (sessSelectMode || !it || !canReviewOnPhone(it)) { S.renderSessionsView(); return; }
         if (stalePhoneRequest(it.sessionId)) return;
         reviewing = {key:it.key, sessionId:it.sessionId, signature:signature(it)};
         S.$('phone-review-title').textContent = it.title;
         const html = it.kind === 'approval' ? S.inboxApprovalCardHtml(it) :
           S.renderInteractiveQuestionCardHtml({...it.meta, sessionTitle:'', isLastTurn:true});
-        body.replaceChildren(S.domPatch.elementFromHtml(html.trim()));
+        const card = S.domPatch.elementFromHtml(html.trim());
+        const row = S.appState?.rows?.find(r => r.id === it.sessionId);
+        const context = document.createElement('p');
+        context.className = 'phone-review-context';
+        context.textContent = [row?.folder, row?.deviceName || S.fleetDevicesMap.get(it.deviceId)?.name,
+          it.kind === 'approval' ? 'Approve lets the agent proceed with this action. Deny refuses it.' :
+            'Submit sends your answer to this session.'].filter(Boolean).join(' · ');
+        body.replaceChildren(context, card);
         review.showModal();
         body.scrollTop = 0;
         return;
@@ -7214,6 +7270,7 @@
         return;
       }
       if (btn.matches('[data-approve-act]') && stalePhoneRequest(btn.dataset.sessId)) {
+        if (review.open && review.contains(btn)) review.close();
         e.preventDefault();
         e.stopImmediatePropagation();
         return;
@@ -7302,14 +7359,14 @@
     if (from === 'sessions' && to !== from && S.$('view-sessions').classList.contains('active')) {
       const top = list.getBoundingClientRect().top;
       const scopeBottom = S.$('phone-scope').getBoundingClientRect().bottom;
-      const card = Array.from(S.$('sessions-full-list').querySelectorAll('.session-card[data-session-id]'))
+      const card = Array.from(S.$('sessions-full-list').querySelectorAll('.session-card[data-session-id], .mobile-search-hit-card'))
         .find(el => el.getBoundingClientRect().bottom > Math.max(top, scopeBottom));
       // `row` is the session being opened: Back returns focus to its row in the same filtered list. `rowY` is where
       // that row (or the row of the pressed control) was, for when opening it moves it out of sight.
       const row = to === 'chat' ? String(S.prefs.selectedThreadId || '') : '';
       const left = (row && S.$('sessions-full-list').querySelector('.session-card[data-session-id="' + CSS.escape(row) + '"]')) ||
         document.activeElement?.closest?.('#sessions-full-list .session-card[data-session-id]');
-      phoneAnchor = { id: card?.dataset.sessionId, y: card?.getBoundingClientRect().top, scroll: list.scrollTop,
+      phoneAnchor = { id: card?.dataset.sessionId || card?.dataset.openSearchHit, y: card?.getBoundingClientRect().top, scroll: list.scrollTop,
         focus: document.activeElement, row, rowY: left?.getBoundingClientRect().top };
     }
     S.$('phone-review').close();
@@ -7326,8 +7383,10 @@
       const anchor = phoneAnchor;
       requestAnimationFrame(() => {
         if (S.prefs.activeTab !== 'sessions') return;
-        const card = anchor.id && S.$('sessions-full-list').querySelector('[data-session-id="' + CSS.escape(anchor.id) + '"]');
-        list.scrollTop = card ? list.scrollTop + card.getBoundingClientRect().top - anchor.y : anchor.scroll;
+        const result = id => id && S.$('sessions-full-list').querySelector(
+          `.session-card[data-session-id="${CSS.escape(id)}"], .mobile-search-hit-card[data-open-search-hit="${CSS.escape(id)}"]`);
+        const card = result(anchor.id);
+        list.scrollTop = card?.offsetHeight ? list.scrollTop + card.getBoundingClientRect().top - anchor.y : anchor.scroll;
         // Focus goes back to the control that was pressed when it is still there, else to the row that was opened,
         // whichever shows in full. Opening a session can move its row out of sight (above the list's window, behind
         // the filters): focus then takes the fully shown row nearest to where that row was. Never with a scroll: the
@@ -7343,13 +7402,13 @@
           if (!r.width || !r.height) return false;
           return rows.contains(el) ? r.top >= shownTop - 0.5 && r.bottom <= shownBottom + 0.5 : r.top >= 0 && r.bottom <= window.innerHeight;
         };
-        const opened = anchor.row && rows.querySelector('.session-card[data-session-id="' + CSS.escape(anchor.row) + '"]');
+        const opened = result(anchor.row);
         const pressed = anchor.focus?.tagName === 'BUTTON' ? anchor.focus : null;
         let target = [pressed, opened].find(inFull);
         if (!target) {
           const was = Number.isFinite(anchor.rowY) ? anchor.rowY : Number.isFinite(anchor.y) ? anchor.y : shownTop;
           let gap = Infinity;
-          for (const el of rows.querySelectorAll('.session-card[data-session-id]')) {
+          for (const el of rows.querySelectorAll('.session-card[data-session-id], .mobile-search-hit-card')) {
             if (!inFull(el)) continue;
             const d = Math.abs(el.getBoundingClientRect().top - was);
             if (d < gap) { gap = d; target = el; }
@@ -7398,7 +7457,7 @@
   function stalePhoneRequest(id) {
     if (!phoneMedia.matches) return false;
     const row = S.appState?.rows?.find(r => r.id === id);
-    if (!S.isSurfaceOffline() && !isRowHostOffline(row)) return false;
+    if (row && !row.archived && !S.isSurfaceOffline() && !isRowHostOffline(row)) return false;
     S.showToast('Reconnect and refresh this request before answering.');
     S.syncData({ force:true }).catch(() => {});
     return true;
@@ -7455,7 +7514,8 @@
   }
 
   function canReviewOnPhone(it) {
-    if (it.kind === 'approval') return Boolean(it.approval?.approvalId && it.approval.detail);
+    if (it.kind === 'approval') return Boolean(it.approval?.approvalId && String(it.approval.detail || '').trim() &&
+      S.appState?.approvals?.filter(a => a?.approvalId === it.approval.approvalId).length === 1);
     const q = it.meta?.questions?.[0];
     return it.kind === 'question' && it.meta.fromRequest && it.meta.questions.length === 1 &&
       q?.options?.length > 0 && !q.previewImagePath && !S.isColdGateTotpQuestion(q);
@@ -7464,11 +7524,30 @@
   function collectPhoneRequests() {
     const requests = new Map();
     for (const item of S.collectInboxItems()) {
+      if (!requests.has(item.sessionId)) requests.set(item.sessionId, {kind:item.kind, items:[]});
       const current = requests.get(item.sessionId);
-      if (current) current.count++;
-      else requests.set(item.sessionId, {count:1, kind:item.kind, prompt:item.prompt, review:canReviewOnPhone(item) ? item.key : null});
+      if (current.items.some(it => it.key === item.key)) continue;
+      current.count = current.items.push(item);
     }
     return requests;
+  }
+
+  // A PC can send a request before its session appears in the same snapshot.
+  // Keep its own text visible, but never create a selectable or actionable row.
+  function phonePendingSessions(rows, project, device) {
+    if (project) return [];
+    const present = new Set(rows.filter(r => !r.archived).map(r => r.id));
+    const pending = [];
+    for (const [id, request] of phoneRequests) {
+      if (present.has(id)) continue;
+      const first = request.items[0];
+      if (device && first.deviceId && first.deviceId !== device) continue;
+      if (!S.rowInProviderScope(first, S.prefs.sessProvider || 'all')) continue;
+      pending.push(`<div class="phone-pending-session"><strong>${S.esc(first.title)}</strong>
+        ${request.items.map(it => `<div>${S.esc(it.prompt)}</div>`).join('')}
+        <small>Waiting for session details. Refresh before answering.</small></div>`);
+    }
+    return pending;
   }
   function phoneRunning(r) {
     if (isReleaseContinuityDisplacingRunning(r)) return false;
@@ -7476,6 +7555,27 @@
       getSessionBackgroundTasks(r, S.threadsCache?.[r.id]).runningCount > 0);
   }
   let phoneRequests = new Map();
+  function keepPhoneRow(r) {
+    return phoneRequests.has(r.id) || r.status === 'waiting' || r.pendingQuestion ||
+      /^(needs_input|error|failed|interrupted|unverified)$/i.test(r.status) || S.hasUnresolvedCutOff?.(r) ||
+      (/^Read-only link check\b/i.test(r.title) && !isVerifiedLinkCheck(r, phoneRequests));
+  }
+
+  function phoneRequestHtml(request, subject) {
+    if (!request || sessSelectMode) return '';
+    return request.items.map(it => {
+      const review = canReviewOnPhone(it);
+      const prompt = it.kind === 'waiting' ? '' : String(it.prompt || '').slice(0, 300);
+      const action = review ? `data-review-request="${S.esc(it.key)}" aria-haspopup="dialog"` : '';
+      // Unsupported cards (including typed replies) use the normal session
+      // click route. Only a supported, live request opens the review dialog.
+      return `<div class="phone-request">
+        ${prompt ? `<span class="phone-prompt" dir="auto">${S.esc(prompt)}</span>` : ''}
+        <button type="button" class="phone-review-btn" ${action}
+          aria-label="Review ${S.esc(it.kind)} request from ${S.esc(subject)}${review ? '' : ' in chat'}">${review ? 'Review' : 'Review in chat'}</button>
+      </div>`;
+    }).join('');
+  }
   function phoneState(r, requests, running = phoneRunning(r)) {
     const request = requests.get(r.id);
     if (request) return request.count > 1 ? request.count + ' requests' :
@@ -7484,6 +7584,10 @@
     if (rcView) return rcView.badgeText;
     if (isRowHostOffline(r)) return 'Offline';
     if (running || (!isReleaseContinuityDisplacingRunning(r) && r.status === 'working')) return 'Running';
+    if (S.isPhoneHome() && /^(failed|error|interrupted)$/i.test(r.status)) {
+      const outcome = String(r.status).toLowerCase() === 'interrupted' ? 'Interrupted' : 'Failed';
+      return outcome + (r.unread ? ' · Unread' : '');
+    }
     if (r.unread) return 'Unread';
     if (r.status === 'completed') return 'Done';
     return r.statusLabel || r.status || '';
@@ -7615,11 +7719,18 @@
     const rcDisplaces = Boolean(rcView && isReleaseContinuityDisplacingRunning(r, td));
     const relMark = !r.archived && !rcView && typeof S.getSessionReleaseMark === 'function' ? S.getSessionReleaseMark(r) : null;
     const isSubCard = Boolean(subMeta?.isSubRow);
-    const subCount = Number(subMeta?.subCount || 0);
+    const subCount = subMeta?.forceVisible ? 0 : Number(subMeta?.subCount || 0);
     const subCollapsed = Boolean(subMeta?.subCollapsed);
+    const waitingWorkers = subMeta?.subInput || 0;
+    const toggleVerb = subCollapsed ? 'Show' : 'Hide';
+    const workerLabel = phone && subCount
+      ? `${toggleVerb} ${subCount} worker${subCount === 1 ? '' : 's'} of ${phoneSessionTitle(r)}${waitingWorkers ? ', ' + waitingWorkers + ' waiting' : ''}`
+      : `${toggleVerb} ${subCount} linked sessions`;
     const subToggleHtml =
       subCount > 0
-        ? `<button type="button" class="sess-sub-toggle tabular${subCollapsed ? ' is-collapsed' : ''}" data-sub-toggle="${S.esc(r.id || '')}" aria-expanded="${!subCollapsed}" aria-label="${S.esc(subCollapsed ? `Show ${subCount} linked sessions` : `Hide ${subCount} linked sessions`)}"><span>${subCollapsed ? '▸' : '▾'} ${subCount}</span></button>`
+        ? `<button type="button" class="sess-sub-toggle tabular${subCollapsed ? ' is-collapsed' : ''}"
+            data-sub-toggle="${S.esc(r.id || '')}" aria-expanded="${!subCollapsed}" ${phone ? `data-workers="${subCount}"` : ''}
+            aria-label="${S.esc(workerLabel)}"><span>${subCollapsed ? '▸' : '▾'} ${subCount}</span></button>`
         : '';
     // (Never for a session THEO cannot send to: a Codex turn running in a terminal is stopped there.)
     const isRunningOrLimit =
@@ -7660,10 +7771,11 @@
     const state = phone && (pendingState || activity ||
       (draftState && !/^(running|offline)$/i.test(String(routineState || '')) && !request && !rcView ? draftState : routineState) || 'Idle');
     const subject = phone ? (isVerifiedLinkCheck(r, phoneRequests) ? 'Workspace link check' : phoneSessionTitle(r)) : r.title || 'Untitled Session';
-    const context = isSubCard ? ['Linked', titleHint || subMeta?.orphanParentTitle].filter(Boolean).join(' ') :
-      titleHint?.startsWith('#') ? [titleHint, r.folder].filter(Boolean).join(' · ') : titleHint || r.folder;
+    const parent = subMeta?.parentTitle || subMeta?.orphanParentTitle;
+    const context = [titleHint, r.folder && !titleHint?.includes(r.folder) && r.folder,
+      parent ? 'Linked to ' + parent : isSubCard && 'Linked'].filter(Boolean).join(' · ');
     const rcPhoneMeta = phone && !request && !pendingState && rcView ? S.esc(`${rcView.verifiedText} · ${rcView.nextText}`) : '';
-    const statusText = rcPhoneMeta || (context && /^(idle|done|completed)$/i.test(state) ? '' : S.esc(state || ''));
+    const statusText = rcPhoneMeta || (context && !subMeta?.inheritedSection && /^(idle|done|completed)$/i.test(state) ? '' : S.esc(state || ''));
     const tone = !request && !pendingState && !wait && !rcPhoneMeta &&
       (state === 'Unread' ? 'unread' : activity || state === 'Running' ? 'running' : '');
     const statusLabel = tone ? '<strong class="phone-' + tone + '-label">' + statusText + '</strong>' : statusText;
@@ -7716,6 +7828,7 @@
         ? `<button type="button" class="session-neon-pill" data-switch-neon-carbon="${S.esc(r.id)}" data-micro-tip="Switch session from Neon to Carbon" aria-label="Neon model active — switch to Carbon">Neon</button>`
         : '',
       bgPillHtml,
+      phone && subCount && waitingWorkers ? `<span class="phone-worker-wait">${waitingWorkers} waiting</span>` : '',
       subToggleHtml
     ].filter(Boolean).join('');
     const isSelectedCard = Boolean(sessSelectMode && r.id && sessSelectedIds.has(r.id));
@@ -7724,7 +7837,7 @@
         ? `<span class="sess-select-check${isSelectedCard ? ' is-checked' : ''}" data-sess-select-check="1" role="checkbox" aria-checked="${isSelectedCard ? 'true' : 'false'}" aria-label="Select ${S.esc(r.title || 'session')}">${S.UI_ICONS.check}</span>`
         : '';
     return `
-      <div class="session-card ${statusCls}${isPinnedCard ? ' is-pinned' : ''}${isSubCard ? ' is-sub-card' : ''}${isSelectedCard ? ' is-selected' : ''}" data-session-id="${S.esc(r.id || '')}" data-session-prov="${provKey}"${isOpenTabCard ? ' data-open-tab="1"' : ''}${sessSelectMode && r.id ? ` aria-selected="${isSelectedCard ? 'true' : 'false'}"` : ''}>
+      <div class="session-card ${statusCls}${isPinnedCard ? ' is-pinned' : ''}${isSubCard ? ' is-sub-card' : ''}${isSelectedCard ? ' is-selected' : ''}" data-session-id="${S.esc(r.id || '')}" data-session-prov="${provKey}"${isOpenTabCard ? ' data-open-tab="1"' : ''}${sessSelectMode && r.id ? ` aria-selected="${isSelectedCard ? 'true' : 'false'}"` : ''}${phone && keepPhoneRow(r) ? ' data-keep-visible' : ''}>
         <div class="sess-main-row">
           <div class="sess-left">
             ${selectCheckHtml}
@@ -7733,7 +7846,7 @@
             <div class="sess-title-row">
               ${isPinnedCard ? `<span class="sess-pin-glyph" aria-label="Pinned chat">${S.PIN_FILLED_SVG}</span>` : ''}
               ${r.id && S.sessionHasComposerDraft?.(r.id) ? `<span class="ide-draft-mark" role="img" aria-label="Unsent draft" data-micro-tip="Unsent draft">${S.UI_ICONS.pencil}</span>` : ''}
-              <span class="sess-title">${S.esc(subject)}</span>
+              <span class="sess-title"${phone ? ' role="button" tabindex="0"' : ''}>${S.esc(subject)}</span>
               ${
                 !phone && subMeta?.orphanParentTitle
                   ? `<span class="ide-orphan-parent-pill">↳ ${S.esc(subMeta.orphanParentTitle)}</span>`
@@ -7765,9 +7878,7 @@
           ${metaTextHtml}
           ${exceptionPillsHtml}
         </div>
-        ${request?.review && request.count === 1 && S.prefs.sessStatus === 'needs_input' && !sessSelectMode
-          ? `<button type="button" class="phone-review-btn" data-review-request="${S.esc(request.review)}">${request.kind === 'approval' ? 'Review approval' : 'Answer question'} ›</button>` : ''}
-        ${request?.prompt && request.kind !== 'waiting' ? `<div class="phone-prompt">${S.esc(request.prompt.slice(0, 300))}</div>` : ''}
+        ${phoneRequestHtml(request, subject)}
       </div>
     `;
   }
@@ -7785,6 +7896,36 @@
 
   const expandedCheckGroups = new Set();
 
+  function renderPhoneFocus(items, titleHints, linkedDraftRow, includeOrphanLinkedDraft, runningIds) {
+    const resume = r => r.id === S.prefs.selectedThreadId || r.id === '__new__' ||
+      S.sessionHasComposerDraft?.(r.id) || ['attention', 'saved'].includes(S.deliverySummary?.(r.id)?.stage);
+    const org = S.organizeSectionRowsOneLevel(items, {
+      linkedDraftRow, includeOrphanLinkedDraft, requests: phoneRequests,
+      keepVisible: r => keepPhoneRow(r) || resume(r) || runningIds.has(r.id) || r.unread || S.isRowPinned(r)
+    });
+    const sections = new Map(['Needs you', 'Pick up again', 'Pinned', 'Running', 'Check status', 'Unread', 'Recent']
+      .map(name => [name, {cards: [], count: 0}]));
+    const family = new Map();
+    for (const row of org.rows) {
+      const meta = org.metaById.get(row.id);
+      const own = phoneRequests.has(row.id) ? 'Needs you' :
+        S.isRowPinned(row) ? 'Pinned' : resume(row) ? 'Pick up again' :
+        runningIds.has(row.id) ? 'Running' : keepPhoneRow(row) || isRowHostOffline(row) ? 'Check status' :
+        row.unread ? 'Unread' : '';
+      // Keep routine workers beside their parent without counting a finished
+      // worker as running, pinned or unread when its family expands.
+      const section = own || family.get(meta?.parentId) || 'Recent';
+      if (section !== 'Needs you') family.set(row.id, section);
+      const group = sections.get(section);
+      const inherited = !own && section !== 'Recent';
+      if (!inherited) group.count++;
+      group.cards.push(renderSessionCardHtml(row, inherited ? {...meta, inheritedSection: true} : meta, titleHints.get(row.id)));
+    }
+    return Array.from(sections, ([name, {cards, count}]) => cards.length
+      ? `<section class="phone-focus-section"><h2>${name} <span class="tabular">${count}</span></h2>${cards.join('')}</section>`
+      : '').join('');
+  }
+
   function renderSessionGroupSectionHtml({
     id,
     name,
@@ -7800,15 +7941,17 @@
     linkedDraftRow = null,
     includeOrphanLinkedDraft = false
   }) {
+    const phone = S.isPhoneHome();
     const org = typeof S.organizeSectionRowsOneLevel === 'function'
-      ? S.organizeSectionRowsOneLevel(items, { forceExpand: forceExpandSubs, linkedDraftRow, includeOrphanLinkedDraft })
+      ? S.organizeSectionRowsOneLevel(items, { forceExpand: forceExpandSubs, linkedDraftRow, includeOrphanLinkedDraft,
+          keepVisible: phone ? keepPhoneRow : null, requests: phone ? phoneRequests : null })
       : { rows: items, metaById: null };
     let bodyHtml = '';
     if (org.rows.length) {
       const renderRow = r => renderSessionCardHtml(r, org.metaById?.get(r.id), titleHints?.get(r.id));
       // Keep pinned work, whole families and pending actions at their usual positions.
       // Filtering and direct queries use the flat list and never fold a matching row.
-      const passed = S.isPhoneHome() && !S.isSessionSelectMode?.() && id !== 'recent:pinned'
+      const passed = phone && !S.isSessionSelectMode?.() && id !== 'recent:pinned'
         ? org.rows.filter(r => {
             const meta = org.metaById?.get(r.id);
             return !r.pinned && !r.draft && !meta?.subCount && !meta?.isSubRow && !meta?.missingParent &&
@@ -7828,7 +7971,6 @@
       bodyHtml = `<div class="meta-timestamp" style="padding:8px 10px">No sessions in <strong>${S.esc(name)}</strong> yet. Open <strong>⋯</strong> on any session to move it here.</div>`;
     }
 
-    const phone = S.isPhoneHome();
     const moveUpBtnHtml = !phone && canMoveUp
       ? `<button type="button" class="group-act-btn group-move-btn" data-group-act="move-up" data-group-id="${S.esc(id)}" data-micro-tip="Move group up" aria-label="Move ${S.esc(name)} up">${S.UI_ICONS.arrowUp}</button>`
       : '';
@@ -7947,6 +8089,16 @@
 
   // VIEW 2: Render Sessions List
   function renderSessionsView() {
+    const list = S.$('sessions-full-list');
+    if (phoneTapTimer && S.isPhoneHome()) {
+      phoneListDirty = true;
+      return;
+    }
+    if (S.isPhoneHome() && S.domPatch?.isPointerHeldWithin(list)) {
+      S.domPatch.runWhenPointerFree(list, 'phone-sessions', renderSessionsView);
+      return;
+    }
+    S.domPatch?.cancelDeferred('phone-sessions');
     // Leaving a chat for this list marks an unread session read before its card is drawn (js/sidebar.js).
     S.syncLeftSessionRead?.();
     try {
@@ -7971,18 +8123,29 @@
       jobs.hidden = S.prefs.sessStatus !== 'working' || S.$('pulse-bgtasks-section').hidden;
       if (!jobs.hidden) S.$('phone-job-count').textContent = S.$('pulse-bgtasks-count-pill').textContent;
     }
-    const available = S.historySource(true, historyQuery).filter(r => r.id && (!hideDesktop || !S.isClaudeDesktopRow(r)));
+    const seen = phone ? new Set() : null;
+    const available = S.historySource(true, historyQuery).filter(r => {
+      if (!r.id || (hideDesktop && S.isClaudeDesktopRow(r)) || seen?.has(r.id)) return false;
+      seen?.add(r.id);
+      return true;
+    });
+    const focus = phone && phoneFocus;
     if (phone) {
       const folders = Array.from(new Set(available.map(r => r.folder).filter(Boolean))).sort();
       const selected = S.prefs.phoneProject || '';
       if (selected && !folders.includes(selected)) folders.unshift(selected);
-      if (project.dataset.folders !== JSON.stringify(folders)) {
-        project.dataset.folders = JSON.stringify(folders);
-        project.replaceChildren(new Option('All projects',''), ...folders.map(name => new Option(name,name)));
+      const choices = JSON.stringify(folders);
+      for (const picker of [project, S.$('phone-project-quick')]) {
+        if (picker.dataset.folders !== choices) {
+          picker.dataset.folders = choices;
+          picker.replaceChildren(new Option('All projects',''), ...folders.map(name => new Option(name,name)));
+        }
+        if (picker.value !== selected) picker.value = selected;
       }
-      if (project.value !== selected) project.value = selected;
     }
-    const dates = S.recentSections(available);
+    // Only live requests change the date bucket. A closed family's exceptions
+    // stay in their original group without promoting history above Today.
+    const dates = S.recentSections(available, Date.now(), phone ? r => phoneRequests.has(r.id) : null);
     const historyMode = S.prefs.sessStatus === 'archived';
     const recentOnly = !historyQuery && S.prefs.sessStatus === 'all' && !S.prefs.sessDraftsOnly && !S.prefs.sessActiveOnly;
     const rows = historyMode ? available.filter(r => dates.get(r.id) === 'archived').map(r => r.archived ? r : {...r, archived:true})
@@ -8103,7 +8266,7 @@
     // (kept while rows have not arrived yet).
     const hasDeviceFilter = Boolean(S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all');
     const devFilterVal = hasDeviceFilter ? S.prefs.selectedDeviceFilter : '';
-    const linkedDraftBase = S.getLinkedNewDraftRow?.(rows) || null;
+    const linkedDraftBase = S.getLinkedNewDraftRow?.(project?.value ? rows.filter(r => r.folder === project.value) : rows) || null;
     const linkedDraftDevMatch = Boolean(
       linkedDraftBase && (!devFilterVal || !linkedDraftBase.deviceId || linkedDraftBase.deviceId === devFilterVal)
     );
@@ -8144,11 +8307,12 @@
         Boolean(S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all');
       filterBtnEl.classList.toggle('is-active', hasStatusOrHost);
     }
+    const pendingSessions = phone ? phonePendingSessions(available, project.value, devFilterVal) : [];
     if (phone) {
       // Count the scope each button will open, including work outside the recent list.
       const scoped = available.filter(r => !r.archived && (!project.value || r.folder === project.value) &&
         (!devFilterVal || !r.deviceId || r.deviceId === devFilterVal) && S.rowInProviderScope(r, S.prefs.sessProvider || 'all'));
-      S.$('phone-waiting').textContent = scoped.filter(r => phoneRequests.has(r.id)).length || '';
+      S.$('phone-waiting').textContent = scoped.filter(r => phoneRequests.has(r.id)).length + pendingSessions.length || '';
       S.$('phone-running').textContent = scoped.filter(isWorkingRow).length || '';
       const unread = scoped.filter(r => r.unread).length;
       S.$('phone-unread-count').textContent = unread > 99 ? '99+' : unread;
@@ -8192,7 +8356,7 @@
       }
     });
 
-    const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && recentOnly;
+    const smartFoldActive = Boolean(S.isSmartFoldEnabled?.()) && recentOnly && !focus;
     const linkedDraftAllowOrphan = Boolean(
       !q &&
         linkedDraftInProv &&
@@ -8216,7 +8380,7 @@
         if (S.prefs.sessStatus === 'open' && !S.isSessionOpenTab(r) && !(linkedDraftAllowOrphan && r.id === linkedDraftParentId)) return false;
         if (S.prefs.sessActiveOnly && !isActiveSessRow(r)) return false;
         if (S.prefs.sessDraftsOnly && !isDraftSessRow(r)) return false;
-        if (smartFoldActive && !r.pinned && !S.needsAttention(r) && !S.isRowOpenInSmartFold(r, { linkedDraftParentId: linkedDraftAllowOrphan ? linkedDraftParentId : '' })) return false;
+        if (smartFoldActive && !r.pinned && !S.needsAttention(r) && !(phone && keepPhoneRow(r)) && !S.isRowOpenInSmartFold(r, { linkedDraftParentId: linkedDraftAllowOrphan ? linkedDraftParentId : '' })) return false;
       }
       searchScope?.add(r.id);
       if (q) {
@@ -8248,6 +8412,8 @@
         if (!validIds.has(sid)) sessSelectedIds.delete(sid);
       }
     }
+    const pendingHtml = !q && !S.prefs.sessDraftsOnly && !S.prefs.sessActiveOnly &&
+      ['all','needs_input'].includes(S.prefs.sessStatus) ? pendingSessions.join('') : '';
     const unpairedBannerHtml =
       !S.hasAnyPairingCredentials() &&
       S.connMode !== 'local' &&
@@ -8256,8 +8422,8 @@
         ? S.renderQuickPairOnboardingCardHtml('sessions')
         : '';
 
-    if (rows.length === 0 && unpairedBannerHtml) {
-      container.innerHTML = unpairedBannerHtml;
+    if ((!rows.length && unpairedBannerHtml) || (pendingHtml && !filtered.length && !linkedDraftRow)) {
+      container.innerHTML = pendingHtml + unpairedBannerHtml;
       S.reconcileIdeMicroTip();
       syncSessionSelectUi();
       return;
@@ -8357,7 +8523,7 @@
                       actionAttrs: 'id="btn-empty-sync-now"'
                     })
             });
-      container.innerHTML = `${unpairedBannerHtml}
+      container.innerHTML = `${pendingHtml}${unpairedBannerHtml}
         <div class="ledger-panel sess-empty-panel">${emptyBlockHtml}</div>
         ${footerOnlyHtml}
       `;
@@ -8367,6 +8533,12 @@
     }
 
     const titleHints = phone ? phoneTitleHints(filtered) : null;
+    if (focus && recentOnly) {
+      container.innerHTML = pendingHtml + unpairedBannerHtml + renderPhoneFocus(filtered, titleHints, linkedDraftRow, linkedDraftAllowOrphan, runningIds);
+      S.reconcileIdeMicroTip();
+      syncSessionSelectUi();
+      return;
+    }
     // Keep focused queues flat so a group header never separates a request from the next one.
     if (!q && S.prefs.sessStatus !== 'archived' && !(phone && sessFilterActive)) {
       const groupPalette = ['blue', 'green', 'amber', 'purple', 'steel'];
@@ -8433,7 +8605,7 @@
         if (key === 'recent:pinned') sectionsHtml = html + sectionsHtml;
         else sectionsHtml += html;
       }
-      container.innerHTML = unpairedBannerHtml + sectionsHtml;
+      container.innerHTML = pendingHtml + unpairedBannerHtml + sectionsHtml;
       S.reconcileIdeMicroTip();
       syncSessionSelectUi();
       return;
@@ -8445,7 +8617,11 @@
     const orgFlat = q
       ? S.organizeSessionSearch(filtered, contentHits, linkedDraftRow, 'mobile')
       : S.organizeSectionRowsOneLevel(filtered, {
-          forceExpand: sessFilterActive,
+          // Keep project browsing foldable. Status queues expose every
+          // matching worker and must not offer an ineffective fold button.
+          forceExpand: sessFilterActive && !(phone && recentOnly),
+          keepVisible: phone ? keepPhoneRow : null,
+          requests: phone ? phoneRequests : null,
           linkedDraftRow,
           includeOrphanLinkedDraft: Boolean(linkedDraftAllowOrphan && linkedDraftRow)
         });
@@ -8454,7 +8630,7 @@
       return meta?.hitHtml || renderSessionCardHtml(r, meta, titleHints?.get(r.id));
     }).join('');
     container.innerHTML =
-      unpairedBannerHtml +
+      pendingHtml + unpairedBannerHtml +
       flatBodyHtml +
       searchBandHtml;
     S.reconcileIdeMicroTip();

@@ -413,7 +413,7 @@
              Reconnect shows here only while there is a connection problem to act on (js/views.js). -->
         <button type="button" id="phone-menu-reconnect" data-phone-action="mobile-sync-btn" hidden>Reconnect</button>
         <button type="button" id="phone-menu-search" data-phone-action="mobile-cmd-btn">Search THEO</button>
-        <button type="button" id="phone-menu-alerts" data-phone-action="mobile-push-btn">Alerts <b id="phone-alert-count" class="tabular"></b></button>
+        <button type="button" id="phone-menu-alerts" data-phone-action="mobile-push-btn">Alerts <b id="phone-alert-count" class="tabular"></b><small>Reading an alert leaves requests unanswered.</small></button>
         <button type="button" id="phone-menu-repos" data-phone-go="workspaces">Repositories</button>
         <button type="button" id="phone-menu-accounts" data-phone-go="pulse">Accounts &amp; usage</button>
         <button type="button" id="phone-menu-settings" data-phone-go="analytics">Settings &amp; devices</button>
@@ -547,6 +547,13 @@
 
         <!-- VIEW 2: SESSIONS MANAGER -->
         <section class="view-pane" id="view-sessions" data-view="sessions">
+          <div class="phone-only" id="phone-layout">
+            <div role="group" aria-label="Session layout">
+              <button type="button" data-phone-layout="grouped" aria-pressed="true">Grouped</button>
+              <button type="button" data-phone-layout="focus" aria-pressed="false">Focus</button>
+            </div>
+            <select id="phone-project-quick" aria-label="Filter by project"></select>
+          </div>
           <nav id="phone-scope" class="phone-only" aria-label="Session filters">
             <button data-phone-status="all">All</button>
             <button data-phone-status="needs_input">Needs you <b id="phone-waiting"></b></button>

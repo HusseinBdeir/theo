@@ -67,7 +67,11 @@ Within a date or project, open sessions appear ahead of closed sessions. The sid
 
 ## Sessions on a phone
 
-Tap **Sessions ?** to jump to a group, including a collapsed one. Tap **Unread** to catch up, then tap it again to return to All. Its count follows the selected project, provider and device. **Needs you** and **Running** open their own queues. Swipe a row or tap **?** for actions.
+Sessions opens in **Grouped**. Tap the Sessions heading to jump to a group, including a collapsed one. Tap the worker count to expand a conversation. A worker waiting for an answer stays visible when you collapse its family. Swipe a row or tap **⋯** for actions.
+
+Switch to **Focus** at the top of the list to see requests first, followed by work you can pick up again. Tap **Grouped** to return to your groups. **Needs you** and **Running** open their own queues. Use **Review** to inspect a request. Closing the sheet leaves it unanswered. Some requests open in the conversation.
+
+Tap **Unread** and use the project picker to compare projects without clearing the filter. The count tracks unread conversations for the selected project, provider and device. The separate count in **Menu → Alerts** tracks notifications. Tap **Unread** again to return to All.
 
 Generated titles omit the workstation attachment list and shorten routine workspace check prompts. Renamed titles, original messages and the verification rules for successful checks stay intact.
 
