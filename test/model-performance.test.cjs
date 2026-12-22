@@ -204,6 +204,7 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
         scores: []
       };
 
+      Object.assign(liveGuide.decisions.review, {status: 'unverified', best: null, bestAvailable: null});
       const rows = [
         {
           id: 'row-luna-1', project: 'project-111122223333', model: 'gpt-6-luna', provider: 'codex', effort: 'xhigh',
@@ -392,7 +393,10 @@ test('Model performance v2 canonical lifecycle, anti-zero safeguards, searchable
     // 1. Open guide via trigger, verify Quick recommendation prose & keyboard jump to Model performance
     await evaluate(`document.getElementById('open-guide-trigger').click()`);
     await evaluate(`new Promise(r => setTimeout(r, 40))`);
-    await evaluate(`const t = document.getElementById('guide-task'); t.value = 'quick'; t.dispatchEvent(new Event('change'));`);
+    await evaluate(`const t = document.getElementById('guide-task'); t.value = 'review'; t.dispatchEvent(new Event('change'));`);
+    assert.match(await evaluate(`document.getElementById('guide-result').textContent`), /No confirmed match/);
+    assert.equal(await evaluate(`document.getElementById('guide-peer').disabled && !document.querySelector('[data-guide-evidence]')`), true);
+    await evaluate(`t.value = 'quick'; t.dispatchEvent(new Event('change'));`);
     const quickText = await evaluate(`document.getElementById('guide-result').textContent`);
     assert.match(quickText, /Recommended · Available now on [^\n]+GPT-6 LunaExtra high effort/);
     assert.match(quickText, /Why Luna over Gemini Helium\?/);

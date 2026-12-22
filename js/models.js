@@ -693,8 +693,8 @@
   let openPerformanceView = null;
   function renderGuidePeerSectionHtml(taskKey, view, rows) {
     const label = k => S.esc(modelLabel(k));
-    const primaryKey = view.best?.model || rows[0]?.[0] || '';
-    if (!primaryKey) return '<p>Comparing models leaves your session and account unchanged.</p>';
+    const primaryKey = view.best?.model;
+    if (!primaryKey) return '';
     const peerRow = rows.find(r => r[0] === guidePeer.value && r[0] !== primaryKey) || null;
     const peerKey = peerRow
       ? peerRow[0]
@@ -784,7 +784,7 @@
           : view.expired
             ? 'Host availability check expired (>2m) · reload to refresh.'
             : (reasons.join(' · ') || 'Live host availability was not supplied.');
-      cardsHtml = `<div class="guide-single"><div class="guide-model is-unverified" data-guide-slot="best" data-guide-state="unverified"><span>Best for the work · Availability unverified</span><strong>${label(view.best.model)}</strong>${renderCandidateMeta(view.best)}<small>Availability unverified · ${S.esc(why)}</small></div></div>`;
+      cardsHtml = `<div class="guide-single"><div class="guide-model is-unverified" data-guide-slot="best" data-guide-state="unverified"><span>Availability unverified</span><strong>${view.best ? label(view.best.model) : 'No confirmed match'}</strong>${renderCandidateMeta(view.best)}<small>${S.esc(why)}</small></div></div>`;
     }
     const skippedHtml = view.skipped?.length
       ? `<p class="guide-skipped"><b>Skipped on host:</b> ${S.esc(view.skipped.map(s => `${modelLabel(s.model)} (${s.reasonText})`).join(', '))}.</p>`
@@ -812,7 +812,7 @@
     }
     const view = resolveTaskDecisionView(guideData, guideTask.value, guideMeta);
     const primaryKey = view.best?.model || '';
-    const peers = guideRows().filter(r => r[0] !== primaryKey);
+    const peers = primaryKey ? guideRows().filter(r => r[0] !== primaryKey) : [];
     guidePeer.replaceChildren(...peers.map(([key]) => new Option(modelLabel(key), key)));
     guidePeer.disabled = peers.length < 1;
     if (guidePeer.disabled) guidePeer.add(new Option('No alternative', ''));
@@ -1496,14 +1496,16 @@
     ].filter(Boolean).join(' · ');
     let routeHtml = '';
     if (!view.best) {
-      routeHtml = `<span class="is-err"><strong>No eligible model</strong> &middot; ${S.esc(reasons.join('; ') || 'Blocked by policy')}</span>`;
+      routeHtml = view.status === 'blocked'
+        ? `<span class="is-err"><strong>No eligible model</strong> &middot; ${S.esc(reasons.join('; ') || 'Blocked by policy')}</span>`
+        : '<span class="is-warn">No confirmed match. Refresh the host check.</span>';
     } else {
       const bestText = `Best for task: <strong>${S.esc(modelLabel(view.best.model))}</strong> (${S.esc(formatGuideEffort(view.best.effort))})`;
       const same = Boolean(view.bestAvailable && view.best.model === view.bestAvailable.model &&
         view.best.effort.toLowerCase() === view.bestAvailable.effort.toLowerCase());
       if (view.status === 'ok' && view.bestAvailable) {
         routeHtml = same
-          ? `${bestText} &middot; <span class="is-ok">Best available matches</span>`
+          ? `Recommended <strong>${S.esc(modelLabel(view.best.model))}</strong> (${S.esc(formatGuideEffort(view.best.effort))}) &middot; <span class="is-ok">Available now</span>`
           : `${bestText} &middot; <span class="is-warn">Best available: <strong>${S.esc(modelLabel(view.bestAvailable.model))}</strong> (${S.esc(formatGuideEffort(view.bestAvailable.effort))}) &middot; ${S.esc(reasons.join('; ') || 'Account constraint')}</span>`;
       } else if (view.status === 'blocked') {
         routeHtml = `${bestText} &middot; <span class="is-err">Blocked &middot; ${S.esc(reasons.join('; ') || 'Policy constraint')}</span>`;

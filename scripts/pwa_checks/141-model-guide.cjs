@@ -500,7 +500,7 @@ module.exports = {
         await read(wsTransport, 'llm-training');
         await read(wsTransport, 'none');
         select(pickerTask, 'systems');
-        const liveBeforeOffline = !pickerRank.hidden && pickerDec.textContent.includes('Best available matches');
+        const liveBeforeOffline = !pickerRank.hidden && pickerDec.textContent.includes('Available now') && pickerDec.textContent.includes('Recommended');
 
         // Closing and reconnecting Edge WS within 2 minutes must NOT revive the old recommendation without another request
         const stWs = window.__theoTestWs.getState();
