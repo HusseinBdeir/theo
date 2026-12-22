@@ -292,6 +292,7 @@
       ps.scrollRafId = 0;
       if (side === 'left') chatScrollRafId = 0;
       syncChatJumpToBottomUi(side);
+      S.responseReporter?.recheck?.();
     });
     if (side === 'left') chatScrollRafId = ps.scrollRafId;
   }
@@ -305,6 +306,7 @@
     if (side === 'left') hasUnseenOffscreenStream = false;
     streamEl.scrollTop = streamEl.scrollHeight;
     syncChatJumpToBottomUi(side);
+    S.responseReporter?.recheck?.();
   }
 
   function unwrapSingleCodeCopyText(raw) {
@@ -8418,16 +8420,6 @@
       });
       if (renderedResponse) {
         noteResponseRender(paneTid, renderedResponse);
-        if (renderedResponse.hasText) {
-          const last = S.threadsCache[paneTid]?.messages?.at(-1);
-          const run = last?.responseRun;
-          if (run) {
-            const turns = streamEl.querySelectorAll('.turn-bubble.assistant');
-            const el = turns[turns.length-1]?.querySelector('[data-dp-key="turn-body"]');
-            try { S.responseReporter?.render(run,el,()=>S.threadsCache[paneTid]?.messages?.at(-1)?.responseRun === run &&
-              streamEl.contains(el)); } catch {}
-          }
-        }
       }
       hydrateChatInlineImages(streamEl, pane);
       if (isFocusedPane && activeUserTurnEdit && activeUserTurnEdit.threadId === paneTid) {
@@ -8475,6 +8467,19 @@
       paneState.lastRenderedThreadId = paneTid;
       paneState.lastRenderedMsgCount = messages.length;
       syncChatJumpToBottomUi(pane);
+      if (!threadDetail?.isHistoricalWindow) {
+        const run = S.lastSubstantiveResponseRun?.(paneTid);
+        if (run) {
+          const turns = streamEl.querySelectorAll('.turn-bubble.assistant');
+          const el = turns[turns.length - 1]?.querySelector('[data-dp-key="turn-body"]');
+          if (el && el.textContent?.trim()) {
+            try {
+              S.responseReporter?.render(run, el, () => S.lastSubstantiveResponseRun?.(paneTid) === run &&
+                streamEl.contains(el));
+            } catch {}
+          }
+        }
+      }
     }
   }
 
@@ -19446,6 +19451,7 @@
   }
 
   function movePendingDelivery(from, to, certain) {
+    if (from && to && from !== to) migratePromptWorkingStart(from, to);
     const saved = S.threadsCache[from]?.cloudSend;
     if (!saved || from === to) return;
     if (certain) {
@@ -19562,6 +19568,7 @@
             saved.deviceId || saved.targetDeviceId || ''
           );
         }
+        migratePromptWorkingStart(tid, real);
         notePromptWorkingStart(real, cmdId, saved.message?.id || '');
         clearDelivery(tid, cmdId);
         clearDelivery(real, cmdId);
@@ -21370,6 +21377,7 @@
       clearDelivery(deliveryId, cmdId);
       if (verifiedStart) {
         const startTid = (isNew && receiptSessionId(res.out)) || deliveryId || targetId;
+        if (isNew && draftId && startTid && startTid !== draftId) migratePromptWorkingStart(draftId, startTid);
         if (!isNew && res.ok) restoreHistoryAfterSend(targetId, res.out || res);
         if (!isNew && activeRow && !S.stoppedSessionsById.has(targetId)) {
           activeRow.status = 'working';

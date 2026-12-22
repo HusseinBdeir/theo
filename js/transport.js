@@ -361,13 +361,35 @@
   // One session-local observation per v1 send. No client storage and no retry.
   // A stream token is public to paired viewers. Only the direct submitter has
   // the second, single-use grant. Either the receipt or the stream can arrive first.
-  function createResponseReporter(send, build) {
-    const pending = new Map(), streams = new Map(), queue = [];
+  function createResponseReporter(send, build, windowMs = 2000) {
+    const pending = new Map(), streams = new Map(), reported = new Set(), queue = [];
     let timer, busy = false;
+    const TTL_MS = 900000;
+    const deadlineMs = Number.isFinite(windowMs) && windowMs > 0 ? windowMs : 2000;
     const hex = v => typeof v === 'string' && /^[a-f0-9]{32}$/.test(v);
-    function bounded(map,key,value) {
-      if (map.size >= 128) map.delete(map.keys().next().value);
-      map.set(key,value);
+    const clear = id => { if (id && typeof clearTimeout === 'function') clearTimeout(id); };
+    function releaseStream(s) {
+      if (!s) return;
+      clear(s.timer);
+      s.timer = s.target = null;
+    }
+    function sweep(now) {
+      for (const [k, r] of pending) {
+        if (now - r.start > TTL_MS) pending.delete(k);
+        else break;
+      }
+      for (const [k, s] of streams) {
+        if (now - s.at > TTL_MS) { releaseStream(s); streams.delete(k); }
+        else break;
+      }
+    }
+    function bounded(map, key, value, onEvict) {
+      if (!map.has(key) && map.size >= 128) {
+        const first = map.keys().next().value;
+        onEvict?.(map.get(first));
+        map.delete(first);
+      }
+      map.set(key, value);
     }
     async function drain() {
       timer = null;
@@ -383,12 +405,21 @@
     }
     function finish(r) {
       const s = r.stream;
-      if (!s || !r.grant || (!s.reason && s.paint == null) || !pending.delete(r.key)) return;
+      if (!s || !r.grant || (!s.reason && s.paint == null) || (r.token && reported.has(r.token)) || !pending.delete(r.key)) return;
+      if (r.token) {
+        reported.add(r.token);
+        if (reported.size > 256) reported.delete(reported.values().next().value);
+      }
+      releaseStream(s);
       const since = value => value == null ? undefined : Math.round(value-r.start);
       const item = {v:1,build,token:r.token,grant:r.grant,receipt:since(r.receipt),
         reconnects:r.reconnects,activity:since(s.activity),firstText:since(s.text)};
-      if (r.hidden || s.reason) item.reason = r.hidden ? 'hidden' : s.reason;
-      else item.paint = since(s.paint);
+      if (s.reason) {
+        item.reason = s.reason;
+        if (s.reason === 'offscreen') item.paintState = s.paintState === 'offscreen' ? 'offscreen' : 'unobserved';
+      } else {
+        item.paint = since(s.paint);
+      }
       if (queue.length < 64) queue.push({device:r.device,item});
       timer ??= setTimeout(drain,250);
     }
@@ -398,13 +429,40 @@
       s.owner = r;
       finish(r);
     }
-    function missing(s,reason) {
+    function missing(s,reason,paintState) {
       if (s.reason || s.paint != null) return;
       s.reason = reason;
+      if (reason === 'offscreen') s.paintState = paintState === 'offscreen' ? 'offscreen' : 'unobserved';
+      releaseStream(s);
       if (s.owner) finish(s.owner);
     }
+    function expire(s) {
+      s.timer = null;
+      if (s.reason || s.paint != null) return;
+      if (document.hidden) return missing(s,'hidden');
+      if (!s.sawOffscreen && s.target) {
+        const { element, stillCurrent } = s.target;
+        if (streams.get(s.key) !== s || !stillCurrent() || !element.isConnected) return missing(s,'stale');
+        if (!visible(element)) s.sawOffscreen = true;
+      }
+      missing(s,'offscreen',s.sawOffscreen ? 'offscreen' : 'unobserved');
+    }
+    function hasPendingOnOrBefore(device,at) {
+      for (const r of pending.values()) {
+        if (r.start <= at && (!r.device || r.device === device)) return true;
+      }
+      return false;
+    }
+    function pendingTokenStartsAfter(token,device,at) {
+      for (const r of pending.values()) {
+        if (r.token === token && r.device === device) return r.start > at;
+      }
+      return false;
+    }
     function begin(key,start) {
-      bounded(pending,key,{key,start,hidden:document.hidden,reconnects:0});
+      const base = typeof start === 'number' && Number.isFinite(start) ? start : performance.now();
+      sweep(base);
+      bounded(pending,key,{key,start:base,reconnects:0});
     }
     function receipt(key,device,reply) {
       const r = pending.get(key), token = reply?.timing?.token;
@@ -416,14 +474,24 @@
       const key = frame.runKey;
       if (!key || !pending.size || !frame.deviceId) return;
       const now = performance.now();
+      sweep(now);
       let s = streams.get(key);
-      // Some engines reuse the thread key. A new first-text token starts a distinct turn.
-      if (!s || (hex(token) && s.token && token !== s.token) ||
-          ((s.reason || s.paint != null) && !text && !terminal && !token)) {
-        s = {at:now,device:frame.deviceId,key};
-        bounded(streams,key,s);
+      // Some engines reuse the thread key. Start fresh on a new token, new command,
+      // another host, or a stale tokenless stream predating the matching send.
+      if (!s || s.device !== frame.deviceId ||
+          (hex(token) && s.token && token !== s.token) ||
+          (frame.cmdId && s.cmdId && frame.cmdId !== s.cmdId) ||
+          ((s.reason || s.paint != null) && !text && !terminal && !token) ||
+          (!s.token && hex(token) && pendingTokenStartsAfter(token,frame.deviceId,s.at)) ||
+          (!s.owner && !hasPendingOnOrBefore(frame.deviceId,s.at))) {
+        const keptTarget = s && !s.token && s.device === frame.deviceId && s.target &&
+          hex(token) && !pendingTokenStartsAfter(token,frame.deviceId,s.target.at) ? s.target : null;
+        releaseStream(s);
+        s = {at:now,device:frame.deviceId,key,sawOffscreen:false,target:keptTarget};
+        bounded(streams,key,s,releaseStream);
       }
       if (s.device !== frame.deviceId || s.reason || s.paint != null) return;
+      if (frame.cmdId && !s.cmdId) s.cmdId = frame.cmdId;
       if (activity) s.activity ??= now;
       if (hex(token) && !s.token) {
         s.token = token;
@@ -432,44 +500,131 @@
       if (text && s.text == null) {
         s.text = now;
         if (document.hidden) missing(s,'hidden');
-        // A background conversation never rendered by this tab has no visible observation.
-        else setTimeout(()=>{ if (!s.checking) missing(s,'offscreen'); },2000);
+        else s.timer = setTimeout(()=>expire(s),deadlineMs);
+      }
+      if (s.text != null && s.token && s.target && !s.checking && !s.reason && s.paint == null) {
+        checkStream(s,true);
       }
       if (terminal && s.text == null) missing(s,frame.status === 'cancelled' ? 'cancelled' : 'noText');
     }
     function visible(el) {
       if (!el?.isConnected || !el.checkVisibility?.({visibilityProperty:true,opacityProperty:true})) return false;
-      const walker = document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+      const vv = typeof visualViewport === 'object' && visualViewport;
+      const vw = Number(vv?.width) || (typeof innerWidth === 'number' ? innerWidth : 0);
+      const vh = Number(vv?.height) || (typeof innerHeight === 'number' ? innerHeight : 0);
+      const vx = Number(vv?.offsetLeft) || 0;
+      const vy = Number(vv?.offsetTop) || 0;
+      if (vw > 0 && vh > 0 && typeof el.getBoundingClientRect === 'function') {
+        const eb = el.getBoundingClientRect();
+        if (eb.width <= 0 || eb.height <= 0 || eb.bottom <= vy || eb.top >= vy + vh ||
+            eb.right <= vx || eb.left >= vx + vw) return false;
+      }
       const range = document.createRange();
-      for (let n=0,node; n<24 && (node=walker.nextNode()); n++) {
-        const i = node.data.search(/\S/);
-        if (i<0 || node.parentElement.closest('.stream-cursor,button,[aria-hidden="true"]')) continue;
-        range.setStart(node,i);
-        range.setEnd(node,Math.min(i+32,node.length));
-        const rect = range.getBoundingClientRect();
-        if (rect.width && rect.height && el.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))) return true;
+      const hitsSlice = (node, startIdx, endIdx) => {
+        range.setStart(node, startIdx);
+        range.setEnd(node, endIdx);
+        const list = typeof range.getClientRects === 'function' ? Array.from(range.getClientRects()) : [];
+        const rects = list.length ? list : [range.getBoundingClientRect()];
+        for (let rIdx = 0; rIdx < rects.length && rIdx < 6; rIdx++) {
+          const rect = rects[rIdx];
+          if (!rect || !rect.width || !rect.height) continue;
+          let px, py;
+          if (vw > 0 && vh > 0) {
+            const left = Math.max(rect.left ?? rect.x, vx);
+            const right = Math.min(rect.right ?? (rect.x + rect.width), vx + vw);
+            const top = Math.max(rect.top ?? rect.y, vy);
+            const bottom = Math.min(rect.bottom ?? (rect.y + rect.height), vy + vh);
+            if (right - left < 1 || bottom - top < 1) continue;
+            px = (left + right) / 2;
+            py = (top + bottom) / 2;
+          } else {
+            px = rect.x + rect.width / 2;
+            py = rect.y + rect.height / 2;
+          }
+          if (el.contains(document.elementFromPoint(px, py))) return true;
+        }
+        return false;
+      };
+      const hitsNode = node => {
+        const data = node?.data;
+        if (typeof data !== 'string') return false;
+        const i = data.search(/\S/);
+        if (i < 0 || node.parentElement?.closest?.('.stream-cursor,button,[aria-hidden="true"]')) return false;
+        const headEnd = Math.min(i + 32, data.length);
+        if (hitsSlice(node, i, headEnd)) return true;
+        if (data.length > headEnd) {
+          const trimLen = data.trimEnd().length;
+          if (trimLen > headEnd && hitsSlice(node, Math.max(i, trimLen - 32), trimLen)) return true;
+        }
+        return false;
+      };
+      const walker = document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+      const seen = new Set();
+      for (let n=0,node; n<32 && (node=walker.nextNode()); n++) {
+        seen.add(node);
+        if (hitsNode(node)) return true;
+      }
+      if (typeof walker.lastChild === 'function' && typeof walker.previousNode === 'function') {
+        walker.currentNode = el;
+        let depth = 0;
+        while (depth++ < 64 && walker.lastChild()) {}
+        for (let n=0,node=walker.currentNode; n<32 && node && node !== el; n++, node=walker.previousNode()) {
+          if (node.nodeType === 3 && !seen.has(node) && hitsNode(node)) return true;
+        }
       }
       return false;
     }
-    function render(key,element,stillCurrent) {
-      const s = streams.get(key);
-      if (s?.text == null || !s.token || s.checking || s.paint != null || s.reason || !element) return;
+    function checkStream(s,fromRender) {
+      if (!s || s.text == null || !s.token || s.checking || s.paint != null || s.reason || !s.target) return;
+      const { key } = s;
+      const { element, stillCurrent } = s.target;
       s.checking = true;
       requestAnimationFrame(()=>{
-        const valid = () => {
-          if (document.hidden) return 'hidden';
-          if (streams.get(key) !== s || !stillCurrent() || !element.isConnected) return 'stale';
-          return visible(element) ? '' : 'offscreen';
-        };
-        const reason = valid();
-        if (reason) return missing(s,reason);
+        s.checking = false;
+        if (s.paint != null || s.reason) return;
+        if (document.hidden) return missing(s,'hidden');
+        if (streams.get(key) !== s || !stillCurrent() || !element.isConnected) {
+          s.target = null;
+          if (fromRender && !s.sawOffscreen) missing(s,'stale');
+          return;
+        }
+        if (!visible(element)) {
+          s.sawOffscreen = true;
+          return;
+        }
+        s.checking = true;
         requestAnimationFrame(()=>{
-          const next = valid();
-          if (next) return missing(s,next);
+          s.checking = false;
+          if (s.paint != null || s.reason) return;
+          if (document.hidden) return missing(s,'hidden');
+          if (streams.get(key) !== s || !stillCurrent() || !element.isConnected) {
+            s.target = null;
+            if (!s.sawOffscreen) missing(s,'stale');
+            return;
+          }
+          if (!visible(element)) {
+            s.sawOffscreen = true;
+            return;
+          }
           s.paint = performance.now();
+          releaseStream(s);
           if (s.owner) finish(s.owner);
         });
       });
+    }
+    function render(key,element,stillCurrent) {
+      const s = streams.get(key);
+      if (!s || s.paint != null || s.reason || !element || typeof stillCurrent !== 'function') return;
+      s.target = { element, stillCurrent, at: performance.now() };
+      checkStream(s,true);
+    }
+    function recheck() {
+      if (document.hidden) return;
+      for (const s of streams.values()) {
+        if (s.target && s.text != null && s.token && !s.checking && s.paint == null && !s.reason) {
+          checkStream(s,false);
+        }
+      }
     }
     function outcome(key,reason) {
       const r = pending.get(key);
@@ -480,16 +635,17 @@
     }
     function visibility() {
       if (document.hidden) {
-        for (const r of pending.values()) {
-          r.hidden = true;
-          if (r.stream) missing(r.stream,'hidden');
+        for (const s of streams.values()) {
+          if (s.text != null) missing(s,'hidden');
         }
+      } else {
+        recheck();
       }
     }
     function reconnect() {
       for (const r of pending.values()) r.reconnects = Math.min(99,r.reconnects+1);
     }
-    return {begin,receipt,delta,render,outcome,visibility,reconnect};
+    return {begin,receipt,delta,render,recheck,outcome,visibility,reconnect};
   }
 
   async function responseRequest(targetDeviceId,input) {
@@ -509,9 +665,25 @@
     S.noteResponseWarnings?.(result.warnings || 0);
     return result;
   }
+  function lastSubstantiveResponseRun(tid) {
+    const msgs = S.threadsCache?.[tid]?.messages;
+    if (!Array.isArray(msgs) || !msgs.length) return '';
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (!m || m.role === 'checkpoint' || m.kind === 'task-notification') continue;
+      return m.role === 'assistant' ? String(m.responseRun || '') : '';
+    }
+    return '';
+  }
+  S.lastSubstantiveResponseRun = lastSubstantiveResponseRun;
   S.responseRequest = responseRequest;
   S.responseReporter = createResponseReporter(responseRequest,document.querySelector('[data-product-build]')?.dataset.productBuild);
   document.addEventListener('visibilitychange',S.responseReporter.visibility);
+  document.addEventListener('animationend',S.responseReporter.recheck,{passive:true});
+  if (typeof window !== 'undefined' && window.visualViewport) {
+    window.visualViewport.addEventListener('resize',S.responseReporter.recheck,{passive:true});
+    window.visualViewport.addEventListener('scroll',S.responseReporter.recheck,{passive:true});
+  }
   let pairClaimInFlight = false;
   let pairCodeGenInFlight = false;
   let activeGeneratedPairCode = null;
@@ -3697,17 +3869,17 @@
           S.hydrateChatInlineImages?.(turnEl, pane);
         }
       }
-      if (nextText.trim()) {
-        const run = live.runKey;
-        try { S.responseReporter?.render(run,textWrap,()=>liveStreamsByThreadId.get(tid)?.runKey === run &&
-          streamEl.contains(textWrap) && S.threadsCache[tid]?.messages?.at(-1)?.responseRun === run); } catch {}
-      }
       if (wasNearBottom) {
         streamEl.scrollTop = streamEl.scrollHeight;
         S.markOffscreenStreamActivity?.(false, pane);
       } else {
         if (streamEl.scrollTop !== prevScrollTop) streamEl.scrollTop = prevScrollTop;
         S.markOffscreenStreamActivity?.(true, pane);
+      }
+      if (nextText.trim()) {
+        const run = live.runKey;
+        try { S.responseReporter?.render(run,textWrap,()=>streamEl.contains(textWrap) &&
+          (liveStreamsByThreadId.get(tid)?.runKey === run || lastSubstantiveResponseRun(tid) === run)); } catch {}
       }
       S.syncChatJumpToBottomUi?.(pane);
       // A live reply can open a new section heading: the outline rail rescans at most every 600 ms while it streams.
@@ -5386,6 +5558,53 @@
         });
         if (optimisticMsgs.length) {
           remoteMsgs.push(...optimisticMsgs);
+        }
+      }
+      // Preserve non-enumerable active turn identity across a fresh transcript merge only when
+      // the preceding user prompt, device, and prior assistant boundary prove it is the same turn.
+      if (existing && Array.isArray(existing.messages) && !remoteThread.isHistoricalWindow &&
+          (!remoteThread.deviceId || !existing.deviceId || remoteThread.deviceId === existing.deviceId)) {
+        const isSub = m => Boolean(m && m.role !== 'checkpoint' && m.kind !== 'task-notification');
+        const stripMeta = txt => String(txt || '')
+          .replace(/^(?:\[(?:Repo|File): [^\r\n]+\]\r?\n)+/i, '')
+          .replace(/\n*\[Attached Files saved on workstation\]:[\s\S]*$/i, '')
+          .replace(/\r?\n*\[Referenced Session Context\]:[\s\S]*$/i, '')
+          .replace(/\n*(?:📎\s*)?Attached:.*$/s, '')
+          .trim();
+        let prevIdx = existing.messages.length - 1;
+        while (prevIdx >= 0 && !isSub(existing.messages[prevIdx])) prevIdx--;
+        const prevLast = prevIdx >= 0 ? existing.messages[prevIdx] : null;
+        let nextIdx = remoteMsgs.length - 1;
+        while (nextIdx >= 0 && !isSub(remoteMsgs[nextIdx])) nextIdx--;
+        const nextLast = nextIdx >= 0 ? remoteMsgs[nextIdx] : null;
+        if (prevLast?.role === 'assistant' && prevLast.responseRun &&
+            nextLast?.role === 'assistant' && !nextLast.responseRun) {
+          let pUserIdx = prevIdx - 1;
+          while (pUserIdx >= 0 && existing.messages[pUserIdx]?.role !== 'user') pUserIdx--;
+          let priorAsstId = '';
+          for (let k = pUserIdx - 1; k >= 0; k--) {
+            if (existing.messages[k]?.role === 'assistant' && existing.messages[k].id) {
+              priorAsstId = String(existing.messages[k].id);
+              break;
+            }
+          }
+          let nUserIdx = nextIdx - 1;
+          while (nUserIdx >= 0 && remoteMsgs[nUserIdx]?.role !== 'user') nUserIdx--;
+          const pPrompt = pUserIdx >= 0 ? stripMeta(existing.messages[pUserIdx].text) : '';
+          const nPrompt = nUserIdx >= 0 ? stripMeta(remoteMsgs[nUserIdx].text) : '';
+          const prevTxt = String(prevLast.text || '').trim();
+          const nextTxt = String(nextLast.text || '').trim();
+          const samePrompt = Boolean(pPrompt && pPrompt === nPrompt && (!priorAsstId || String(nextLast.id || '') !== priorAsstId));
+          const compatibleText = Boolean(
+            nextLast.isStreaming || prevLast.isStreaming ||
+            (prevTxt && nextTxt && (nextTxt === prevTxt || nextTxt.startsWith(prevTxt) || prevTxt.startsWith(nextTxt)))
+          );
+          if (samePrompt && compatibleText) {
+            Object.defineProperty(nextLast, 'responseRun', { value: prevLast.responseRun, configurable: true });
+            if (prevLast.streamCmdId && !nextLast.streamCmdId) {
+              Object.defineProperty(nextLast, 'streamCmdId', { value: prevLast.streamCmdId, configurable: true });
+            }
+          }
         }
       }
       const fetchedAt = markFresh

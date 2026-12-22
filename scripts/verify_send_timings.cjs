@@ -260,6 +260,207 @@ console.log('PASS bounded browser timing, correct draft, privacy, Hub timing all
   }
   for (const job of jobs) job.f();
   assert.equal(JSON.stringify(batches.map(r=>r.reason||r.paint)),'[532,"stale","hidden",532]');
+  assert.ok(batches.every(r=>r.paintState===undefined));
   assert.ok(!/cmd-|answer|same/.test(JSON.stringify(batches)));
   console.log('PASS response turn reuse, one-use grant, hidden and stale renders, offline, reordered and mixed-version delivery');
 }
+
+// Contract v1 visibility states (offscreen vs unobserved), late mounting, delayed eligibility,
+// token-after-render, pre-text hidden blip, stale tokenless runKey reuse, duplicates, and OF-2 merge identity.
+(async () => {
+  const vm = require('node:vm');
+  const reporter = source.slice(source.indexOf('function createResponseReporter('), source.indexOf('  async function responseRequest('));
+  let clock = 100;
+  let hidden = false;
+  let isVisible = true;
+  const jobs = [], frames = [], batches = [];
+  const node = { isConnected: true, checkVisibility: () => true, contains: n => n === node };
+  const document = {
+    get hidden() { return hidden; },
+    elementFromPoint: () => (isVisible ? node : null),
+    createTreeWalker: () => ({ nextNode: () => ({ data: 'answer', parentElement: { closest: () => null } }) }),
+    createRange: () => ({ setStart() {}, setEnd() {}, getBoundingClientRect: () => ({ width: 40, height: 10, x: 1, y: 1 }) })
+  };
+  const make = vm.runInNewContext('(' + reporter.trim() + ')', {
+    document,
+    NodeFilter: { SHOW_TEXT: 4 },
+    performance: { now: () => clock },
+    requestAnimationFrame: f => frames.push(f),
+    setTimeout: (f, n) => { const j = { f, at: clock + n, off: false }; jobs.push(j); return j; },
+    clearTimeout: j => { if (j) j.off = true; }
+  });
+  const advance = async dt => {
+    clock += dt;
+    for (const j of jobs.splice(0)) {
+      if (j.off) continue;
+      if (j.at <= clock) j.f();
+      else jobs.push(j);
+    }
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+  const flushRaf = (dt = 16) => {
+    const fns = frames.splice(0);
+    clock += dt;
+    for (const fn of fns) fn();
+  };
+  const view = make(async (_pc, { items }) => batches.push(...items), '155.160.3', 400);
+  const tok = c => String(c).repeat(32);
+  const grant = c => String(c).repeat(32);
+
+  // 1. Unobserved: never mounted before 400ms deadline; late render after deadline produces no second sample.
+  view.begin('cmd-unobs', clock);
+  view.receipt('cmd-unobs', 'pc1', { cmdId: 'cmd-unobs', deviceId: 'pc1', timing: { token: tok('1') }, responseGrant: grant('a') });
+  await advance(50);
+  view.delta({ runKey: 'rk-unobs', deviceId: 'pc1' }, tok('1'), true, true, true);
+  await advance(410);
+  isVisible = true;
+  view.render('rk-unobs', node, () => true);
+  flushRaf(); flushRaf();
+  await advance(300);
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].reason, 'offscreen');
+  assert.equal(batches[0].paintState, 'unobserved');
+  assert.equal(batches[0].paint, undefined);
+
+  // 2. Confirmed real offscreen: mounted and checked while non-visible through deadline.
+  isVisible = false;
+  view.begin('cmd-off', clock);
+  view.receipt('cmd-off', 'pc1', { cmdId: 'cmd-off', deviceId: 'pc1', timing: { token: tok('2') }, responseGrant: grant('b') });
+  await advance(40);
+  view.delta({ runKey: 'rk-off', deviceId: 'pc1' }, tok('2'), true, true, false);
+  view.render('rk-off', node, () => true);
+  flushRaf();
+  await advance(420);
+  await advance(300);
+  assert.equal(batches.length, 2);
+  assert.equal(batches[1].reason, 'offscreen');
+  assert.equal(batches[1].paintState, 'offscreen');
+
+  // 3. Late mounting within bounded window: arrival at +40ms, mounted at +200ms -> paint reflects mount, not arrival.
+  isVisible = true;
+  const tLate0 = clock;
+  view.begin('cmd-late-mount', tLate0);
+  view.receipt('cmd-late-mount', 'pc1', { cmdId: 'cmd-late-mount', deviceId: 'pc1', timing: { token: tok('3') }, responseGrant: grant('c') });
+  await advance(40);
+  view.delta({ runKey: 'rk-late-mount', deviceId: 'pc1' }, tok('3'), true, true, false);
+  await advance(160);
+  view.render('rk-late-mount', node, () => true);
+  flushRaf(16); flushRaf(16);
+  await advance(500);
+  assert.equal(batches.length, 3);
+  assert.equal(batches[2].firstText, 40);
+  assert.equal(batches[2].paint, 232);
+  assert.equal(batches[2].reason, undefined);
+  assert.equal(batches[2].paintState, undefined);
+
+  // 4. Delayed eligibility while mounted (e.g. scrolled up / fadeIn at +30ms, scrolled into view at +190ms).
+  isVisible = false;
+  const tDelay0 = clock;
+  view.begin('cmd-delay-vis', tDelay0);
+  view.receipt('cmd-delay-vis', 'pc1', { cmdId: 'cmd-delay-vis', deviceId: 'pc1', timing: { token: tok('4') }, responseGrant: grant('d') });
+  await advance(30);
+  view.delta({ runKey: 'rk-delay-vis', deviceId: 'pc1' }, tok('4'), true, true, false);
+  view.render('rk-delay-vis', node, () => true);
+  flushRaf(16);
+  await advance(144); // +190ms total (< 430ms deadline)
+  isVisible = true;
+  view.recheck();
+  flushRaf(16); flushRaf(16);
+  await advance(500);
+  assert.equal(batches.length, 4);
+  assert.equal(batches[3].paint, 222);
+  assert.equal(batches[3].paintState, undefined);
+
+  // 5. Pre-text hidden blip returning foreground before firstText + token arriving after render + reused runKey after tokenless stream.
+  view.begin('cmd-stale-orphan', clock);
+  await advance(20);
+  view.delta({ runKey: 'rk-shared', deviceId: 'pc1' }, undefined, true, false, false);
+  await advance(80);
+  const tReuse0 = clock;
+  view.begin('cmd-reuse-clean', tReuse0);
+  view.receipt('cmd-reuse-clean', 'pc1', { cmdId: 'cmd-reuse-clean', deviceId: 'pc1', timing: { token: tok('5') }, responseGrant: grant('e') });
+  // Duplicate receipt & duplicate token ignored:
+  view.receipt('cmd-reuse-clean', 'pc1', { cmdId: 'cmd-reuse-clean', deviceId: 'pc1', timing: { token: tok('5') }, responseGrant: grant('f') });
+  await advance(30);
+  view.delta({ runKey: 'rk-shared', deviceId: 'pc1' }, undefined, true, false, false);
+  hidden = true; view.visibility();
+  hidden = false; view.visibility();
+  await advance(50);
+  // Text arrives before token, render runs, then token arrives on follow-up frame:
+  view.delta({ runKey: 'rk-shared', deviceId: 'pc1' }, undefined, true, true, false);
+  view.render('rk-shared', node, () => true);
+  await advance(20);
+  view.delta({ runKey: 'rk-shared', deviceId: 'pc1' }, tok('5'), true, true, true);
+  flushRaf(16); flushRaf(16);
+  await advance(300);
+  assert.equal(batches.length, 5);
+  assert.equal(batches[4].paint, 132);
+  assert.equal(batches[4].reason, undefined);
+  assert.equal(batches[4].paintState, undefined);
+
+  // 6. OF-2 mergeRemoteThreads preserves non-enumerable responseRun only for verified matching turn, never guessing.
+  const mergeStart = source.indexOf('  function mergeRemoteThreads(');
+  const mergeEnd = source.indexOf('  // Grouping starts', mergeStart);
+  const lsrStart = source.indexOf('  function lastSubstantiveResponseRun(');
+  const lsrEnd = source.indexOf('  S.lastSubstantiveResponseRun =', lsrStart);
+  const streamMsg = { id: 'stream-rk1', role: 'assistant', text: 'Answer text', isStreaming: true };
+  Object.defineProperty(streamMsg, 'responseRun', { value: 'rk-merge-1', configurable: true });
+  const mBox = {
+    S: {
+      isDoorProvider: () => true,
+      setBoundedMap() {},
+      appState: { rows: [] },
+      threadsCache: {
+        t1: {
+          id: 't1', provider: 'claude', deviceId: 'pc1',
+          messages: [
+            { id: 'u0', role: 'user', text: 'Repeat prompt' },
+            { id: 'a0', role: 'assistant', text: 'Answer text' },
+            { id: 'opt-1', role: 'user', text: 'Repeat prompt\n\nAttached: a.txt', optimistic: true, optimisticAt: Date.now() },
+            streamMsg
+          ]
+        }
+      }
+    },
+    remoteThreadEndsStream: () => true,
+    storedThreadCopyIsTaken: () => true,
+    liveStreamsByThreadId: new Map(),
+    lastLiveThreadCopyAtById: new Map(),
+    pendingThreadRequests: new Map(),
+    Date, Object, Array, Number, String, Boolean, Math
+  };
+  vm.runInNewContext(
+    source.slice(lsrStart, lsrEnd) + '\n' + source.slice(mergeStart, mergeEnd) +
+    '\nthis.merge = mergeRemoteThreads; this.lastRun = lastSubstantiveResponseRun;',
+    mBox
+  );
+  // Stale snapshot containing only prior turn a0 with identical prompt must NOT steal rk-merge-1:
+  mBox.merge({
+    t1: {
+      id: 't1', provider: 'claude', deviceId: 'pc1',
+      messages: [
+        { id: 'u0', role: 'user', text: 'Repeat prompt' },
+        { id: 'a0', role: 'assistant', text: 'Answer text' }
+      ]
+    }
+  }, { markFresh: true });
+  assert.equal(mBox.lastRun('t1'), '', 'prior turn a0 must not inherit newer turn responseRun');
+
+  // Re-seed active stream turn and merge fresh persisted turn a1 for that exact prompt:
+  mBox.S.threadsCache.t1.messages.push(streamMsg);
+  mBox.merge({
+    t1: {
+      id: 't1', provider: 'claude', deviceId: 'pc1',
+      messages: [
+        { id: 'u0', role: 'user', text: 'Repeat prompt' },
+        { id: 'a0', role: 'assistant', text: 'Answer text' },
+        { id: 'u1', role: 'user', text: '[Repo: theo (bhfirms/theo)]\nRepeat prompt\n\n[Attached Files saved on workstation]:\n- a.txt: `C:/x`' },
+        { id: 'a1', role: 'assistant', text: 'Answer text complete.' }
+      ]
+    }
+  }, { markFresh: true });
+  assert.equal(mBox.lastRun('t1'), 'rk-merge-1', 'verified persisted turn preserves responseRun');
+  assert.equal(JSON.stringify(mBox.S.threadsCache.t1).includes('rk-merge-1'), false, 'responseRun stays non-enumerable');
+  console.log('PASS paintState contract, late mount vs unobserved, delayed eligibility, sticky identity and OF-2 merge guard');
+})();
