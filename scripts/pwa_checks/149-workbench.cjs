@@ -723,7 +723,8 @@ module.exports = {
       });
       await wait('typeof releaseStop149 === "function"', 'mock stop in flight');
       await evalJs('releaseStop149()');
-      await wait('q149("#toast-stack")?.innerText.trim()', 'stop result');
+      // The Stop all pressed meanwhile says a stop is already on its way; wait for the answer to the stop itself.
+      await wait('/refused|failed|could not|unable|not confirmed|couldn.t/i.test(q149("#toast-stack")?.innerText || "")', 'stop result');
       assert.strictEqual(await evalJs('confirmations149.length'), 1, '#149 no second confirmation during the same stop');
       const result = await page(() => ({
         toast: q149('#toast-stack')?.innerText || '',
@@ -760,6 +761,71 @@ module.exports = {
       assert.match(prompts[0], /2 running tasks across 2 conversations/);
       assert.deepStrictEqual(await evalJs('batch149.slice().sort()'), rows.slice(0, 2).map(r => ['cancelAllBgTasks', r.id]),
         '#149 each conversation in the confirmed scope gets a single command');
+    }
+
+    // Only the PC's own answer for this stop counts. Any other result leaves the task running, reachable and never
+    // called stopped, and a task that starts while a Stop all is on its way keeps its Stop.
+    async function stopOutcomes() {
+      const reachable = 'all149(\'[data-bg-act="stop-task"]\').filter(b => !b.closest("#chat-live-bgtasks") && !b.disabled).map(b => b.dataset.taskId).sort()';
+      const openTasks = async why => {
+        await boot(390, 844, 'multiple');
+        await click('#btn-chat-more', true);
+        await click('#phone-tasks', true);
+        await wait(reachable + '.length === 2', why);
+      };
+      await openTasks('tasks for each result');
+      const press = (res, taskId) => page(async (res, taskId) => {
+        q149('#toast-stack').replaceChildren();
+        window.confirm = msg => { confirmations149.push(msg); return true; };
+        window.__THEO_TEST_QUARANTINE_RES = async () => res;
+        all149('[data-bg-act="stop-task"][data-task-id="' + taskId + '"]').find(b => !b.closest('#chat-live-bgtasks')).click();
+        for (let i = 0; i < 80 && !q149('#toast-stack').innerText.trim(); i++) await new Promise(r => setTimeout(r, 50));
+        return q149('#toast-stack').innerText.trim();
+      }, res, taskId);
+      const unconfirmed = {
+        refused: { ok: false, noRetry: true, error: 'Fixture refused this stop' },
+        timeout: { ok: false, mode: 'ws_timeout', timedOut: true, error: 'Live edit timed out' },
+        noLiveLink: { ok: false, mode: 'no_live_link' },
+        duplicate: { ok: true, duplicate: true },
+        cloudQueue: { ok: true, mode: 'cloud' },
+        outbox: { ok: true, mode: 'queued' },
+        skippedLiveOnly: { ok: true, mode: 'edge_ws', out: { ok: true, skipped: 'live_only' } },
+        bareAcknowledgement: { ok: true, mode: 'local_ws', out: { ok: true } },
+        notStopped: { ok: true, mode: 'local', out: { ok: true, subAction: 'cancelBgTask', stopped: false } }
+      };
+      for (const [name, res] of Object.entries(unconfirmed)) {
+        const toast = await press(res, 'other149');
+        console.log('#149 stop result', name, JSON.stringify(toast));
+        assert.ok(toast && !/^\s*Stopped\b/im.test(toast), '#149 a ' + name + ' result is never called a stop: ' + toast);
+        assert.deepStrictEqual(await evalJs(reachable), ['live149', 'other149'], '#149 a ' + name + ' result leaves the task running and reachable');
+      }
+      const done = await press({ ok: true, mode: 'edge_ws', out: { ok: true, subAction: 'cancelBgTask', sessionId: id, taskId: 'other149' } }, 'other149');
+      assert.match(done, /^Stopped "Check index"/m, '#149 the PC answering for this stop is the stop: ' + done);
+      await wait(reachable + '.join() === "live149"', 'only the stopped task leaves');
+
+      await openTasks('tasks before Stop all');
+      await page(() => {
+        q149('#toast-stack').replaceChildren();
+        window.confirm = msg => { confirmations149.push(msg); return true; };
+        window.__THEO_TEST_QUARANTINE_RES = cmd => {
+          window.stopAll149 = [cmd.subAction, cmd.liveOnly];
+          return new Promise(resolve => { window.answer149 = resolve; });
+        };
+        q149('#btn-stop-all-bgtasks').click();
+      });
+      await wait('typeof answer149 === "function"', 'Stop all on its way');
+      const fresh = { id: 'new149', state: 'running', kind: 'bash', summary: 'Deploy site', startedAt: Date.now() };
+      srv.mockStatePayload.rows[0].bgTasks.push(fresh);
+      await page((fresh, sid) => {
+        const ws = window.__theoTestWs;
+        ws.getState().rows.find(r => r.id === sid).bgTasks.push(fresh);
+        ws.renderAll();
+        answer149({ ok: true, mode: 'edge_ws', out: { ok: true, subAction: 'cancelAllBgTasks', sessionId: sid } });
+      }, fresh, id);
+      await wait('q149("#toast-stack").innerText.trim()', 'Stop all answered');
+      assert.match(await text('#toast-stack'), /^Stopped the running tasks/m);
+      assert.deepStrictEqual(await evalJs('stopAll149'), ['cancelAllBgTasks', true], '#149 a phone Stop all goes live only');
+      await wait(reachable + '.join() === "new149"', 'a task started during Stop all keeps its Stop');
     }
 
     async function phoneNoTasks() {
@@ -845,7 +911,7 @@ module.exports = {
     }
     try {
       const errors = [];
-      for (const test of [sessions, themes, largeText, menus, navigation, reading, readingHolds, previews, git, taskList, phoneFiles, phoneNoTasks, phoneTasks, refusedTaskStop, concurrentStops, accountsAndComputers, toolMatrix]) {
+      for (const test of [sessions, themes, largeText, menus, navigation, reading, readingHolds, previews, git, taskList, phoneFiles, phoneNoTasks, phoneTasks, refusedTaskStop, concurrentStops, stopOutcomes, accountsAndComputers, toolMatrix]) {
         try {
           await test();
           assert.deepStrictEqual(await evalJs('actions149'), [], '#149 fixture actions');
