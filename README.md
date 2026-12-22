@@ -19,7 +19,7 @@ Start a session as usual. The draft shows the cleaned request immediately. A con
 
 Rename a session to keep your own title. Use **Resume automatic naming** in the session menu to let THEO name it again. Use **Compact** above the desktop list or the phone filters to hide activity. In History, choose **Review titles** to preview shorter names for up to 20 sessions on one PC. Review the proposals, select the sessions to change and apply them. Undo skips sessions that changed in the meantime.
 
-The second line uses session status and recent activity. Activity descriptions expire after 45 seconds without fresh evidence and clear on disconnect. Compact mode hides the extra line. Older Hubs still support ordinary renaming. Existing sessions keep their names until you choose to change them.
+The second line uses session status and recent activity. Activity descriptions expire after 45 seconds without fresh evidence and clear on disconnect. Desktop rows shrink to one line when activity clears. Compact mode always hides the extra line. Older Hubs still support ordinary renaming. Existing sessions keep their names until you choose to change them.
 
 ## Session release badges
 

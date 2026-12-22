@@ -30298,34 +30298,42 @@ html[data-theme="light"].phone-home #sessions-full-list .sess-bgtask-pill.is-sil
 }
 [data-bg-act^="stop"][aria-busy="true"] { opacity:.6; cursor:progress; }
 
-/* Keep the first line available for the title. Rows with interactive badges
-   keep their existing reserved slots, so hover actions never move a badge. */
-html:not(.compact-session-rows) #ide-sidebar-tree .ide-tree-row.has-modern-title:not(.is-compact-row) {
+/* Keep the title, badges and account on a single line. Activity has
+   its own space only while there is something to show. */
+#ide-sidebar-tree .ide-tree-row.has-modern-title:not(.is-compact-row) {
   position: relative;
-  flex-wrap: wrap;
-  align-content: center;
-  row-gap: 1px;
-  height: 42px;
-  min-height: 42px;
-  padding-block: 3px;
+  min-height: 28px;
   box-sizing: border-box;
 }
 
-html:not(.compact-session-rows) #ide-sidebar-tree .ide-tree-row.has-modern-title:not(.has-end-pill) > .ide-tree-age {
-  position: absolute;
-  inset-inline-end: 8px;
-  bottom: 3px;
-  line-height: 14px;
+#ide-sidebar-tree .ide-tree-row.has-modern-title.has-end-pill {
+  gap: 4px;
+}
+
+#ide-sidebar-tree .ide-tree-row.has-modern-title.has-end-pill .ide-account-end {
+  width: 90px;
+}
+
+html:not(.compact-session-rows) #ide-sidebar-tree .ide-tree-row.has-modern-title:not(.is-compact-row):has(> .ide-tree-sub:not(:empty)) {
+  min-height: 42px;
+  padding-block: 3px 18px;
+}
+
+.ide-tree-row.has-end-pill:has(> .ide-tree-sub:not(:empty)) > .ide-tree-age {
+  top: 13px;
+}
+
+.ide-tree-sub:empty {
+  display: none;
 }
 
 .ide-tree-sub {
-  flex: 0 0 100%;
-  width: 100%;
-  max-width: 100%;
+  position: absolute;
+  inset-inline: 7px;
+  bottom: 3px;
   height: 14px;
   line-height: 14px;
   padding-inline-start: 24px;
-  padding-inline-end: 42px;
   box-sizing: border-box;
   font-size: var(--fs-xs);
   color: var(--text-muted);

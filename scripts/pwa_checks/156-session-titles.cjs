@@ -123,6 +123,8 @@ module.exports = {
         {
           id: 'mod-155-2',
           title: 'Fix Sidebar Scroll Lag',
+          accountMark: {label: 'example98', exact: true},
+          releaseMark: {cls: 'rel-live', text: 'Live', glyph: 'check'},
           titleSource: 'generated',
           titleLocked: true,
           titleRev: 3,
@@ -242,6 +244,7 @@ module.exports = {
         },
         ...Array.from({ length: 18 }, (_, i) => ({
           id: `mod-155-fill-${i}`,
+          parentId: i === 0 ? 'mod-155-2' : '',
           title: `Configure Staging Server ${i + 1}`,
           titleSource: 'generated',
           titleLocked: false,
@@ -413,6 +416,21 @@ module.exports = {
       await send('Page.navigate', { url: `${baseUrl}/?nosse=1&allowprobe=1` });
       await wait(`Boolean(document.querySelector('.ide-tree-row[data-ide-open-session="mod-155-1"].has-modern-title'))`, 'modern desktop boot');
 
+      // The account and time used to wrap onto an empty second line on linked rows.
+      const idleLayout = await evalJs(`(() => {
+        const row = document.querySelector('.ide-tree-row[data-ide-open-session="mod-155-2"]');
+        const saved = row.style.width;
+        try {
+          row.style.width = '278px';
+          const parts = ['.ide-sub-toggle', '.ide-tree-title', '.rel-live', '.acct-pill', '.ide-tree-age']
+            .map(sel => row.querySelector(sel).getBoundingClientRect());
+          const mid = row.getBoundingClientRect().top + row.offsetHeight / 2;
+          return {singleLine: parts.every(r => r.width > 0 && Math.abs(r.top + r.height / 2 - mid) < 2),
+            height: row.offsetHeight, fits: row.scrollWidth <= row.clientWidth + 1};
+        } finally { row.style.width = saved; }
+      })()`);
+      assert.deepStrictEqual(idleLayout, {singleLine:true, height:28, fits:true}, '#156 linked session stays on one line with Live, account and age');
+
       // Install isolated command mock for rename / titleResume / titlePreview / titleApply / titleUndo.
       await evalJs(`(() => {
         window.__t155Sent = [];
@@ -542,7 +560,7 @@ module.exports = {
       assert.strictEqual(desktopAudit.cmdLeaked, false, '#156 zero secret leak in Command Palette');
       assert.strictEqual(desktopAudit.cmdStaleRunning, false, '#156 expired >45s row does not resurrect Running in Command Palette');
       assert.strictEqual(desktopAudit.h1Working, 42, '#156 reserved 42px height on working modern row');
-      assert.strictEqual(desktopAudit.h2Idle, 42, '#156 reserved 42px height on idle modern row');
+      assert.strictEqual(desktopAudit.h2Idle, 28, '#156 idle desktop row uses one line');
       assert.strictEqual(desktopAudit.r2HasLock, true, '#156 locked row displays lock glyph');
       assert.strictEqual(desktopAudit.secTitle, 'Fix login failure', '#156 secret stripped from prompt title');
       assert.strictEqual(desktopAudit.staleAct, '', '#156 activity > 45s old expires cleanly');
@@ -569,7 +587,10 @@ module.exports = {
         window.__theoTestWs.renderSidebar();
       })()`);
       assert.strictEqual(await evalJs(readActivity), 'Reading files');
+      const activityHeight = `document.querySelector('${activitySelector}').parentElement.offsetHeight`;
+      assert.strictEqual(await evalJs(activityHeight), 42, '#156 fresh activity expands row');
       await wait(`${readActivity} === ''`, 'earliest activity expiry', 65);
+      assert.strictEqual(await evalJs(activityHeight), 28, '#156 expired activity releases its space');
 
       // 3. Live tool category events, untrusted focusText rejection, terminal & disconnect clearing.
       const streamAudit = await evalJs(`(() => {
@@ -606,7 +627,7 @@ module.exports = {
       assert.strictEqual(streamAudit.afterTool, 'Reading files', '#156 live activeTool maps to allowlisted category');
       assert.strictEqual(streamAudit.afterOffline, '', '#156 host disconnect clears live activity immediately');
       assert.strictEqual(streamAudit.afterDone, '', '#156 terminal completed frame clears activity');
-      assert.strictEqual(streamAudit.heightAfterDone, 42, '#156 row height stays 42px after activity ends');
+      assert.strictEqual(streamAudit.heightAfterDone, 28, '#156 row returns to one line after activity ends');
       assert.strictEqual(streamAudit.leaked, false, '#156 untrusted focusText never leaks');
 
       // 4. Scroll, focus, ordering & selection stability across background title update + Compact mode toggle.
