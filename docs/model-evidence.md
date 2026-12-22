@@ -4,6 +4,14 @@ In **Model guide → Model performance**, choose a host and filter by project an
 
 Expand **Early recommendations** to see each model's score, effort and number of independent assignments. A score of 50 on the benchmark scale means an even head-to-head result against the other candidates. Test pass rates appear separately.
 
+## Which model can run this task?
+
+**Best model** is the highest-ranked choice for the task after applying workload restrictions, required tools, context and supported effort. **Best available** uses the same order and the selected host's current account checks. A quota change can affect availability without changing the quality comparison. A missing or outdated host check leaves availability unverified. An older host can still show the published comparison.
+
+For example, a Quick task can show a different available model when the top choice has exhausted its quota. Check the reason and host before launching. If a checked plan needs a different route, update the assignment and check the plan again. Opening a comparison never switches your account or sends a draft.
+
+The hourly report contains aggregate evidence. The authenticated host supplies live availability. Keep prompts, account details and local project outcomes out of the shared report.
+
 ## Choosing a comparison
 
 In **Model guide / Benchmarks**, the Task menu groups three kinds of questions.
@@ -20,7 +28,7 @@ The host totals above Model results cover all projects. Check History coverage f
 
 In Benchmarks, compare percentages within one publisher's row. The [Anthropic release](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6) used XHigh for Opus and Sonnet on FrontierCode Main. Displayed effort is a recommendation for THEO, not the setting of every test.
 
-For Opus 5.6, THEO keeps XHigh as the planning preference. When tuning, try medium for routine work, high for multi-step tasks and XHigh for complex debugging. Ask for specific tests and check the evidence. [Effort affects tool use](https://platform.claude.com/docs/en/build-with-claude/effort) without guaranteeing a check. Before planning LLM training use `theo_model_choice.py --workload llm-training`. The general guide does not inspect prompts. Anthropic [limits pretraining research](https://www.anthropic.com/news/expanding-safeguards-ai-research). Ordinary ML and inference are separate use cases.
+THEO prefers XHigh for Opus, for models below the provider frontier and when the tier is uncertain. Other verified frontier models use task-specific effort. Check the displayed fallback when a route has fewer levels or fixed effort. Explicit settings and required job rules still apply. Ask for specific tests and check the evidence. [Effort affects tool use](https://platform.claude.com/docs/en/build-with-claude/effort) without guaranteeing a check. Before planning LLM training use `theo_model_choice.py --workload llm-training`. The general guide does not inspect prompts. Anthropic [limits pretraining research](https://www.anthropic.com/news/expanding-safeguards-ai-research). Ordinary ML and inference are separate use cases.
 
 ## How much do sessions count?
 

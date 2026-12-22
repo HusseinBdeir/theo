@@ -3954,6 +3954,25 @@ async function runExperienceGate(opts = {}) {
       );
     }
 
+    // Run the same decision assertions as the PWA suite on both form factors.
+    // Reload the fixture to keep the planted regressions out of this check.
+    for (const width of [375, 1440]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride',
+        {width, height:830, deviceScaleFactor:2, mobile:width === 375}, sessionId);
+      await seedAndLoadPage(cdp, sessionId, baseUrl, {
+        cachePayload: fixture.cachePayload,
+        prefs: {theme:'dark', sound:false, activeTab:'chat', selectedThreadId:'__home__',
+          composerMode:'reply', openEditorTabs:[...fixture.openTabs], collapsedQuotaCards:{}}
+      });
+      await require('./pwa_checks/141-model-guide.cjs').run({assert, async evalJs(expression) {
+        const out = await cdp.send('Runtime.evaluate', {
+          expression, awaitPromise:true, returnByValue:true
+        }, sessionId);
+        if (out.exceptionDetails) throw Error(out.exceptionDetails.exception?.description || 'Model guide check failed');
+        return out.result.value;
+      }});
+    }
+
     // Pure-Node unpackTarToDir PAX + path-traversal negative self-check
     {
       const mkTarEntry = (name, typeFlag, content = Buffer.alloc(0)) => {
