@@ -1923,8 +1923,8 @@ test('Contract v1 linked session questions', async (t) => {
     // (b) Unlinked answer-only linked chat: unlinking leaves it as a root with linkedChatV1:true, linkedMode:'chat'; Link Picker does not tag it "Checked plan" and New Linked Session opens an ordinary link!
     await js(`((cid) => {
       const r = window.__synthHub.rows.find((x) => x.id === cid);
-      delete r.parentId;
-      delete r.parentUpdatedAt;
+      r.parentId = '';
+      r.parentUpdatedAt = Date.now() + 1000;
       window.__pushHubState();
     })(${JSON.stringify(childPlanChatId)})`);
     await js('window.__theoTestWs.openNewLinkedSession("plain-root", "claude")');
@@ -1989,13 +1989,18 @@ test('Contract v1 linked session questions', async (t) => {
       await js('document.querySelector("#composer-linked-mode .composer-linked-copy")?.textContent || ""'),
       'This linked chat is in History. Move it to recent before asking follow-up questions.'
     );
-    // Restore to recent -> History warning clears immediately!
+    // Restore the session, reload and confirm the archived warning has cleared.
     await js(`((cid) => {
       const r = window.__synthHub.rows.find((x) => x.id === cid);
       r.archived = false;
+      r.restoredAt = Date.now();
+      window.__synthHub.threads[cid].archived = false;
       window.__pushHubState();
       document.querySelector('#ide-sidebar-filters [data-side-filter="all"]')?.click();
     })(${JSON.stringify(createdChatId)})`);
+    await reload();
+    await js(`document.querySelector('#ide-sidebar-tree .ide-tree-row[data-ide-open-session="${createdChatId}"]')?.click()`);
+    await wait(`window.__theoTestWs.getModelRecommenderApi().getPrefs().selectedThreadId === ${JSON.stringify(createdChatId)}`, 'restored linked chat is viewable');
     await wait('!document.getElementById("composer-linked-mode").dataset.tone',
       'restoring linked chat from History clears warning');
     await setComposerText('');
@@ -2553,7 +2558,17 @@ test('Contract v1 linked session questions', async (t) => {
     assert.ok(['checking', 'uncertain'].includes(bareDoneState.state), `Expected checking/uncertain, got ${bareDoneState.state}`);
     assert.equal(bareDoneState.sentCount, bareDoneBeforeReload.sentCount, 'Bare {ok:false} done receipt after reload must never retry');
 
-    // 6. V Finding 1 wire WebSocket v1 multi-PC regression:
+    assert.deepEqual(await js('window.__hubFailures'), []);
+    } finally {
+      await page.close().catch(() => {});
+    }
+  });
+
+  await t.test('websocket delivery stays on the plan PC across a conflicting filter and reload', async () => {
+    const { js, wait, reload, setComposerText, submitComposer, page } =
+      await openSynthAppPage(browser.cdp, {phone:false,width:1366,height:768,realWsTransport:true});
+    try {
+    // Exercise a competing device preference in a fresh browser context.
     // With extraDevices:[{id:'pc-other-v1', online:true}], composerTargetDevice='pc-other-v1', and selectedDeviceFilter='pc-other-v1' (plus auto/all check),
     // cloudSend.targetDeviceId and pendingNewSessionBind.targetDeviceId stay pinned to 'pc-synth-v1', v1 'received' receipts from 'pc-synth-v1' are accepted -> settled, and post-reload deliveryStatus targets 'pc-synth-v1' (never 'pc-other-v1')!
     await js(`(async () => {
@@ -2577,6 +2592,8 @@ test('Contract v1 linked session questions', async (t) => {
       window.__theoTestWs.renderAll();
       window.__synthHub.holdNextDelivery = true;
     })()`);
+    assert.equal(await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().composerMode'), 'new-claude',
+      'A competing PC filter must not change the provider for a linked question');
     await setComposerText('Is this live?');
     await submitComposer();
     await wait('Object.keys(window.__theoTestWs.getThreadsCache()).some(k => k.startsWith("draft-new-"))',

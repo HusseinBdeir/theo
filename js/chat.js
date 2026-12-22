@@ -23724,7 +23724,18 @@
     slashPopoverItems: { get: () => slashPopoverItems, set: (v) => { slashPopoverItems = v; }, enumerable: true, configurable: true }
   });
   // The automated browser check reads which session the box belongs to and changes the selection without a render.
-  if (S.isHeadlessBrowser || (typeof window !== 'undefined' && window.__THEO_ALLOW_PROBE_MOCK_FETCH)) {
+  function pendingBindingsForTest() {
+    return Array.from(S.pendingNewSessionBinds?.values?.() || [], (b) => ({
+      draftThreadId: b.draftThreadId,
+      cmdId: b.cmdId,
+      targetDeviceId: b.targetDeviceId || ''
+    }));
+  }
+  // The isolated WebSocket test exercises transport without the headless send quarantine.
+  if (!S.isHeadlessBrowser && typeof window !== 'undefined' && window.__THEO_ALLOW_PROBE_MOCK_FETCH) {
+    window.__theoDelivery = { pending: pendingBindingsForTest };
+  }
+  if (S.isHeadlessBrowser) {
     try {
       window.__theoComposerDrafts = {
         boundKey: () => composerDraftBoundKey,
@@ -23767,12 +23778,7 @@
           } : null;
         },
         threadOf: (cmdId) => deliveryThreadOf(cmdId),
-        pending: () =>
-          Array.from(S.pendingNewSessionBinds?.values?.() || [], (b) => ({
-            draftThreadId: b.draftThreadId,
-            cmdId: b.cmdId,
-            targetDeviceId: b.targetDeviceId || ''
-          })),
+        pending: pendingBindingsForTest,
         timings: () => deliveryTimings.snapshot(),
         sendTimings: () => (S.sendTimings?.snapshot ? S.sendTimings.snapshot() : []),
         traces: () => (S.sendTimings?.traces ? S.sendTimings.traces() : []),

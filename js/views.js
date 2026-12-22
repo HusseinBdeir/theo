@@ -5965,9 +5965,13 @@
     }
     // Only downgrade explicit new-session mode if live provider telemetry has hydrated (#29)
     if (S.hasProvidersHydrated && !S.hasExplicitBootUrlNav) {
-      if (S.prefs.composerMode === 'new-claude' && !hasClaude) {
+      // The session filter can show a different PC from the one that owns this chat.
+      // Keep the chosen provider through a refresh. The owning PC checks availability on send.
+      const linkedChat = S.prefs.selectedThreadId === '__new__' &&
+        S.prefs.newSessionParentId && S.prefs.newSessionLinkedMode === 'chat';
+      if (!linkedChat && S.prefs.composerMode === 'new-claude' && !hasClaude) {
         S.prefs.composerMode = hasAgy ? 'new-antigravity' : 'reply';
-      } else if (S.prefs.composerMode === 'new-antigravity' && !hasAgy) {
+      } else if (!linkedChat && S.prefs.composerMode === 'new-antigravity' && !hasAgy) {
         S.prefs.composerMode = hasClaude ? 'new-claude' : 'reply';
       } else if (S.prefs.composerMode === 'new-codex' && !hasCodex && codexStartWasOffered) {
         // A Codex draft whose PC went away keeps its tab and its text: it is never turned into another provider's
