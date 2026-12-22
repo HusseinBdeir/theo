@@ -413,7 +413,11 @@
       const since = value => value == null ? undefined : Math.round(value-r.start);
       const item = {v:1,build,token:r.token,grant:r.grant,receipt:since(r.receipt),
         reconnects:r.reconnects,activity:since(s.activity),firstText:since(s.text)};
-      if (s.reason) {
+      // A queued first-text frame may not run until the tab resumes.
+      // Time spent in the background cannot establish a foreground delay.
+      if (r.hidden && s.text != null) {
+        item.reason = 'hidden';
+      } else if (s.reason) {
         item.reason = s.reason;
         if (s.reason === 'offscreen') item.paintState = s.paintState === 'offscreen' ? 'offscreen' : 'unobserved';
       } else {
@@ -439,10 +443,12 @@
       s.timer = null;
       if (s.reason || s.paint != null) return;
       if (document.hidden) return missing(s,'hidden');
-      if (!s.sawOffscreen && s.target) {
+      if (s.target) {
         const { element, stillCurrent } = s.target;
         if (streams.get(s.key) !== s || !stillCurrent() || !element.isConnected) return missing(s,'stale');
-        if (!visible(element)) s.sawOffscreen = true;
+        // A newly revealed target still needs two frames. Without those
+        // frames it is neither a measured paint nor confirmed offscreen.
+        s.sawOffscreen = !visible(element);
       }
       missing(s,'offscreen',s.sawOffscreen ? 'offscreen' : 'unobserved');
     }
@@ -461,7 +467,7 @@
     function begin(key,start) {
       const base = typeof start === 'number' && Number.isFinite(start) ? start : performance.now();
       sweep(base);
-      bounded(pending,key,{key,start:base,reconnects:0});
+      bounded(pending,key,{key,start:base,reconnects:0,hidden:Boolean(document.hidden)});
     }
     function receipt(key,device,reply) {
       sweep(performance.now());
@@ -644,6 +650,9 @@
     }
     function visibility() {
       if (document.hidden) {
+        for (const r of pending.values()) {
+          if (r.stream?.paint == null) r.hidden = true;
+        }
         for (const s of streams.values()) {
           if (s.text != null) missing(s,'hidden');
         }
@@ -689,6 +698,7 @@
   S.responseReporter = createResponseReporter(responseRequest,document.querySelector('[data-product-build]')?.dataset.productBuild);
   document.addEventListener('visibilitychange',S.responseReporter.visibility);
   document.addEventListener('animationend',S.responseReporter.recheck,{passive:true});
+  document.addEventListener('transitionend',S.responseReporter.recheck,{passive:true});
   if (typeof window !== 'undefined' && window.visualViewport) {
     window.visualViewport.addEventListener('resize',S.responseReporter.recheck,{passive:true});
     window.visualViewport.addEventListener('scroll',S.responseReporter.recheck,{passive:true});
@@ -5614,7 +5624,12 @@
           const sameBoundary = priorAsstId && priorReply?.role === 'assistant' &&
             priorReply.id === priorAsstId && nextLast.id && nextLast.id !== priorAsstId &&
             prevUser?.optimistic && !nextUser?.optimistic;
-          const samePrompt = Boolean(pPrompt && pPrompt === nPrompt && (sameUser || sameBoundary) &&
+          // On the first bound turn the host replaces the local user ID.
+          // Neither side may contain any earlier substantive history.
+          const firstTurn = pUserIdx === 0 && nUserIdx === 0 && prevIdx === 1 && nextIdx === 1 &&
+            prevUser?.optimistic && !nextUser?.optimistic && nextUser?.id && nextLast.id &&
+            !existing.isHistoricalWindow && !existing.hasEarlier && !remoteThread.hasEarlier;
+          const samePrompt = Boolean(pPrompt && pPrompt === nPrompt && (sameUser || sameBoundary || firstTurn) &&
             (!nextLast.streamCmdId || nextLast.streamCmdId === prevLast.streamCmdId));
           const compatibleText = Boolean(
             (prevTxt && nextTxt && (nextTxt === prevTxt || nextTxt.startsWith(prevTxt) || prevTxt.startsWith(nextTxt)))

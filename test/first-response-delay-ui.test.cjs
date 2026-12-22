@@ -86,6 +86,10 @@ function startLoopbackServer(appRootDir, handlers) {
           const install = 'S.responseReporter = createResponseReporter(responseRequest,';
           res.end(source.replace(install, `
             window.__frdReports = [];
+            window.__frdBind = (draft, real, cmd) => {
+              S.responseReporter.begin(cmd, performance.now());
+              return S.bindDraftThreadToRealSession(draft, real, 'claude', {certain:true, cmdId:cmd});
+            };
             window.__frdReceipt = r => S.responseReporter.receipt(r.cmdId, r.deviceId, r);
             S.responseReporter = createResponseReporter((device, data) => {
               for (const { firstText, paint, reason } of data.items)
@@ -1637,6 +1641,55 @@ async function runViewportSuite(cdp, baseUrl, dataset, viewport) {
       const settled = await evalJs(`window.__theoDelivery.traces().at(-1).client`);
       assert.equal(settled.textPaint, early.textPaint);
       assert.ok(settled.textPaint < settled.started);
+    }
+
+    // A new chat gets its real ID before the first text, then a refresh
+    // replaces both local message IDs before either paint callback runs.
+    {
+      const sample = await evalJs(`(async () => {
+        const api = window.__theoTestWs, threads = api.getThreadsCache();
+        const draft = 'draft-new-frd-first', tid = 'frd-bound', cmdId = 'cmd-frd-bind';
+        const prefs = api.getModelRecommenderApi().getPrefs();
+        const deviceId = ${JSON.stringify(dataset.PC.id)}, token = 'e'.repeat(32);
+        const text = 'First answer after binding.';
+        threads[draft] = { id:draft, provider:'claude', deviceId, messages:[
+          { role:'user', id:'local-first', optimistic:true, optimisticAt:Date.now(), text:'New question' }
+        ] };
+        prefs.selectedThreadId = draft;
+        prefs.composerMode = 'reply';
+        const count = window.__frdReports.length;
+        const start = performance.now();
+        if (!window.__frdBind(draft, tid, cmdId) || !threads[tid] || threads[draft])
+          throw Error('new session did not bind');
+        prefs.selectedThreadId = tid;
+        api.renderAll();
+        window.__frdReceipt({cmdId,deviceId,timing:{token},responseGrant:'c'.repeat(32)});
+        await new Promise(resolve => setTimeout(resolve,180));
+        const frame = { provider:'claude', threadId:tid, realThreadId:tid, deviceId, cmdId,
+          runKey:'run-frd-bind', seq:1, updatedAt:Date.now(), status:'working',
+          textDelta:text, fullText:text, firstTextTiming:{token,route:'local',ms:{firstOutput:180}} };
+        api.handleStreamDelta(frame);
+        const detail = JSON.parse(JSON.stringify(threads[tid]));
+        detail.messages = [
+          {id:'host-user',role:'user',text:'New question'},
+          {id:'host-assistant',role:'assistant',text,isStreaming:true}
+        ];
+        window.__theoMergeRemoteThreads({[tid]:detail}, {markFresh:true});
+        if (threads[tid].messages.at(-1).responseRun !== frame.runKey) throw Error('first turn lost identity');
+        api.renderAll();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const seen = performance.now() - start;
+        const bubble = [...document.querySelectorAll('#chat-stream .turn-bubble.assistant')].at(-1);
+        if (!bubble?.innerText.includes(text) || !bubble.checkVisibility() ||
+            bubble.getBoundingClientRect().top >= innerHeight || bubble.getBoundingClientRect().bottom <= 0)
+          throw Error('new session reply not visible');
+        await new Promise(resolve => setTimeout(resolve,550));
+        return {seen, reports:window.__frdReports.slice(count)};
+      })()`);
+      assert.equal(sample.reports.length, 1);
+      assert.equal(sample.reports[0].reason, undefined);
+      assertWithinTolerance(sample.reports[0].paint, sample.seen, 'new session first paint after binding');
+      report.cases.firstBoundReply = { reports:1, errorMs:Math.abs(sample.seen - sample.reports[0].paint) };
     }
 
     // Privacy & zero-leak audit across client trace exports and fixture report.

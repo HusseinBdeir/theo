@@ -109,7 +109,7 @@ function fixture({ storage = {}, idb = fakeIndexedDb(), threads = {} } = {}) {
       (state.lastDelay = ms, state.timers.push(fn), { held: fn }) : setTimeout(fn, ms)),
     clearTimeout: id => (id && id.held ? void (state.timers = state.timers.filter(f => f !== id.held)) : clearTimeout(id))
   };
-  vm.runInNewContext(delivery + '\nthis.api = { deliveryFiles, deliveryInFlight, deliveryTimings };', context);
+  vm.runInNewContext(delivery + '\nthis.api = { deliveryFiles, deliveryInFlight, deliveryTimings, activePromptStarts, pendingResponsePaint };', context);
   const send = (tid, cmdId, extra = {}) => {
     S.threadsCache[tid] ||= { id: tid, provider: 'codex', messages: [] };
     const message = { id: 'local-' + cmdId, role: 'user', text: 'Prompt ' + cmdId, optimistic: true };
@@ -515,6 +515,25 @@ function draftsBindByNameOnly() {
   assert.equal(f.context.pendingNewSessionBinds.has('draft-new-7'), false);
 }
 
+function draftTimingFollowsOnlyItsOwnBind() {
+  const f = fixture();
+  for (const i of [1, 2]) {
+    const draft = 'draft-new-' + i, cmd = 'cmd-' + i;
+    const msg = f.send(draft, cmd);
+    f.context.notePromptWorkingStart(draft, cmd, msg.id);
+  }
+  f.S.threadsCache['real-1'] = { provider: 'codex', messages: [] };
+  for (const certain of [false, true]) {
+    f.context.movePendingDelivery('draft-new-1', 'real-1', certain);
+    for (const map of [f.context.api.activePromptStarts, f.context.api.pendingResponsePaint]) {
+      assert.equal(map.has('draft-new-1'), false);
+      assert.equal(map.get('real-1').cmdId, 'cmd-1');
+      assert.equal(map.get('draft-new-2').cmdId, 'cmd-2');
+      assert.equal(map.size, 2);
+    }
+  }
+}
+
 async function checkStatusAndRefusalOutcomes() {
   const f = fixture();
   f.S.dispatchRemoteCommand = () => assert.fail('Check status and outcome settlement must never dispatch a send');
@@ -597,6 +616,7 @@ async function checkStatusAndRefusalOutcomes() {
   await reloadRecovery();
   stagesAndTimings();
   draftsBindByNameOnly();
+  draftTimingFollowsOnlyItsOwnBind();
   await checkStatusAndRefusalOutcomes();
   console.log('PASS delivery outbox: saved before send, storage failure, per-prompt receipts, 20 drafts out of order, ' +
     'stop, cancel of one held prompt, same-PC lookup, reload with files, timings, drafts bound by name only, ' +

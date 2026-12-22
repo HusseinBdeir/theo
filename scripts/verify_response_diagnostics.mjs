@@ -25,7 +25,7 @@ try {
           return el;
         };
         const client=createResponseReporter((device,data)=>reports.push(...data.items),'155.160.3',320);
-        const cases=['visible','offscreen','unobserved','lateMount','delayedVisible','tallBottom','stale','hidden','late','reused','other','cancelled','failed'];
+        const cases=['visible','offscreen','unobserved','lateMount','delayedVisible','tallBottom','stale','hidden','late','reused','resumed','other','cancelled','failed'];
         for(const [i,choice] of cases.entries()){
           const idx=String(i+1).padStart(2,'0');
           const key='cmd-private-'+idx,token=idx.repeat(16),grant=('f'+idx).repeat(16).slice(0,32),deviceId='pc';
@@ -45,7 +45,7 @@ try {
           client.delta(frame,null,true,false,false);
           if(choice==='visible'){client.reconnect();await sleep(180);}
           if(choice==='hidden'){Object.defineProperty(document,'hidden',{value:true,configurable:true});client.visibility();}
-          if(choice==='reused'){
+          if(choice==='resumed'){
             Object.defineProperty(document,'hidden',{value:true,configurable:true});client.visibility();
             delete document.hidden;client.visibility();
           }
@@ -101,10 +101,10 @@ try {
         await sleep(450);
         return reports;
       });
-      assert.equal(results.length,12,JSON.stringify(results));
+      assert.equal(results.length,13,JSON.stringify(results));
       assert.deepEqual(
         results.map(r=>r.reason ? (r.paintState ? r.reason+':'+r.paintState : r.reason) : 'ok'),
-        ['ok','offscreen:offscreen','offscreen:unobserved','ok','ok','ok','stale','hidden','ok','ok','cancelled','failed']
+        ['ok','offscreen:offscreen','offscreen:unobserved','ok','ok','ok','stale','hidden','ok','ok','hidden','cancelled','failed']
       );
       assert.ok(results.every(r=>r.reason==='offscreen' ? ['offscreen','unobserved'].includes(r.paintState) : r.paintState===undefined));
       assert.ok(Math.abs(results[0].paint-180)<=150,JSON.stringify(results[0]));

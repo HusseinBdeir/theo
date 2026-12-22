@@ -266,7 +266,7 @@ console.log('PASS bounded browser timing, correct draft, privacy, Hub timing all
 }
 
 // Contract v1 visibility states (offscreen vs unobserved), late mounting, delayed eligibility,
-// token-after-render, pre-text hidden blip, stale tokenless runKey reuse, duplicates, and OF-2 merge identity.
+// token-after-render, background wait, stale tokenless runKey reuse, duplicates, and OF-2 merge identity.
 (async () => {
   const vm = require('node:vm');
   const reporter = source.slice(source.indexOf('function createResponseReporter('), source.indexOf('  async function responseRequest('));
@@ -372,7 +372,7 @@ console.log('PASS bounded browser timing, correct draft, privacy, Hub timing all
   assert.equal(batches[3].paint, 222);
   assert.equal(batches[3].paintState, undefined);
 
-  // 5. Pre-text hidden blip returning foreground before firstText + token arriving after render + reused runKey after tokenless stream.
+  // 5. Token arriving after render and reused runKey after tokenless stream.
   view.begin('cmd-stale-orphan', clock);
   await advance(20);
   view.delta({ runKey: 'rk-shared', deviceId: 'pc1' }, undefined, true, false, false);
@@ -384,8 +384,6 @@ console.log('PASS bounded browser timing, correct draft, privacy, Hub timing all
   view.receipt('cmd-reuse-clean', 'pc1', { cmdId: 'cmd-reuse-clean', deviceId: 'pc1', timing: { token: tok('5') }, responseGrant: grant('f') });
   await advance(30);
   view.delta({ runKey: 'rk-shared', deviceId: 'pc1' }, undefined, true, false, false);
-  hidden = true; view.visibility();
-  hidden = false; view.visibility();
   await advance(50);
   // Text arrives before token, render runs, then token arrives on follow-up frame:
   view.delta({ runKey: 'rk-shared', deviceId: 'pc1' }, undefined, true, true, false);
@@ -424,6 +422,36 @@ console.log('PASS bounded browser timing, correct draft, privacy, Hub timing all
   flushRaf(); flushRaf();
   await advance(700);
   assert.equal(batches.length, 6);
+
+  // A suspended phone can deliver the first text only after returning.
+  const resumed = 'cmd-resume';
+  view.begin(resumed, clock);
+  view.receipt(resumed, 'pc1', { cmdId: resumed, deviceId: 'pc1', timing: { token: tok('8') }, responseGrant: grant('a') });
+  hidden = true; view.visibility();
+  await advance(40000);
+  hidden = false; view.visibility();
+  view.delta({ runKey: resumed, deviceId: 'pc1' }, tok('8'), true, true, false);
+  view.render(resumed, node, () => true);
+  flushRaf(); flushRaf();
+  await advance(300);
+  assert.equal(batches.length, 7);
+  assert.equal(batches[6].reason, 'hidden');
+  assert.equal(batches[6].firstText, 40000);
+  assert.equal(batches[6].paint, undefined);
+
+  // Revealed at the deadline without a fresh frame pair.
+  const edge = 'cmd-at-deadline';
+  view.begin(edge, clock);
+  view.receipt(edge, 'pc1', { cmdId: edge, deviceId: 'pc1', timing: { token: tok('9') }, responseGrant: grant('a') });
+  view.delta({ runKey: edge, deviceId: 'pc1' }, tok('9'), true, true, false);
+  isVisible = false;
+  view.render(edge, node, () => true);
+  flushRaf();
+  isVisible = true;
+  await advance(400); await advance(300);
+  assert.equal(batches.length, 8);
+  assert.equal(batches[7].paintState, 'unobserved');
+  assert.equal(batches[7].paint, undefined);
 
   // 6. OF-2 mergeRemoteThreads preserves non-enumerable responseRun only for verified matching turn, never guessing.
   const mergeStart = source.indexOf('  function mergeRemoteThreads(');
@@ -480,6 +508,14 @@ console.log('PASS bounded browser timing, correct draft, privacy, Hub timing all
   assertNoTransfer(incoming({}), {}, true);
   assertNoTransfer(incoming({},'unrelated').slice(2));
   assertNoTransfer(incoming({}), {isHistoricalWindow:true});
+  mBox.S.threadsCache.t1 = { id: 't1', provider: 'claude', deviceId: 'pc1', messages: liveMessages.slice(2) };
+  mBox.merge({ t1: { id: 't1', provider: 'claude', deviceId: 'pc1', hasEarlier: true,
+    messages: incoming({}, 'persisted-first').slice(2) } }, { markFresh: true });
+  assert.equal(mBox.lastRun('t1'), '');
+  mBox.S.threadsCache.t1 = { id: 't1', provider: 'claude', deviceId: 'pc1', messages: liveMessages.slice(2) };
+  mBox.merge({ t1: { id: 't1', provider: 'claude', deviceId: 'pc1',
+    messages: incoming({}, 'persisted-first').slice(2) } }, { markFresh: true });
+  assert.equal(mBox.lastRun('t1'), 'rk-merge-1');
   mBox.S.threadsCache.t1.messages = liveMessages.slice();
   // Stale snapshot containing only prior turn a0 with identical prompt must NOT steal rk-merge-1:
   mBox.merge({
