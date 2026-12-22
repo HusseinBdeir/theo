@@ -25,7 +25,7 @@ module.exports = {
       { id: 'u149-' + i, role: 'user', text: 'Review section ' + i },
       { id: 'a149-' + i, role: 'assistant', text: 'Section ' + i + '. ' + 'The previous paragraph stays in place. '.repeat(3) }
     ]).flat();
-    // The same conversation with one reply that names a file (Wave 3 reading checks).
+    // The same conversation with one reply that names a file.
     const reader = messages.map((m, i) => i === 9 ? { ...m, text: m.text + ' The change is in [report.js](' + files[0] + ').' } : m);
     const tasks = [{ id: 'past149', state: 'completed', kind: 'bash', summary: 'Old report' },
       { id: 'live149', state: 'running', kind: 'bash', summary: 'Build index', startedAt: now - 10000 }];
@@ -373,7 +373,7 @@ module.exports = {
         return Math.abs(e.scrollHeight - e.scrollTop - e.clientHeight) <= 1;
       }));
     }
-    // Wave 3 (docs/theo-mobile-next.md): the line being read stays put through a new turn and a file preview,
+    // The line being read stays put through a new turn and a file preview,
     // and the unsent text keeps its selection.
     async function readingHolds() {
       await boot(390, 844, 'reader');

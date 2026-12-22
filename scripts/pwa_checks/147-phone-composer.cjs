@@ -619,7 +619,7 @@ module.exports = {
     }
 
 
-    // Wave 3 (docs/theo-mobile-next.md): drafts across a switch, uncertain and refused sends, two possible computers.
+    // Phone drafts across a switch, uncertain and refused sends, two possible computers.
     // A touch at a control that need not be a 44px target.
     const press = async selector => {
       const p = await evalJs('point147(' + JSON.stringify(selector) + ')');
@@ -736,19 +736,27 @@ module.exports = {
       await act('check');
       await sleep(600);
       await evalJs('(() => { const now = Date.now; Date.now = () => now() + 31000; })()');
-      for (let n = 0; n < 60 && !/unconfirmed/i.test(await evalJs('told147()')); n++) await sleep(200);
+      for (let n = 0; n < 60 && !/unconfirmed/i.test(await text(status)); n++) await sleep(200);
+      assert.match(await text(status), /unconfirmed/i, '#147 the timed-out status stays unconfirmed');
       await sleep(400);
       const unanswered = await evalJs('told147()');
       assert.match(unanswered, /unconfirmed/i, '#147 an unanswered check ends as unconfirmed');
       assert.doesNotMatch(unanswered, /\bsent\b|received|delivered/i);
       assert.ok((await transcript()).includes('ship it once'), '#147 an unconfirmed prompt stays readable');
       assert.deepStrictEqual(await sends(), [[rows[0].id, 'ship it once', '']], '#147 nothing is resent on its own');
-      // Whether the prompt may be taken back while unconfirmed is the app's rule. Where it may, taking it back and
-      // sending is the owner's own second send. Where it may not, the check stays offered.
-      if (!await evalJs('!!action147("restore")')) {
-        assert.ok(await evalJs('!!action147("check")'), '#147 an unconfirmed prompt with no way back keeps its check');
-        return;
-      }
+      assert.ok(!await evalJs('!!action147("restore")'), '#147 timeout alone cannot enable a duplicate send');
+      assert.ok(await evalJs('!!action147("check")'), '#147 the same prompt can still be checked');
+      // Only a matching terminal receipt can unlock recovery. A late reply from a different PC is irrelevant.
+      const refuse = deviceId => page(deviceId => {
+        const id = commands147.find(c => c.type === 'send').cmdId;
+        return window.__theoDelivery.note(id, { cmdId: id, deviceId, deliveryVersion: 1, revision: 1,
+          state: 'failed', error: 'Fixture refused' });
+      }, deviceId);
+      assert.strictEqual(await refuse('wrong147'), false, '#147 ignore a refusal for another computer');
+      assert.ok(!await evalJs('!!action147("restore")'));
+      assert.strictEqual(await refuse(pc.id), true, '#147 the original computer confirms a refusal');
+      await wait('!!action147("restore")', 'restore after confirmed refusal');
+      assert.strictEqual((await sends()).length, 1, '#147 even a refusal never auto-resends');
       await act('restore');
       await wait('input147.value === "ship it once" && ' + settled, 'Restore draft returns the prompt');
       await tap('#composer-send-btn');
@@ -896,7 +904,7 @@ module.exports = {
           failed.push(test.name);
         }
       }
-      assert.deepStrictEqual(failed, [], '#147 failed Wave 3 scenarios');
+      assert.deepStrictEqual(failed, [], '#147 failed draft and delivery scenarios');
       console.log('[PASS] Adversarial #147: phone setup, title, insertion, voice, context, routing, recovery and rapid Send taps, drafts across a switch, unconfirmed and refused sends, and a choice between two computers');
     } finally {
       [srv.mockStatePayload, srv.mockThreadHandler] = previous;
