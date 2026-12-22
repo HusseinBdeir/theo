@@ -28310,7 +28310,8 @@ async function main() {
         assert.strictEqual(surf1.applyRecBtns, 0, 'Picker must not render parallel local recommendation apply buttons');
         assert.strictEqual(surf1.recOutsideBody, true, '#model-picker-rec must stay sibling above #model-picker-body');
         assert.strictEqual(surf1.decisionVisible, true, '#picker-decision must show shared host decision');
-        assert.ok(surf1.decisionText.includes('Best for task:'), surf1.decisionText);
+        assert.match(surf1.decisionText, /Recommended Gemini 4 Carbon \(High\) · Available now/);
+        assert.strictEqual(surf1.decisionText.split('Gemini 4 Carbon').length, 2, 'Display matching recommendations once');
         assert.strictEqual(surf1.popClosedByCompare, true, 'Compare button must close model picker popover');
         assert.strictEqual(surf1.cardOpenedByCompare, true, 'Compare button must open #composer-recommend-card');
         assert.ok(surf1.cardText.includes('Work (Antigravity)') && surf1.cardText.includes('Orchestrator (Carbon)'), surf1.cardText);
