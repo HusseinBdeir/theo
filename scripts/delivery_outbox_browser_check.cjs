@@ -252,27 +252,31 @@ module.exports = {
 
       // 6. A prompt with a file is refused by its PC after the reply was lost; the page reloads. The saved prompt and
       //    its file are still there, and nothing is sent again.
-      await evalJs(`(() => {
-        window.__theoTestWs.enterNewSessionMode('claude');
-        return true;
-      })()`);
-      await waitCond(`${PREFS_JS}.composerMode === 'new-claude'`, 'new session box for the file prompt');
-      await evalJs(`(() => {
-        const inp = document.getElementById('composer-input');
-        const data = new DataTransfer();
-        data.items.add(new File(['delivery file body'], 'notes-dlv.txt', { type: 'text/plain' }));
-        const file = document.getElementById('composer-file-input') || document.querySelector('#chat-composer-form input[type="file"]');
-        file.files = data.files;
-        file.dispatchEvent(new Event('change', { bubbles: true }));
-        inp.value = 'file prompt dlv';
-        inp.dispatchEvent(new Event('input', { bubbles: true }));
-        return true;
-      })()`);
-      await waitCond(`document.querySelectorAll('#composer-attachments [data-remove-attach]').length === 1`, 'file attached');
-      await evalJs(`(() => { document.getElementById('chat-composer-form').requestSubmit(); return true; })()`);
-      await waitCond(`(window.__dlvSent || []).some((c) => c.prompt === 'file prompt dlv')`, 'file prompt left the page');
-      const fileSend = await evalJs(`window.__dlvSent.find((c) => c.prompt === 'file prompt dlv')`);
-      assert.strictEqual(fileSend.savedFiles, 1, `the file was saved with the prompt before it left: ${JSON.stringify(fileSend)}`);
+      const sendFile = async provider => {
+        await evalJs(`(() => {
+          window.__theoTestWs.enterNewSessionMode('${provider}');
+          return true;
+        })()`);
+        await waitCond(`${PREFS_JS}.composerMode === 'new-${provider}'`, 'new session box for the file prompt');
+        await evalJs(`(() => {
+          const inp = document.getElementById('composer-input');
+          const data = new DataTransfer();
+          data.items.add(new File(['delivery file body'], 'notes-dlv.txt', { type: 'text/plain' }));
+          const file = document.getElementById('composer-file-input') || document.querySelector('#chat-composer-form input[type="file"]');
+          file.files = data.files;
+          file.dispatchEvent(new Event('change', { bubbles: true }));
+          inp.value = 'file prompt dlv';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`);
+        await waitCond(`document.querySelectorAll('#composer-attachments [data-remove-attach]').length === 1`, 'file attached');
+        await evalJs(`(() => { document.getElementById('chat-composer-form').requestSubmit(); return true; })()`);
+        await waitCond(`(window.__dlvSent || []).some((c) => c.prompt === 'file prompt dlv')`, 'file prompt left the page');
+        const fileSend = await evalJs(`window.__dlvSent.find((c) => c.prompt === 'file prompt dlv')`);
+        assert.strictEqual(fileSend.savedFiles, 1, `the file was saved with the prompt before it left: ${JSON.stringify(fileSend)}`);
+        return fileSend;
+      };
+      const fileSend = await sendFile('claude');
       await evalJs(`window.__dlvRelease[${JSON.stringify(fileSend.id)}]({ ok: false, noRetry: true, blocked: 'delivery_unknown', error: 'Delivery unconfirmed.' })`);
       await waitCond(`window.__theoDelivery.of(${JSON.stringify(fileSend.draft)})?.state === 'checking'`, 'unconfirmed send is being checked');
       await note(receipt(fileSend.id, 'failed', 1, { outcome: { ok: false, error: 'Account signed out' } }));
@@ -299,6 +303,21 @@ module.exports = {
       await sleep(200);
       assert.strictEqual(await evalJs(`window.__dlvSent.length`), 0, 'a reload sends nothing again');
       assert.deepStrictEqual(await evalJs(`window.__dlvOutbox().then((all) => all.map((e) => e.cmdId))`), [], 'a restored prompt leaves no record behind');
+
+      // A Gemini launch may still bind after the Hub returns a negative identity receipt.
+      await boot();
+      const gemini = await sendFile('antigravity');
+      const outcome = { ok: false, noRetry: true, blocked: 'account_binding_uncertain', draftId: gemini.draft };
+      await note(receipt(gemini.id, 'starting', 1));
+      await note(receipt(gemini.id, 'failed', 2, { outcome }));
+      await evalJs(`window.__dlvRelease[${JSON.stringify(gemini.id)}](${JSON.stringify({ ...outcome, out: outcome })})`);
+      await waitCond(`window.__theoDelivery.of(${JSON.stringify(gemini.draft)})?.state === 'checking'`, 'identity pending');
+      await evalJs(`(() => { window.__theoTestWs.enterNewSessionMode('antigravity'); return true; })()`);
+      await waitCond(`${PREFS_JS}.composerMode === 'new-antigravity'`, 'next Gemini draft');
+      assert.strictEqual(await evalJs(`document.getElementById('composer-input').value`), '');
+      assert.strictEqual(await evalJs(`document.querySelectorAll('#composer-attachments [data-remove-attach]').length`), 0);
+      assert.strictEqual(await evalJs(`window.__dlvSent.length`), 1);
+      assert.strictEqual(await evalJs(`window.__theoDelivery.threadOf(${JSON.stringify(gemini.id)})`), gemini.draft);
 
       console.log(`[PASS] ${module.exports.PASS_LINE}`);
     } finally {

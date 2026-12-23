@@ -102,6 +102,19 @@ function fixture(storage = {}, existing = false) {
   assert.match(failure.draft.cloudSend.text, /Accounts & Usage/);
   assert.equal(failure.draft.messages[0].text, 'Question');
   assert.equal(failure.S.pendingNewSessionBind.draftThreadId, 'draft-new-2');
+  const gemini = fixture();
+  gemini.draft.provider = 'antigravity';
+  const pending = { ok: false, blocked: 'account_binding_uncertain', noRetry: true, draftId: 'draft-new-1' };
+  gemini.context.noteDeliveryProgress('cmd', {
+    deliveryVersion: 1, state: 'failed', revision: 1, cmdId: 'cmd', outcome: pending
+  });
+  assert.equal(gemini.draft.cloudSend.state, 'checking');
+  await gemini.tick(5000, { ok: false, result: pending });
+  assert.equal(gemini.bound.length, 0);
+  assert.equal(gemini.draft.cloudSend.state, 'checking');
+  gemini.S.appState = { activeDirectRuns: [{ draftId: 'draft-new-1', provider: 'antigravity', threadId: 'late' }] };
+  await gemini.tick(10000);
+  assert.equal(gemini.bound[0][1], 'late');
   const race = fixture();
   race.S.appState = { activeDirectRuns: [{ draftId: 'draft-new-1', provider: 'codex', threadId: 'real' }] };
   await race.tick(80000, { ok: false, blocked: 'missing_provider' });

@@ -87,7 +87,7 @@ The desktop sidebar shows drafts, saved prompts and delivery updates in **All** 
 
 If the computer refuses a message, the draft stays available. **Retry connection** checks availability. Tap **Send** when you’re ready to try again. A queued message is still awaiting delivery. Use the app menu for **Alerts** and the saved conversation’s menu for **Find** and **Jump within conversation**.
 
-If a send loses its connection before the receipt comes back, look for **Check delivery** in Sessions. Open the conversation and tap **Check status**. This looks up the original prompt. A missing receipt alone cannot tell you whether the computer started it. If the computer confirms the prompt failed, **Restore draft** puts it back in the composer. You decide when to send it again.
+If a send loses its connection before the receipt comes back, look for **Check delivery** in Sessions. Open the conversation and tap **Check status**. This looks up the original prompt. A missing receipt alone cannot tell you whether the computer started it. Gemini can start work before it confirms the session ID. THEO keeps that prompt and its files with the original send while it checks, so they stay out of the next New Session. Check the original session before sending again. If the computer confirms the prompt failed, **Restore draft** puts it back in the composer. You decide when to send it again.
 
 Checks #147 and #149 exercise the phone controls, rapid taps, switching drafts, reading position and preview return with simulated delivery.
 

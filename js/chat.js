@@ -19516,7 +19516,14 @@
     return [r, r.result, r.outcome].some(v => v?.ok === true || v?.started === true || v?.accepted === true);
   }
 
+  // Gemini can accept a prompt before confirming the session ID. A Hub may
+  // mark the receipt failed even though the same draft later gets a live run.
+  function bindingUnconfirmed(r) {
+    return [r, r?.result, r?.outcome].some(v => v?.blocked === 'account_binding_uncertain');
+  }
+
   function deliveryUncertain(r) {
+    if (bindingUnconfirmed(r)) return true;
     return [r, r?.result].some(v => v?.reason === 'steer_unconfirmed' ||
       /command execution timed out/i.test(v?.error || '') ||
       ['dispatch_uncertain', 'duplicate_or_uncertain', 'delivery_unknown', 'start_uncertain'].includes(v?.blocked));
@@ -21228,8 +21235,10 @@
     if (draftId) deliveryId = S.realIdBoundFromDraft?.(draftId) || draftId;
     if (S.threadsCache[deliveryId]?.cloudSend?.state === 'cancelled') return;
     if (deliveryUncertain(res) || deliveryUncertain(res.out)) {
-      // The PC already confirmed it holds this prompt: only the wait for its start ran out, nothing is unconfirmed.
-      if (!pcHoldsDelivery(S.threadsCache[deliveryId]?.cloudSend)) {
+      // A timeout alone does not invalidate a queue receipt. An unresolved session
+      // identity supersedes the earlier "starting" stage and needs a status check.
+      if (bindingUnconfirmed(res) || bindingUnconfirmed(res.out) ||
+          !pcHoldsDelivery(S.threadsCache[deliveryId]?.cloudSend)) {
         settleDelivery(deliveryId, cmdId, deliveryUncertain(res.out) ? res.out : res);
       }
       watchCloudDraft(deliveryId, cmdId, createdAt);
