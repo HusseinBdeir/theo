@@ -8,19 +8,20 @@ function fixture(extra = {}) {
   const S = {
     prefs: { activeTab:'chat', selectedDeviceFilter:'home' },
     appState:{hideClaudeDesktop:true, rows:[
-      row('recent'), {...row('list'), lastAssistantText:'New CEDAR plan'},
+      {...row('recent'), lastAssistantText:'A Cedar'}, {...row('list'), lastAssistantText:'New CEDAR plan'},
       {...row('other'), deviceId:'office', lastAssistantText:'cedar'},
       {...row('hidden'), claudeDesktop:true, lastAssistantText:'cedar'}
     ]},
     threadsCache:{ recent:{...row('recent'), messages:[
-      {id:'1', role:'user', text:'A Cedar table', toolCalls:[{snippet:'logword'}]}
+      {id:'1', role:'assistant', text:'A Cedar table', toolCalls:[{snippet:'logword'}]}
     ]}},
     providerOfFeature:v=>v, isClaudeDesktopRow:r=>r.claudeDesktop, $:()=>null
   };
-  return require('node:vm').runInNewContext(search + 'requestTranscriptSearch', {
+  const api = require('node:vm').runInNewContext(search + '({requestTranscriptSearch, retryPartialSearch, state:()=>transcriptSearchState})', {
     S, window:{}, URLSearchParams, connMode:'edge', edgeWsAuthed:true, edgeWs:{readyState:1},
     getUnifiedFleetDevices:()=>[{id:'home'}], ...extra
   });
+  return Object.assign(api.requestTranscriptSearch, api);
 }
 
 test('partial fleet search merges matching replies and cached threads without replacing indexed jumps', async () => {
@@ -51,4 +52,42 @@ test('a building local index and unavailable hosts still find cached messages', 
     assert.equal((await run('logword',{includeOutput:true})).results.length,1);
     assert.equal((await run('ce')).includeOutput,false);
   }
+});
+
+test('a shortened reply and its full cached message count once', async () => {
+  const run = fixture({edgeWsAuthed:false});
+  const ts = await run('cedar');
+  assert.equal(ts.hitBySessionId.get('recent').matchCount,1);
+});
+
+test('a late partial reply cannot replace the next search', async () => {
+  let finish;
+  const run = fixture({sendWsRpc:async (_,frame)=>frame.cmd.query === 'cedar'
+    ? new Promise(resolve=>{finish=resolve;}) : {ok:true,results:[]}});
+  const old = run('cedar');
+  await run('oak');
+  finish({ok:true,cached:true,results:[]});
+  await old;
+  assert.equal(run.state().query,'oak');
+  assert.equal(run.state().partial,false);
+  assert.equal(run.state().results.length,0);
+});
+
+test('reconnection retries only a still-visible, unchanged partial search', async () => {
+  let value = 'oak';
+  const timers = [];
+  const run = fixture({
+    S:{prefs:{}, appState:{rows:[]}, threadsCache:{},
+      $:id=>id==='ide-sidebar-search' ? {value,getClientRects:()=>[{}]} : null},
+    setTimeout:fn=>timers.push(fn), edgeWsAuthed:false
+  });
+  await run('cedar');
+  run.retryPartialSearch();
+  assert.equal(timers.length,0);
+  value = 'Cedar';
+  run.retryPartialSearch();
+  run.retryPartialSearch();
+  assert.equal(timers.length,1);
+  timers[0]();
+  assert.equal(run.state().reqSeq,2);
 });

@@ -8873,9 +8873,11 @@
         rows.length === 0
           ? 'Syncing live sessions from your PC…'
           : showContentSearch
-            ? tsState.includeOutput
-              ? 'No matches in session titles or conversations.'
-              : 'No matches in session titles or messages.'
+            ? tsState.partial
+              ? 'No matches in the sessions searched so far.'
+              : tsState.includeOutput
+                ? 'No matches in session titles or conversations.'
+                : 'No matches in session titles or messages.'
             : smartFoldActive && S.prefs.sessStatus === 'all' && !S.prefs.sessActiveOnly && !S.prefs.sessDraftsOnly && !q
               ? 'No open session tabs.'
               : S.prefs.sessActiveOnly && S.prefs.sessStatus === 'all' && !q
@@ -10934,7 +10936,9 @@
     const anyRow = Boolean(primaryHtml || hitsHtml);
     const emptyHtml = anyRow ? '' : loading
       ? ''
-      : `<div class="cmd-empty">No matches for “${S.esc(q)}”.${commandPaletteOffline() ? ' Reconnect to search what was said on your computers.' : ''}</div>`;
+      : showContentSearch && tsCurrent && tsState.partial
+        ? '<div class="cmd-empty">No matches in the sessions searched so far.</div>'
+        : `<div class="cmd-empty">No matches for “${S.esc(q)}”.${commandPaletteOffline() ? ' Reconnect to search what was said on your computers.' : ''}</div>`;
     paint(primaryHtml + emptyHtml + bandHtml, status, statusAct);
   }
 

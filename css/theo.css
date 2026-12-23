@@ -8946,9 +8946,9 @@ details.ide-side-section:not([open]) .ide-chevron,
   white-space: nowrap;
 }
 
-.ide-tree-row:hover .rel-pill.rel-word > span,
-.ide-tree-row:focus-visible .rel-pill.rel-word > span,
-.ide-tree-row:has(.ide-tree-acts:focus-within) .rel-pill.rel-word > span {
+.ide-tree-row:where(:not(.is-search-result)):hover .rel-pill.rel-word > span,
+.ide-tree-row:where(:not(.is-search-result)):focus-visible .rel-pill.rel-word > span,
+.ide-tree-row:where(:not(.is-search-result)):has(.ide-tree-acts:focus-within) .rel-pill.rel-word > span {
   display: none;
 }
 
@@ -16803,9 +16803,9 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   cursor: default;
 }
 
-.ide-tree-row:hover .limit-pill > span,
-.ide-tree-row:focus-visible .limit-pill > span,
-.ide-tree-row:has(.ide-tree-acts:focus-within) .limit-pill > span {
+.ide-tree-row:where(:not(.is-search-result)):hover .limit-pill > span,
+.ide-tree-row:where(:not(.is-search-result)):focus-visible .limit-pill > span,
+.ide-tree-row:where(:not(.is-search-result)):has(.ide-tree-acts:focus-within) .limit-pill > span {
   display: none;
 }
 
@@ -16864,6 +16864,20 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   /* Four 20px actions, three 2px gaps, a 6px gutter and an 18px account icon. */
   flex-shrink: 0;
   width: 110px;
+}
+
+/* Search results reserve the same action space inside the account group too.
+   The age overlays the actions until hover or keyboard focus. */
+.ide-tree-row.is-search-result .ide-account-end {
+  position: relative;
+}
+.ide-tree-row.is-search-result .ide-account-end .ide-tree-acts {
+  width: auto;
+  margin-left: 0;
+}
+.ide-tree-row.is-search-result .ide-account-end .ide-tree-age {
+  position: absolute;
+  right: 0;
 }
 
 /* Keep status badges stationary when the age gives way to actions. Size the
@@ -16970,9 +16984,9 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   cursor: default;
 }
 
-.ide-tree-row:hover .cutoff-pill > span,
-.ide-tree-row:focus-visible .cutoff-pill > span,
-.ide-tree-row:has(.ide-tree-acts:focus-within) .cutoff-pill > span {
+.ide-tree-row:where(:not(.is-search-result)):hover .cutoff-pill > span,
+.ide-tree-row:where(:not(.is-search-result)):focus-visible .cutoff-pill > span,
+.ide-tree-row:where(:not(.is-search-result)):has(.ide-tree-acts:focus-within) .cutoff-pill > span {
   display: none;
 }
 

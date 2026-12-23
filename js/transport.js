@@ -6779,7 +6779,7 @@
     if (transcriptSearchTimer || ts.loading || !ts.partial || !ts.query) return;
     const input = S.$('cmd-modal')?.hidden === false && S.$('cmd-input') ||
       [S.$('ide-sidebar-search'), S.$('sess-search-input')].find(el => el?.getClientRects().length);
-    if (input?.value.trim() === ts.query) scheduleTranscriptSearch(ts.query, { provider: ts.provider });
+    if (input?.value.trim().toLowerCase() === ts.query.toLowerCase()) scheduleTranscriptSearch(ts.query, { provider: ts.provider });
   }
 
   function buildClientSnippetParts(rawText, rawQuery, queryTokens) {
@@ -6828,7 +6828,7 @@
       if (!row.lastAssistantText || !String(row.lastAssistantText).toLowerCase().includes(qLower)) continue;
       const thread = threads.get(id);
       const messages = thread?.messages || [];
-      if (!Array.isArray(messages) || messages.some(m => m?.text === row.lastAssistantText)) continue;
+      if (!Array.isArray(messages) || messages.some(m => m?.role === 'assistant' && String(m.text || m.content || '').startsWith(row.lastAssistantText))) continue;
       threads.set(id, { ...thread, messages: [...messages, { role: 'assistant', text: row.lastAssistantText }] });
     }
     for (const [sid, thread] of threads) {
@@ -7039,7 +7039,7 @@
       transcriptSearchState.indexing = indexing;
       const live = Array.isArray(results) ? results : [];
       const ids = new Set(live.map(r => r?.sessionId));
-      if (!loading && (partial || !live.length)) {
+      if (partial || (!loading && !live.length) || (loading && transcriptSearchState.results.length)) {
         cached ??= searchLocalCachedThreadsFallback(query, { includeOutput, provider, deviceId, hideClaudeDesktop });
       }
       applyTranscriptSearchResults(reqSeq, query, includeOutput,

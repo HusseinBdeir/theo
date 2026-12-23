@@ -7669,7 +7669,7 @@
     return { rows, metaById };
   }
 
-  function buildSearchFooterHtml(query, contentHits) {
+  function buildSearchFooterHtml(query, contentHits, retry = false) {
     const ts = S.transcriptSearchState || {};
     const includeOutput = Boolean(ts.includeOutput);
     const current = String(ts.query || '').trim().toLowerCase() === query.toLowerCase();
@@ -7686,6 +7686,7 @@
     const footerHtml = `
       <div class="search-band-footer">
         <button type="button" class="search-output-pill" data-toggle-search-output="1" aria-pressed="${includeOutput ? 'true' : 'false'}">${pillLabel}</button>
+        ${retry ? '<button type="button" class="search-output-pill" data-ui-state-act="retry-session-search">Retry search</button>' : ''}
         ${offlineNote ? `<span class="search-offline-note">${S.esc(offlineNote)}</span>` : ''}
       </div>
     `;
@@ -7997,7 +7998,7 @@
       : modernMeta || isLocked || r.titleSource === 'generated'
         ? getCanonicalSessionTitle(r)
         : cleanSafeSessionTitle(r.title, 'Untitled Session');
-    const desiredClass = `ide-tree-row${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}${isLinkedDraft ? ' is-linked-draft' : ''}${hasEndPill ? ' has-end-pill' : ''}${modernMeta ? ' has-modern-title' : ''}${compactRows ? ' is-compact-row' : ''}${isLocked ? ' is-title-locked' : ''}`;
+    const desiredClass = `ide-tree-row${qCur ? ' is-search-result' : ''}${isSelected ? ' active' : ''}${isPinnedRow ? ' is-pinned' : ''}${isOpenTab ? ' is-open-tab' : ''}${r.unread ? ' is-unread' : ''}${isArc ? ' is-archived' : ''}${isSubRow ? ' is-sub-row' : ''}${isLinkedDraft ? ' is-linked-draft' : ''}${hasEndPill ? ' has-end-pill' : ''}${modernMeta ? ' has-modern-title' : ''}${compactRows ? ' is-compact-row' : ''}${isLocked ? ' is-title-locked' : ''}`;
     if (rowEl.className !== desiredClass) rowEl.className = desiredClass;
     if (rowEl.getAttribute('role') !== 'button') rowEl.setAttribute('role', 'button');
     if (rowEl.getAttribute('tabindex') !== '0') rowEl.setAttribute('tabindex', '0');
@@ -8035,7 +8036,7 @@
     // r.id leads the signature: a draft row's node adopted by its real id (keyed alias) redraws its buttons' ids.
     // Where the session's waiting prompt is (renderDeliveryPillHtml): the row redraws when that changes.
     const dlvSig = isLinkedDraft ? '' : S.deliverySummary?.(r.id)?.stage || '';
-    const sig = `${r.id}|${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${canonicalTitle}|${modernMeta ? 1 : 0}|${compactRows ? 1 : 0}|${isLocked ? 1 : 0}|${actInfo?.text || ''}|${actInfo?.kind || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${canCloseTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${cutSig}|${acctSig}|${inChatCount}|${subSig}|${dlvSig}`;
+    const sig = `${r.id}|${provKey}|${dotCls}|${isPinnedRow ? 1 : 0}|${canonicalTitle}|${modernMeta ? 1 : 0}|${compactRows ? 1 : 0}|${isLocked ? 1 : 0}|${actInfo?.text || ''}|${actInfo?.kind || ''}|${desk ? 1 : 0}|${neon ? 1 : 0}|${qCnt}|${bgSig}|${age}|${isOpenTab ? 1 : 0}|${canCloseTab ? 1 : 0}|${isArc ? 1 : 0}|${r.unread ? 1 : 0}|${relSig}|${limSig}|${cutSig}|${acctSig}|${hasEndPill ? 1 : 0}|${inChatCount}|${subSig}|${dlvSig}`;
     // Held redraws are keyed by the row node, not the session id, so a draft row adopted by its real id never
     // leaves a draft-id redraw behind.
     if (!rowEl.__dpRowKey) rowEl.__dpRowKey = `row-inner:${++ideRowDeferSeq}`;
@@ -10407,9 +10408,7 @@
           : S.renderSurfaceStateHtml({
               kind: 'empty',
               title: emptyTxt,
-              ...(partialSearch
-                ? { actionLabel: 'Retry search', actionAttrs: 'data-ui-state-act="retry-session-search"' }
-                : smartFoldActive && S.prefs.sidebarFilter === 'all' && !draftsFilterOn && !q
+              ...(smartFoldActive && S.prefs.sidebarFilter === 'all' && !draftsFilterOn && !q
                 ? { actionLabel: 'Show all sessions', actionAttrs: 'data-toggle-smart-fold="1"' }
                 : hasResettableFilter
                   ? { actionLabel: 'Reset filters', actionAttrs: 'data-ui-state-act="reset-side-filters"' }
@@ -10421,7 +10420,7 @@
         emptyText: emptyTxt,
         emptyHtml: emptyStateHtml,
         searchBandHtml: showContentSearch
-          ? buildSearchFooterHtml(q, [])
+          ? buildSearchFooterHtml(q, [], partialSearch)
           : ''
       });
       S.reconcileIdeMicroTip();

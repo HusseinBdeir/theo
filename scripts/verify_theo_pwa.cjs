@@ -36749,6 +36749,7 @@ async function main() {
           {
             id: '86000000-0000-4000-8000-000000000002',
             title: 'A chat without a known account',
+            releaseMark: { cls: 'rel-left', text: 'Left out', glyph: 'left' },
             provider: 'claude',
             status: 'completed',
             updatedAt: Math.floor(now86 / 1000) - 70,
@@ -36867,6 +36868,31 @@ async function main() {
         assert.ok(hover86.actions >= 60 && hover86.right < rest86.right && !hover86.overlap, JSON.stringify(hover86));
         assert.ok(rest86.title > hover86.title && rest86.title === back86.title && back86.right === rest86.right);
         assert.ok(rest86.overflow <= 1 && hover86.overflow <= 1);
+
+        // Search keeps the title and account/release badges stationary while revealing actions.
+        const query86 = value => evalJs(`(() => {
+          const input = document.getElementById('ide-sidebar-search');
+          input.value = ${JSON.stringify(value)};
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await query86('account');
+        await new Promise(r => setTimeout(r, 700));
+        for (const badge of ['.acct-pill', '.rel-pill.rel-word']) {
+          const boxes = () => evalJs(`(() => {
+            const pill = document.querySelector('#ide-sidebar-tree .is-search-result ${badge}');
+            const row = pill.closest('.ide-tree-row');
+            const rect = el => { const {x,y,width,height} = el.getBoundingClientRect(); return [x,y,width,height]; };
+            return { hover:row.matches(':hover'), coords:[...rect(row.querySelector('.ide-tree-title')), ...rect(pill)] };
+          })()`);
+          const rest = await boxes();
+          await move86(rest.coords[0]+2, rest.coords[1]+rest.coords[3]/2);
+          const over = await boxes();
+          assert.ok(!rest.hover && over.hover && rest.coords.every((v,i) => Math.abs(v-over.coords[i]) <= 0.5),
+            '#87 search hover ' + JSON.stringify({badge,rest,over}));
+          await move86(700, 300);
+        }
+        await query86('');
+        assert.strictEqual((await rowMetrics86()).actions, 0);
 
         // Phone account labels live in the row sheet. Exercise the actual opening and escaping path.
         await seed86({ snap: snap86(true), tab: 'sessions', width: 390, height: 844 });
