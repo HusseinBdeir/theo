@@ -53,6 +53,18 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
         return groups();
       };
       assert.deepEqual(await groups(),['recent:attention']);
+      const release = async (text, unread) => {
+        await js(`Object.assign(window.__theoTestWs.getState().rows.find(r=>r.id===ids[1]), {
+          unread:${unread}, releaseMark:{cls:'rel-later', text:${JSON.stringify(text)}, glyph:'queue'}
+        }); window.__theoTestWs.renderAll()`);
+        return groups();
+      };
+      assert.deepEqual(await release('Pushed',false),[]);
+      // Queued releases use the same class as Pushed.
+      assert.deepEqual(await release('#4',false),['recent:attention']);
+      assert.deepEqual(await release('Pushed',true),['recent:attention']);
+      const pills = () => js(`Array.from(document.querySelectorAll('${phone?'#sessions-full-list':'#ide-sidebar-tree'} .rel-pill'), el=>el.textContent.trim())`);
+      assert.ok((await pills()).includes('Pushed'));
       if (!phone) {
         const pointer = event => js(`document.querySelector('#ide-sidebar-tree').dispatchEvent(new PointerEvent('${event}',{pointerType:'mouse'}))`);
         const unread = value => js(`window.__theoTestWs.getState().rows.find(r=>r.id===ids[1]).unread=${value};

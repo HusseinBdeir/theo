@@ -59,7 +59,7 @@ Within each date or project, open tabs and running sessions appear together, new
 
 ## Previous 7 days
 
-With Smart Fold on, Yesterday and Previous 7 days appear only when the date contains an open THEO tab. When its last tab closes, drafts and chats that still need attention stay visible under Needs attention. Turn off Smart Fold to browse all dates.
+With Smart Fold on, Yesterday and Previous 7 days appear only when the date contains an open THEO tab. When its last tab closes, drafts and chats that still need attention stay visible under Needs attention. A Pushed badge stays on the chat but does not put it in Needs attention on its own. Turn off Smart Fold to browse all dates.
 
 Desktop and phone show the rest of the rolling seven days after Today and Yesterday. When the live update fills up, THEO automatically loads the remaining sessions from the connected PC in pages of 50. An offline copy can be incomplete. Use History for older or archived sessions. Run `node --test test/recent-tail.test.cjs` to check paging and live updates.
 

@@ -1546,10 +1546,16 @@
   const historyViews = new Map();
   const historyWeek = 7 * 86400000;
   const isRecentSection = id => id === 'ungrouped' || String(id).startsWith('recent:');
+  function releaseNeedsAttention(r) {
+    const mark = S.getSessionReleaseMark?.(r);
+    // Pushed is informational. Its rel-later class also covers queued releases.
+    return Boolean(mark && mark.text !== 'Pushed');
+  }
+
   function needsAttention(r) {
     return r.unread || (!S.isReleaseContinuityDisplacingRunning?.(r) && r.status === 'working') || r.status === 'waiting' || r.pendingQuestion ||
       hasUnresolvedCutOff(r) || r.limitWait || (!S.isReleaseContinuityDisplacingRunning?.(r) && r.bgRunningCount) || r.scheduledWorkUntil > Date.now() / 1000 ||
-      r.draft || hasSessionDraft(r.id) || r.releaseContinuity != null || S.getSessionReleaseMark?.(r);
+      r.draft || hasSessionDraft(r.id) || r.releaseContinuity != null || releaseNeedsAttention(r);
   }
 
   // Assign whole families before filtering. Never change the real group or activity label.
