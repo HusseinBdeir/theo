@@ -16865,6 +16865,24 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   width: 110px;
 }
 
+/* Keep status badges stationary when the age gives way to actions. Size the
+   shortcuts to the actual remaining room after the title and linked count.
+   Stop and More always fit beside the account (18 + 6 + 20 + 2 + 20).
+   Link and Pin remain available in the session menu. */
+.ide-tree-row:has(> .wait-watch, > .activity-badge) .ide-account-end {
+  container: session-actions / inline-size;
+  flex: 0 1 110px;
+  min-width: 66px;
+}
+
+@container session-actions (width < 110px) {
+  .ide-tree-acts .link-act { display: none; }
+}
+
+@container session-actions (width < 88px) {
+  .ide-tree-acts .pin-act { display: none; }
+}
+
 .ide-row-pill.acct-pill {
   flex-shrink: 8;
   min-width: 22px;

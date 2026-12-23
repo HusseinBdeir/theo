@@ -102,6 +102,8 @@ module.exports = {
       rows: [
         {
           id: 'mod-155-1',
+          accountMark: {label: 'example98', exact: true},
+          waitReviews: [{id: 'mod-155-2', minutes: 31, completedSteps: 6}],
           title: 'Improve Sidebar Session Titles',
           titleSource: 'generated',
           titleLocked: false,
@@ -245,7 +247,7 @@ module.exports = {
         },
         ...Array.from({ length: 18 }, (_, i) => ({
           id: `mod-155-fill-${i}`,
-          parentId: i === 0 ? 'mod-155-2' : '',
+          parentId: i === 0 ? 'mod-155-2' : i === 1 ? 'mod-155-1' : '',
           title: `Configure Staging Server ${i + 1}`,
           titleSource: 'generated',
           titleLocked: false,
@@ -448,6 +450,43 @@ module.exports = {
       assert.ok(hovering.actions >= 80 && hovering.account >= 18 && hovering.before >= 4 &&
         hovering.after >= 4 && hovering.overflow <= 1 && hovering.x === resting.x,
         '#156 stationary task count, separate account and actions ' + JSON.stringify({resting, hovering}));
+
+      // Escalated waits can appear without a task or release badge.
+      const waitSpacing = () => evalJs(`(() => {
+        const row = document.querySelector('.ide-tree-row[data-ide-open-session="mod-155-1"]');
+        const box = sel => row.querySelector(sel).getBoundingClientRect();
+        const badge = box('.ww-escalated'), account = box('.acct-pill'), stop = box('.stop');
+        return {x: badge.x + badge.width / 2, y: badge.y + badge.height / 2,
+          gap: account.left - badge.right, gutter: stop.left - account.right,
+          account: account.width, stop: stop.width, overflow: row.scrollWidth - row.clientWidth};
+      })()`);
+      const waitRow = '.ide-tree-row[data-ide-open-session="mod-155-1"]';
+      const wasNarrow = await evalJs("document.documentElement.classList.contains('sidebar-narrow')");
+      try {
+        for (const width of [278, 218]) {
+          await evalJs(`(() => {
+            document.documentElement.classList.toggle('sidebar-narrow', ${width} < 278);
+            document.querySelector('${waitRow}').style.width = '${width}px';
+          })()`);
+          const initial = await waitSpacing();
+          await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: initial.x, y: initial.y});
+          const measured = await waitSpacing();
+          await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 700, y: 300});
+          await evalJs(`document.querySelector('${waitRow} .stop').focus()`);
+          const focused = await waitSpacing();
+          await evalJs(`document.querySelector('${waitRow} .stop').blur()`);
+          for (const layout of [measured, focused]) {
+            assert.ok(layout.gap >= 4 && layout.gutter >= 4 && layout.account >= 18 &&
+              layout.stop >= 19 && layout.overflow <= 1 && initial.x === layout.x,
+              '#156 stationary wait badge clear of account and Stop ' + JSON.stringify({width, initial, layout}));
+          }
+        }
+      } finally {
+        await evalJs(`(() => {
+          document.documentElement.classList.toggle('sidebar-narrow', ${wasNarrow});
+          document.querySelector('${waitRow}').style.removeProperty('width');
+        })()`);
+      }
 
       // Install isolated command mock for rename / titleResume / titlePreview / titleApply / titleUndo.
       await evalJs(`(() => {

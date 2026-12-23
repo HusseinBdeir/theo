@@ -75,6 +75,8 @@ The line above the composer follows the selected session. Green means the assist
 
 A red triangle means the turn or a tracked task stalled or was interrupted. The orange dot still means unread. For an ISABI release request identified in the last reply, the paired computer checks the preflight process until the release joins the queue. Offline or unverified status means THEO cannot confirm activity. A completed assistant reply confirms the turn ended. Check the Live badge for release delivery.
 
+In the desktop sidebar, wait and activity badges beside an account stay in place when you hover over a session or focus its actions. If the account and buttons need more room, open **Session actions** to link a session or choose **Organize** to pin it.
+
 Run `node scripts/verify_wait_watch.cjs` to check the indicators on both themes.
 
 ## Writing on a phone
