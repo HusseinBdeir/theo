@@ -1281,67 +1281,40 @@
       };
     }
 
-    // 2. Also detect plain-markdown recommendation lists (e.g. bullets starting with (Recommended) or following a question)
-    const lines = src.split('\n');
-    const bulletItems = [];
-    let firstBulletLine = -1;
-    let lastBulletLine = -1;
-    let hasRecommendedMarker = false;
-
-    for (let i = 0; i < lines.length; i++) {
-      const ln = lines[i].trim();
-      const mBullet = ln.match(/^(?:[-*•]|\d+[.)])\s+(.+)$/);
-      if (mBullet) {
-        const itemText = mBullet[1].trim().replace(/^\*\*(.+)\*\*$/, '$1');
-        if (firstBulletLine === -1) firstBulletLine = i;
-        lastBulletLine = i;
-        if (/\(\s*Recommended\s*\)/i.test(itemText)) {
-          hasRecommendedMarker = true;
-        }
-        bulletItems.push(itemText);
-      } else if (firstBulletLine !== -1 && ln !== '') {
-        // Non-bullet line after bullets started: only keep scanning if we haven't collected a recommendation block yet
-        if (!hasRecommendedMarker) {
-          bulletItems.length = 0;
-          firstBulletLine = -1;
-          lastBulletLine = -1;
-        } else {
-          break;
-        }
-      }
+    // A recommendation in prose isn't a request. Only infer choices from a short
+    // question followed by one flat list at the end of the reply. Preserve the
+    // entire text when the list has nested details or an ambiguous default.
+    const prose = { questions: [], cleanedText: src };
+    const lines = src.trimEnd().split('\n');
+    const options = [];
+    let marker = '';
+    let recommended = 0;
+    let i = lines.length - 1;
+    for (; i >= 0; i--) {
+      const line = lines[i].trimEnd();
+      if (!line) continue;
+      const bullet = line.match(/^([-*\u2022]|\d+[.)])\s+(.+)$/);
+      if (!bullet) break;
+      const style = bullet[1].slice(-1);
+      if (marker && style !== marker) return prose;
+      marker = style;
+      const label = bullet[2].replace(/^\*\*(.+)\*\*$/, '$1');
+      if (label.length > 120 || options.length >= 8) return prose;
+      if (parseOptionRecommendation(label).isRecommended ||
+          /\(\s*Recommended\s*\)(?:\*\*)?\s*[:\-\u2013\u2014]/i.test(label)) recommended++;
+      options.push(label);
     }
-
-    if (bulletItems.length >= 2 && hasRecommendedMarker) {
-      let promptLine = 'Which recommendation would you like to apply?';
-      for (let j = firstBulletLine - 1; j >= 0; j--) {
-        const prev = lines[j].trim().replace(/^\*\*|\*\*$/g, '');
-        if (prev) {
-          promptLine = prev;
-          break;
-        }
-      }
-      const beforeLines = lines.slice(0, firstBulletLine);
-      if (
-        beforeLines.length > 0 &&
-        beforeLines[beforeLines.length - 1].trim().replace(/^\*\*|\*\*$/g, '') === promptLine
-      ) {
-        beforeLines.pop();
-      }
-      const afterLines = lines.slice(lastBulletLine + 1);
-      const cleanedText = [...beforeLines, ...afterLines].join('\n').trim();
-      return {
-        questions: normalizeFrontendQuestions([
-          {
-            question: promptLine,
-            isMultiSelect: inferMultiSelectFromQuestion(promptLine, bulletItems.length),
-            options: bulletItems
-          }
-        ]),
-        cleanedText
-      };
-    }
-
-    return { questions: [], cleanedText: src };
+    if (i < 0 || options.length < 2 || recommended !== 1) return prose;
+    const prompt = lines[i].trimEnd().replace(/^\*\*(.+)\*\*$/, '$1');
+    if (prompt.length > 160 || !/^[^\s?\u061f\uff1f][^?\u061f\uff1f]*[?\u061f\uff1f]$/.test(prompt)) return prose;
+    return {
+      questions: normalizeFrontendQuestions([{
+        question: prompt,
+        isMultiSelect: inferMultiSelectFromQuestion(prompt, options.length),
+        options: options.reverse()
+      }]),
+      cleanedText: lines.slice(0, i).join('\n').trim()
+    };
   }
 
   function resolveQuestionsForTurn(m, matchingApproval = null) {
