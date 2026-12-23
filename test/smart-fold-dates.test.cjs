@@ -53,6 +53,17 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
         return groups();
       };
       assert.deepEqual(await groups(),['recent:attention']);
+      if (!phone) {
+        const pointer = event => js(`document.querySelector('#ide-sidebar-tree').dispatchEvent(new PointerEvent('${event}',{pointerType:'mouse'}))`);
+        const unread = value => js(`window.__theoTestWs.getState().rows.find(r=>r.id===ids[1]).unread=${value};
+          window.__theoTestWs.renderSidebar()`);
+        await pointer('pointerenter');
+        await unread(false);
+        assert.deepEqual(await groups(),['recent:attention']);
+        await pointer('pointerleave');
+        assert.deepEqual(await groups(),[]);
+        await unread(true);
+      }
       assert.deepEqual(await tabs(2),['recent:yesterday']);
       assert.deepEqual(await tabs(3),['recent:week','recent:yesterday']);
       assert.deepEqual(await tabs(1),['recent:attention']);

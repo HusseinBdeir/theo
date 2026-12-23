@@ -145,7 +145,7 @@
     for (const id of rmSet) {
       closedEditorTabIds.delete(id);
       closedEditorTabIds.add(id);
-      lastRenderedSmartFoldOpenIds.delete(id);
+      lastRenderedSmartFoldSections.delete(id);
       if (id !== '__new__' && id !== '__home__' && id !== '__inbox__' && !id.startsWith('draft-new-')) {
         const prevIdx = curList.indexOf(id);
         const dupIdx = closedTabHistory.findIndex((h) => h.id === id);
@@ -1594,9 +1594,10 @@
   // A host's open flag can outlive the editor tab. Only tabs in THEO keep
   // older date headings. Keep protected rows together in Needs attention
   // when their date disappears. Both maps and rows are local to this render.
-  function smartFoldDates(rows, dates, linkedParentId, keep = null) {
+  function smartFoldDates(rows, dates, linkedParentId, keep = null, freeze = false) {
     const tabs = new Set(S.prefs.openEditorTabs || []);
-    const closed = new Set(['recent:yesterday', 'recent:week']);
+    const older = new Set(['recent:yesterday', 'recent:week']);
+    const closed = new Set(older);
     for (const row of rows) {
       const key = dates.get(row.id);
       if (closed.has(key) && (tabs.has(row.id) || isRowSelectedInSmartFold(row) || S.isOpenInOtherWindow?.(row.id))) {
@@ -1604,7 +1605,16 @@
       }
     }
     return rows.filter(row => {
-      if (!closed.has(dates.get(row.id))) return true;
+      const key = dates.get(row.id);
+      // Keep a drawn row under the pointer until it leaves. Explicit closes
+      // remove the tab from the remembered sections immediately.
+      const previous = freeze && lastRenderedSmartFoldSections.get(row.id);
+      if (older.has(key) && (older.has(previous) || previous === 'recent:attention')) {
+        dates.set(row.id, previous);
+        ideDeferredTreeOrderChanged = true;
+        return true;
+      }
+      if (!closed.has(key)) return true;
       if (!needsAttention(row) && !keep?.(row) && row.id !== linkedParentId &&
           !(activeIdeRename?.kind === 'session' && activeIdeRename.id === row.id)) return false;
       dates.set(row.id, 'recent:attention');
@@ -2952,7 +2962,7 @@
   let pendingSmartFold = null;
   const smartFoldOverrides = new Map();
   const lastRenderedSmartFoldCollapsed = new Map();
-  const lastRenderedSmartFoldOpenIds = new Set();
+  const lastRenderedSmartFoldSections = new Map();
   // Rows the Drafts filter drew last time (v149), kept while the pointer is in the tree (see renderIdeSidebar).
   const lastRenderedDraftsFilterIds = new Set();
   const sessionCreatedGroupIds = new Set();
@@ -3047,7 +3057,7 @@
   function clearSmartFoldOverrides() {
     smartFoldOverrides.clear();
     lastRenderedSmartFoldCollapsed.clear();
-    lastRenderedSmartFoldOpenIds.clear();
+    lastRenderedSmartFoldSections.clear();
     sessionCreatedGroupIds.clear();
   }
 
@@ -3080,7 +3090,7 @@
     if (
       opts.allowHoverFreeze &&
       isIdeTreeFrozen() &&
-      lastRenderedSmartFoldOpenIds.has(r.id)
+      lastRenderedSmartFoldSections.has(r.id)
     ) {
       ideDeferredTreeOrderChanged = true;
       return true;
@@ -10181,8 +10191,7 @@
       )
     );
     const freezeSmartFold = Boolean(smartFoldActive && isIdeTreeFrozen());
-    if (!smartFoldActive) lastRenderedSmartFoldOpenIds.clear();
-    const nextSmartFoldOpenIds = new Set();
+    if (!smartFoldActive) lastRenderedSmartFoldSections.clear();
     const nextDraftsFilterIds = new Set();
 
     let rawFiltered = filterSourceRows.filter((r) => {
@@ -10205,7 +10214,6 @@
       }
       if (smartFoldActive) {
         if (!r.pinned && !needsAttention(r) && !S.isOpenInOtherWindow?.(r.id) && !isRowOpenInSmartFold(r, { allowHoverFreeze: true, linkedDraftParentId: linkedDraftAllowOrphan ? linkedDraftParentId : '' })) return false;
-        if (r.id) nextSmartFoldOpenIds.add(r.id);
       }
       if (q) {
         const grpName = r.group ? groups.find((g) => g.id === r.group)?.name || '' : '';
@@ -10216,11 +10224,11 @@
       return true;
     });
     if (smartFoldActive) {
-      rawFiltered = smartFoldDates(rawFiltered, dates, linkedDraftAllowOrphan ? linkedDraftParentId : '');
+      rawFiltered = smartFoldDates(rawFiltered, dates, linkedDraftAllowOrphan ? linkedDraftParentId : '', null, freezeSmartFold);
     }
     if (smartFoldActive && !freezeSmartFold) {
-      lastRenderedSmartFoldOpenIds.clear();
-      for (const id of nextSmartFoldOpenIds) lastRenderedSmartFoldOpenIds.add(id);
+      lastRenderedSmartFoldSections.clear();
+      for (const row of rawFiltered) lastRenderedSmartFoldSections.set(row.id, dates.get(row.id));
     }
     if (!draftsFilterOn) {
       lastRenderedDraftsFilterIds.clear();
