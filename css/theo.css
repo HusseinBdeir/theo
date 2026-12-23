@@ -21618,10 +21618,12 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 
 /* v152: phase plan reminder above the composer (row.phasePlan from the host) */
 .composer-plan-strip {
-  margin-bottom: 6px;
+  width: 100%;
+  margin: 0 auto 4px;
+  container-type: inline-size;
   border-radius: var(--r-md);
-  background: var(--chip-bg);
-  border: 1px solid var(--chip-border);
+  background: var(--bg-plate);
+  border: none;
   min-width: 0;
   max-width: 100%;
 }
@@ -21771,19 +21773,19 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   gap: 8px;
   min-width: 0;
   min-height: 28px;
-  padding: 2px 4px 2px 2px;
+  padding: 5px 6px 5px 8px;
 }
 
 .plan-strip-toggle {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 22px;
+  height: 26px;
   padding: 0 7px;
   border-radius: var(--r-sm);
   border: none;
-  background: transparent;
-  color: var(--text-secondary);
+  background: var(--brass-glow);
+  color: var(--text-heading);
   font-family: var(--font-ui);
   font-size: var(--fs-2xs);
   font-weight: 600;
@@ -21824,8 +21826,8 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 .plan-strip-now,
 .plan-strip-next {
   display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
+  align-items: center;
+  column-gap: 6px;
   min-width: 0;
   font-size: var(--fs-xs);
   color: var(--text-primary);
@@ -21845,7 +21847,7 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 .plan-strip-lbl {
   font-size: var(--fs-2xs);
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   flex-shrink: 0;
 }
 
@@ -21860,6 +21862,8 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 }
 
 .plan-strip-title {
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--chip-border);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -21868,7 +21872,7 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 }
 
 .plan-strip-start {
-  height: 22px;
+  height: 26px;
   padding: 0 9px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border-strong);
@@ -21897,13 +21901,13 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border-radius: var(--r-sm);
   border: none;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   cursor: pointer;
   flex-shrink: 0;
 }
@@ -21994,8 +21998,22 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   color: var(--brass);
 }
 
-/* Phone: one line, the next phase first; "Now" waits until nothing comes next */
-@media (max-width: 640px) {
+/* Compact the controls in a narrow split pane as well as on phones. */
+@container (max-width: 540px) {
+  .plan-strip-main {
+    gap: 4px;
+    padding: 3px 4px;
+  }
+
+  .plan-strip-toggle {
+    padding: 0 5px;
+  }
+
+  .plan-strip-title {
+    border: none;
+    padding: 0;
+  }
+
   .plan-strip-main.has-next .plan-strip-now {
     display: none;
   }
@@ -22074,28 +22092,24 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 
 .plan-strip-split {
   display: inline-flex;
-  align-items: stretch;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border-strong);
-  overflow: hidden;
+  align-items: center;
+  gap: 2px;
   flex-shrink: 0;
 }
 
 .plan-strip-split .plan-strip-start {
   border: none;
-  border-radius: 0;
   margin: 0;
 }
 
 .plan-strip-split .plan-strip-start.is-primary {
-  background: var(--brass-glow);
-  color: var(--text-heading);
+  background: var(--text-heading);
+  color: var(--bg-ink);
   padding: 0 9px;
 }
 
 .plan-strip-split .plan-strip-start.is-secondary {
-  border-left: 1px solid var(--border-subtle);
-  background: var(--bg-ink);
+  background: transparent;
   color: var(--text-secondary);
   padding: 0 8px;
 }
@@ -22104,8 +22118,7 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   display: none;
   align-items: center;
   justify-content: center;
-  border-left: 1px solid var(--border-subtle);
-  background: var(--bg-ink);
+  background: transparent;
   color: var(--text-secondary);
   padding: 0 6px;
 }
@@ -22121,7 +22134,7 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 
 @media (hover: hover) {
   .plan-strip-split .plan-strip-start.is-primary:hover {
-    background: color-mix(in srgb, var(--brass) 22%, transparent);
+    background: var(--text-primary);
   }
 
   .plan-strip-split .plan-strip-start.is-secondary:hover,
@@ -22169,8 +22182,8 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
   }
 }
 
-@media (max-width: 640px) {
-  .plan-strip-split .plan-strip-start.is-secondary {
+@container (max-width: 540px) {
+  .plan-strip-split:has(.is-primary) .plan-strip-start.is-secondary {
     display: none;
   }
 
@@ -24777,6 +24790,7 @@ html .ide-sidebar-footer .ide-foot-btn .push-count-badge {
 #view-chat .vs-checkpoint-divider,
 #view-chat .q-dock-card,
 #view-chat .chat-live-bgtasks,
+#view-chat .composer-plan-strip,
 #view-chat .composer-git-strip,
 #view-chat .composer-standby-strip,
 #view-chat .new-session-launchpad {
