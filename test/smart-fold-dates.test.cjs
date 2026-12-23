@@ -119,6 +119,86 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
       `),nested);
       assert.deepEqual(await groups(),['recent:attention']);
       assert.deepEqual(await family('child.unread=false'),[]);
+      if (!phone) {
+        // A worker waiting for input may never have had a tab in this window.
+        assert.deepEqual(await family(`
+          child.lastWorkedAt=Date.now(); child.status='waiting';
+          prefs.openEditorTabs=[parent.id]; prefs.selectedThreadId=parent.id;
+        `),nested);
+        const click = selector => js(`document.querySelector('${selector}').click()`);
+        const parentId = await js('ids[1]');
+        const toggle = '#ide-sidebar-tree [data-sub-toggle="'+parentId+'"]';
+        await click(toggle);
+        assert.deepEqual(await family(),[[1,false]]);
+        await click(toggle);
+        assert.deepEqual(await family(),nested);
+        await click('#ide-editor-tabs [data-editor-tab-id="'+parentId+'"] .ide-tab-close');
+        assert.deepEqual(await family(),[[1,false]],'Closing the parent folds a waiting worker');
+        assert.equal(await js(`document.querySelector('${toggle} .ide-sub-dot.waiting')!=null`),true);
+        assert.deepEqual(await js(`(() => {
+          const saved=JSON.parse(localStorage.getItem('theo_remote_prefs_v1'));
+          return [saved.openEditorTabs.includes(ids[1]),saved.collapsedParentSessions[ids[1]]];
+        })()`),[false,true]);
+        assert.deepEqual(await family("child.status='completed'; child.unread=true"),[[1,false]]);
+        assert.equal(await js(`document.querySelector('${toggle} .ide-sub-dot.unread')!=null`),true);
+        await click(toggle);
+        assert.deepEqual(await family(),nested,'Explicit expansion still works');
+        assert.deepEqual(await family('child.unread=false'),[]);
+        const menu = (keep, action) => js(`(() => {
+          const tab=document.querySelector('#ide-editor-tabs [data-editor-tab-id="'+ids[${keep}]+'"]');
+          tab.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+          document.querySelector('#ide-context-menu [data-ctx-menu-act="${action}"]').click();
+        })()`);
+        for (const action of ['close-others','close-read-tabs']) {
+          await family(`
+            sibling.parentId=''; child.status='waiting';
+            prefs.openEditorTabs=[parent.id,sibling.id]; prefs.selectedThreadId=sibling.id;
+            prefs.collapsedParentSessions[parent.id]=false;
+          `);
+          await menu(2,action);
+          assert.deepEqual((await family()).filter(([id])=>id!==2),[[1,false]],action);
+          assert.deepEqual(await js(`(() => {
+            const p=JSON.parse(localStorage.getItem('theo_remote_prefs_v1'));
+            return [p.openEditorTabs,p.collapsedParentSessions[ids[1]]];
+          })()`),[await js('[ids[2]]'),true]);
+        }
+        await family(`
+          prefs.openEditorTabs=ids.slice(0,2); prefs.selectedThreadId=child.id;
+          prefs.collapsedParentSessions[parent.id]=false;
+        `);
+        await menu(0,'close-others');
+        assert.deepEqual(await family(),nested,'Keeping the child tab leaves it visible');
+        await family(`
+          child.status='completed';
+          const input=document.getElementById('composer-input');
+          input.value='Keep this worker draft';
+          input.dispatchEvent(new Event('input',{bubbles:true}));
+        `);
+        await family("prefs.openEditorTabs=[child.id,parent.id]; prefs.selectedThreadId=parent.id");
+        const closeParent = () => click('#ide-editor-tabs [data-editor-tab-id="'+parentId+'"] .ide-tab-close');
+        await closeParent();
+        assert.deepEqual(await family(),[[1,false]]);
+        assert.equal(await js(`!!document.querySelector('${toggle} .ide-draft-mark')`),true,'Folded draft pencil');
+        await family(`
+          prefs.openEditorTabs=[parent.id]; prefs.selectedThreadId='__new__';
+          prefs.composerMode='new-claude'; prefs.newSessionParentId=parent.id;
+          prefs.collapsedParentSessions[parent.id]=false;
+        `);
+        await closeParent();
+        assert.equal(await js(`!!document.querySelector('#ide-sidebar-tree .is-sub-row[data-ide-open-session="__new__"]')`),true);
+        assert.equal(await js("JSON.parse(localStorage.getItem('theo_remote_prefs_v1')).collapsedParentSessions[ids[1]]"),false);
+        await family("prefs.composerMode='reply'; prefs.newSessionParentId=''; prefs.selectedThreadId=child.id");
+      } else {
+        await family(`
+          child.lastWorkedAt=Date.now(); child.status='waiting'; sibling.unread=true;
+          prefs.openEditorTabs=[parent.id]; prefs.selectedThreadId=parent.id;
+        `);
+        await js(`document.querySelector('#sessions-full-list [data-sess-ctx-menu="'+ids[1]+'"]').click();
+          document.querySelector('#ide-context-menu [data-ctx-menu-act="close-tab"]').click()`);
+        assert.deepEqual(await family(),nested,'Phone keeps only the waiting child visible');
+        assert.equal(await js("JSON.parse(localStorage.getItem('theo_remote_prefs_v1')).collapsedParentSessions[ids[1]]"),true);
+        await family("child.status='completed'; sibling.unread=false; prefs.collapsedParentSessions[parent.id]=false");
+      }
       if (phone) {
         assert.deepEqual(await family("child.status='failed'; child.lastWorkedAt=Date.now()"),nested);
         assert.equal(await js(`Array.from(document.querySelectorAll('#sessions-full-list [data-archive-ids]'))

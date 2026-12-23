@@ -346,6 +346,23 @@
     if (id && shownSessionForRead.id === String(id)) shownSessionForRead.keepUnread = Boolean(keep);
   }
 
+  // A waiting worker can be visible without a tab. Fold it on an explicit
+  // parent close, unless the user is keeping a child tab or a linked draft.
+  function foldClosedParents(ids, rowsById) {
+    if (!isSmartFoldEnabled()) return;
+    const closing = new Set(ids);
+    const byId = rowsById || buildAllRowsMap(S.appState?.rows || []);
+    const parents = new Set();
+    const kept = new Set([getLinkedNewDraftRow()?.parentId]);
+    for (const row of byId.values()) {
+      const parent = resolveRowCanonicalParentId(row, byId);
+      if (!parent || !closing.has(parent)) continue;
+      parents.add(parent);
+      if (!closing.has(row.id) && isSessionOpenTab(row)) kept.add(parent);
+    }
+    for (const id of parents) if (!kept.has(id)) setParentFold(id, true);
+  }
+
   // Expand explicit closes before choosing the next tab. Filters and collapsed groups
   // can hide open children, so resolve links against the whole session list.
   function closeSessionTabs(ids) {
@@ -354,13 +371,14 @@
     const byId = buildAllRowsMap(rows);
     const linked = [];
     for (const row of byId.values()) {
-      if (!requested.has(row.id) && requested.has(resolveRowCanonicalParentId(row, byId)) && isSessionOpenTab(row)) {
-        linked.push(row.id);
-      }
+      const parent = resolveRowCanonicalParentId(row, byId);
+      if (!parent || !requested.has(parent)) continue;
+      if (!requested.has(row.id) && isSessionOpenTab(row)) linked.push(row.id);
     }
     // Keep the explicitly closed tab last in Reopen Closed Tab history.
     const closing = [...linked, ...requested];
     markClosedTabSessionsRead(closing);
+    foldClosedParents(closing, byId);
     removeEditorTabIds(closing, true);
     return closing.length;
   }
@@ -4022,6 +4040,7 @@
       return;
     }
     markClosedTabSessionsRead(victims);
+    foldClosedParents(victims);
     removeEditorTabIds(victims, false);
     if (S.prefs.selectedThreadId !== cleanKeep) {
       S.flushComposerDraftSave?.();
@@ -4057,6 +4076,7 @@
       S.showToast?.('No idle read tabs to close');
       return;
     }
+    foldClosedParents(victims, rowById);
     removeEditorTabIds(victims, true);
     S.renderChatView(true);
     renderIdeSidebar();
@@ -4506,14 +4526,18 @@
     return normalizeActivityEvidenceMs(parent?.createdAt) >= S.prefs.foldNewParentsSince;
   }
 
-  function toggleParentSubSessions(parentId, force = null) {
-    const pid = String(parentId || '').trim();
-    if (!pid) return false;
+  function setParentFold(pid, collapsed) {
     if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
       S.prefs.collapsedParentSessions = {};
     }
+    S.prefs.collapsedParentSessions[pid] = collapsed;
+  }
+
+  function toggleParentSubSessions(parentId, force = null) {
+    const pid = String(parentId || '').trim();
+    if (!pid) return false;
     const next = force === null ? !isParentSubSessionsCollapsed(pid) : Boolean(force);
-    S.prefs.collapsedParentSessions[pid] = next;
+    setParentFold(pid, next);
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     S.renderAll();
     return next;
@@ -4798,6 +4822,7 @@
         missingParent: missingParents.has(root.id),
         subCount: sortedKids.length,
         subCollapsed: collapsed,
+        subDraft: collapsed && sortedKids.some(k => hasSessionDraft(k.id)),
         forceVisible: Boolean(opts.keepVisible && opts.forceExpand),
         subWorking,
         subInput,
@@ -7783,7 +7808,7 @@
       : '';
     const subToggleHtml =
       subCount > 0
-        ? `<button type="button" class="ide-sub-toggle tabular${subCollapsed ? ' is-collapsed' : ''}" data-sub-toggle="${S.esc(r.id)}" aria-expanded="${!subCollapsed}" data-micro-tip="${S.esc(subCollapsed ? `Show ${subCount} linked session${subCount === 1 ? '' : 's'}` : `Hide ${subCount} linked session${subCount === 1 ? '' : 's'}`)}" aria-label="${S.esc(subCollapsed ? `Show ${subCount} linked sessions` : `Hide ${subCount} linked sessions`)}"><span class="ide-sub-chev" aria-hidden="true">${subCollapsed ? '▸' : '▾'}</span><span>${subCount}</span>${subDotsHtml}</button>`
+        ? `<button type="button" class="ide-sub-toggle tabular${subCollapsed ? ' is-collapsed' : ''}" data-sub-toggle="${S.esc(r.id)}" aria-expanded="${!subCollapsed}" data-micro-tip="${S.esc(subCollapsed ? `Show ${subCount} linked session${subCount === 1 ? '' : 's'}` : `Hide ${subCount} linked session${subCount === 1 ? '' : 's'}`)}" aria-label="${S.esc(subCollapsed ? `Show ${subCount} linked sessions` : `Hide ${subCount} linked sessions`)}"><span class="ide-sub-chev" aria-hidden="true">${subCollapsed ? '▸' : '▾'}</span><span>${subCount}</span>${subDotsHtml}${subMeta?.subDraft ? renderDraftMarkHtml() : ''}</button>`
         : '';
     const subLineHtml =
       modernMeta && !compactRows
@@ -7986,7 +8011,7 @@
     const cutSig = cutMark ? `${cutMark.text}:${cutMark.tip}` : '';
     const acctSig = acctMark ? `${acctMark.label}:${acctMark.tip}` : '';
     const subSig = subMeta
-      ? `${isSubRow ? 1 : 0}:${subMeta.subCount || 0}:${subMeta.subCollapsed ? 1 : 0}:${subMeta.subWorking || 0}:${subMeta.subInput || 0}:${subMeta.subUnread || 0}:${subMeta.orphanParentTitle || ''}`
+      ? `${isSubRow ? 1 : 0}:${subMeta.subCount || 0}:${subMeta.subCollapsed ? 1 : 0}:${subMeta.subWorking || 0}:${subMeta.subInput || 0}:${subMeta.subUnread || 0}:${subMeta.subDraft ? 1 : 0}:${subMeta.orphanParentTitle || ''}`
       : '';
     // The draft mark is not part of the signature: it is added or removed in place below, so a mark that appears
     // when a press on one of this row's buttons blurs the composer (and saves its draft) never rebuilds the row

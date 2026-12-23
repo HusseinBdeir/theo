@@ -63,7 +63,7 @@ Within each date or project, open tabs and running sessions appear together, new
 
 ## Previous 7 days
 
-Smart Fold keeps a closed parent in the list when a linked session is visible in the same group. It leaves the parent tab closed and respects your filters and the parent's fold setting.
+Smart Fold keeps a closed parent in the list when a linked session is visible in the same group. Closing the parent tab folds its linked sessions unless you keep a child tab or a new linked draft open. On desktop, the parent shows status dots and a pencil for unsent drafts. Use the arrow to expand it again without reopening the tab. On phones, requests that need your input stay visible.
 
 With Smart Fold on, Yesterday and Previous 7 days appear only when the date contains an open THEO tab. When its last tab closes, drafts and chats that still need attention stay visible under Needs attention. A Pushed badge stays on the chat but does not put it in Needs attention on its own. Turn off Smart Fold to browse all dates.
 
