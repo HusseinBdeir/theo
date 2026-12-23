@@ -3471,6 +3471,8 @@ async function main() {
       sessionId
     );
     const v62Probe = await evalJs(`(async () => {
+      // #12 closed Alpha. Reopen it explicitly, including this window's close history.
+      document.querySelector('#ide-sidebar-tree [data-ide-open-session="sess-alpha"]').click();
       // Seed sess-alpha with live background task + MODEL_PLACEHOLDER_M319 enum to test normalization + #chat-live-bgtasks proportions
       const cache = JSON.parse(localStorage.getItem('theo_remote_cache_v3') || '{}');
       const now = Date.now();
@@ -3491,7 +3493,8 @@ async function main() {
       }
       const prefs = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
       delete prefs.threadModelConfig?.['sess-alpha'];
-      prefs.selectedThreadId = 'sess-alpha';
+      if (prefs.selectedThreadId !== 'sess-alpha' || prefs.closedEditorTabIds?.includes('sess-alpha'))
+        throw Error('#13 could not reopen Alpha after #12');
       prefs.composerMode = 'reply';
       prefs.edgeAccessKey = '9'.repeat(64);
       localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));

@@ -63,7 +63,7 @@ Within each date or project, open tabs and running sessions appear together, new
 
 ## Previous 7 days
 
-Smart Fold keeps a closed parent in the list when a linked session is visible in the same group. Closing the parent tab folds its linked sessions unless you keep a child tab or a new linked draft open. On desktop, the parent shows status dots and a pencil for unsent drafts. Use the arrow to expand it again without reopening the tab. On phones, requests that need your input stay visible.
+After you close a parent, a completed worker’s unread dot or a stale open flag no longer keeps the family in Smart Fold. You can still find the unread result with Smart Fold off. A separately kept idle child tab appears on its own. Active work, drafts and requests for input keep their parent visible. Finished unread workers remain available under a listed parent. Closing the parent tab folds its linked sessions unless you keep a child tab or a new linked draft open. On desktop, the parent shows status dots and a pencil for unsent drafts. Use the arrow to expand it again without reopening the tab. On phones, requests that need your input stay visible.
 
 With Smart Fold on, Yesterday and Previous 7 days appear only when the date contains an open THEO tab. When its last tab closes, drafts and chats that still need attention stay visible under Needs attention. A Pushed badge stays on the chat but does not put it in Needs attention on its own. Turn off Smart Fold to browse all dates.
 
@@ -157,7 +157,7 @@ To withdraw a message still on your phone, use **Cancel queued send**. After can
 
 ## Session alerts
 
-Closing a session tab keeps it closed when an alert arrives or you return to THEO. You can still tap the alert or select the session to reopen it.
+Closing a session tab keeps it closed when an alert arrives, a send confirmation is replayed or you return to THEO. You can still tap the alert or select the session to reopen it.
 
 On a phone, choose **Menu → Alerts**. On larger screens, open the bell. Tap **Push settings** (the sliders) or open **All push settings**. Standalone and parent sessions are on by default. Turn on **Sub-sessions** to include linked workers. The three choices apply to this browser's bell, badge, pop-ups, chimes and Web Push. Existing push categories still apply. Other alerts, including account usage and daily briefings, have separate controls.
 

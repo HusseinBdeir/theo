@@ -564,7 +564,39 @@
     prefs.threadModelConfig = cleanThreadModelCfg;
   }
   const cleanTabIdList = (arr) => Array.isArray(arr) ? Array.from(new Set(arr.map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '')).filter((x) => x && x !== '__new__' && x !== '__home__'))) : [];
-  const rawOpenEditorTabs = cleanTabIdList(prefs.openEditorTabs);
+  // An explicit reopen removes the close record. A restored selection, split
+  // or stale copy of the strip must never do that on the user's behalf.
+  // Preferences are shared by windows. Keep this window's close history
+  // across reloads even if a sibling saved its older strip in the meantime.
+  const closeHistoryKey = 'theo_window_closed_tabs_v1';
+  const closeHistoryLimit = 1000;
+  function saveWindowCloses(ids) {
+    try {
+      sessionStorage.setItem(closeHistoryKey, JSON.stringify({device: loadJson(STORAGE_KEYS.DEVID, ''), ids}));
+    } catch {}
+  }
+  const closedAtBoot = new Set(cleanTabIdList(prefs.closedEditorTabIds).slice(-closeHistoryLimit));
+  try {
+    const local = JSON.parse(sessionStorage.getItem(closeHistoryKey));
+    if (rawStoredPrefs && local && local.device === loadJson(STORAGE_KEYS.DEVID, '') &&
+        ['reload','back_forward'].includes(performance.getEntriesByType('navigation')[0]?.type)) {
+      for (const id of cleanTabIdList(local.ids)) {
+        closedAtBoot.delete(id);
+        closedAtBoot.add(id);
+      }
+      while (closedAtBoot.size > closeHistoryLimit) closedAtBoot.delete(closedAtBoot.values().next().value);
+    } else sessionStorage.removeItem(closeHistoryKey);
+  } catch {}
+  const rawOpenEditorTabs = cleanTabIdList(prefs.openEditorTabs).filter(id => !closedAtBoot.has(id));
+  if (closedAtBoot.has(prefs.selectedThreadId)) {
+    prefs.selectedThreadId = rawOpenEditorTabs.at(-1) || '__home__';
+    prefs.composerMode = 'reply';
+  }
+  if (closedAtBoot.has(prefs.lastReplyThreadId)) prefs.lastReplyThreadId = '';
+  if (closedAtBoot.has(prefs.splitLeftThreadId) || closedAtBoot.has(prefs.splitRightThreadId)) {
+    prefs.splitViewOpen = false;
+    prefs.splitLeftThreadId = prefs.splitRightThreadId = '';
+  }
   // One-time repair for the Dec 15 restart. Only this browser has the exact
   // pre-restart heartbeat. Its list is sorted by id, so use the original strip
   // positions without shipping any session ids. Never replay an older window
@@ -590,7 +622,7 @@
     }
   }
   const bootSelTid = typeof prefs.selectedThreadId === 'string' ? prefs.selectedThreadId.trim() : '';
-  // v155.38.4: tabs close only by the owner's hand, so this is a storage guard only (200, as closedEditorTabIds): past it
+  // v155.38.4: tabs close only by the owner's hand, so this is a storage guard only (200): past it
   // the leftmost tabs in the strip go first (strip order, which drag and drop sets) and the selected tab always stays.
   const BOOT_TAB_STORE_CAP = 200;
   if (rawOpenEditorTabs.length > BOOT_TAB_STORE_CAP) {
@@ -602,8 +634,8 @@
   } else {
     prefs.openEditorTabs = rawOpenEditorTabs;
   }
-  const openBootTabSet = new Set(prefs.openEditorTabs);
-  prefs.closedEditorTabIds = cleanTabIdList(prefs.closedEditorTabIds).filter((x) => !openBootTabSet.has(x)).slice(-200);
+  prefs.closedEditorTabIds = [...closedAtBoot];
+  saveWindowCloses(prefs.closedEditorTabIds);
   prefs.mruEditorTabIds = Array.isArray(prefs.mruEditorTabIds)
     ? Array.from(new Set(prefs.mruEditorTabIds.map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '')).filter((x) => x && x !== '__new__'))).slice(0, 32)
     : [];
@@ -7535,17 +7567,7 @@
             S.activateEditorTabById?.('__new__');
           } else if (pick && pick.id) {
             e.preventDefault();
-            S.deactivateInbox();
-            recentResumeUntil = 0;
-            S.ensureEditorTabOpen(pick.id);
-            assignSelectedThreadPrefs(pick.id);
-            S.requestTabReveal(pick.id);
-            saveJson(STORAGE_KEYS.PREFS, prefs);
-            markNotificationsCheckedForSession(pick.id);
-            if (prefs.activeTab !== 'chat') switchTab('chat');
-            S.renderChatView(true);
-            S.renderIdeSidebar();
-            S.fetchThreadDetail(pick.id, pick.provKey || '');
+            S.activateEditorTabById(pick.id, pick.provKey);
           }
         }
       } else if (
@@ -7827,6 +7849,9 @@
     return prefs.closedEditorTabIds.includes(String(threadId || '').trim());
   }
 
+  // The service worker repeats a click across focus changes and the cache
+  // handoff. Only the first delivery is a navigation, even after a tab close.
+  const handledNotificationClicks = new Set();
   function applyNotificationNav(nav) {
     if (!nav || typeof nav !== 'object') return false;
     if (isShellNavigationBlocked()) return false;
@@ -7857,6 +7882,12 @@
     );
     if (!threadId && !reminderId && !tab && !isInboxNav) return false;
     if (!nav.clicked && threadId && (isClosedNotificationThread(threadId) || !S.sessionAlerts().visible(nav))) return false;
+    if (nav.clicked && threadId && nav.type === 'theo-nav' && nav.ts) {
+      const click = JSON.stringify([threadId, notifId, notifTag, nav.ts]);
+      if (handledNotificationClicks.has(click)) return false;
+      handledNotificationClicks.add(click);
+      if (handledNotificationClicks.size > 64) handledNotificationClicks.delete(handledNotificationClicks.values().next().value);
+    }
     // Opened without a tap (resume, the server's last push): the session it replaces was not left by the owner.
     if (!nav.clicked) S.forgetShownSessionForRead?.();
 
@@ -8059,7 +8090,7 @@
   // files, each one loaded). Anything short of that (no answer, an older worker, a mixed or half-loaded page, a
   // cache with a hole, the controller changing again meanwhile) reloads once, as before.
   // The stamp below moves with every other ?v= (pwa-version.py), so this file knows the build it shipped in.
-  const THEO_SHELL_STAMP = 'js/app.js?v=155.169.2';
+  const THEO_SHELL_STAMP = 'js/app.js?v=155.169.3';
   const SHELL_PROOF_TIMEOUT_MS = 2000;
   const SHELL_LOAD_WAIT_MS = 4000;
 
@@ -8217,7 +8248,7 @@
       );
 
       navigator.serviceWorker
-        .register('sw.js?v=155.169.2', { updateViaCache: 'none' })
+        .register('sw.js?v=155.169.3', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
@@ -8669,7 +8700,7 @@
     }
   }
 
-  Object.assign(S, { isShellNavigationBlocked, isThirdPartyQuotaBar, openHomeTab, renderAll, switchTab });
+  Object.assign(S, { saveWindowCloses, closeHistoryLimit, isShellNavigationBlocked, isThirdPartyQuotaBar, openHomeTab, renderAll, switchTab });
   window.__theoTestWs = {
     ...((isHeadlessBrowser || (typeof window !== 'undefined' && window.__THEO_ALLOW_PROBE_MOCK_FETCH))
       ? {

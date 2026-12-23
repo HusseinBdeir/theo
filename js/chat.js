@@ -11271,7 +11271,11 @@
   }
 
   function syncSavedNewDraftModelOverride() {
-    const mod = sanitizeSavedDraftModelOverride(S.newDraftModelOverride);
+    saveDraftModelOverride(S.newDraftModelOverride);
+  }
+
+  function saveDraftModelOverride(model) {
+    const mod = sanitizeSavedDraftModelOverride(model);
     newDraftSavedLink = {
       parentId: String(newDraftSavedLink.parentId || '').trim(),
       sourceId: String(newDraftSavedLink.sourceId || '').trim(),
@@ -20469,7 +20473,6 @@
     const prevNewSessionSourceId = S.prefs.newSessionSourceId;
     const prevNewSessionLinkedMode = S.prefs.newSessionLinkedMode;
     const prevComposerRepoPrefix = String(S.prefs.composerRepoPrefix || '').trim();
-    const prevOpenEditorTabs = Array.isArray(S.prefs.openEditorTabs) ? [...S.prefs.openEditorTabs] : [];
     const prevNewDraftModelOverride = S.newDraftModelOverride ? { ...S.newDraftModelOverride } : null;
     const prevActiveOpusRouteWorkload = S.activeOpusRouteWorkload || '';
     const optMsgId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -21221,8 +21224,9 @@
     if (sendFailed) {
       // A different conversation (or a fresh New) now owns the box. Keep this refusal and its files
       // in the original tab for explicit recovery instead of rolling navigation and routing back.
-      if (S.isPhoneHome() && isNew && deliveryId === draftId && S.prefs.selectedThreadId !== draftId &&
-          S.threadsCache[draftId]?.cloudSend?.cmdId === cmdId) {
+      if (isNew && deliveryId === draftId && S.prefs.selectedThreadId !== draftId &&
+          S.threadsCache[draftId]?.cloudSend?.cmdId === cmdId &&
+          (S.isPhoneHome() || S.isNewSessionMode() || getSavedNewDraftLinkMeta().hasContent)) {
         settleDelivery(draftId, cmdId, receiptFailed(res.out) ? res.out : res);
         renderDeliverySurfaces();
         return;
@@ -21258,27 +21262,40 @@
         delete S.threadsCache[draftId];
         if (S.prefs.threadModelConfig) delete S.prefs.threadModelConfig[draftId];
         S.pendingRowOverrides.delete(draftId);
-        S.prefs.selectedThreadId = prevSelectedThreadId;
-        S.prefs.composerMode = prevComposerMode;
-        S.prefs.newSessionGroupId = prevNewSessionGroupId;
-        S.prefs.newSessionParentId = prevNewSessionParentId;
-        S.prefs.newSessionSourceId = prevNewSessionSourceId;
-        S.prefs.newSessionLinkedMode = prevNewSessionLinkedMode;
-        S.prefs.composerRepoPrefix = prevComposerRepoPrefix;
-        replaceSplitPaneThreadId(draftId, prevSelectedThreadId || '__new__');
-        // Bound early to a run that then died before its first message: that id goes too (js/sidebar.js undoDraftBind).
+        // Roll back only this start. Other tabs may have opened or closed
+        // while the PC was deciding whether to accept the send.
         const earlyRealId = S.undoDraftBind?.(draftId) || '';
-        if (earlyRealId) replaceSplitPaneThreadId(earlyRealId, prevSelectedThreadId || '__new__');
-        S.prefs.openEditorTabs = prevOpenEditorTabs;
-        if (prevCollapsedGroups) S.prefs.collapsedSessionGroups = prevCollapsedGroups;
-        S.newDraftModelOverride = prevNewDraftModelOverride;
-        if (draftOwnerNow === COMPOSER_DRAFT_NEW_KEY) {
-          syncSavedNewDraftModelOverride();
-          syncSavedNewDraftRepoPrefix();
+        const failed = new Set([draftId, earlyRealId].filter(Boolean));
+        S.prefs.openEditorTabs = (S.prefs.openEditorTabs || []).filter(id => !failed.has(id));
+        const restoreFocus = failed.has(S.prefs.selectedThreadId);
+        if (restoreFocus) {
+          S.prefs.selectedThreadId = prevSelectedThreadId;
+          S.prefs.composerMode = prevComposerMode;
+          S.prefs.newSessionGroupId = prevNewSessionGroupId;
+          S.prefs.newSessionParentId = prevNewSessionParentId;
+          S.prefs.newSessionSourceId = prevNewSessionSourceId;
+          S.prefs.newSessionLinkedMode = prevNewSessionLinkedMode;
+          S.prefs.composerRepoPrefix = prevComposerRepoPrefix;
+          if (prevCollapsedGroups) S.prefs.collapsedSessionGroups = prevCollapsedGroups;
+          S.newDraftModelOverride = prevNewDraftModelOverride;
+          if (draftOwnerNow === COMPOSER_DRAFT_NEW_KEY) {
+            syncSavedNewDraftModelOverride();
+            syncSavedNewDraftRepoPrefix();
+          }
+          S.activeOpusRouteWorkload = prevActiveOpusRouteWorkload;
         }
-        S.activeOpusRouteWorkload = prevActiveOpusRouteWorkload;
+        // Home and New share storage. Writing the first text on Home clears
+        // routing, so restore the failed draft's choices after writing it,
+        // without changing the model of a different conversation.
+        if (!restoreFocus && draftOwnerNow === COMPOSER_DRAFT_NEW_KEY) {
+          S.prefs.newDraftTabProv = provider;
+          setSavedNewDraftLinkMeta(prevNewSessionParentId, prevNewSessionGroupId,
+            prevComposerRepoPrefix, prevNewSessionSourceId, prevNewSessionLinkedMode);
+          saveDraftModelOverride(prevNewDraftModelOverride);
+        }
+        for (const id of failed) replaceSplitPaneThreadId(id, prevSelectedThreadId || '__new__');
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
-        if (prevNewDraftModelOverride?.autoPrestaged) {
+        if (restoreFocus && prevNewDraftModelOverride?.autoPrestaged) {
           const blockedCode = res?.out?.blocked || res?.blocked || '';
           if (blockedCode === 'account_home_unavailable') {
             S.undoNewDraftStandbyPrestage?.({ silent: true });

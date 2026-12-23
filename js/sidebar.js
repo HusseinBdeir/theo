@@ -44,7 +44,7 @@
   }
 
   function persistClosedEditorTabIds() {
-    while (closedEditorTabIds.size > 200) {
+    while (closedEditorTabIds.size > S.closeHistoryLimit) {
       const oldest = closedEditorTabIds.values().next().value;
       if (!oldest) break;
       closedEditorTabIds.delete(oldest);
@@ -52,6 +52,7 @@
     const nextArr = Array.from(closedEditorTabIds);
     S.prefs.closedEditorTabIds = nextArr;
     lastSyncedClosedPrefRef = nextArr;
+    S.saveWindowCloses(nextArr);
   }
 
   // Activity is evidence for a newly bound session without a row, and protects it
@@ -358,6 +359,7 @@
       const parent = resolveRowCanonicalParentId(row, byId);
       if (!parent || !closing.has(parent)) continue;
       parents.add(parent);
+      lastRenderedSmartFoldSections.delete(row.id);
       if (!closing.has(row.id) && isSessionOpenTab(row)) kept.add(parent);
     }
     for (const id of parents) if (!kept.has(id)) setParentFold(id, true);
@@ -1570,8 +1572,8 @@
     return Boolean(mark && mark.text !== 'Pushed');
   }
 
-  function needsAttention(r) {
-    return r.unread || (!S.isReleaseContinuityDisplacingRunning?.(r) && r.status === 'working') || r.status === 'waiting' || r.pendingQuestion ||
+  function needsAttention(r, includeUnread = true) {
+    return (includeUnread && r.unread) || (!S.isReleaseContinuityDisplacingRunning?.(r) && r.status === 'working') || r.status === 'waiting' || r.pendingQuestion ||
       hasUnresolvedCutOff(r) || r.limitWait || (!S.isReleaseContinuityDisplacingRunning?.(r) && r.bgRunningCount) || r.scheduledWorkUntil > Date.now() / 1000 ||
       r.draft || hasSessionDraft(r.id) || r.releaseContinuity != null || releaseNeedsAttention(r);
   }
@@ -1606,7 +1608,7 @@
     }
     for (const family of families.values()) {
       const at = Math.max(...family.map(r => Math.max(getRowLastWorkedMs(r), Number(r.restoredAt || 0))));
-      const important = family.some(needsAttention) || (keepVisible && family.some(keepVisible));
+      const important = family.some(r => needsAttention(r)) || (keepVisible && family.some(keepVisible));
       const key = family.some(S.isRowPinned) ? 'recent:pinned' :
         at >= today ? 'ungrouped' : at >= yesterday ? 'recent:yesterday' :
         important ? 'recent:attention' : !at || at > now - historyWeek ? 'recent:week' : 'archived';
@@ -1650,17 +1652,36 @@
   // visible child even when an older date folds into Needs attention.
   function smartFoldRows(candidates, dates, linkedParentId, groupIds, opts) {
     const { keep, desktop, freeze, skipDates, contextParents } = opts;
-    const visible = candidates.filter(r => r.pinned || needsAttention(r) || keep?.(r) ||
-      (desktop && S.isOpenInOtherWindow?.(r.id)) ||
-      isRowOpenInSmartFold(r, { allowHoverFreeze: desktop, linkedDraftParentId: linkedParentId }));
-    const rows = skipDates ? visible : smartFoldDates(visible, dates, linkedParentId, keep, freeze);
     const byId = buildAllRowsMap(candidates);
+    const closed = syncClosedEditorTabIds();
+    const tabs = new Set(S.prefs.openEditorTabs || []);
+    const independentlyVisible = r => r.pinned || needsAttention(r) || keep?.(r) ||
+      (desktop && S.isOpenInOtherWindow?.(r.id)) ||
+      isRowOpenInSmartFold(r, { allowHoverFreeze: desktop, linkedDraftParentId: linkedParentId });
+    const hiddenUnread = [];
+    const visible = candidates.filter(r => {
+      // An unread worker result or a stale host open flag is not a reason
+      // to restore a family the user closed. Preserve the actual unread bit.
+      const parent = r.parentId && resolveRowCanonicalParentId(r, byId);
+      if (!parent || !closed.has(parent) || !['completed','idle'].includes(r.status) ||
+          (byId.has(parent) && independentlyVisible(byId.get(parent)))) return independentlyVisible(r);
+      const show = r.pinned || needsAttention(r, false) || keep?.(r) ||
+        (desktop && S.isOpenInOtherWindow?.(r.id)) ||
+        isRowOpenInSmartFold(r, { allowHoverFreeze: desktop,
+          ignoreHostOpen: !tabs.has(r.id), linkedDraftParentId: linkedParentId });
+      if (!show && r.unread) hiddenUnread.push({parent, row: r});
+      return show;
+    });
+    const rows = skipDates ? visible : smartFoldDates(visible, dates, linkedParentId, keep, freeze);
     const listed = new Set(rows.map(r => r.id));
     const group = r => groupIds.has(r.group) ? r.group : '';
     rows.forEach(child => {
       if (!child.parentId) return;
       const id = resolveRowCanonicalParentId(child, byId);
       if (!id || listed.has(id)) return;
+      // An independently kept idle tab remains directly accessible.
+      if (!freeze && closed.has(id) && !needsAttention(child, false) && !keep?.(child) &&
+          (child.status === 'completed' || child.status === 'idle')) return;
       const parent = byId.get(id);
       if (!parent || parent.archived || group(parent) !== group(child)) return;
       if (!group(parent)) dates.set(id, dates.get(child.id));
@@ -1669,6 +1690,13 @@
       listed.add(id);
       rows.push(parent);
     });
+    // An active sibling may have restored a context parent. Include its
+    // unread workers in the toggle without bringing back a family by itself.
+    for (const {parent, row} of hiddenUnread) {
+      if (!listed.has(parent) || group(byId.get(parent)) !== group(row)) continue;
+      if (!group(row)) dates.set(row.id, dates.get(parent));
+      rows.push(row);
+    }
     return rows;
   }
 
@@ -3141,7 +3169,7 @@
     // A chat holding an unsent draft stays in view (v149): Smart Fold would otherwise hide it once its tab is
     // closed, and the draft's pencil with it.
     if (
-      isSessionOpenTab(r) ||
+      (!opts.ignoreHostOpen && isSessionOpenTab(r)) ||
       isRowSelectedInSmartFold(r) ||
       isRenamingThisSession ||
       hasSessionDraft(r.id) ||
@@ -11018,6 +11046,10 @@
       if (earlierReal && earlierReal !== cleanReal) S.forgetSessionStartDevice(earlierReal);
       S.noteSessionStartDevice(cleanReal, S.sessionStartDeviceOf(draftId));
     }
+    // A delivery can be recovered again after a reload, when the in-memory
+    // draft alias is gone. Settle it without reopening a closed real tab.
+    syncClosedEditorTabIds();
+    const realClosed = closedEditorTabIds.has(cleanReal);
     const draftThread = draftId ? S.threadsCache[draftId] : null;
     if (draftThread && Array.isArray(draftThread.messages)) {
       if (!S.threadsCache[cleanReal]) {
@@ -11088,7 +11120,7 @@
       delete S.threadsCache[draftId];
       if (Array.isArray(S.prefs.openEditorTabs)) {
         const idx = S.prefs.openEditorTabs.indexOf(draftId);
-        if (idx >= 0) {
+        if (idx >= 0 && !realClosed) {
           S.prefs.openEditorTabs[idx] = cleanReal;
           S.prefs.openEditorTabs = Array.from(new Set(S.prefs.openEditorTabs));
         }
@@ -11098,13 +11130,17 @@
     // (a rowless live tab is now kept, so reopening it here would bring back a tab the owner closed).
     syncClosedEditorTabIds();
     const draftTabClosedHere = Boolean(draftId && draftId !== cleanReal && closedEditorTabIds.has(draftId));
-    if (draftTabClosedHere) {
+    if (realClosed) {
+      if (draftId && draftId !== cleanReal && (S.prefs.openEditorTabs?.includes(draftId) ||
+          S.prefs.selectedThreadId === draftId || S.prefs.splitLeftThreadId === draftId ||
+          S.prefs.splitRightThreadId === draftId)) removeEditorTabIds([draftId], true);
+    } else if (draftTabClosedHere) {
       closedEditorTabIds.add(cleanReal);
       persistClosedEditorTabIds();
     } else {
       ensureEditorTabOpen(cleanReal);
     }
-    if (draftId && draftId !== cleanReal) {
+    if (!realClosed && !draftTabClosedHere && draftId && draftId !== cleanReal) {
       S.replaceSplitPaneThreadId?.(draftId, cleanReal);
     }
     const splitHoldingOtherFocus = Boolean(
@@ -11118,7 +11154,7 @@
     // and the real id arriving seconds later must not pull them away (red-team round 1 on the last-tab fix).
     if (
       !splitHoldingOtherFocus &&
-      !draftTabClosedHere &&
+      !realClosed && !draftTabClosedHere &&
       (S.prefs.selectedThreadId === draftId || !draftId)
     ) {
       S.prefs.selectedThreadId = cleanReal;
@@ -11169,7 +11205,7 @@
       if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
         S.prefs.collapsedParentSessions = {};
       }
-      S.prefs.collapsedParentSessions[boundParentId] = false;
+      if (!realClosed && !draftTabClosedHere) S.prefs.collapsedParentSessions[boundParentId] = false;
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     } else if (draftId && draftId !== cleanReal && !pendingRowOverrides.get(cleanReal)?.parentId) {
       // Start a new root folded before its first worker arrives. A late receipt

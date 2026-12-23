@@ -7,7 +7,7 @@ const {openGateBrowserSession, openIsolatedPageTarget} = require('../scripts/_ga
 test('Smart Fold shows older dates only for open THEO tabs', async t => {
   const browser = await openGateBrowserSession({label:'theo-smart-fold-dates'});
   t.after(()=>browser.close());
-  for (const mode of ['desktop','phone']) await t.test(mode, async () => {
+  for (const mode of ['desktop','phone','refused on Home','refused on another tab']) await t.test(mode, async () => {
     const page = await openIsolatedPageTarget(browser.cdp);
     const send = (method,params={})=>browser.cdp.send(method,params,page.sessionId);
     const js = async expression=>{
@@ -42,8 +42,48 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
           openEditorTabs:[ids[0]],smartFoldGroups:true,composerMode:'reply',desktopWorkbenchBootV92:true
         }));
       `});
+      const refused=mode.startsWith('refused');
+      if (refused) await send('Page.addScriptToEvaluateOnNewDocument',{source:`
+        const fixture=JSON.parse(localStorage.getItem('theo_remote_cache_v3'));
+        fixture.state.rows.forEach(r=>Object.assign(r,{provider:'claude',open:false,unread:false}));
+        fixture.state.providers.claude={available:true,email:'worker@example.com',
+          accounts:[{id:'claude:worker',email:'worker@example.com',active:true,available:true,eligible:true}]};
+        localStorage.setItem('theo_remote_cache_v3',JSON.stringify(fixture));
+        localStorage.setItem('theo_composer_drafts_v1',JSON.stringify({v:1,items:{__new__:{
+          text:'Keep this route',at:Date.now(),parentId:ids[0],
+          modelOverride:{provider:'claude',modelId:'claude-sonnet-5-6',effort:'high',accountId:'claude:worker'}
+        }}}));
+        const prefs=JSON.parse(localStorage.getItem('theo_remote_prefs_v1'));
+        prefs.newDraftTabProv='claude';
+        localStorage.setItem('theo_remote_prefs_v1',JSON.stringify(prefs));
+      `});
       await send('Page.navigate',{url:pathToFileURL(path.resolve(__dirname,'../index.html')).href});
       for(let i=0;i<120 && !await js('!!window.__theoTestWs?.renderAll');i++) await new Promise(r=>setTimeout(r,50));
+      if (refused) {
+        await js(`window.__THEO_TEST_QUARANTINE_RES=cmd=>cmd.type==='send' ?
+          new Promise(resolve=>window.refuse=()=>resolve({ok:false,noRetry:true,error:'Start refused'})) :
+          {ok:true};
+          window.__theoTestWs.enterNewSessionMode('claude');
+          document.getElementById('chat-composer-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));`);
+        for(let i=0;i<80 && !await js('!!window.refuse');i++) await new Promise(r=>setTimeout(r,50));
+        assert.equal(await js('!!window.refuse'),true,await js("document.getElementById('toast-stack')?.textContent"));
+        const home=mode.endsWith('Home');
+        if (home) await js('window.__theoTestWs.openHomeTab()');
+        else await js("window.__theoTestWs.applyNotificationNav({clicked:true,threadId:ids[0],provider:'claude'})");
+        await js('refuse()');
+        await new Promise(r=>setTimeout(r,200));
+        const result=await js(`(() => {
+          const w=window.__theoTestWs, api=w.getModelRecommenderApi(), p=api.getPrefs();
+          const selected=p.selectedThreadId, provider=p.newDraftTabProv;
+          w.enterNewSessionMode(provider);
+          const model=api.getNewDraftModelOverride();
+          return [selected,provider,p.newSessionParentId,model?.modelId,model?.effort,model?.accountId,
+            document.getElementById('composer-input').value];
+        })()`);
+        const parent=await js('ids[0]');
+        assert.deepEqual(result,[home?'__home__':parent,'claude',parent,'claude-sonnet-5-6','high','claude:worker','Keep this route']);
+        return;
+      }
       const groups=async()=>js(`Array.from(document.querySelectorAll('${phone?
         '#sessions-full-list [data-session-group]':'#ide-sidebar-tree .ide-tree-group-btn[data-group-id]'}'),
         el=>el.dataset.sessionGroup || el.dataset.groupId).filter(k=>k.startsWith('recent:')).sort()`);
@@ -139,11 +179,18 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
           const saved=JSON.parse(localStorage.getItem('theo_remote_prefs_v1'));
           return [saved.openEditorTabs.includes(ids[1]),saved.collapsedParentSessions[ids[1]]];
         })()`),[false,true]);
-        assert.deepEqual(await family("child.status='completed'; child.unread=true"),[[1,false]]);
+        assert.deepEqual(await family("child.status='completed'; child.unread=true; child.open=true"),[],
+          'A finished worker alone cannot restore the closed parent');
+        assert.equal(await js('window.__theoTestWs.getState().rows.find(r=>r.id===ids[0]).unread'),true);
+        assert.deepEqual(await family("child.open=false; parent.status='working'"),[[1,false]]);
+        assert.equal(await js(`document.querySelector('${toggle} .ide-sub-dot.unread')!=null`),true);
+        assert.deepEqual(await family("parent.status='completed'; prefs.openEditorTabs=[child.id]"),[[0,false]],
+          'An independently opened idle child remains accessible on its own');
+        assert.deepEqual(await family('prefs.openEditorTabs=[parent.id]'),[[1,false]]);
         assert.equal(await js(`document.querySelector('${toggle} .ide-sub-dot.unread')!=null`),true);
         await click(toggle);
         assert.deepEqual(await family(),nested,'Explicit expansion still works');
-        assert.deepEqual(await family('child.unread=false'),[]);
+        assert.deepEqual(await family('child.unread=false; prefs.openEditorTabs=[]'),[]);
         const menu = (keep, action) => js(`(() => {
           const tab=document.querySelector('#ide-editor-tabs [data-editor-tab-id="'+ids[${keep}]+'"]');
           tab.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
@@ -197,7 +244,10 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
           document.querySelector('#ide-context-menu [data-ctx-menu-act="close-tab"]').click()`);
         assert.deepEqual(await family(),nested,'Phone keeps only the waiting child visible');
         assert.equal(await js("JSON.parse(localStorage.getItem('theo_remote_prefs_v1')).collapsedParentSessions[ids[1]]"),true);
-        await family("child.status='completed'; sibling.unread=false; prefs.collapsedParentSessions[parent.id]=false");
+        assert.deepEqual(await family("child.status='completed'; child.unread=true; child.open=true"),[]);
+        assert.deepEqual(await family("parent.status='working'; sibling.unread=false"),[[1,false]]);
+        assert.equal(await js(`!!document.querySelector('#sessions-full-list [data-sub-toggle="'+ids[1]+'"]')`),true);
+        await family("parent.status='completed'; child.open=false; child.unread=sibling.unread=false; prefs.collapsedParentSessions[parent.id]=false");
       }
       if (phone) {
         assert.deepEqual(await family("child.status='failed'; child.lastWorkedAt=Date.now()"),nested);
@@ -217,6 +267,97 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
       assert.equal(await archiveIds(),false);
       await release('',false);
       assert.equal(await archiveIds(),true);
+      if (!phone) {
+        const initial = await js(`(() => {
+          const w=window.__theoTestWs, p=w.getModelRecommenderApi().getPrefs();
+          window.tap={type:'theo-nav',clicked:true,ts:Date.now(),threadId:ids[1],provider:'claude',id:'old'};
+          return w.applyNotificationNav(tap) && p.selectedThreadId===ids[1];
+        })()`);
+        assert.equal(initial,true);
+        await js(`document.querySelector('#ide-editor-tabs [data-editor-tab-id="'+ids[1]+'"] .ide-tab-close').click()`);
+        const snap = () => js(`(() => {
+          const p=window.__theoTestWs.getModelRecommenderApi().getPrefs();
+          return [p.openEditorTabs.includes(ids[1]),p.selectedThreadId===ids[1],p.closedEditorTabIds.includes(ids[1])];
+        })()`);
+        assert.deepEqual(await snap(),[false,false,true]);
+        assert.equal(await js('window.__theoTestWs.applyNotificationNav(tap)'),false);
+        assert.equal(await js('window.__theoTestWs.applyNotificationNav({...tap,clicked:false})'),false);
+        await js("window.__theoComposerDrafts.bindDraftToReal('draft-new-delayed',ids[1])");
+        assert.deepEqual(await snap(),[false,false,true],'Late delivery leaves a closed real tab alone');
+        assert.equal(await js('window.__theoTestWs.applyNotificationNav({...tap,ts:tap.ts+1})'),true);
+        assert.deepEqual(await snap(),[true,true,false],'A fresh explicit click still reopens');
+        const {identifier}=await send('Page.addScriptToEvaluateOnNewDocument',{source:`
+          const key='theo_remote_prefs_v1',p=JSON.parse(localStorage.getItem(key));
+          Object.assign(p,{openEditorTabs:[ids[0],ids[1]],closedEditorTabIds:[ids[1]],
+            selectedThreadId:ids[1],lastReplyThreadId:ids[1],
+            splitViewOpen:true,splitLeftThreadId:ids[1],splitRightThreadId:ids[0]});
+          localStorage.setItem(key,JSON.stringify(p));
+          window.staleBoot=true;
+        `});
+        await send('Page.reload');
+        for(let i=0;i<120 && !await js('!!window.staleBoot && !!window.__theoTestWs?.renderAll').catch(()=>false);i++)
+          await new Promise(r=>setTimeout(r,50));
+        assert.equal(await js('!!window.staleBoot'),true);
+        assert.deepEqual(await snap(),[false,false,true],'Close wins over stale strip and selection at startup');
+        assert.deepEqual(await js(`(() => {
+          const p=window.__theoTestWs.getModelRecommenderApi().getPrefs();
+          p.selectedThreadId='draft-new-stale'; p.openEditorTabs.push(p.selectedThreadId);
+          window.__theoComposerDrafts.bindDraftToReal('draft-new-stale',ids[1]);
+          return [p.splitViewOpen,p.selectedThreadId===ids[0],p.openEditorTabs.length];
+        })()`),[false,true,1]);
+        assert.deepEqual(await snap(),[false,false,true]);
+        await send('Page.removeScriptToEvaluateOnNewDocument',{identifier});
+        // A sibling has an older view of the same profile. Its preference
+        // write after our close must not resurrect our tab on reload.
+        await js(`window.__theoTestWs.applyNotificationNav({clicked:true,threadId:ids[1],provider:'codex'})`);
+        assert.deepEqual(await snap(),[true,true,false]);
+        const {targetId}=await browser.cdp.send('Target.createTarget',{
+          url:'about:blank',browserContextId:page.browserContextId
+        });
+        const {sessionId}=await browser.cdp.send('Target.attachToTarget',{targetId,flatten:true});
+        const peer=(method,params)=>browser.cdp.send(method,params,sessionId);
+        await peer('Network.enable',{});
+        await peer('Network.setBlockedURLs',{urls:['http://*','https://*','ws://*','wss://*']});
+        await peer('Page.navigate',{url:pathToFileURL(path.resolve(__dirname,'../manifest.json')).href});
+        const peerJs=async expression=>(await peer('Runtime.evaluate',{expression,returnByValue:true})).result.value;
+        for(let i=0;i<60 && !await peerJs('location.protocol==="file:"').catch(()=>false);i++)
+          await new Promise(r=>setTimeout(r,50));
+        assert.equal(await peerJs(`window.key='theo_remote_prefs_v1'; window.old=JSON.parse(localStorage.getItem(key));
+          old.openEditorTabs.includes('${await js('ids[1]')}')`),true);
+        await js(`document.querySelector('#ide-editor-tabs [data-editor-tab-id="'+ids[1]+'"] .ide-tab-close').click()`);
+        assert.deepEqual(await snap(),[false,false,true]);
+        await peerJs("old.theme='dark'; localStorage.setItem(key,JSON.stringify(old))");
+        await browser.cdp.send('Target.closeTarget',{targetId});
+        assert.equal(await js("JSON.parse(localStorage.getItem('theo_remote_prefs_v1')).openEditorTabs.includes(ids[1])"),true);
+        await send('Page.addScriptToEvaluateOnNewDocument',{source:`
+          localStorage.setItem('theo_remote_prefs_v1', ${JSON.stringify(await js("localStorage.getItem('theo_remote_prefs_v1')"))});
+          window.peerBoot=true;
+        `});
+        await send('Page.reload');
+        for(let i=0;i<120 && !await js('!!window.peerBoot && !!window.__theoTestWs?.renderAll').catch(()=>false);i++)
+          await new Promise(r=>setTimeout(r,50));
+        assert.equal(await js('!!window.peerBoot'),true);
+        assert.deepEqual(await snap(),[false,false,true]);
+        await js(`document.getElementById('btn-sess-new-session').click();
+          const input=document.getElementById('composer-input');
+          input.value='Refuse this test start';
+          input.dispatchEvent(new Event('input',{bubbles:true}));
+          window.__THEO_TEST_QUARANTINE_RES=cmd=>cmd.type==='send' ?
+            new Promise(resolve=>window.rejectStart=()=>resolve({ok:false,noRetry:true,error:'Start refused'})) :
+            {ok:true};
+          document.getElementById('chat-composer-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));`);
+        for(let i=0;i<60 && !await js('!!window.rejectStart');i++) await new Promise(r=>setTimeout(r,50));
+        assert.equal(await js('!!window.rejectStart'),true);
+        await js(`document.querySelector('#ide-editor-tabs [data-editor-tab-id="'+ids[0]+'"] .ide-tab-close').click();
+          window.__theoTestWs.applyNotificationNav({clicked:true,threadId:ids[1],provider:'codex'});
+          rejectStart();`);
+        await new Promise(r=>setTimeout(r,200));
+        assert.deepEqual(await js(`(() => {
+          const p=window.__theoTestWs.getModelRecommenderApi().getPrefs();
+          return [p.selectedThreadId===ids[1],p.openEditorTabs.includes(ids[1]),p.openEditorTabs.includes(ids[0]),
+            p.openEditorTabs.some(id=>id.startsWith('draft-new-'))];
+        })()`),[true,true,false,false],'Refusal preserves newer tab actions and selection');
+      }
       assert.deepEqual(await js('window.__theoTestWs.getBoundaryErrors()'),{});
     } finally { await page.close(); }
   });
