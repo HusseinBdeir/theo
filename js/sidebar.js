@@ -1772,6 +1772,14 @@
     load();
   }
 
+  function retrySidebarSearch() {
+    const view = historyViews.get(false);
+    if (view?.partial && !view.busy) view.key = '';
+    S.scheduleTranscriptSearch(S.$('ide-sidebar-search')?.value || '', {
+      immediate: true, provider: S.prefs.sidebarProvider || 'all'
+    });
+  }
+
   function historySource(phone, query) {
     const mode = phone ? S.prefs.sessStatus : S.prefs.sidebarFilter;
     const history = mode === 'archived';
@@ -1847,7 +1855,11 @@
     more.textContent = hasNext ? 'Load more' : 'Retry';
     more.onclick = () => {
       if (view.busy) return;
-      if (!hasNext) { view.key = ''; refresh(); }
+      if (!hasNext) {
+        view.key = '';
+        if (query.length >= 3) S.scheduleTranscriptSearch(query, { immediate: true, provider });
+        refresh();
+      }
       else load();
     };
     status.textContent = view.busy ? 'Loading...' : view.partial ? 'Partial results' : history ? 'History' : '';
@@ -7660,8 +7672,12 @@
   function buildSearchFooterHtml(query, contentHits) {
     const ts = S.transcriptSearchState || {};
     const includeOutput = Boolean(ts.includeOutput);
-    const loading = Boolean(ts.loading && String(ts.query || '').trim().toLowerCase() === query.toLowerCase());
-    const offlineNote = formatSearchOfflineNote(ts.offlineHosts, loading, contentHits.length > 0);
+    const current = String(ts.query || '').trim().toLowerCase() === query.toLowerCase();
+    const loading = current && ts.loading;
+    const offlineNote = current ? [
+      formatSearchOfflineNote(ts.offlineHosts, loading, contentHits.length > 0),
+      ts.indexing ? 'Still indexing conversations' : ''
+    ].filter(Boolean).join(' · ') : '';
     const loadingHtml =
       loading && contentHits.length === 0 && typeof S.renderSurfaceStateHtml === 'function'
         ? S.renderSurfaceStateHtml({ kind: 'loading', skeletonRows: 2, title: 'Searching conversations...' })
@@ -7963,14 +7979,14 @@
         ? S.transcriptSearchState?.hitBySessionId?.get?.(r.id)
         : null;
     const inChatCount = Number(hitGroup?.matchCount || 0);
-    // Only other badges reserve space. The passive account label can move when actions appear.
+    // Keep search titles and badges in place when the age gives way to row actions.
     // A row with an interactive pill keeps the width of its hover buttons at rest (css .has-end-pill), so the
     // pill stays where the pointer found it when the row turns to its hover look (2026-12-08).
     // Upgrade Plan Phase 2: a pending question no longer draws a pill on the row (its count is the Needs-you row's)
     const hasEndPill = isLinkedDraft
       ? Boolean(subMeta?.orphanParentTitle)
       : Boolean(
-          bgInfo || rcView || relMark || limMark || cutMark || neon || desk || inChatCount > 0 || subMeta?.orphanParentTitle
+          qCur || bgInfo || rcView || relMark || limMark || cutMark || neon || desk || subMeta?.orphanParentTitle
         );
     const modernMeta = !isLinkedDraft && hasModernTitleMeta(r);
     const compactRows = isCompactRowsEnabled();
@@ -10331,6 +10347,7 @@
         tsState.loading &&
         String(tsState.query || '').trim().toLowerCase() === q
     );
+    const partialSearch = showContentSearch && (tsState.partial || historyViews.get(false)?.partial);
 
     const hasVisibleSmartFoldEmptyGroup = Boolean(
       !q &&
@@ -10356,9 +10373,11 @@
           : allRows.length === 0
             ? 'No sessions synced yet.'
             : showContentSearch
-              ? tsState.includeOutput
-                ? 'No matches in titles or conversations.'
-                : 'No matches in titles or messages.'
+              ? partialSearch
+                ? 'No matches in the sessions searched so far.'
+                : tsState.includeOutput
+                  ? 'No matches in titles or conversations.'
+                  : 'No matches in titles or messages.'
               : smartFoldActive && S.prefs.sidebarFilter === 'all'
                 ? 'No open session tabs · Turn off Smart Fold to view all chats.'
                 : S.prefs.sidebarFilter === 'drafts'
@@ -10388,7 +10407,9 @@
           : S.renderSurfaceStateHtml({
               kind: 'empty',
               title: emptyTxt,
-              ...(smartFoldActive && S.prefs.sidebarFilter === 'all' && !draftsFilterOn && !q
+              ...(partialSearch
+                ? { actionLabel: 'Retry search', actionAttrs: 'data-ui-state-act="retry-session-search"' }
+                : smartFoldActive && S.prefs.sidebarFilter === 'all' && !draftsFilterOn && !q
                 ? { actionLabel: 'Show all sessions', actionAttrs: 'data-toggle-smart-fold="1"' }
                 : hasResettableFilter
                   ? { actionLabel: 'Reset filters', actionAttrs: 'data-ui-state-act="reset-side-filters"' }
@@ -12545,7 +12566,7 @@
     beginIdeInlineRename,
     pendingNewSessionBinds,
     bindDraftThreadToRealSession,
-    buildSearchFooterHtml,
+    buildSearchFooterHtml, retrySidebarSearch,
     closeAccountDetailsModal,
     closeAddAccountTray,
     clearSmartFoldOverrides,

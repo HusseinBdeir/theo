@@ -4921,6 +4921,7 @@
           if (msg.type === 'welcome' || msg.type === 'auth_ok') {
             if (!localWsAuthed) pwaTabsLinkEpoch += 1;
             localWsAuthed = true;
+            retryPartialSearch();
             localWsReconnectAttempts = 0;
             S.sendTimings?.noteReconnect?.(true);
             connMode = 'local';
@@ -5110,6 +5111,7 @@
           if (!msg || typeof msg !== 'object') return;
           if (msg.type === 'auth_ok') {
             edgeWsAuthed = true;
+            retryPartialSearch();
             edgeReconnectAttempts = 0;
             S.sendTimings?.noteReconnect?.(true);
             if (!localWsAuthed) connMode = 'edge';
@@ -6772,6 +6774,14 @@
   };
   let transcriptSearchTimer = null;
 
+  function retryPartialSearch() {
+    const ts = transcriptSearchState;
+    if (transcriptSearchTimer || ts.loading || !ts.partial || !ts.query) return;
+    const input = S.$('cmd-modal')?.hidden === false && S.$('cmd-input') ||
+      [S.$('ide-sidebar-search'), S.$('sess-search-input')].find(el => el?.getClientRects().length);
+    if (input?.value.trim() === ts.query) scheduleTranscriptSearch(ts.query, { provider: ts.provider });
+  }
+
   function buildClientSnippetParts(rawText, rawQuery, queryTokens) {
     const clean = String(rawText || '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
     if (!clean) return { before: '', match: '', after: '' };
@@ -6812,7 +6822,16 @@
     const rowsById = new Map((S.appState?.rows || []).filter((r) => r?.id).map((r) => [r.id, r]));
     const out = [];
 
-    for (const [sid, thread] of Object.entries(S.threadsCache || {})) {
+    const threads = new Map(Object.entries(S.threadsCache || {}));
+    // A synced list can contain the latest reply before its thread has ever been opened here.
+    for (const [id, row] of rowsById) {
+      if (!row.lastAssistantText || !String(row.lastAssistantText).toLowerCase().includes(qLower)) continue;
+      const thread = threads.get(id);
+      const messages = thread?.messages || [];
+      if (!Array.isArray(messages) || messages.some(m => m?.text === row.lastAssistantText)) continue;
+      threads.set(id, { ...thread, messages: [...messages, { role: 'assistant', text: row.lastAssistantText }] });
+    }
+    for (const [sid, thread] of threads) {
       if (!thread || !Array.isArray(thread.messages) || !thread.messages.length) continue;
       const row = rowsById.get(sid);
       const prov =
@@ -6822,8 +6841,8 @@
       if (prov === S.REFUSED_PROVIDER) continue;
       if (provider !== 'all' && prov !== provider) continue;
       const devId = row?.deviceId || thread.deviceId || '';
-      if (deviceId && deviceId !== 'all' && devId && devId !== deviceId) continue;
-      if (hideDesktop && row && S.isClaudeDesktopRow?.(row) && !row.open) continue;
+      if (deviceId && deviceId !== 'all' && devId !== deviceId) continue;
+      if (hideDesktop && (row ? S.isClaudeDesktopRow?.(row) : thread.claudeDesktop) && !row?.open) continue;
 
       let matchCount = 0;
       let hasUserHit = false;
@@ -6955,6 +6974,7 @@
     );
     const hitBySessionId = new Map(sorted.map((r) => [r.sessionId, r]));
     transcriptSearchState = {
+      ...transcriptSearchState,
       query,
       includeOutput: Boolean(includeOutput),
       loading: Boolean(loading),
@@ -6997,7 +7017,7 @@
     const hideClaudeDesktop = Boolean(S.appState?.hideClaudeDesktop);
 
     transcriptSearchState = {
-      query,
+      query, provider,
       includeOutput,
       loading: true,
       results: transcriptSearchState.query.toLowerCase() === query.toLowerCase() ? transcriptSearchState.results : [],
@@ -7009,6 +7029,22 @@
       reqSeq
     };
     refreshSearchSurfaces();
+
+    let cached;
+    let indexing = false;
+    function publish(results, offline, loading, disconnected = false) {
+      if (reqSeq !== transcriptSearchState.reqSeq) return;
+      const partial = disconnected || indexing || Boolean(offline?.length);
+      transcriptSearchState.partial = partial;
+      transcriptSearchState.indexing = indexing;
+      const live = Array.isArray(results) ? results : [];
+      const ids = new Set(live.map(r => r?.sessionId));
+      if (!loading && (partial || !live.length)) {
+        cached ??= searchLocalCachedThreadsFallback(query, { includeOutput, provider, deviceId, hideClaudeDesktop });
+      }
+      applyTranscriptSearchResults(reqSeq, query, includeOutput,
+        cached ? live.concat(cached.filter(r => !ids.has(r.sessionId))) : live, offline, loading);
+    }
 
     const allowHeadlessMock = Boolean(
       window.__THEO_ALLOW_PROBE_MOCK_FETCH || window.__THEO_ALLOW_MOCK_WS
@@ -7033,20 +7069,15 @@
         if (res.ok) {
           const data = await res.json();
           if (data && data.ok) {
-            applyTranscriptSearchResults(
-              reqSeq,
-              query,
-              includeOutput,
-              data.results || [],
-              data.offlineHosts || [],
-              false
-            );
+            indexing = data.indexing?.backfillDone === false || data.indexing?.ready === false;
+            publish(data.results, data.offlineHosts, false);
             return transcriptSearchState;
           }
         }
       } catch {}
     }
 
+    if (reqSeq !== transcriptSearchState.reqSeq) return transcriptSearchState;
     if ((!S.isHeadlessBrowser || window.__THEO_ALLOW_MOCK_WS) && edgeWsAuthed && edgeWs && edgeWs.readyState === 1) {
       const fleetDevs = getUnifiedFleetDevices().filter((d) => d && d.id);
       const targets =
@@ -7075,11 +7106,12 @@
                   limit: 40
                 }
               },
-              2800
+              9000
             );
             const payload = rpcOut?.result && typeof rpcOut.result === 'object' ? rpcOut.result : rpcOut;
             if (payload && payload.ok) {
-              if (payload.offlineHost || payload.cached) {
+              indexing ||= payload.indexing?.backfillDone === false || payload.indexing?.ready === false;
+              if (payload.offlineHost || payload.cached || rpcOut.cached || rpcOut.offlineHost) {
                 if (dev.id !== 'edge_cache') {
                   accOffline.push({
                     deviceId: dev.id,
@@ -7112,14 +7144,14 @@
             }
           } finally {
             pending -= 1;
-            applyTranscriptSearchResults(reqSeq, query, includeOutput, accResults, accOffline, pending > 0);
+            publish(accResults, accOffline.slice(), pending > 0, !targets.length);
           }
         })
       );
       return transcriptSearchState;
     }
 
-    const fallbackResults = searchLocalCachedThreadsFallback(query, {
+    cached = searchLocalCachedThreadsFallback(query, {
       includeOutput,
       provider,
       deviceId,
@@ -7128,13 +7160,13 @@
     const devs = getUnifiedFleetDevices().filter(
       (d) => d && d.id && (!deviceId || deviceId === 'all' || d.id === deviceId)
     );
-    const cachedDevIds = new Set(fallbackResults.map((r) => r.deviceId).filter(Boolean));
+    const cachedDevIds = new Set(cached.map((r) => r.deviceId).filter(Boolean));
     const offlineHosts = devs.map((d) => ({
       deviceId: d.id,
       deviceName: d.name || d.id,
       mode: cachedDevIds.has(d.id) || Object.keys(S.threadsCache || {}).length > 0 ? 'recent_only' : 'names_only'
     }));
-    applyTranscriptSearchResults(reqSeq, query, includeOutput, fallbackResults, offlineHosts, false);
+    publish([], offlineHosts, false, true);
     return transcriptSearchState;
   }
 
