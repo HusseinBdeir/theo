@@ -1628,6 +1628,32 @@
     });
   }
 
+  // Fold only within the user's explicit filters. A closed parent follows a
+  // visible child even when an older date folds into Needs attention.
+  function smartFoldRows(candidates, dates, linkedParentId, groupIds, opts) {
+    const { keep, desktop, freeze, skipDates, contextParents } = opts;
+    const visible = candidates.filter(r => r.pinned || needsAttention(r) || keep?.(r) ||
+      (desktop && S.isOpenInOtherWindow?.(r.id)) ||
+      isRowOpenInSmartFold(r, { allowHoverFreeze: desktop, linkedDraftParentId: linkedParentId }));
+    const rows = skipDates ? visible : smartFoldDates(visible, dates, linkedParentId, keep, freeze);
+    const byId = buildAllRowsMap(candidates);
+    const listed = new Set(rows.map(r => r.id));
+    const group = r => groupIds.has(r.group) ? r.group : '';
+    rows.forEach(child => {
+      if (!child.parentId) return;
+      const id = resolveRowCanonicalParentId(child, byId);
+      if (!id || listed.has(id)) return;
+      const parent = byId.get(id);
+      if (!parent || parent.archived || group(parent) !== group(child)) return;
+      if (!group(parent)) dates.set(id, dates.get(child.id));
+      // Context alone never keeps a row under the pointer or expands a bulk action.
+      contextParents.add(id);
+      listed.add(id);
+      rows.push(parent);
+    });
+    return rows;
+  }
+
   function dateGroups(rows, dates, draft, filtered) {
     const groups = [];
     for (const [key,name] of [['recent:pinned','Pinned'],['recent:attention','Needs attention'],
@@ -10212,6 +10238,7 @@
     if (!smartFoldActive) lastRenderedSmartFoldSections.clear();
     const nextDraftsFilterIds = new Set();
 
+    const contextParents = new Set();
     let rawFiltered = filterSourceRows.filter((r) => {
       if (!S.rowInProviderScope(r, provScope)) return false;
       if (S.prefs.sidebarFilter === 'working' && !isRunningSession(r)) return false;
@@ -10230,9 +10257,6 @@
           return false;
         }
       }
-      if (smartFoldActive) {
-        if (!r.pinned && !needsAttention(r) && !S.isOpenInOtherWindow?.(r.id) && !isRowOpenInSmartFold(r, { allowHoverFreeze: true, linkedDraftParentId: linkedDraftAllowOrphan ? linkedDraftParentId : '' })) return false;
-      }
       if (q) {
         const grpName = r.group ? groups.find((g) => g.id === r.group)?.name || '' : '';
         const aliases = getSafeSessionAliases(r).join(' ');
@@ -10242,11 +10266,14 @@
       return true;
     });
     if (smartFoldActive) {
-      rawFiltered = smartFoldDates(rawFiltered, dates, linkedDraftAllowOrphan ? linkedDraftParentId : '', null, freezeSmartFold);
+      rawFiltered = smartFoldRows(rawFiltered, dates, linkedDraftAllowOrphan ? linkedDraftParentId : '',
+        groupIds, { contextParents, desktop: true, freeze: freezeSmartFold });
     }
     if (smartFoldActive && !freezeSmartFold) {
       lastRenderedSmartFoldSections.clear();
-      for (const row of rawFiltered) lastRenderedSmartFoldSections.set(row.id, dates.get(row.id));
+      for (const row of rawFiltered) {
+        if (!contextParents.has(row.id)) lastRenderedSmartFoldSections.set(row.id, dates.get(row.id));
+      }
     }
     if (!draftsFilterOn) {
       lastRenderedDraftsFilterIds.clear();
@@ -10441,7 +10468,7 @@
           linkedDraftRow: linked, includeOrphanLinkedDraft: Boolean(linked && linkedDraftAllowOrphan)
         });
         if (!isIdeTreeFrozen()) ideFrozenOrderByGroup.set(key, org.fullOrderIds);
-        const ids = filterArchivableUngroupedRows(items);
+        const ids = filterArchivableUngroupedRows(items).filter(id => !contextParents.has(id));
         const spec = { key, name, collapsed, items, displayItems: org.rows, metaById: org.metaById,
           alwaysShowActions: false, actionsHtml: ids.length ?
             '<button type="button" class="ide-group-act-btn" data-group-act="archive-closed" data-archive-ids="' +
@@ -12536,7 +12563,7 @@
     getLinkedNewDraftRow,
     openLinkedNewDraftRow,
     getOpenEditorTabSpecs: () => (Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : []),
-    getRowLastWorkedMs, recentSections, dateGroups, smartFoldDates, needsAttention, historySource, useHistoryRow, isRecentSection,
+    getRowLastWorkedMs, recentSections, dateGroups, smartFoldRows, needsAttention, historySource, useHistoryRow, isRecentSection,
     getRawSessionReleaseMark,
     getSessionReleaseMark,
     getSessionLimitMark,

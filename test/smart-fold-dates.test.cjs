@@ -79,6 +79,56 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
       assert.deepEqual(await tabs(2),['recent:yesterday']);
       assert.deepEqual(await tabs(3),['recent:week','recent:yesterday']);
       assert.deepEqual(await tabs(1),['recent:attention']);
+      // A selected linked tab keeps its closed parent in the list, even across providers.
+      const family = async (update='') => js(`(() => {
+        const ws=window.__theoTestWs, prefs=ws.getModelRecommenderApi().getPrefs();
+        const [child,parent,sibling]=ids.map(id=>ws.getState().rows.find(r=>r.id===id));
+        ${update}
+        ws.renderAll();
+        const cards=Array.from(document.querySelectorAll('${phone ?
+          '#sessions-full-list .session-card[data-session-id]' : '#ide-sidebar-tree .ide-tree-row[data-ide-open-session]'}'));
+        return cards.map(el=>[ids.indexOf(el.dataset.sessionId || el.dataset.ideOpenSession),
+          el.classList.contains('${phone?'is-sub-card':'is-sub-row'}')]);
+      })()`);
+      const nested=[[1,false],[0,true]];
+      assert.deepEqual(await family(`
+        parent.provider='claude'; parent.unread=false; parent.releaseMark=null;
+        child.parentId=sibling.parentId=parent.id; sibling.open=false;
+        prefs.collapsedParentSessions={[parent.id]:false};
+      `),nested);
+      assert.deepEqual(await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().openEditorTabs'),await js('[ids[0]]'));
+      assert.deepEqual(await family(`
+        ws.getState().groups=[{id:'elsewhere',name:'Elsewhere'}]; parent.group='elsewhere';
+      `),[[0,false]]);
+      assert.deepEqual(await family(`
+        ws.getState().groups=[]; parent.group=''; parent.deviceId='pc2'; child.deviceId='pc1';
+        prefs.selectedDeviceFilter='pc1';
+      `),[[0,false]]);
+      assert.deepEqual(await family("prefs.selectedDeviceFilter='all'; child.deviceId=parent.deviceId=''"),nested);
+      if (phone) {
+        assert.deepEqual(await family("child.folder='client'; parent.folder='server'; prefs.phoneProject='client'"),[[0,false]]);
+        assert.deepEqual(await family("prefs.phoneProject=''"),nested);
+      }
+      assert.deepEqual(await family('prefs.collapsedParentSessions[parent.id]=true'),[[1,false]]);
+      assert.deepEqual(await family('prefs.collapsedParentSessions[parent.id]=false; prefs.openEditorTabs=ids.slice(0,2)'),nested);
+      assert.deepEqual(await family(`prefs.openEditorTabs=[child.id]; prefs.${phone?'sessProvider':'sidebarProvider'}='codex'`),[[0,false]]);
+      assert.deepEqual(await family(`prefs.${phone?'sessProvider':'sidebarProvider'}='all'; parent.archived=true`),[[0,false]]);
+      assert.deepEqual(await family(`
+        parent.archived=false; child.lastWorkedAt=parent.lastWorkedAt; child.unread=true;
+        prefs.openEditorTabs=[]; prefs.selectedThreadId='__new__';
+      `),nested);
+      assert.deepEqual(await groups(),['recent:attention']);
+      assert.deepEqual(await family('child.unread=false'),[]);
+      if (phone) {
+        assert.deepEqual(await family("child.status='failed'; child.lastWorkedAt=Date.now()"),nested);
+        assert.equal(await js(`Array.from(document.querySelectorAll('#sessions-full-list [data-archive-ids]'))
+          .some(el => el.dataset.archiveIds.split(',').includes(ids[1]))`),false,'Context parent stays out of bulk history');
+        await family("child.status='completed'");
+      }
+      await family(`
+        child.parentId=sibling.parentId=''; child.lastWorkedAt=Date.now(); sibling.open=true;
+        prefs.openEditorTabs=[child.id]; prefs.selectedThreadId=child.id;
+      `);
       await js(`document.querySelector('${phone?'#btn-sess-smart-fold':'#ide-smart-fold-btn'}').click()`);
       assert.deepEqual(await groups(),['recent:week','recent:yesterday']);
       await release('Pushed',false);

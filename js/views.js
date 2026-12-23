@@ -8764,6 +8764,7 @@
     // Keep transcript matches inside the same explicit phone filters as title matches.
     const searchScope = phone && q && (project.value || S.prefs.sessStatus !== 'all' ||
       S.prefs.sessActiveOnly || S.prefs.sessDraftsOnly) ? new Set() : null;
+    const contextParents = new Set();
     let rawFiltered = provRows.filter((r) => {
       if (S.prefs.sessStatus === 'archived') {
         if (!r.archived) return false;
@@ -8775,7 +8776,6 @@
         if (S.prefs.sessStatus === 'open' && !S.isSessionOpenTab(r) && !(linkedDraftAllowOrphan && r.id === linkedDraftParentId)) return false;
         if (S.prefs.sessActiveOnly && !isActiveSessRow(r)) return false;
         if (S.prefs.sessDraftsOnly && !isDraftSessRow(r)) return false;
-        if (smartFoldActive && !r.pinned && !S.needsAttention(r) && !(phone && keepPhoneRow(r)) && !S.isRowOpenInSmartFold(r, { linkedDraftParentId: linkedDraftAllowOrphan ? linkedDraftParentId : '' })) return false;
       }
       searchScope?.add(r.id);
       if (q) {
@@ -8787,8 +8787,9 @@
       }
       return true;
     });
-    if (smartFoldActive && !project?.value && !hasDeviceFilter) {
-      rawFiltered = S.smartFoldDates(rawFiltered, dates, linkedDraftAllowOrphan ? linkedDraftParentId : '', phone ? keepPhoneRow : null);
+    if (smartFoldActive) {
+      rawFiltered = S.smartFoldRows(rawFiltered, dates, linkedDraftAllowOrphan ? linkedDraftParentId : '',
+        groupIds, { contextParents, keep: phone ? keepPhoneRow : null, skipDates: project?.value || hasDeviceFilter });
     }
     const priorityIds = q ? null : getSessionCardPriorityIds();
     const filtered = q ? rawFiltered : rawFiltered.sort(S.makeSessionListComparator(priorityIds));
@@ -9031,7 +9032,7 @@
         const { key, name, items, linked, collapsed } = section;
         const html = renderSessionGroupSectionHtml({
           id: key, name, items, titleHints, color:'brass', isCollapsed:collapsed,
-          archivableIds:S.filterArchivableUngroupedRows(items),
+          archivableIds:S.filterArchivableUngroupedRows(items).filter(id => !contextParents.has(id)),
           forceExpandSubs:sessFilterActive, linkedDraftRow:linked,
           includeOrphanLinkedDraft:Boolean(linked && linkedDraftAllowOrphan)
         });
