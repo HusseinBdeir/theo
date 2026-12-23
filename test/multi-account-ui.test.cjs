@@ -157,7 +157,7 @@ function buildSevenRowFixtureState(nowMs) {
         provider: 'claude',
         active: true,
         available: true,
-        // Default login with 0 running chats: UI must show Default and NEVER infer Running.
+        // An active login with zero running chats has no running count.
         runningCount: 0,
         startsInOwnFolder: true,
         quotaUpdatedAt: nowMs - 30_000,
@@ -342,7 +342,7 @@ function buildSevenRowFixtureState(nowMs) {
   };
 }
 
-test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running N, per-pool freshness/eligibility, device context, and pinned/unpinned starts', async () => {
+test('Multi-Account Wave 2 E: 7-row visibility, simultaneous running counts, per-pool freshness/eligibility, device context, and pinned/unpinned starts', async () => {
   const { srv, baseUrl } = await startLocalPwaServer(REPO_ROOT);
   const browser = await openGateBrowserSession({
     label: 'theo-wave2-e-ui',
@@ -474,7 +474,7 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
     };
 
     // =========================================================================
-    // 1. Desktop 1440x900: 7-row collapsed & expanded visibility, Default vs simultaneous Running N, layout stability
+    // 1. Desktop 1440x900: 7-row collapsed & expanded visibility, simultaneous running counts, layout stability
     // =========================================================================
     await bootViewport({
       width: 1440,
@@ -547,29 +547,22 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
       `Same-email Codex identities must be distinguishable when collapsed: ${JSON.stringify(codexRows)}`
     );
 
-    // Default vs Running N strict separation, including two simultaneous running per provider!
+    // Compact rows show running counts independently of the active login.
+    assert.ok(desktopCollapsed.rows.every(r => !r.hasDefault), 'No default badges in compact desktop rows');
     const byId = Object.fromEntries(desktopCollapsed.rows.map((r) => [r.id, r]));
-    assert.equal(byId[AGY_DEFAULT].hasDefault, true);
     assert.equal(byId[AGY_DEFAULT].runningText, 'Running 1');
-    assert.equal(byId[AGY_STANDBY].hasDefault, false);
     assert.equal(byId[AGY_STANDBY].runningText, 'Running 2');
     assert.equal(byId[AGY_STANDBY].eligText, 'Gemini only');
     assert.ok(byId[AGY_STANDBY].poolBadges.includes('3P Ineligible'));
 
-    // CRITICAL: CLAUDE_DEFAULT is active: true with runningCount: 0 -> Default MUST be true, Running MUST be empty!
-    assert.equal(byId[CLAUDE_DEFAULT].hasDefault, true);
     assert.equal(byId[CLAUDE_DEFAULT].runningText, '', 'Must NEVER infer Running from active/Default when runningCount === 0');
-    assert.equal(byId[CLAUDE_STANDBY_A].hasDefault, false);
     assert.equal(byId[CLAUDE_STANDBY_A].runningText, 'Running 2');
     assert.ok(byId[CLAUDE_STANDBY_A].poolBadges.includes('Opus Idle'), `Expected Opus Idle on ${JSON.stringify(byId[CLAUDE_STANDBY_A])}`);
     assert.ok(byId[CLAUDE_STANDBY_A].poolBadges.includes('Fable ?'), `Expected Fable ? on ${JSON.stringify(byId[CLAUDE_STANDBY_A])}`);
-    assert.equal(byId[CLAUDE_STANDBY_STALE].hasDefault, false);
     assert.equal(byId[CLAUDE_STANDBY_STALE].runningText, 'Running 1');
     assert.equal(byId[CLAUDE_STANDBY_STALE].worst, 'Stale');
 
-    assert.equal(byId[CODEX_DEFAULT].hasDefault, true);
     assert.equal(byId[CODEX_DEFAULT].runningText, 'Running 1');
-    assert.equal(byId[CODEX_STANDBY].hasDefault, false);
     assert.equal(byId[CODEX_STANDBY].runningText, 'Running 3');
 
     // Bound session pills rendered for all 3 providers (Gemini, Claude, Codex)
@@ -795,7 +788,7 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
     await checkOrderEditor('ide-acct-order-btn', '#ide-sidebar-accounts');
 
     // =========================================================================
-    // 3. Mobile 390x844 Pulse: default 7-card view (3 expanded + 4 collapsed) AND all-7-collapsed view show identity, Default, Running N, eligibility, and per-pool summary; 0px overflow
+    // 3. Mobile 390x844 Pulse: compact account rows show identity and running counts without a default marker; 0px overflow
     // =========================================================================
     await bootViewport({
       width: 390,
@@ -843,6 +836,7 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
       };
     })()`);
 
+    assert.ok(mobilePulse.cards.every(c => !c.hasDefault), 'No default badges in compact phone rows');
     assert.equal(mobilePulse.initialExpandedCount, 0, 'Phone starts with the full account list');
     assert.equal(await evalJs(`(() => {
       const grid = document.getElementById('pulse-quota-grid');
@@ -860,7 +854,6 @@ test('Multi-Account Wave 2 E: 7-row visibility, Default vs simultaneous Running 
     assert.equal(mobilePulse.cards.length, 7);
     assert.ok(mobilePulse.cards.every((c) => c.collapsed && c.ident.length > 0 && c.pools.length > 0));
     const pulseById = Object.fromEntries(mobilePulse.cards.map((c) => [c.id, c]));
-    assert.equal(pulseById[CLAUDE_DEFAULT].hasDefault, true);
     assert.equal(pulseById[CLAUDE_DEFAULT].running, '', 'Mobile Pulse must not show Running on Default with runningCount 0');
     assert.equal(pulseById[CLAUDE_STANDBY_A].running, 'Running 2');
     assert.ok(pulseById[CLAUDE_STANDBY_A].pools.some((p) => p.includes('Opus: Window idle')));

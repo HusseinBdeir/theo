@@ -27973,7 +27973,7 @@ html[data-theme="light"] .sess-bulk-link {
   text-overflow: ellipsis;
 }
 .acct-name .ide-acct-role-text > :last-child { flex: none; }
-.acct-meta, .acct-summary .acct-meta .ide-acct-plan, .acct-name [data-acct-badge="default"] {
+.acct-meta, .acct-summary .acct-meta .ide-acct-plan {
   font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--text-secondary);

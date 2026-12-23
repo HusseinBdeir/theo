@@ -35442,7 +35442,7 @@ async function main() {
         assert.strictEqual(res11.parityCards, 1, 'parityDue must render once even with 2 online hosts');
         assert.ok(/1 gap due in 6 days/.test(res11.parityHead), res11.parityHead);
 
-        // Only the provider with multiple accounts needs a default marker.
+        // Compact rows stay neutral even when a provider has several accounts.
         await seed79({
           snap: buildState79({
             agyList: [mkAcct79('antigravity', 'agy1@example.com', true), mkAcct79('antigravity', 'agy2@example.com', false)],
@@ -35453,11 +35453,11 @@ async function main() {
           height: 900
         });
         const res21 = await evalJs(`(() => ({
-          stars: Array.from(document.querySelectorAll('#ide-sidebar-accounts .acct-name [data-acct-badge="default"]'),
-            star => star.closest('[data-quota-card-id]').dataset.accountProv),
+          rows: Array.from(document.querySelectorAll('#ide-sidebar-accounts .acct-disclosure'),
+            row => !!row.querySelector('[data-acct-badge="default"]') || /★|Default account/.test(row.textContent + row.getAttribute('aria-label'))),
           prompt: /no standby account/.test(document.getElementById('ide-sec-accounts').textContent)
         }))()`);
-        assert.deepStrictEqual(res21.stars, ['antigravity']);
+        assert.deepStrictEqual(res21.rows, [false, false, false], 'No visible or spoken default marker in compact account rows');
         assert.strictEqual(res21.prompt, false);
         const details21 = await evalJs(`(() => {
           document.getElementById('ide-acct-details-btn').click();

@@ -165,7 +165,7 @@ Changes save locally and sync with the push subscription when connected. Muting 
 
 On a phone, open **Menu → Accounts & usage** to compare limits and see which computers are online. If a conversation says **Offline**, open its **•••** menu to check which computer hosts it. If the phone has lost its connection, use **Menu → Reconnect**. Check that the computer is back online before resuming work.
 
-Open **•••** for **Details** and **Sort by quota**. Sorting is available when a provider has multiple accounts. Turn it off to restore manual order. In compact rows, ★ marks the default login only when the provider has multiple accounts. Open another account and choose **Set as default** to change it.
+Open **•••** for **Details** and **Sort by quota**. Sorting is available when a provider has multiple accounts. Turn it off to restore manual order. Compact rows show usage and running sessions. Check **Auto preview** in the composer to see which account THEO expects to use. THEO checks eligibility and quota again when you send.
 
 In **Details**, compare accounts by provider. Bars show the percentage used and when it resets. Where short and weekly windows are listed separately, each has its own bar. A combined pool shows its most used window. **Refresh usage** requests new readings. **Computers** shows connection status and setup for each computer. Choose **Quiet** there to reduce browser concurrency for two hours. Open an Antigravity account in the sidebar to hide or show its Claude and GPT quota bars.
 

@@ -6119,7 +6119,7 @@
   }
 
   // Keep time windows in fixed slots. A model pool can fill an unused top slot.
-  function compactAccount(info, multi) {
+  function compactAccount(info) {
     const [primary, ...extra] = info.pools;
     const stale = primary?.stale || info.accountUsageStale;
     const status = !info.eligible || !primary?.eligible ? 'Off'
@@ -6157,7 +6157,6 @@
     const html = `<span class="acct-summary">
       <span class="acct-name">
         <span class="ide-acct-role"><span class="ide-acct-role-text">${nameHtml}</span></span>
-        ${multi && info.isDefault ? '<span data-acct-badge="default" data-micro-tip="Default account" aria-label="Default account">★</span>' : ''}
         ${warning ? `<span class="acct-alert" title="${S.esc(warning)}" aria-label="${S.esc(warning)}">⚠</span>` : ''}
       </span>
       <span class="acct-meta"><span class="ide-acct-plan">${S.esc(info.shortPlan)}</span>
@@ -6165,7 +6164,7 @@
       </span>
       <span class="acct-usage tabular">${state}${weekly}</span>
     </span>`;
-    const description = [info.nickname, info.identityFull, info.shortPlan, info.isDefault && 'Default account',
+    const description = [info.nickname, info.identityFull, info.shortPlan,
       info.runningCount && `${info.runningCount} running`, warning, info.freshnessLabel || status,
       ...info.pools.map(p => `${p.shortLabel}: ${p.summaryText}${!p.eligible ? ` (${p.ineligibleReason || 'Ineligible'})` : ''}`)].filter(Boolean).join(' · ');
     return {html, warning, description};
@@ -6732,7 +6731,7 @@
       ? `<button type="button" class="quota-switch-btn" data-account-switch="${S.esc(acctId)}" data-account-prov="${key}" aria-label="Set default ${S.esc(label)} login to ${S.esc(info.identityFull)}">${S.UI_ICONS.swap}<span>Set default</span></button>`
       : '';
 
-    const compact = phone && isCollapsed ? compactAccount(info, multi) : null;
+    const compact = phone && isCollapsed ? compactAccount(info) : null;
     const collapsedPoolsSummaryHtml = isCollapsed && !phone && !info.quotaNotice
       ? `<div class="quota-collapsed-summary tabular"><span class="quota-collapsed-ident">${S.esc(info.identityFull)}</span><span class="quota-collapsed-pools">${info.pools
           .map((p) => {

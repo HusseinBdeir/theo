@@ -9749,7 +9749,7 @@
         const nick = info.nickname;
         const badgeTxt = info.identityShort;
         const limits = info.limits;
-        const compact = S.compactAccount(info, multi);
+        const compact = S.compactAccount(info);
         const allStale = info.pools.length > 0 && info.pools.every((p) => p.stale);
         const refresh = accountRefreshState?.id === acctId ? accountRefreshState : null;
         const renderSideRow = (bEval, isThirdParty) => {
