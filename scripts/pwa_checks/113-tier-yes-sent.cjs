@@ -243,6 +243,10 @@ module.exports = {
       })(${JSON.stringify(key113)})`);
       await sync113(state113(tiers113(), ['t113-yes']));
       await openPop113();
+      // The previous setting also offers Cosmetic. Wait for the refreshed
+      // setting and its rendered row before testing expiry and clicking.
+      await waitCond113(`window.__theoTestWs.getState()?.releaseQueue?.tiers?.switchSetting === 'cosmetic' &&
+        document.getElementById('ide-sidebar-release')?.textContent.includes('1 of 10 in shadow')`, 'cosmetic-only setting restored');
       await waitCond113(`Boolean(document.querySelector('#ide-sidebar-release [data-tier-yes="cosmetic"]')) && !document.querySelector('#ide-sidebar-release [data-tier-yes-sent]')`, 'a yes past 3 days lapses');
 
       // 8. A send queued for a PC: "Yes sent" with no session to open (a push tap says it waits) until its result
