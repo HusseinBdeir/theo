@@ -9612,8 +9612,9 @@ details.code-step-card[open] .step-row-chev {
 
 /* 6. Floating VS Code Command Capsule & Slash/@Mention Autocomplete */
 #view-chat .chat-composer {
+  --composer-gap: 5px;
   padding: 4px 16px 6px;
-  gap: 5px;
+  gap: var(--composer-gap);
   background: var(--bg-obsidian);
   flex-shrink: 0;
 }
@@ -21637,7 +21638,7 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 /* v152: phase plan reminder above the composer (row.phasePlan from the host) */
 .composer-plan-strip {
   width: 100%;
-  margin: 0 auto 4px;
+  margin: 0 auto;
   container-type: inline-size;
   border-radius: var(--r-md);
   background: var(--bg-plate);
@@ -21647,10 +21648,36 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 }
 
 #composer-plan-review {
-  padding: 5px 8px;
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 7px 14px;
   font-size: var(--fs-xs);
+  line-height: 1.45;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
+}
+
+#composer-plan-review::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  align-self: flex-start;
+  margin-top: calc(.725em - 3px);
+  border-radius: 50%;
+  background: var(--brass);
+}
+
+/* Join the two independently visible rows only while both are present. */
+#composer-plan-review:has(+ #composer-plan-strip:not([hidden])) {
+  margin-bottom: calc(-1 * var(--composer-gap));
+  border-radius: var(--r-md) var(--r-md) 0 0;
+}
+
+#composer-plan-review:not([hidden]) + #composer-plan-strip {
+  border-radius: 0 0 var(--r-md) var(--r-md);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .composer-linked-strip {
@@ -22121,8 +22148,8 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 }
 
 .plan-strip-split .plan-strip-start.is-primary {
-  background: var(--text-heading);
-  color: var(--bg-ink);
+  background: var(--brass-glow);
+  color: var(--text-heading);
   padding: 0 9px;
 }
 
@@ -22152,7 +22179,7 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 
 @media (hover: hover) {
   .plan-strip-split .plan-strip-start.is-primary:hover {
-    background: var(--text-primary);
+    background: var(--tint-2);
   }
 
   .plan-strip-split .plan-strip-start.is-secondary:hover,
@@ -28663,8 +28690,8 @@ html.phone-home.sessions-kb-open:has(#view-sessions.active:not(.is-select-mode))
    the frame here; the field carries the border. The two-id selectors outrank the tablet one-row rules above
    (html.composer-kb-open ... .composer-box), which still serve screens that are not a phone. */
 html.phone-home #view-chat #chat-composer-form {
+  --composer-gap: 4px;
   position: relative;
-  gap: 4px;
   padding-top: 4px;
 }
 html.phone-home.composer-kb-open #view-chat #chat-composer-form {
