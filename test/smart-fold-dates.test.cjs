@@ -81,6 +81,12 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
       assert.deepEqual(await tabs(1),['recent:attention']);
       await js(`document.querySelector('${phone?'#btn-sess-smart-fold':'#ide-smart-fold-btn'}').click()`);
       assert.deepEqual(await groups(),['recent:week','recent:yesterday']);
+      await release('Pushed',false);
+      assert.ok((await pills()).includes('Pushed'));
+      const archiveIds = () => js(`Array.from(document.querySelectorAll('${phone?'#sessions-full-list':'#ide-sidebar-tree'} [data-archive-ids]')).flatMap(el=>el.dataset.archiveIds.split(',')).includes(ids[1])`);
+      assert.equal(await archiveIds(),false);
+      await release('',false);
+      assert.equal(await archiveIds(),true);
       assert.deepEqual(await js('window.__theoTestWs.getBoundaryErrors()'),{});
     } finally { await page.close(); }
   });

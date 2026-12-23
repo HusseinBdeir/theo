@@ -4822,6 +4822,8 @@
             m.status === 'working' ||
             m.status === 'waiting' ||
             S.isSessionActivelyRunning(m.id) ||
+            // Bulk archive protects every release mark, including informational pushes.
+            S.getSessionReleaseMark?.(m) ||
             needsAttention(m))
       );
     const protectedFamilies = new Set();
