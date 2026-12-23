@@ -21224,10 +21224,11 @@
     if (sendFailed) {
       // A different conversation (or a fresh New) now owns the box. Keep this refusal and its files
       // in the original tab for explicit recovery instead of rolling navigation and routing back.
-      if (isNew && deliveryId === draftId && S.prefs.selectedThreadId !== draftId &&
-          S.threadsCache[draftId]?.cloudSend?.cmdId === cmdId &&
-          (S.isPhoneHome() || S.isNewSessionMode() || getSavedNewDraftLinkMeta().hasContent)) {
-        settleDelivery(draftId, cmdId, receiptFailed(res.out) ? res.out : res);
+      const pending = S.threadsCache[deliveryId]?.cloudSend;
+      if (isNew && (deliveryId === draftId || pending?.originalDraftId === draftId) &&
+          S.prefs.selectedThreadId !== deliveryId && pending?.cmdId === cmdId &&
+          ((deliveryId === draftId && S.isPhoneHome()) || S.isNewSessionMode() || getSavedNewDraftLinkMeta().hasContent)) {
+        settleDelivery(deliveryId, cmdId, receiptFailed(res.out) ? res.out : res);
         renderDeliverySurfaces();
         return;
       }
@@ -21289,6 +21290,7 @@
         // without changing the model of a different conversation.
         if (!restoreFocus && draftOwnerNow === COMPOSER_DRAFT_NEW_KEY) {
           S.prefs.newDraftTabProv = provider;
+          S.prefs.newDraftTabClosed = false;
           setSavedNewDraftLinkMeta(prevNewSessionParentId, prevNewSessionGroupId,
             prevComposerRepoPrefix, prevNewSessionSourceId, prevNewSessionLinkedMode);
           saveDraftModelOverride(prevNewDraftModelOverride);

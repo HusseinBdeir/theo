@@ -186,7 +186,19 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
         assert.equal(await js(`document.querySelector('${toggle} .ide-sub-dot.unread')!=null`),true);
         assert.deepEqual(await family("parent.status='completed'; prefs.openEditorTabs=[child.id]"),[[0,false]],
           'An independently opened idle child remains accessible on its own');
-        assert.deepEqual(await family('prefs.openEditorTabs=[parent.id]'),[[1,false]]);
+        const hover = event => js(`document.querySelector('#ide-sidebar-tree').dispatchEvent(new PointerEvent('${event}',{pointerType:'mouse'}))`);
+        for (const folded of [true,false]) {
+          await family(`prefs.collapsedParentSessions[parent.id]=${folded}`);
+          await hover('pointerenter');
+          assert.deepEqual(await family(),[[0,false]],'Hover cannot reintroduce a closed parent');
+          await hover('pointerleave');
+        }
+        assert.deepEqual(await family("child.status='working'; child.unread=false; prefs.openEditorTabs=[]"),nested);
+        await hover('pointerenter');
+        assert.deepEqual(await family("child.status='completed'"),nested,'A visible family stays under the pointer');
+        await hover('pointerleave');
+        assert.deepEqual(await family(),[]);
+        assert.deepEqual(await family('prefs.collapsedParentSessions[parent.id]=true; child.unread=true; prefs.openEditorTabs=[parent.id]'),[[1,false]]);
         assert.equal(await js(`document.querySelector('${toggle} .ide-sub-dot.unread')!=null`),true);
         await click(toggle);
         assert.deepEqual(await family(),nested,'Explicit expansion still works');

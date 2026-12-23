@@ -147,6 +147,7 @@
       closedEditorTabIds.delete(id);
       closedEditorTabIds.add(id);
       lastRenderedSmartFoldSections.delete(id);
+      lastContextParents.delete(id);
       if (id !== '__new__' && id !== '__home__' && id !== '__inbox__' && !id.startsWith('draft-new-')) {
         const prevIdx = curList.indexOf(id);
         const dupIdx = closedTabHistory.findIndex((h) => h.id === id);
@@ -1680,7 +1681,8 @@
       const id = resolveRowCanonicalParentId(child, byId);
       if (!id || listed.has(id)) return;
       // An independently kept idle tab remains directly accessible.
-      if (!freeze && closed.has(id) && !needsAttention(child, false) && !keep?.(child) &&
+      // A hover may hold a context row already drawn, never introduce one.
+      if (!(freeze && lastContextParents.has(id)) && closed.has(id) && !needsAttention(child, false) && !keep?.(child) &&
           (child.status === 'completed' || child.status === 'idle')) return;
       const parent = byId.get(id);
       if (!parent || parent.archived || group(parent) !== group(child)) return;
@@ -3053,6 +3055,7 @@
   const smartFoldOverrides = new Map();
   const lastRenderedSmartFoldCollapsed = new Map();
   const lastRenderedSmartFoldSections = new Map();
+  let lastContextParents = new Set();
   // Rows the Drafts filter drew last time (v149), kept while the pointer is in the tree (see renderIdeSidebar).
   const lastRenderedDraftsFilterIds = new Set();
   const sessionCreatedGroupIds = new Set();
@@ -3148,6 +3151,7 @@
     smartFoldOverrides.clear();
     lastRenderedSmartFoldCollapsed.clear();
     lastRenderedSmartFoldSections.clear();
+    lastContextParents.clear();
     sessionCreatedGroupIds.clear();
   }
 
@@ -10305,7 +10309,10 @@
       )
     );
     const freezeSmartFold = Boolean(smartFoldActive && isIdeTreeFrozen());
-    if (!smartFoldActive) lastRenderedSmartFoldSections.clear();
+    if (!smartFoldActive) {
+      lastRenderedSmartFoldSections.clear();
+      lastContextParents.clear();
+    }
     const nextDraftsFilterIds = new Set();
 
     const contextParents = new Set();
@@ -10340,6 +10347,7 @@
         groupIds, { contextParents, desktop: true, freeze: freezeSmartFold });
     }
     if (smartFoldActive && !freezeSmartFold) {
+      lastContextParents = contextParents;
       lastRenderedSmartFoldSections.clear();
       for (const row of rawFiltered) {
         if (!contextParents.has(row.id)) lastRenderedSmartFoldSections.set(row.id, dates.get(row.id));
