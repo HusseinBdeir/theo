@@ -14,6 +14,7 @@ scripts/efficiency/*
 !scripts/verify_theo_migration.cjs
 !scripts/verify_design_tokens.cjs
 !scripts/verify_experience.cjs
+!scripts/verify_automatic_check.mjs
 !scripts/_gate_browser.cjs
 !scripts/browser-work.mjs
 !scripts/_gate_pass_cache.cjs

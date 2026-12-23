@@ -26,6 +26,23 @@ const app = loadModules();
 const providers = [...app.PROVIDERS, 'future-test'];
 const scenarios = [...new Set(cases.map(f => f.name))];
 
+test('automatic checks preserve the user role and a pasted copy has no origin', () => {
+  const text='[THEO planning correction] Verify the proposed phases.';
+  const automaticCheck={turn:'fixture',candidate:'test',reason:'multi'};
+  for(const provider of providers){
+    const messages=[
+      {id:'a',provider,text,role:'user',automaticCheck},
+      {id:'b',provider,text:'Checked',role:'assistant'},
+      {id:'c',provider,text,role:'user'}
+    ];
+    const turns=app.coalesceThreadMessages(messages);
+    assert.equal(turns[0].role,'user');
+    assert.deepEqual(structuredClone(turns[0].automaticCheck),automaticCheck);
+    assert.equal(turns[2].role,'user');
+    assert.equal(turns[2].automaticCheck,undefined);
+  }
+});
+
 test('only an exact publicErrorText suffix separated from the answer is excluded', () => {
   const answer = 'Partial result';
   const error = 'The workspace is offline.';

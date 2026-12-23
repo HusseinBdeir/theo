@@ -7896,6 +7896,11 @@
           return;
         }
 
+        if (isUser && m.automaticCheck?.turn) {
+          const html=automaticCheckHtml(m,turnIdKey,savedOpenMap?.get(turnIdKey+':automatic')===true);
+          streamSpecs.push({key:allocStreamKey('automatic',turnIdKey),sig:html,html,stepSpecs:null});
+          return;
+        }
         if (isUser) {
           const { notifications, humanText } = extractTaskNotificationsFromText(
             m.text || '',
@@ -14802,6 +14807,38 @@
     return null;
   }
 
+  // The Hub attaches this metadata only after matching a local delivery record.
+  // Prompt text, including pasted checks, remains ordinary user content.
+  function automaticCheckCopy(reason) {
+    const lang=(document.documentElement.lang || navigator.language || 'en').split('-')[0];
+    const words={
+      en:['THEO automatic check','Plan verification is incomplete','The proposed phases need a planning check','The plan still needs a verified preview','Show instructions'],
+      fr:['Vérification automatique THEO','La vérification du plan reste à terminer','Les étapes proposées doivent être vérifiées','L’aperçu du plan reste à vérifier','Afficher les instructions'],
+      ar:['تحقق تلقائي من THEO','لم يكتمل التحقق من الخطة','المراحل المقترحة بحاجة إلى التحقق','معاينة الخطة بحاجة إلى التحقق','عرض التعليمات']
+    };
+    const [title,check,multi,mention,details]=Object.hasOwn(words,lang)?words[lang]:words.en;
+    const specific={
+      assignments_incomplete:['The plan needs complete assignments','Les affectations du plan sont incomplètes','توزيع المهام في الخطة غير مكتمل'],
+      route_unavailable:['A planned model is unavailable','Un modèle prévu est indisponible','أحد النماذج المحددة غير متاح'],
+      document_unreadable:['The plan could not be opened','Impossible d’ouvrir le plan','تعذر فتح الخطة'],
+      document_changed:['The plan changed after verification','Le plan a changé après vérification','تغيّرت الخطة بعد التحقق'],
+      workspace_changed:['The plan needs a copy in this workspace','Une copie du plan est requise dans cet espace','يلزم حفظ نسخة من الخطة هنا'],
+      deliverable_missing:['The requested plan is missing','Le plan demandé est absent','الخطة المطلوبة غير موجودة'],
+      link_missing:['The verified plan link is missing','Le lien vérifié du plan est absent','رابط الخطة المعتمد غير موجود']
+    };
+    const fallback=reason==='multi'||reason==='check_missing'?multi:reason==='mention'||reason==='preview_failed'?mention:check;
+    return {title,reason:Object.hasOwn(specific,reason)?specific[reason][lang==='ar'?2:lang==='fr'?1:0]:fallback,details};
+  }
+
+  function automaticCheckHtml(message,key,open) {
+    const copy=automaticCheckCopy(message.automaticCheck.reason);
+    return `<div class="turn-automatic-check" data-turn-anchor="${S.esc(key)}" dir="auto">
+      <strong>${copy.title}</strong><span>${copy.reason}</span>
+      <details data-chat-detail-key="${S.esc(key)}:automatic" data-rendered-open="${open?'1':'0'}"${open?' open':''}>
+        <summary>${copy.details}</summary><pre dir="auto">${S.esc(String(message.text||''))}</pre>
+      </details></div>`;
+  }
+
   function syncComposerQueuedStrip() {
     const strip = S.$('composer-queued-strip');
     if (!strip) return;
@@ -14823,20 +14860,21 @@
           ? 'Paused · Plan Ready'
           : 'Paused'
       : 'Queued Next';
-    const preview = String(q.prompt || '').replace(/\s+/g, ' ').trim();
+    const auto=q.automaticCheck ? automaticCheckCopy(q.automaticCheck.reason) : null;
+    const preview = auto?.reason || String(q.prompt || '').replace(/\s+/g, ' ').trim();
     // A message waiting for the turn to end can go into it now instead (Steer), when the run can take one.
-    const canSteerQueued = !paused && canSteerSession(sid);
+    const canSteerQueued = !auto && !paused && canSteerSession(sid);
     strip.hidden = false;
     strip.classList.toggle('is-paused', paused);
     strip.innerHTML = `
       <div class="composer-queued-copy">
-        <span class="composer-queued-badge">${S.esc(badgeLabel)}</span>
+        <span class="composer-queued-badge">${S.esc(auto?.title || badgeLabel)}</span>
         <span class="composer-queued-text">${S.esc(preview)}</span>
       </div>
       <div class="composer-queued-acts">
         ${canSteerQueued ? '<button type="button" class="composer-queued-btn is-primary" data-queued-act="steer" data-micro-tip="Send it into the running turn now">Steer</button>' : ''}
-        ${paused ? '<button type="button" class="composer-queued-btn is-primary" data-queued-act="send-now">Send Now</button>' : ''}
-        <button type="button" class="composer-queued-btn" data-queued-act="edit">Edit</button>
+        ${paused && !auto ? '<button type="button" class="composer-queued-btn is-primary" data-queued-act="send-now">Send Now</button>' : ''}
+        ${auto?'':'<button type="button" class="composer-queued-btn" data-queued-act="edit">Edit</button>'}
         <button type="button" class="composer-queued-btn" data-queued-act="cancel">Cancel</button>
       </div>
     `;

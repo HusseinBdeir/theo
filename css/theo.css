@@ -11130,6 +11130,33 @@ h1, h2, h3, .page-title, .section-title, .hero-headline {
 }
 
 /* Compacted Checkpoint Divider (/compact) */
+.turn-automatic-check {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 860px;
+  margin: 12px auto;
+  padding: 6px 14px;
+  border-inline-start: 2px solid var(--text-muted);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.turn-automatic-check strong {
+  display: block;
+  color: var(--text);
+}
+.turn-automatic-check summary {
+  cursor: pointer;
+  width: fit-content;
+  padding: 4px 0;
+}
+.turn-automatic-check pre {
+  margin: 4px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-xs);
+}
 .vs-checkpoint-divider {
   margin: 8px auto;
   width: 100%;
