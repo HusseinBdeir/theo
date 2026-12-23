@@ -32190,6 +32190,41 @@ async function main() {
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }, sessionId);
         await sleep73(40);
 
+        // 3j. Workers arriving after a new parent starts stay behind its count.
+        const family73 = await evalJs(`(() => {
+          const st = window.__theoTestWs.getState();
+          const parent = st.rows.find(r => r.id === 's77-real');
+          const toggle = () => document.querySelector('#ide-sidebar-tree [data-sub-toggle="s77-real"]');
+          const visible = () => Boolean(document.querySelector('#ide-sidebar-tree [data-ide-open-session="worker77"]'));
+          st.rows.push({ ...parent, id: 'worker77', parentId: parent.id, title: 'Worker', pinned: false });
+          window.__theoTestWs.renderSidebar();
+          const folded = toggle()?.getAttribute('aria-expanded') === 'false' && !visible();
+          toggle()?.click();
+          window.__theoComposerDrafts.bindDraftToReal('draft-new-77', parent.id);
+          window.__theoTestWs.renderSidebar();
+          const opened = toggle()?.getAttribute('aria-expanded') === 'true' && visible();
+          toggle()?.click();
+          const refolded = !visible();
+          // A Hub-started family arrives without a local draft. Recent activity
+          // alone on an older parent must not collapse it.
+          const remote = { ...parent, id: 'remote77', title: 'Remote', pinned: false, createdAt: 1000000000000 };
+          const worker = st.rows.find(r => r.id === 'worker77');
+          worker.parentId = remote.id;
+          st.rows.push(remote);
+          window.__theoTestWs.renderSidebar();
+          const existingOpen = visible();
+          remote.createdAt = Date.now();
+          window.__theoTestWs.renderSidebar();
+          const remoteFolded = !visible();
+          document.querySelector('#ide-sidebar-tree [data-sub-toggle="remote77"]')?.click();
+          const remoteOpened = visible();
+          st.rows = st.rows.filter(r => r.id !== 'worker77' && r.id !== 'remote77');
+          window.__theoTestWs.renderSidebar();
+          return { folded, opened, refolded, existingOpen, remoteFolded, remoteOpened };
+        })()`);
+        assert.deepStrictEqual(family73, { folded: true, opened: true, refolded: true,
+          existingOpen: true, remoteFolded: true, remoteOpened: true });
+
         // 3k. The same for a draft sub-session under a parent: the adopted child keeps the draft's frozen place between its
         // siblings, so the held press stays on its pin (red-team round 5)
         const kidSel73 = '#ide-sidebar-tree .ide-tree-row[data-ide-open-session="draft-new-88"]';

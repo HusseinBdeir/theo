@@ -4464,10 +4464,20 @@
     return true;
   }
 
-  function isParentSubSessionsCollapsed(parentId) {
+  // A parent started by another window or the Hub has no local draft.
+  // Use creation time, never last activity, so an older family stays as it was.
+  if (!(Number.isFinite(S.prefs.foldNewParentsSince) && S.prefs.foldNewParentsSince > 0)) {
+    S.prefs.foldNewParentsSince = Date.now();
+    S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+  }
+
+  function isParentSubSessionsCollapsed(parentId, row) {
     const pid = String(parentId || '').trim();
     if (!pid) return false;
-    return Boolean(S.prefs?.collapsedParentSessions && S.prefs.collapsedParentSessions[pid]);
+    const choice = S.prefs.collapsedParentSessions?.[pid];
+    if (choice != null) return Boolean(choice);
+    const parent = row || S.appState?.rows?.find(r => r?.id === pid);
+    return normalizeActivityEvidenceMs(parent?.createdAt) >= S.prefs.foldNewParentsSince;
   }
 
   function toggleParentSubSessions(parentId, force = null) {
@@ -4476,7 +4486,7 @@
     if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
       S.prefs.collapsedParentSessions = {};
     }
-    const next = force === null ? !Boolean(S.prefs.collapsedParentSessions[pid]) : Boolean(force);
+    const next = force === null ? !isParentSubSessionsCollapsed(pid) : Boolean(force);
     S.prefs.collapsedParentSessions[pid] = next;
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     S.renderAll();
@@ -4746,7 +4756,7 @@
       const reveal = opts.tabReveal;
       const showChild = reveal && !reveal.parentFolded && kids.some(k => k.id === reveal.id);
       if (showChild) reveal.parent = root.id;
-      const collapsed = kids.length > 0 && !opts.forceExpand && !showChild && isParentSubSessionsCollapsed(root.id);
+      const collapsed = kids.length > 0 && !opts.forceExpand && !showChild && isParentSubSessionsCollapsed(root.id, root);
       let subWorking = 0;
       let subInput = 0;
       let subUnread = 0;
@@ -11089,6 +11099,16 @@
       }
       S.prefs.collapsedParentSessions[boundParentId] = false;
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+    } else if (draftId && draftId !== cleanReal && !pendingRowOverrides.get(cleanReal)?.parentId) {
+      // Start a new root folded before its first worker arrives. A late receipt
+      // must respect a choice already made on the real row.
+      if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
+        S.prefs.collapsedParentSessions = {};
+      }
+      if (S.prefs.collapsedParentSessions[cleanReal] == null) {
+        S.prefs.collapsedParentSessions[cleanReal] = true;
+        S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+      }
     }
     pendingNewSessionBinds.delete(draftId);
     S.persistCache();
