@@ -6828,7 +6828,11 @@
       if (!row.lastAssistantText || !String(row.lastAssistantText).toLowerCase().includes(qLower)) continue;
       const thread = threads.get(id);
       const messages = thread?.messages || [];
-      if (!Array.isArray(messages) || messages.some(m => m?.role === 'assistant' && String(m.text || m.content || '').startsWith(row.lastAssistantText))) continue;
+      // The Hub collapses whitespace and truncates long previews. Prefer real
+      // message IDs and counts whenever the thread already contains the match.
+      if (!Array.isArray(messages) || messages.some(m =>
+        m?.role === 'assistant' && String(m.text || m.content || '').replace(/\s+/g, ' ').toLowerCase().includes(qLower)
+      )) continue;
       threads.set(id, { ...thread, messages: [...messages, { role: 'assistant', text: row.lastAssistantText }] });
     }
     for (const [sid, thread] of threads) {
@@ -6858,7 +6862,7 @@
           includeOutput && Array.isArray(m.toolCalls)
             ? m.toolCalls.map((tc) => `${tc.name || ''} ${tc.command || ''} ${tc.snippet || tc.diff || tc.output || tc.result || ''}`).join(' ')
             : '';
-        const textL = text.toLowerCase();
+        const textL = text.replace(/\s+/g, ' ').toLowerCase();
         const outL = outText.toLowerCase();
         let inOutput = false;
         let hay = text;

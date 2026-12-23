@@ -16875,6 +16875,10 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   width: auto;
   margin-left: 0;
 }
+/* Leave room for the account name. Link and Pin remain in the session menu. */
+.ide-tree-row.is-search-result .ide-account-end :is(.link-act, .pin-act) {
+  display: none;
+}
 .ide-tree-row.is-search-result .ide-account-end .ide-tree-age {
   position: absolute;
   right: 0;

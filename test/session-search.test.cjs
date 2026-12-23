@@ -3,17 +3,17 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const src = require('node:fs').readFileSync(require.resolve('../js/transport.js'), 'utf8');
 const search = src.slice(src.indexOf('  let transcriptSearchState ='), src.indexOf('  const inlineImageUrlCache'));
-function fixture(extra = {}) {
+function fixture(extra = {}, reply = 'A Cedar table') {
   const row = id => ({ id, provider: 'codex', deviceId: 'home', title: 'Notes' });
   const S = {
     prefs: { activeTab:'chat', selectedDeviceFilter:'home' },
     appState:{hideClaudeDesktop:true, rows:[
-      {...row('recent'), lastAssistantText:'A Cedar'}, {...row('list'), lastAssistantText:'New CEDAR plan'},
+      {...row('recent'), lastAssistantText:reply.replace(/\s+/g,' ').slice(0,219) + (reply.length > 220 ? '\u2026' : '')}, {...row('list'), lastAssistantText:'New CEDAR plan'},
       {...row('other'), deviceId:'office', lastAssistantText:'cedar'},
       {...row('hidden'), claudeDesktop:true, lastAssistantText:'cedar'}
     ]},
     threadsCache:{ recent:{...row('recent'), messages:[
-      {id:'1', role:'assistant', text:'A Cedar table', toolCalls:[{snippet:'logword'}]}
+      {id:'1', role:'assistant', text:reply, toolCalls:[{snippet:'logword'}]}
     ]}},
     providerOfFeature:v=>v, isClaudeDesktopRow:r=>r.claudeDesktop, $:()=>null
   };
@@ -55,9 +55,12 @@ test('a building local index and unavailable hosts still find cached messages', 
 });
 
 test('a shortened reply and its full cached message count once', async () => {
-  const run = fixture({edgeWsAuthed:false});
-  const ts = await run('cedar');
-  assert.equal(ts.hitBySessionId.get('recent').matchCount,1);
+  for (const reply of ['A Cedar table','A Cedar\ntable','Cedar '+ 'long reply '.repeat(30)]) {
+    const run = fixture({edgeWsAuthed:false},reply);
+    const ts = await run('cedar');
+    assert.equal(ts.hitBySessionId.get('recent').matchCount,1);
+    assert.equal(ts.hitBySessionId.get('recent').bestHit.messageId,'1');
+  }
 });
 
 test('a late partial reply cannot replace the next search', async () => {

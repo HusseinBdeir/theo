@@ -36882,9 +36882,11 @@ async function main() {
             const pill = document.querySelector('#ide-sidebar-tree .is-search-result ${badge}');
             const row = pill.closest('.ide-tree-row');
             const rect = el => { const {x,y,width,height} = el.getBoundingClientRect(); return [x,y,width,height]; };
-            return { hover:row.matches(':hover'), coords:[...rect(row.querySelector('.ide-tree-title')), ...rect(pill)] };
+            return { hover:row.matches(':hover'), label:pill.querySelector('span')?.getBoundingClientRect().width,
+              coords:[...rect(row.querySelector('.ide-tree-title')), ...rect(pill)] };
           })()`);
           const rest = await boxes();
+          if (badge === '.acct-pill') assert.ok(rest.coords[6] >= 45 && rest.label > 0, '#87 search account name ' + JSON.stringify(rest));
           await move86(rest.coords[0]+2, rest.coords[1]+rest.coords[3]/2);
           const over = await boxes();
           assert.ok(!rest.hover && over.hover && rest.coords.every((v,i) => Math.abs(v-over.coords[i]) <= 0.5),
