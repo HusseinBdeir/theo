@@ -1591,6 +1591,27 @@
     return result;
   }
 
+  // A host's open flag can outlive the editor tab. Only tabs in THEO keep
+  // older date headings. Keep protected rows together in Needs attention
+  // when their date disappears. Both maps and rows are local to this render.
+  function smartFoldDates(rows, dates, linkedParentId, keep = null) {
+    const tabs = new Set(S.prefs.openEditorTabs || []);
+    const closed = new Set(['recent:yesterday', 'recent:week']);
+    for (const row of rows) {
+      const key = dates.get(row.id);
+      if (closed.has(key) && (tabs.has(row.id) || isRowSelectedInSmartFold(row) || S.isOpenInOtherWindow?.(row.id))) {
+        closed.delete(key);
+      }
+    }
+    return rows.filter(row => {
+      if (!closed.has(dates.get(row.id))) return true;
+      if (!needsAttention(row) && !keep?.(row) && row.id !== linkedParentId &&
+          !(activeIdeRename?.kind === 'session' && activeIdeRename.id === row.id)) return false;
+      dates.set(row.id, 'recent:attention');
+      return true;
+    });
+  }
+
   function dateGroups(rows, dates, draft, filtered) {
     const groups = [];
     for (const [key,name] of [['recent:pinned','Pinned'],['recent:attention','Needs attention'],
@@ -10164,7 +10185,7 @@
     const nextSmartFoldOpenIds = new Set();
     const nextDraftsFilterIds = new Set();
 
-    const rawFiltered = filterSourceRows.filter((r) => {
+    let rawFiltered = filterSourceRows.filter((r) => {
       if (!S.rowInProviderScope(r, provScope)) return false;
       if (S.prefs.sidebarFilter === 'working' && !isRunningSession(r)) return false;
       if (S.prefs.sidebarFilter === 'needs_input' && !isRowNeedsInput(r)) return false;
@@ -10194,6 +10215,9 @@
       }
       return true;
     });
+    if (smartFoldActive) {
+      rawFiltered = smartFoldDates(rawFiltered, dates, linkedDraftAllowOrphan ? linkedDraftParentId : '');
+    }
     if (smartFoldActive && !freezeSmartFold) {
       lastRenderedSmartFoldOpenIds.clear();
       for (const id of nextSmartFoldOpenIds) lastRenderedSmartFoldOpenIds.add(id);
@@ -12476,7 +12500,7 @@
     getLinkedNewDraftRow,
     openLinkedNewDraftRow,
     getOpenEditorTabSpecs: () => (Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : []),
-    getRowLastWorkedMs, recentSections, dateGroups, needsAttention, historySource, useHistoryRow, isRecentSection,
+    getRowLastWorkedMs, recentSections, dateGroups, smartFoldDates, needsAttention, historySource, useHistoryRow, isRecentSection,
     getRawSessionReleaseMark,
     getSessionReleaseMark,
     getSessionLimitMark,

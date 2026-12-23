@@ -8764,7 +8764,7 @@
     // Keep transcript matches inside the same explicit phone filters as title matches.
     const searchScope = phone && q && (project.value || S.prefs.sessStatus !== 'all' ||
       S.prefs.sessActiveOnly || S.prefs.sessDraftsOnly) ? new Set() : null;
-    const rawFiltered = provRows.filter((r) => {
+    let rawFiltered = provRows.filter((r) => {
       if (S.prefs.sessStatus === 'archived') {
         if (!r.archived) return false;
       } else {
@@ -8787,6 +8787,9 @@
       }
       return true;
     });
+    if (smartFoldActive && !project?.value && !hasDeviceFilter) {
+      rawFiltered = S.smartFoldDates(rawFiltered, dates, linkedDraftAllowOrphan ? linkedDraftParentId : '', phone ? keepPhoneRow : null);
+    }
     const priorityIds = q ? null : getSessionCardPriorityIds();
     const filtered = q ? rawFiltered : rawFiltered.sort(S.makeSessionListComparator(priorityIds));
     if (historyMode && !q) filtered.sort((a,b) => S.getRowLastWorkedMs(b) - S.getRowLastWorkedMs(a));
