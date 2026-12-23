@@ -4114,6 +4114,7 @@
         )}
         ${section(
           !r.archived && next('groups', 'Move to Group', 'folder'),
+          !r.archived && currentGroup && action('group-remove', 'Remove from group', 'close'),
           !r.archived && action('link-parent', effParentId ? 'Change or Unlink Plan…' : 'Link under Plan…', 'route')
         )}
       </div>
@@ -4122,10 +4123,7 @@
         ${section(...groups.map((g) => g === currentGroup
           ? item('disabled aria-current="true"', S.esc(g.name), 'check')
           : item(`data-sess-act="group" data-id="${id}" data-target-group="${S.esc(g.id)}"`, S.esc(g.name), 'folder')))}
-        ${section(
-          action('group', 'New Group…', 'plus'),
-          currentGroup && action('group-remove', 'Remove from group', 'close')
-        )}
+        ${section(action('group', 'New Group…', 'plus'))}
       </div>` : ''}
       ${linkedKids.length ? `<div id="session-archive" hidden>
         ${section(back('Move to history'))}

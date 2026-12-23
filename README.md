@@ -49,6 +49,8 @@ Typing a draft leaves the chat box free of automatic model suggestions. In Antig
 
 Select a session tab on desktop to reveal its sidebar row, even if you already have that tab selected. THEO temporarily expands its date section or group and any folded parent. Switching tabs restores your saved folds. Search and filters still apply.
 
+For a grouped session, open **⋯** and choose **Organize**. Choose **Remove from group** to ungroup it or **Move to Group** to pick a different group.
+
 Within each date or project, open tabs and running sessions appear together, newest activity first. Closed, idle sessions follow in the same order. Pins stay first. Linked sessions stay under their parent. With Smart Fold on, use the arrow beside the linked session count to hide or show those sessions. A linked session can bring the family into Today, while the parent's own time sets its position in the list.
 
 ## Previous 7 days

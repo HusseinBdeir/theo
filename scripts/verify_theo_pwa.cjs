@@ -9575,7 +9575,12 @@ async function main() {
           treeEl.querySelector('.ide-tree-row[data-ide-open-session="v91-s2"] [data-sess-ctx-menu]')?.click();
           await new Promise((r) => setTimeout(r, 20));
           window.__theoLastQuarantinedCmd = null;
-          document.querySelector('#ide-context-menu [data-sess-act="group-remove"]')?.click();
+          const sessionMenu = document.getElementById('ide-context-menu');
+          sessionMenu.querySelector('[data-menu-page="organize"]').click();
+          const removeItem = sessionMenu.querySelector('#session-organize [data-sess-act="group-remove"]');
+          const removeInOrganize = Boolean(removeItem?.getClientRects().length)
+            && !sessionMenu.querySelector('#session-groups [data-sess-act="group-remove"]');
+          removeItem?.click();
           await new Promise((r) => setTimeout(r, 30));
           const groupRemoveCmd = window.__theoLastQuarantinedCmd || null;
           const s2NowUngrouped = Boolean(treeEl.querySelector('.ide-tree-group[data-ide-group="ungrouped"] .ide-tree-row[data-ide-open-session="v91-s2"]'));
@@ -9640,7 +9645,7 @@ async function main() {
             idsFrozenDuringMenu,
             idsAfterOutsideMenuClose,
             groupRemoveCmd: groupRemoveCmd ? { subAction: groupRemoveCmd.subAction, ids: groupRemoveCmd.ids || [] } : null,
-            s2NowUngrouped,
+            removeInOrganize, s2NowUngrouped,
             sameDomNode: rowBefore === rowAfter,
             hasDesktopPill,
             hasArchivedGroup,
@@ -9685,6 +9690,7 @@ async function main() {
       assert.deepStrictEqual(p2Probe.idsAfterUnfreeze, ['v91-s2', 'v91-s1'], 'Order update must flush once pointer leaves tree');
       assert.deepStrictEqual(p2Probe.idsFrozenDuringMenu, ['v91-s2', 'v91-s1'], 'Context menu open must freeze row order');
       assert.deepStrictEqual(p2Probe.idsAfterOutsideMenuClose, ['v91-s1', 'v91-s2'], 'Outside-click menu close must unfreeze and flush deferred order');
+      assert.strictEqual(p2Probe.removeInOrganize, true, 'Remove from group belongs in Organize only');
       assert.deepStrictEqual(p2Probe.groupRemoveCmd, { subAction: 'groupRemove', ids: ['v91-s2'] });
       assert.strictEqual(p2Probe.s2NowUngrouped, true, 'Remove from Group must move session to Ungrouped');
       assert.strictEqual(p2Probe.hasDesktopPill && p2Probe.hasArchivedGroup && p2Probe.desktopRowHidden, true, 'Desktop pill, Hide Desktop filter, and History entry must work');
