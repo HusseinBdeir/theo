@@ -54,12 +54,15 @@ export async function checkPublicStatus(urls,{signal,timeoutMs=10000}={}) {
 
 // Trusted local callers only. A callback is never replayed, including after a browser crash.
 export async function withBrowserWork(urls, inspect, options={}) {
-  const {signedIn=false, waitMs=signedIn ? 600000 : 120000, signal, onStatus, threadId, testKey, readOnly=testKey!==undefined}=options;
+  const {signedIn=false, signal, onStatus, threadId, testKey, readOnly=testKey!==undefined}=options;
+  // An omitted wait lets the Hub account for release time on signed reads.
+  const {waitMs=signedIn ? (readOnly ? undefined : 600000) : 120000}=options;
   if (typeof readOnly!=='boolean' || (testKey!==undefined &&
       (signedIn || !readOnly || typeof testKey!=='string' || !testKey.trim() || testKey.length>180)))
     throw Error('Use a stable testKey only for isolated public tests');
   if (!Array.isArray(urls) || !urls.length || typeof inspect!=='function' ||
-      !Number.isFinite(waitMs) || waitMs<=0 || waitMs>600000) throw Error('Invalid browser request');
+      (waitMs!==undefined && (!Number.isSafeInteger(waitMs) || waitMs<=0 || waitMs>600000)))
+    throw Error('Invalid browser request');
   const addresses=destinations(urls);
 
   if (signedIn) {
@@ -115,10 +118,25 @@ export async function withBrowserWork(urls, inspect, options={}) {
 export async function runBrowserTask(request, handlers={}, options={}) {
   const {intent, urls, threadId, accountKey, recordKey, deadlineAt}=request;
   const addresses=destinations(urls);
-  if (!Number.isSafeInteger(deadlineAt) || deadlineAt<=Date.now()) throw Error('Task deadline expired');
-  const budget=deadlineAt-Date.now();
+  const now=Date.now();
+  if (!Number.isSafeInteger(deadlineAt) || deadlineAt<=now) throw Error('Task deadline expired');
+  const budget=deadlineAt-now;
+  const limits=[request.waitMs,options.waitMs].filter(ms=>ms!==undefined);
+  if (limits.some(ms=>!Number.isSafeInteger(ms) || ms<1 || ms>600000))
+    throw Error('Invalid browser wait');
+  const waitMs=intent==='signed-read' && !limits.length ? undefined : Math.min(...limits,budget,600000);
   const deadline=AbortSignal.timeout(Math.min(2147483647,Math.max(1,budget)));
-  const signal=options.signal ? AbortSignal.any([options.signal,deadline]) : deadline;
+  // A resumed process can receive the worker's ready message before its
+  // timeout callback. Recheck wall time at the Hub's pre-opening boundary.
+  const wall=new AbortController();
+  const signal=AbortSignal.any([wall.signal,deadline,...(options.signal ? [options.signal] : [])]);
+  const onStatus=event=>{
+    try { options.onStatus?.(event); }
+    finally {
+      if (event.state==='Opening' && Date.now()>=deadlineAt)
+        wall.abort(new DOMException('Task deadline expired','TimeoutError'));
+    }
+  };
   if (intent==='status' && !accountKey && !recordKey)
     return checkPublicStatus(addresses,{signal});
   const signedIn=['signed-read','submit'].includes(intent);
@@ -128,17 +146,22 @@ export async function runBrowserTask(request, handlers={}, options={}) {
     throw Error('Unsupported browser scope');
   const origins=addresses.map(url=>new URL(url).origin);
   return withBrowserWork(addresses, async(pages,abort,beginWrite)=>{
-    const check=async()=>{
+    const live=()=>{
       abort.throwIfAborted();
+      if (Date.now()>=deadlineAt) throw Error('Task deadline expired');
+    };
+    const check=async()=>{
+      live();
       const redirected=()=>pages.some((page,i)=>new URL(page.url()).origin!==origins[i]);
       if (redirected())
         throw Error('Destination changed. Verify the site before resuming.');
       if (signedIn && await handlers.account(pages,abort)!==accountKey)
         throw Error('Check sign-in and resume on the requested account.');
       if (redirected()) throw Error('Destination changed during account verification.');
-      abort.throwIfAborted();
+      live();
     };
     await check();
+    live();
     if (intent!=='submit') return handlers.perform(pages,abort);
     const receipt=await handlers.receipt(pages,recordKey,abort);
     if (receipt?.status==='confirmed') return receipt;
@@ -147,11 +170,12 @@ export async function runBrowserTask(request, handlers={}, options={}) {
     // The entire signed-in profile is reserved through receipt verification.
     // Never run perform twice, including after a transport failure.
     // Only fixed categories can appear on a paired device.
+    live();
     beginWrite(true,['payment','form','save'].includes(request.actionType) ? request.actionType : 'submit');
     try { await handlers.perform(pages,abort,recordKey); } catch { abort.throwIfAborted(); }
     await check();
     const result=await handlers.receipt(pages,recordKey,abort);
     if (result?.status!=='confirmed') throw Error('Outcome uncertain. Verify the receipt before retrying.');
     return result;
-  },{signal,threadId,signedIn,deferWrite:intent==='submit',readOnly:intent!=='submit',waitMs:Math.min(budget,600000),onStatus:options.onStatus});
+  },{signal,threadId,signedIn,deferWrite:intent==='submit',readOnly:intent!=='submit',waitMs,onStatus});
 }

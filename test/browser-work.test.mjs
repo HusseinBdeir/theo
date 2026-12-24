@@ -120,10 +120,27 @@ test('signed-in recovery checks identity, destination and a receipt before any r
   mock.mock.restore();
   const budget=opts=>helper.withBrowserWork(['https://fixture.invalid/'],([page])=>page.waitMs,
     {signedIn:true,readOnly:true,...opts});
-  assert.equal(await budget({}),600000);
+  assert.equal(await budget({}),undefined,'leave the default signed inspection budget to the Hub');
+  assert.equal(await budget({readOnly:false}),600000);
+  assert.equal(await budget({waitMs:600000}),600000);
   assert.equal(await budget({waitMs:750}),750);
+  await assert.rejects(budget({waitMs:0}),/Invalid/);
   const req={intent:'submit',actionType:'form',accountKey:'owner',recordKey:'order',urls:['https://fixture.invalid/'],deadlineAt:Date.now()+10000};
   let submitted=0;
+  const read={...req,intent:'signed-read',deadlineAt:Date.now()+1800000};
+  const inspect={account:async()=> 'owner',perform:async ([page])=>page.waitMs};
+  assert.equal(await helper.runBrowserTask(read,inspect),undefined);
+  assert.equal(await helper.runBrowserTask(read,inspect,{waitMs:750}),750);
+  assert.equal(await helper.runBrowserTask({...read,waitMs:300},inspect,{waitMs:750}),300);
+  await assert.rejects(helper.runBrowserTask(read,inspect,{waitMs:-1}),/Invalid/);
+  const deadlineAt=Date.now()+5000;
+  const clock=t.mock.method(Date,'now',()=>deadlineAt-100);
+  try {
+    await assert.rejects(helper.runBrowserTask({...read,deadlineAt},{
+      account:async()=>{clock.mock.mockImplementation(()=>deadlineAt);return 'owner';},
+      perform:()=>assert.fail('expired during account verification')
+    }),/deadline/);
+  } finally { clock.mock.restore(); }
   const handlers={account:async()=> 'owner',
     receipt:async()=>({status:submitted?'confirmed':'absent'}),
     perform:async()=>{submitted++;throw Error('Lost acknowledgment');}};
@@ -134,4 +151,39 @@ test('signed-in recovery checks identity, destination and a receipt before any r
   assert.equal((await helper.runBrowserTask(req,handlers)).status,'confirmed');
   assert.equal((await helper.runBrowserTask(req,handlers)).status,'confirmed');
   assert.equal(submitted,1);
+});
+
+test('a signed read stops on deadline or cancellation while waiting for admission',async t=>{
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'theo-read-deadline-'));
+  const dir=path.join(home,'.theo','browser-mcp');
+  fs.mkdirSync(dir,{recursive:true});
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(dir,'theo-browser-mcp.mjs'),`
+    export const MANAGED_THEO_CHECK=true;
+    export async function withTheoCheck(urls,inspect,{signal,onStatus,readOnly,requireSeat}) {
+      if (!requireSeat || !readOnly) throw Error('Invalid admission');
+      onStatus?.({state:'Queued'});
+      onStatus?.({state:'Opening'});
+      await new Promise((resolve,reject)=>{
+        signal.throwIfAborted();
+        const timer=setTimeout(resolve,1000);
+        signal.addEventListener('abort',()=>{clearTimeout(timer);reject(signal.reason);},{once:true});
+      });
+      return inspect([],signal);
+    }
+  `);
+  const mock=t.mock.method(os,'homedir',()=>home);
+  const helper=await import('../scripts/browser-work.mjs?queued-deadline');
+  mock.mock.restore();
+  const request={intent:'signed-read',accountKey:'owner',urls:['https://fixture.invalid/']};
+  const blocked=()=>assert.fail('must not inspect account or page');
+  const handlers={account:blocked,perform:blocked};
+  await assert.rejects(helper.runBrowserTask({...request,deadlineAt:Date.now()+150},handlers),{name:'TimeoutError'});
+  const controller=new AbortController();
+  await assert.rejects(helper.runBrowserTask({...request,deadlineAt:Date.now()+5000},handlers,
+    {signal:controller.signal,onStatus:()=>controller.abort()}),{name:'AbortError'});
+  const deadlineAt=Date.now()+5000;
+  await assert.rejects(helper.runBrowserTask({...request,deadlineAt},handlers,{
+    onStatus:e=>{if(e.state==='Opening') t.mock.method(Date,'now',()=>deadlineAt);}
+  }),/Task deadline expired/);
 });
