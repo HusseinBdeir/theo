@@ -15594,7 +15594,7 @@
         tone = 'warn';
         copy = 'Linked chat supports Claude Code text questions only (no attachments). Remove attachments or switch to Planned worker.';
       } else if (uiMode === 'chat') {
-        copy = 'Claude Code answers from this source using shared context (text questions only; no tools, worker launch, or attachments).';
+        copy = 'Claude Code answers from this source’s shared context. Text only. No tools, workers or attachments.';
       } else {
         const planNote = planOwnerReview ? ` ${planOwnerReview}.` : '';
         copy = `Uses the verified worker flow (THEO verify worker <ID>) and parent receipt.${planNote} To revise or recheck the plan, open the parent.`;
@@ -15654,7 +15654,7 @@
         ? followBlockMsg
         : hasStagedFileAtts
           ? 'Linked chat supports Claude Code text questions only (no attachments). Remove attachments before sending.'
-          : 'Claude Code answers from this source using shared context · answer-only session (no attachments).';
+          : 'Claude Code answers from this source’s shared context. No attachments.';
     const sig = `existing|${activeId}|${rootId}|${sourceId}|${sourceTitle}|${rootTitle}|${tone}|${copy}`;
     strip.hidden = false;
     strip.dataset.linkedMode = 'chat';

@@ -1093,12 +1093,14 @@ async function openSynthAppPage(cdp, { phone, width, height, hideSyntheticOnRoll
       const el = document.querySelector(${JSON.stringify(selector)});
       if (!el || el.hidden) return null;
       const r = el.getBoundingClientRect();
+      const composer = document.getElementById('composer-box').getBoundingClientRect();
       const smallBtns = [...el.querySelectorAll('button')]
         .filter((b) => !b.hidden && b.offsetWidth > 0 && b.offsetHeight < ${phone ? 44 : 18})
         .map((b) => b.textContent.trim() + ':' + b.offsetHeight);
       return {
         shown: el.offsetWidth > 0,
         wide: el.scrollWidth - el.clientWidth,
+        edgeDelta: Math.max(Math.abs(r.left - composer.left), Math.abs(r.right - composer.right)),
         left: r.left,
         right: r.right,
         vw: window.innerWidth,
@@ -1107,6 +1109,7 @@ async function openSynthAppPage(cdp, { phone, width, height, hideSyntheticOnRoll
       };
     })()`);
     assert.ok(box && box.shown, `Expected visible ${selector}`);
+    assert.ok(box.edgeDelta <= 1, `Linked strip must align with composer: ${JSON.stringify(box)}`);
     assert.ok(box.wide <= 1 && box.left >= -1 && box.right <= box.vw + 1 && box.pageOverflow <= 1,
       `Layout overflow on ${selector}: ${JSON.stringify(box)}`);
     assert.deepEqual(box.smallBtns, [], `Touch target height failure on ${selector}: ${JSON.stringify(box)}`);
