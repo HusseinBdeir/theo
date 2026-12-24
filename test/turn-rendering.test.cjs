@@ -105,3 +105,24 @@ test('real coalescer and public projection match the frozen cases', async t => {
     });
   }
 });
+
+test('session prefixes in prose, lists and tables link by title in both chat renderers', () => {
+  const chat = loadModules();
+  chat.esc = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  const id = '7700bbbb-0000-4000-8000-000000000001';
+  const row = prefix => ({ id: prefix + id.slice(8), title: 'Review changes' });
+  chat.appState = { rows: [row('7700bbbb'),row('20261224'),row('deadbeef'),
+    { ...row('deadbeef'), id: 'deadbeef-0000-4000-8000-000000000002' }] };
+  for (const render of [chat.formatTurnMarkdown, chat.formatUserTurnMarkdown]) {
+    for (const sample of ['This session is `7700bbbb`', '**Session:** `7700bbbb`', 'Peer `7700bbbb`',
+      'Codex sessions:\n- `7700bbbb`', '| Name |\n| --- |\n| `7700bbbb` |', '@7700bbbb', 'session 7700bbbb']) {
+      const html = render(sample);
+      assert.equal(html.split('data-open-conv="' + id + '"').length, 2, sample);
+      assert.match(html, /@Review changes/);
+    }
+    assert.match(render('Session 20261224'), /data-open-conv="20261224-/);
+    for (const sample of ['commit 7700bbbb', 'Revision: `7700bbbb`', 'SHA 7700bbbb', '20261224',
+      'session deadbeef', 'session abcdef00', 'https://example.org/7700bbbb', '`run 7700bbbb`',
+      '```txt\n7700bbbb\n```']) assert.doesNotMatch(render(sample), /data-open-conv/, sample);
+  }
+});

@@ -9152,8 +9152,8 @@
   function linkSessionReferences(src, pushChip) {
     const rows = S.appState?.rows;
     if (!rows?.length || !/[a-f0-9]{8}/i.test(src)) return src;
-    // Eight hex digits can also be a commit. Require a session cue or
-    // a continuation of the same list, and never guess between matches.
+    // Avoid labeled revisions and ordinary numbers. Bare hex mentions in
+    // tables and bullets still need a unique match in the loaded sessions.
     let listEnd = -1;
     let byPrefix;
     return src.replace(
@@ -9163,10 +9163,12 @@
         let row;
         if (/^[a-f0-9]{8}$/.test(id)) {
           const start = offset + (prefix || '').length;
-          const cue = /\bsessions?(?:\s+ids?)?\s*[:#]?\s*[("\u201c\u2018']?$/i.test(src.slice(Math.max(0, start - 40), start));
+          const before = src.slice(Math.max(0, start - 64), start);
+          if (!at && /\b(?:commits?|revisions?|hash|sha(?:-?1|256)?|build)\b[\s:*#=]*$/i.test(before)) return full;
+          const cue = /\bsessions?(?:\s+ids?)?\s*[:#]?\s*[("\u201c\u2018']?$/i.test(before);
           const continued = listEnd >= 0 && start - listEnd < 24 &&
             /^\s*(?:,\s*(?:and|or)?|and|or|&)\s*$/i.test(src.slice(listEnd, start));
-          if (!at && !cue && !continued) return full;
+          if (!at && !cue && !continued && /^\d+$/.test(id)) return full;
           listEnd = offset + full.length;
           if (!byPrefix) {
             byPrefix = new Map();

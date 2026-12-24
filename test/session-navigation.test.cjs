@@ -6,6 +6,7 @@ const path = require('node:path');
 const {openGateBrowserSession, openIsolatedPageTarget} = require('../scripts/_gate_browser.cjs');
 const id = '7700bbbb-0000-4000-8000-000000000001';
 const base = 'https://theo.husseinbdeir.workers.dev/';
+const longTitle = 'General PWA speed plan for desktop and phone, including navigation performance immediately after a browser update';
 const url = base + '?tab=chat&thread=' + id + '&provider=codex';
 
 test('session links use the current THEO window', async t => {
@@ -31,7 +32,7 @@ test('session links use the current THEO window', async t => {
         window.__THEO_HEADLESS_TEST=true;
         window.__THEO_MOCK_BRIDGE_TOKEN='fixture';
         const now=Date.now(), id='${id}', source='7700aaaa-0000-4000-8000-000000000002';
-        const rows=[source,id,'01a28a87'+id.slice(8),'deadbeef'+id.slice(8),'deadbeef'+source.slice(8)].map((id,i)=>({id,provider:'codex',key:'codex:'+id,title:['Source','Optimize Isabi Sidebar Navigation','General PWA speed plan','A','B'][i],at:now,status:'completed'}));
+        const rows=[source,id,'01a28a87'+id.slice(8),'deadbeef'+id.slice(8),'deadbeef'+source.slice(8)].map((id,i)=>({id,provider:'codex',key:'codex:'+id,title:['Source','Optimize Isabi Sidebar Navigation','${longTitle}','A','B'][i],at:now,status:'completed'}));
         const state={rows,generatedAt:now,devices:[],providers:{},approvals:[]};
         const threads=Object.fromEntries(rows.map((row,i)=>[row.id,{...row,messages:[
           {role:'user',text:'Open [this session](${url}) or ${url}',at:now-1000},
@@ -60,7 +61,8 @@ test('session links use the current THEO window', async t => {
         const b=a.getBoundingClientRect();
         window.clickedHere=false;
         window.addEventListener('click',e=>setTimeout(()=>window.clickedHere=e.defaultPrevented,0),true);
-        return {titles:chips.map(c=>[c.dataset.openConv,c.lastElementChild.textContent]),
+        return {fits:chips.every(c=>c.scrollWidth<=c.clientWidth+1 && c.getBoundingClientRect().right<=innerWidth),
+          titles:chips.map(c=>[c.dataset.openConv,c.lastElementChild.textContent]),
           negative:api.formatTurnMarkdown('Commit 7700bbbb, session deadbeef, session 11111111, https://example.org/7700bbbb'),
           links:[...document.querySelectorAll('#chat-stream a[data-ide-open-session]')].map(link=>link.href),
           html:a.outerHTML,x:b.left+b.width/2,y:b.top+b.height/2,
@@ -69,8 +71,9 @@ test('session links use the current THEO window', async t => {
           alias:render('${base}?session='+id), native:render('conversation://'+id)};
       })()`);
       if (titles) {
+        assert.ok(check.fits);
         const first=[id,'@Optimize Isabi Sidebar Navigation'];
-        assert.deepEqual(check.titles,[first,['01a28a87'+id.slice(8),'@General PWA speed plan'],first]);
+        assert.deepEqual(check.titles,[first,['01a28a87'+id.slice(8),'@'+longTitle],first]);
         assert.doesNotMatch(check.negative,/data-open-conv/);
       } else {
         assert.deepEqual(check.links,[url,url,url]);
