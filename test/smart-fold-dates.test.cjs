@@ -304,6 +304,12 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
             selectedThreadId:ids[1],lastReplyThreadId:ids[1],
             splitViewOpen:true,splitLeftThreadId:ids[1],splitRightThreadId:ids[0]});
           localStorage.setItem(key,JSON.stringify(p));
+          // Seed the contradiction in this window too. A change to shared
+          // preferences alone represents a sibling, not a local close.
+          sessionStorage.setItem('theo_window_closed_tabs_v1', JSON.stringify({
+            device:JSON.parse(localStorage.getItem('theo_remote_devid_v1') || '""'),
+            ids:p.closedEditorTabIds, tabs:p
+          }));
           window.staleBoot=true;
         `});
         await send('Page.reload');
