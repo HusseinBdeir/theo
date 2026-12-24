@@ -9,14 +9,14 @@
   <meta name="apple-mobile-web-app-title" content="THEO">
   <meta name="description" content="THEO workbench for Google Antigravity and Claude Code.">
   <title>THEO</title>
-  <link rel="manifest" href="manifest.json?v=155.169.3">
-  <link rel="icon" type="image/svg+xml" href="icon.svg?v=155.169.3">
-  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=155.169.3">
-  <link rel="apple-touch-icon" href="icon-180.png?v=155.169.3">
-  <link rel="stylesheet" href="css/theo.css?v=155.169.3">
-  <link rel="stylesheet" href="css/orchestration-panel.css?v=155.169.3">
-  <link rel="stylesheet" href="css/orchestration-controls.css?v=155.169.3">
-  <link rel="stylesheet" href="css/orchestration-fleet.css?v=155.169.3">
+  <link rel="manifest" href="manifest.json?v=155.170.0">
+  <link rel="icon" type="image/svg+xml" href="icon.svg?v=155.170.0">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=155.170.0">
+  <link rel="apple-touch-icon" href="icon-180.png?v=155.170.0">
+  <link rel="stylesheet" href="css/theo.css?v=155.170.0">
+  <link rel="stylesheet" href="css/orchestration-panel.css?v=155.170.0">
+  <link rel="stylesheet" href="css/orchestration-controls.css?v=155.170.0">
+  <link rel="stylesheet" href="css/orchestration-fleet.css?v=155.170.0">
   <script id="pre">
     (() => {
       try {
@@ -89,7 +89,7 @@
   <div id="pin-overlay" class="pin-overlay" hidden>
     <div class="pin-card">
       <div class="pin-brand">
-        <img src="icon.svg?v=155.169.3" alt="THEO" class="pin-logo">
+        <img src="icon.svg?v=155.170.0" alt="THEO" class="pin-logo">
         <div class="pin-title">THEO</div>
         <div class="brass-double-rule"></div>
       </div>
@@ -118,7 +118,7 @@
   <div id="auth-first-gate" class="pin-overlay auth-first-gate" role="dialog" aria-modal="true" aria-labelledby="auth-first-gate-title" hidden>
     <div class="pin-card auth-first-gate-card">
       <div class="pin-brand">
-        <img src="icon.svg?v=155.169.3" alt="THEO" class="pin-logo">
+        <img src="icon.svg?v=155.170.0" alt="THEO" class="pin-logo">
         <div class="pin-title" id="auth-first-gate-title">Verify THEO</div>
         <div class="brass-double-rule"></div>
       </div>
@@ -166,7 +166,7 @@
   <div class="app-shell" id="app-shell">
     <!-- Title bar of the installed desktop app; shown only when the window controls overlay is on -->
     <header class="wco-titlebar" id="wco-titlebar" aria-label="THEO window title bar">
-      <img src="icon.svg?v=155.169.3" alt="" class="wco-titlebar-icon">
+      <img src="icon.svg?v=155.170.0" alt="" class="wco-titlebar-icon">
       <div class="wco-titlebar-status" id="wco-titlebar-status">
         <button type="button" class="wco-status-pill is-running tabular" id="wco-status-running" data-wco-act="running" data-micro-tip="Running sessions" aria-label="Running sessions" hidden>
           <span class="ide-dot working" aria-hidden="true"></span>
@@ -189,7 +189,7 @@
       <div class="ide-explorer-sidebar" id="ide-explorer-sidebar">
         <div class="ide-sidebar-top">
           <button type="button" class="ide-brand-home-btn" id="btn-sidebar-brand" data-tab="chat" data-micro-tip="Workbench" aria-label="Open THEO Workbench">
-            <img src="icon.svg?v=155.169.3" alt="" class="ide-brand-icon">
+            <img src="icon.svg?v=155.170.0" alt="" class="ide-brand-icon">
             <span class="ide-sidebar-heading">THEO</span>
           </button>
           <div class="ide-sidebar-top-actions">
@@ -366,14 +366,14 @@
       <header class="mobile-topbar">
         <button type="button" class="phone-only phone-back" data-phone-back aria-label="Back">&#8249;</button>
         <div class="phone-only" id="phone-heading-wrap">
-          <img src="icon.svg?v=155.169.3" alt="" width="30" height="30">
+          <img src="icon.svg?v=155.170.0" alt="" width="30" height="30">
           <strong id="phone-heading">Sessions</strong>
           <button type="button" id="phone-jump" aria-haspopup="dialog" aria-label="Sessions, jump to group">
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           </button>
         </div>
         <div class="mobile-brand">
-          <img src="icon.svg?v=155.169.3" alt="THEO" class="mobile-badge">
+          <img src="icon.svg?v=155.170.0" alt="THEO" class="mobile-badge">
           <div class="mobile-brand-copy">
             <div class="mobile-title-row">
               <div class="mobile-wordmark-stack">
@@ -523,12 +523,14 @@
               </div>
               <div class="quota-head-meta">
                 <span class="meta-timestamp tabular" id="quota-updated-at">Updated just now</span>
+                <button type="button" class="quota-add-btn" id="pulse-acct-details-btn" data-account-details="1" aria-haspopup="dialog" aria-label="Account details and computers">Details</button>
                 <button type="button" class="quota-add-btn" id="pulse-acct-order-btn" data-edit-account-order aria-haspopup="dialog" aria-label="Reorder accounts" data-micro-tip="Reorder accounts" hidden><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13V3L2 6m3-3 3 3m3-3v10l-3-3m3 3 3-3"/></svg><span>Reorder</span></button>
                 <button type="button" class="quota-add-btn quota-sort-btn" id="btn-toggle-acct-sort" data-toggle-acct-sort="1" aria-pressed="false" aria-label="Sort accounts by remaining quota headroom" hidden>By headroom</button>
                 <button type="button" class="quota-add-btn" id="btn-toggle-3p-quota" data-toggle-3p-quota="hide" aria-label="Toggle Antigravity Claude and GPT quota bars" hidden>Hide Claude &amp; GPT</button>
                 <button type="button" class="quota-add-btn" data-account-add-remote="1" aria-label="Sign in an additional Antigravity or Claude Code account">+ Add Account</button>
               </div>
             </div>
+            <div class="ide-pending-login-slot" id="pulse-pending-login-slot" hidden></div>
             <div class="quota-dual-grid" id="pulse-quota-grid"></div>
           </div>
 
@@ -620,6 +622,7 @@
                   <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/><path d="M5.2 8.2l2 2 3.8-4.2"/></svg>
                   <span class="sess-select-toggle-label" id="sess-select-toggle-label">Select</span>
                 </button>
+                <button type="button" class="sess-action-btn sess-hide-desktop-btn" id="btn-sess-hide-desktop" data-toggle-hide-desktop="1" aria-pressed="false" data-micro-tip="Hide Claude Desktop app chats" hidden>Hide Desktop</button>
                 <div class="sess-search-group-actions">
                   <button type="button" class="sess-smart-fold-btn sess-action-icon-only" id="btn-sess-smart-fold" data-toggle-smart-fold="1" aria-pressed="false" data-micro-tip="Smart Fold: hide chats not open in a tab" aria-label="Smart Fold Open Tab Chats Only">
                     <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 3L8 6.2 11.5 3M4.5 13L8 9.8 11.5 13M3 8h10"/></svg>
@@ -750,7 +753,7 @@
                       <span>Find in chat</span>
                       <kbd class="meta-timestamp">⌘F</kbd>
                     </button>
-                    <button type="button" class="ctx-menu-item phone-only" id="phone-index-open" role="menuitem" aria-haspopup="dialog">Jump within conversation</button>
+                    <button type="button" class="ctx-menu-item outline-fallback" id="phone-index-open" role="menuitem" aria-haspopup="dialog">Jump within conversation</button>
                     <button type="button" class="ctx-menu-item phone-only" id="btn-chat-more-files" data-phone-action="btn-toggle-inspector" role="menuitem">Files &amp; Preview</button>
                     <button type="button" class="ctx-menu-item phone-only" data-phone-action="btn-bg-tasks" id="phone-tasks" role="menuitem">Tasks</button>
                     <button type="button" class="ctx-menu-item" id="btn-chat-more-rename" data-chat-more-act="rename" role="menuitem">
@@ -1332,7 +1335,7 @@
             </summary>
             <div class="pairing-grid" id="pairing-grid"></div>
           </details>
-          <p class="meta-timestamp tabular" id="settings-version">THEO <span dir="ltr" data-product-build="155.169.3">v3.46.18</span></p>
+          <p class="meta-timestamp tabular" id="settings-version">THEO <span dir="ltr" data-product-build="155.170.0">v3.47.0</span></p>
         </section>
       </main>
 
@@ -1669,20 +1672,20 @@
   <!-- Toast Stack -->
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="js/endpoints.js?v=155.169.3"></script>
-  <script src="js/models.js?v=155.169.3"></script>
-  <script src="js/dom-patch.js?v=155.169.3"></script>
-  <script src="js/highlight.js?v=155.169.3"></script>
-  <script src="js/transport.js?v=155.169.3"></script>
-  <script src="js/sidebar.js?v=155.169.3"></script>
-  <script src="js/inspector.js?v=155.169.3"></script>
-  <script src="js/outline.js?v=155.169.3"></script>
-  <script src="js/chat.js?v=155.169.3"></script>
-  <script src="js/views.js?v=155.169.3"></script>
-  <script src="js/orchestration-panel.js?v=155.169.3"></script>
-  <script src="js/orchestration-controls.js?v=155.169.3"></script>
-  <script src="js/orchestration-outcome.js?v=155.169.3"></script>
-  <script src="js/orchestration-fleet.js?v=155.169.3"></script>
-  <script src="js/app.js?v=155.169.3"></script>
+  <script src="js/endpoints.js?v=155.170.0"></script>
+  <script src="js/models.js?v=155.170.0"></script>
+  <script src="js/dom-patch.js?v=155.170.0"></script>
+  <script src="js/highlight.js?v=155.170.0"></script>
+  <script src="js/transport.js?v=155.170.0"></script>
+  <script src="js/sidebar.js?v=155.170.0"></script>
+  <script src="js/inspector.js?v=155.170.0"></script>
+  <script src="js/outline.js?v=155.170.0"></script>
+  <script src="js/chat.js?v=155.170.0"></script>
+  <script src="js/views.js?v=155.170.0"></script>
+  <script src="js/orchestration-panel.js?v=155.170.0"></script>
+  <script src="js/orchestration-controls.js?v=155.170.0"></script>
+  <script src="js/orchestration-outcome.js?v=155.170.0"></script>
+  <script src="js/orchestration-fleet.js?v=155.170.0"></script>
+  <script src="js/app.js?v=155.170.0"></script>
 </body>
 </html>

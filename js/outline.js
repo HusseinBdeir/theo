@@ -665,21 +665,26 @@
 
     // Build only on demand. Use visible text so folded tools and hidden content stay private.
     function openPhoneIndex(sheet) {
-      if (!S.isPhoneHome() || S.isShellNavigationBlocked()) return;
+      if (S.isShellNavigationBlocked()) return;
       const stream = $('chat-stream');
-      const thread = $('phone-thread').dataset.thread;
+      const openThread = () => S.prefs?.selectedThreadId || '';
+      const thread = openThread();
       const list = sheet.querySelector('.phone-index-list');
       const input = sheet.querySelector('input');
       const entries = [];
       const selectors = {
         Prompt: '.user-turn-row .turn-bubble.user > .turn-text',
         Reply: '.turn-bubble.assistant > [data-dp-key="turn-body"]',
+        Heading: '.turn-bubble.assistant :is(h1, h2, h3, h4, h5, h6)',
         Decision: '.vs-question-card, .vs-q-docked-line',
         Files: '.turn-changeset-strip'
       };
       for (const el of stream.querySelectorAll(Object.values(selectors).join(', '))) {
         if (!el.getClientRects().length) continue;
         const kind = Object.keys(selectors).find(k => el.matches(selectors[k]));
+        // The headings the PC's outline rail lists: main ones, and any that names a phase.
+        if (kind === 'Heading' && (el.closest('details') ||
+            (Number(el.tagName.slice(1)) > 2 && !PHASE_HEAD_RE.test(plainLabel(el.textContent || '', 240))))) continue;
         const text = kind === 'Files'
           ? Array.from(el.querySelectorAll('.turn-cs-chip'), chip => chip.innerText).join(', ')
           : el.innerText.trim();
@@ -694,7 +699,7 @@
         button.onclick = () => {
           sheet.close();
           if (S.isShellNavigationBlocked()) return;
-          if (thread !== $('phone-thread').dataset.thread || !stream.contains(el) || !el.getClientRects().length) {
+          if (thread !== openThread() || !stream.contains(el) || !el.getClientRects().length) {
             S.showToast('Conversation changed. Open Jump to again.');
             return;
           }

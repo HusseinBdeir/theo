@@ -3081,6 +3081,7 @@
           <span class="ide-bg-copy">
             <span class="ide-bg-title">${S.esc(e?.label || e?.id || '')}</span>
             <span class="ide-bg-sub">${S.esc(e?.summary || e?.branch || '')}</span>
+            ${lm?.tip || e?.why ? `<span class="ide-rl-why">${S.esc([lm?.tip, e?.why].filter(Boolean).join(' · '))}</span>` : ''}
           </span>
           <span class="ide-bg-right tabular">${wakeCtrl}<span class="ide-bg-age">${S.esc(rightText || '')}</span></span>
         </div>
@@ -3093,6 +3094,9 @@
     }
     if (progress) parts.push(progress.html);
     if (holdCaptions) parts.push(holdCaptions);
+    // Who holds the release lock: a tip on the PC's release list, text where there is no hover.
+    const lockHolder = [q.lock?.holder, q.lock?.pc].filter(Boolean).join(' on ');
+    if (lockHolder) parts.push(`<div class="ide-rl-why">Release lock: ${S.esc(lockHolder)}</div>`);
     for (const e of releasing) {
       pushRow(e, 'is-releasing', 'Releasing', q.lock?.version ? `v${q.lock.version}` : 'in batch', 'relShip');
     }
@@ -4220,6 +4224,20 @@
     `;
   }
 
+  // A PC holding its updates or reporting a bridge problem. The sidebar shows the same notices where it is on screen, so
+  // the phone and the tablet read them here (css: .pulse-host-notice).
+  function renderPulseHostNoticesHtml() {
+    return S.collectHostNotices().map((n) => `
+      <div class="pwa-ready-card pulse-release-card pulse-host-notice ${n.critical ? 'is-off' : 'is-partial'}" data-health-kind="${n.kind}">
+        <div class="pwa-ready-head">
+          <span class="pwa-ready-head-main">
+            <span class="pwa-ready-title">${S.esc(n.title)}</span>
+            <span class="meta-timestamp">${S.esc(n.text)}</span>
+          </span>
+        </div>
+      </div>`).join('');
+  }
+
   function renderPulseNotifBannerHtml() {
     const migHtml = S.renderTheoMigrationBannerHtml();
     if (
@@ -4230,7 +4248,7 @@
     ) {
       return `${migHtml}${S.renderQuickPairOnboardingCardHtml('pulse')}`;
     }
-    const pulseNotices = `${migHtml}${renderPwaReadyPulseCardHtml()}${renderPulseParityDueCardHtml()}${renderPulseReleaseLineCardHtml()}${S.browserWork.activityHtml('pulse')}${renderPulseReleaseTiersCardHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
+    const pulseNotices = `${migHtml}${renderPwaReadyPulseCardHtml()}${renderPulseHostNoticesHtml()}${renderPulseParityDueCardHtml()}${renderPulseReleaseLineCardHtml()}${S.browserWork.activityHtml('pulse')}${renderPulseReleaseTiersCardHtml()}${renderPulsePlansCardHtml()}${renderPulseMfgTopupCardHtml()}`;
     const nf = Object.assign({ ...S.DEFAULT_NOTIF }, S.prefs.notif || {});
     const perm = S.notifPerm();
     const active = Boolean(nf.enabled && S.pushSub && perm === 'granted');
@@ -5631,6 +5649,8 @@
         </div>
       `;
     }
+
+    S.renderIdePendingLoginBanner?.();
 
     // Approvals Queue
     const pillEl = S.$('approvals-count-pill');
@@ -7109,6 +7129,9 @@
     const account = S.getSessionAccountMark(row);
     const { devLabel, devEntry, grpObj, displayModel, ranOnModelLabel, nextModelLabel, safeUsed, limTok, ctxPct } = summary;
     meta.textContent = [
+      // What a hover card says on the PC: why the session waits, then where and on what it runs.
+      S.getSessionLimitMark?.(row)?.line, S.getSessionCutOffMark?.(row)?.line,
+      S.isClaudeDesktopRow(row) && 'Claude Desktop chat',
       devLabel || row.deviceId, devEntry?.online === false && 'Offline', account?.label, grpObj && 'Group: ' + grpObj.name,
       row.folder, row.branch && '⎇ ' + row.branch,
       displayModel, ranOnModelLabel && 'Ran on: ' + ranOnModelLabel, nextModelLabel && 'Next: ' + nextModelLabel,
@@ -7775,15 +7798,19 @@
   function showPhoneSwitcher(sheet) {
     const list = S.$('phone-switch-list');
     const requests = collectPhoneRequests();
-    const groups = new Map(['Needs you', 'Unsent drafts', 'Delivery', 'Open tabs', 'Running', 'Recent'].map(name => [name, []]));
+    const groups = new Map(['Linked', 'Needs you', 'Unsent drafts', 'Delivery', 'Open tabs', 'Running', 'Recent'].map(name => [name, []]));
     const parked = !S.isNewSessionMode() && S.getParkedNewDraftProv();
     if (parked) groups.get('Unsent drafts').push({id:'__new__', title:'New session', provider:parked});
+    // The parent and the sessions linked with this one come first, as the PC's linked-session menu lists them.
+    const family = S.getOpenChatFamily?.() || [];
+    const familyRank = new Map(family.map((id, i) => [id, i]));
     for (const row of phoneSwitchRows().sort((a,b) => S.getRowLastWorkedMs(b) - S.getRowLastWorkedMs(a))) {
-      const group = requests.has(row.id) ? 'Needs you' : S.deliverySummary?.(row.id) ? 'Delivery' :
+      const group = familyRank.has(row.id) ? 'Linked' : requests.has(row.id) ? 'Needs you' : S.deliverySummary?.(row.id) ? 'Delivery' :
         S.sessionHasComposerDraft?.(row.id) ? 'Unsent drafts' :
         S.isSessionOpenTab(row) ? 'Open tabs' : phoneRunning(row) ? 'Running' : 'Recent';
       groups.get(group).push(row);
     }
+    groups.get('Linked').sort((a, b) => familyRank.get(a.id) - familyRank.get(b.id));
     list.replaceChildren();
     for (const [label, rows] of groups) {
       if (!rows.length) continue;
@@ -7803,9 +7830,9 @@
               ? S.getCanonicalSessionTitle(r, 'Untitled session')
               : r.title || 'Untitled session';
         const detail = document.createElement('small');
-        const delivery = label === 'Delivery' && S.deliverySummary?.(r.id);
-        const swState = r.id === '__new__' || delivery ? '' : phoneState(r, requests);
-        detail.textContent = r.id === '__new__' ? S.providerLabel(parked) : [delivery?.label, r.folder, r.deviceName, S.providerLabel(r.provider), swState,
+        const delivery = r.id !== '__new__' && S.deliverySummary?.(r.id);
+        const swState = r.id === '__new__' || (delivery && !requests.has(r.id)) ? '' : phoneState(r, requests);
+        detail.textContent = r.id === '__new__' ? S.providerLabel(parked) : [label === 'Linked' && r.id === family[0] && 'Parent', label === 'Linked' && S.sessionHasComposerDraft?.(r.id) && 'Draft', delivery?.label, r.folder, r.deviceName, S.providerLabel(r.provider), swState,
           S.shortSidebarAge(S.getRowLastWorkedMs(r))].filter(Boolean).join(' · ');
         btn.append(title, detail);
         list.append(btn);
@@ -9201,7 +9228,7 @@
         <div class="uw-line1">
           <span class="uw-repo">${S.esc(it.repo)}</span>
           <span class="uw-branch mono">⎇ ${S.esc(it.branch)}</span>
-          ${it.ahead > 0 ? `<span class="uw-stale-pill tabular">+${it.ahead}</span>` : ''}
+          ${it.ahead > 0 ? `<span class="uw-stale-pill uw-ahead tabular" aria-label="${it.ahead} commits not shipped">+${it.ahead}</span>` : ''}
           <span class="uw-idle tabular">${S.esc(fmtStalledAge(it.ageHours))}</span>
         </div>
         <div class="uw-line2">${it.sha ? `<span class="mono">${S.esc(it.sha)}</span> · ` : ''}${S.esc(it.subject || 'unshipped commits')}</div>

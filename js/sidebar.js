@@ -3449,8 +3449,14 @@
     );
   }
 
+  // The sidebar, and Accounts & Usage where the sidebar is not on screen: the only way back into a sign-in after THEO
+  // was reopened, for example from the provider's own page on a phone. There it only leads back: the sheet that opens has the
+  // way to cancel.
   function renderIdePendingLoginBanner() {
-    const slot = S.$('ide-pending-login-slot');
+    for (const id of ['ide-pending-login-slot', 'pulse-pending-login-slot']) renderPendingLoginInto(S.$(id));
+  }
+
+  function renderPendingLoginInto(slot) {
     if (!slot) return;
     const pl = S.appState?.pendingAccountLogin;
     const hasPending = Boolean(pl && pl.active);
@@ -3470,7 +3476,7 @@
           ? 'Waiting for browser verification.'
           : 'Sign-in in progress on PC.');
     slot.hidden = false;
-    slot.innerHTML = `
+    S.domPatch.setHtml(slot, `
       <div class="ide-pending-login-banner">
         <div class="ide-pending-login-head">
           <span>Signing in: ${S.esc(provLabel)}${labelBadge}</span>
@@ -3478,10 +3484,10 @@
         <div class="ide-pending-login-copy">${S.esc(msg)}</div>
         <div class="ide-pending-login-acts">
           <button type="button" class="btn-brass-sm" data-pending-login-act="resume">Open Sign-In</button>
-          <button type="button" class="btn-ghost-sm" data-pending-login-act="cancel">Cancel</button>
+          ${slot.id === 'ide-pending-login-slot' ? '<button type="button" class="btn-ghost-sm" data-pending-login-act="cancel">Cancel</button>' : ''}
         </div>
       </div>
-    `;
+    `);
   }
 
   function selectDetailsView(id) {
@@ -3659,9 +3665,9 @@
       <p class="acct-details-meta">Each computer stores its own encrypted sign-in tokens. Remote snapshots exclude sign-in links and home folder paths.</p>`);
   }
 
-  function renderIdeHostHealthCards() {
-    const stackEl = S.$('ide-host-health-stack');
-    if (!stackEl) return;
+  // Updates held on a PC and bridge problems, across the computers in view: [{ kind, critical, title, text }]. Drawn in
+  // the sidebar and, where that is not on screen, on Pulse.
+  function collectHostNotices() {
     const devFilter =
       S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all'
         ? S.prefs.selectedDeviceFilter
@@ -3670,9 +3676,8 @@
     const targetHosts = devFilter
       ? fleet.filter((d) => d && d.id === devFilter)
       : fleet.filter((d) => d && (d.online || d.local));
-    const primaryHost = targetHosts[0] || fleet[0] || null;
-    const primaryId = primaryHost?.id || '';
-    const cards = [];
+    const primaryId = (targetHosts[0] || fleet[0])?.id || '';
+    const notices = [];
 
     // Setup belongs in Settings even when a background repair stays pending.
     const multiHostLabel = (d) =>
@@ -3709,30 +3714,34 @@
       const hold = hh.hotSwapHold?.held ? hh.hotSwapHold : null;
       if (hold) {
         const holdLabel = hold.file || hold.stage || hold.version || '';
-        cards.push(`
-          <div class="ide-health-card is-crit" data-health-kind="hot-swap-hold">
-            <div class="ide-health-head">
-              <span>${S.esc(prefix)}THEO updates held${holdLabel ? ` (${S.esc(holdLabel)})` : ''}</span>
-            </div>
-            <div class="ide-health-sub">${S.esc(hold.error || hold.reason || 'A recent extension hot-swap failed verification.')}</div>
-          </div>
-        `);
+        notices.push({
+          kind: 'hot-swap-hold',
+          critical: true,
+          title: `${prefix}THEO updates held${holdLabel ? ` (${holdLabel})` : ''}`,
+          text: String(hold.error || hold.reason || 'A recent extension hot-swap failed verification.')
+        });
       }
-
       const skipNotice =
         hh.skipMessage ||
         (hh.attachFailed ? hh.bridgeMessage || 'Bridge attach failed.' : '');
       if (skipNotice) {
-        cards.push(`
-          <div class="ide-health-card is-info" data-health-kind="patch-skip">
-            <div class="ide-health-head">
-              <span>${S.esc(prefix)}Bridge Notice</span>
-            </div>
-            <div class="ide-health-sub">${S.esc(skipNotice)}</div>
-          </div>
-        `);
+        notices.push({ kind: 'patch-skip', critical: false, title: `${prefix}Bridge Notice`, text: String(skipNotice) });
       }
     }
+    return notices;
+  }
+
+  function renderIdeHostHealthCards() {
+    const stackEl = S.$('ide-host-health-stack');
+    if (!stackEl) return;
+    const cards = collectHostNotices().map((n) => `
+          <div class="ide-health-card ${n.critical ? 'is-crit' : 'is-info'}" data-health-kind="${n.kind}">
+            <div class="ide-health-head">
+              <span>${S.esc(n.title)}</span>
+            </div>
+            <div class="ide-health-sub">${S.esc(n.text)}</div>
+          </div>
+        `);
 
     const parityDue = S.resolveFleetParityDue?.();
     if (parityDue && Number(parityDue.dueCount || 0) > 0) {
@@ -9994,8 +10003,9 @@
       (r) => r && r.id && (!devFilter || !r.deviceId || r.deviceId === devFilter)
     );
     const hasDesktopRows = rawHostRows.some(S.isClaudeDesktopRow);
-    const hideDesktopChip = S.$('ide-hide-desktop-chip');
-    if (hideDesktopChip) {
+    // The phone's copy sits with the list's other tools in Filters.
+    for (const hideDesktopChip of [S.$('ide-hide-desktop-chip'), S.$('btn-sess-hide-desktop')]) {
+      if (!hideDesktopChip) continue;
       hideDesktopChip.hidden = !(hasDesktopRows || hideDesktop);
       hideDesktopChip.classList.toggle('active', hideDesktop);
       hideDesktopChip.setAttribute('aria-pressed', hideDesktop ? 'true' : 'false');
@@ -11492,10 +11502,10 @@
       updatedAt: ts,
       targetDeviceId: targetRow.deviceId || undefined
     });
-    S.showToast(val ? 'Pinned chat' : 'Unpinned chat', null, S.isPhoneHome() ? {undo: () => {
+    S.showToast(val ? 'Pinned chat' : 'Unpinned chat', null, {undo: () => {
       const row = S.appState?.rows?.find(r => r.id === id);
       if (row && S.isRowPinned(row) === val) toggleSessionPin(id, !val);
-    }} : null);
+    }});
   }
 
   function sortGroupsByOrder(groups, orderIds) {
@@ -12729,6 +12739,7 @@
     renderCollapsedGroupUnreadBadgeHtml,
     renderCollapsedGroupWorkingBadgeHtml,
     renderIdeHostHealthCards,
+    collectHostNotices,
     renderIdePendingLoginBanner,
     renderIdeSidebar,
     renderLinkParentModalList,

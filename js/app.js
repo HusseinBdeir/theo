@@ -4728,6 +4728,17 @@
       if (S.handleSessionsToolbarClick?.(e)) return;
       if (S.handleChatMoreClick?.(e)) return;
       if (S.handleSubSessionClick?.(e)) return;
+      // No hover on a touch screen: a tap on a file's line shows its "@L12" button, a second tap hides it.
+      const quoteRow = window.matchMedia('(hover: none)').matches && !e.target.closest('button, a') && e.target.closest('.insp-code-row');
+      if (quoteRow) {
+        // Kept by name: a live update draws the file's lines again (inspector.js reads S.inspQuoteLine).
+        const ref = quoteRow.querySelector('[data-quote-line]')?.dataset.quoteLine || '';
+        S.inspQuoteLine = S.inspQuoteLine === ref ? '' : ref;
+        for (const row of document.querySelectorAll('.insp-code-row')) {
+          row.classList.toggle('is-quote', Boolean(ref) && row === quoteRow && S.inspQuoteLine === ref);
+        }
+        return;
+      }
       const quoteLineBtn = e.target.closest('[data-quote-line]');
       if (quoteLineBtn) {
         e.preventDefault();
@@ -6189,7 +6200,7 @@
         S.useHistoryRow(id);
         const val = sessAct.dataset.val === 'true';
         if (action === 'stop' && id) {
-          if (!S.isPhoneHome() || window.confirm('Stop this session or its automatic resume?')) await S.stopActiveSession(id);
+          if (S.confirmSessionStop(id)) await S.stopActiveSession(id);
           return;
         }
         if (action === 'pin' && id) {
@@ -6331,7 +6342,7 @@
           provider: targetRow?.provider || 'antigravity',
           value: val
         });
-        if (action === 'archive' || (action === 'unread' && S.isPhoneHome())) {
+        if (action === 'archive' || action === 'unread') {
           const label = action === 'archive' ? (val ? 'Moved to history' : 'Moved to recent') :
             (val ? 'Marked unread' : 'Marked read');
           showToast(label, null, { undo: () => {
@@ -7420,7 +7431,7 @@
     $('btn-chat-stop')?.addEventListener('click', async (e) => {
       e.preventDefault();
       e.stopPropagation();
-      if (!S.isPhoneHome() || window.confirm('Stop this session?')) await S.stopActiveSession(prefs.selectedThreadId);
+      if (S.confirmSessionStop(prefs.selectedThreadId)) await S.stopActiveSession(prefs.selectedThreadId);
     });
 
     $('composer-send-btn')?.addEventListener('click', async (e) => {
@@ -8090,7 +8101,7 @@
   // files, each one loaded). Anything short of that (no answer, an older worker, a mixed or half-loaded page, a
   // cache with a hole, the controller changing again meanwhile) reloads once, as before.
   // The stamp below moves with every other ?v= (pwa-version.py), so this file knows the build it shipped in.
-  const THEO_SHELL_STAMP = 'js/app.js?v=155.169.3';
+  const THEO_SHELL_STAMP = 'js/app.js?v=155.170.0';
   const SHELL_PROOF_TIMEOUT_MS = 2000;
   const SHELL_LOAD_WAIT_MS = 4000;
 
@@ -8248,7 +8259,7 @@
       );
 
       navigator.serviceWorker
-        .register('sw.js?v=155.169.3', { updateViaCache: 'none' })
+        .register('sw.js?v=155.170.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
