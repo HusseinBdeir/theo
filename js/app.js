@@ -130,6 +130,8 @@
     }
     try {
       localStorage.setItem(key, JSON.stringify(val));
+      // Push registration or migration can assign the device after boot.
+      if (windowTabsReady && key === STORAGE_KEYS.DEVID) saveWindowCloses(prefs.closedEditorTabIds);
     } catch {}
   }
 
@@ -181,6 +183,7 @@
     sidebarFilter: 'all',
     sidebarProvider: 'all',
     openEditorTabs: [],
+    historyTabs: [],
     closedEditorTabIds: [],
     mruEditorTabIds: [],
     // The new-session tab stays in the strip while its unsent draft waits (v155.36.0): its provider, and
@@ -362,6 +365,8 @@
   const closeHistoryKey = 'theo_window_closed_tabs_v1';
   const windowTabFields = [
     'openEditorTabs', 'mruEditorTabIds', 'historyTabs', 'selectedThreadId',
+    'newSessionGroupId', 'newSessionParentId', 'newSessionSourceId', 'newSessionLinkedMode',
+    'composerRepoPrefix', 'inboxOpen',
     'lastReplyThreadId', 'composerMode', 'newDraftTabProv', 'newDraftTabClosed',
     'splitViewOpen', 'splitLeftThreadId', 'splitRightThreadId', 'splitFocusedPane',
     'splitNewPaneMode', 'splitWatchOpen', 'splitWatchThreadId'
@@ -390,12 +395,13 @@
         ['reload', 'back_forward'].includes(performance.getEntriesByType('navigation')[0]?.type) &&
         Array.isArray(local.ids)) {
       windowHistory = local;
-      if (Array.isArray(local.tabs?.openEditorTabs)) {
-        for (const key of windowTabFields) prefs[key] = local.tabs[key] ?? DEFAULT_PREFS[key];
-        prefs.closedEditorTabIds = local.ids;
-      }
     }
   } catch {}
+  const hasWindowTabs = Array.isArray(windowHistory?.tabs?.openEditorTabs);
+  if (hasWindowTabs) {
+    for (const key of windowTabFields) prefs[key] = windowHistory.tabs[key] ?? DEFAULT_PREFS[key];
+    prefs.closedEditorTabIds = windowHistory.ids;
+  }
   if (!prefs.themeUserSet) {
     prefs.theme = 'dark';
   }
@@ -606,7 +612,7 @@
   const closeHistoryLimit = 1000;
   const closedAtBoot = new Set(cleanTabIdList(prefs.closedEditorTabIds).slice(-closeHistoryLimit));
   // Previous builds saved only closes. Keep those until a full snapshot exists.
-  if (windowHistory && !Array.isArray(windowHistory.tabs?.openEditorTabs)) {
+  if (windowHistory && !hasWindowTabs) {
     for (const id of cleanTabIdList(windowHistory.ids)) {
       closedAtBoot.delete(id);
       closedAtBoot.add(id);
@@ -627,7 +633,7 @@
   // pre-restart heartbeat. Its list is sorted by id, so use the original strip
   // positions without shipping any session ids. Never replay an older window
   // over a deliberate close, a reordered strip or tabs opened since the restart.
-  if (!windowHistory?.tabs && !prefs.repairedDec15Tabs && rawOpenEditorTabs.length) {
+  if (!hasWindowTabs && !prefs.repairedDec15Tabs && rawOpenEditorTabs.length) {
     const windows = loadJson('theo_pwa_tabs_windows_v1', {});
     const snapshot = Object.values(windows || {}).find((entry) => entry?.at === 1797340751501);
     const ids = cleanTabIdList(snapshot?.ids);
@@ -649,11 +655,28 @@
   }
   prefs.openEditorTabs = rawOpenEditorTabs;
   prefs.closedEditorTabIds = [...closedAtBoot];
-  windowTabsReady = true;
-  saveWindowCloses(prefs.closedEditorTabIds);
   prefs.mruEditorTabIds = Array.isArray(prefs.mruEditorTabIds)
     ? Array.from(new Set(prefs.mruEditorTabIds.map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '')).filter((x) => x && x !== '__new__'))).slice(0, 32)
     : [];
+  prefs.historyTabs = cleanTabIdList(prefs.historyTabs).filter(id => !closedAtBoot.has(id)).slice(-100);
+  if (closedAtBoot.has(prefs.splitWatchThreadId)) {
+    prefs.splitWatchOpen = false;
+    prefs.splitWatchThreadId = '';
+  }
+  windowTabsReady = true;
+  saveWindowCloses(prefs.closedEditorTabIds);
+  // A sibling may be first to register this device. Do not transfer the
+  // previous strip across a device replacement or a storage reset.
+  window.addEventListener('storage', event => {
+    if (event.key !== STORAGE_KEYS.DEVID || event.storageArea !== localStorage ||
+        (event.oldValue && event.oldValue !== '""') || !event.newValue) return;
+    try {
+      const local = JSON.parse(sessionStorage.getItem(closeHistoryKey));
+      if (local?.device === '' && JSON.parse(event.newValue) === loadJson(STORAGE_KEYS.DEVID, '')) {
+        saveWindowCloses(prefs.closedEditorTabIds);
+      }
+    } catch {}
+  });
   prefs.installCardDismissed = prefs.installCardDismissed === true;
   prefs.homeLastAwayAt = Number.isFinite(Number(prefs.homeLastAwayAt)) && Number(prefs.homeLastAwayAt) > 0 ? Number(prefs.homeLastAwayAt) : 0;
   prefs.groupOrder = Array.isArray(prefs.groupOrder)

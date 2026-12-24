@@ -20,6 +20,7 @@ module.exports = {
         }
         assert.fail('Window did not load ' + expression);
       };
+      await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
       await wait('location.pathname === "/manifest.json"');
       const load = async reload => {
         await read('window.oldDocument160 = true');
@@ -27,7 +28,7 @@ module.exports = {
         else await send('Page.navigate', { url: baseUrl + '/?nosse=1' });
         await wait('!window.oldDocument160 && window.__theoTestWs?.getState()?.rows?.length');
       };
-      return { read, load };
+      return { read, load, wait };
     };
     const ids = Array.from({ length: 205 }, (_, i) => '16000000-0000-4000-8000-' + String(i).padStart(12, '0'));
     const [a,b] = ids;
@@ -36,16 +37,31 @@ module.exports = {
     const prefs = 'window.__theoTestWs.getModelRecommenderApi().getPrefs()';
     const strip = `[...document.querySelectorAll('#ide-editor-tabs [data-editor-tab-id]')].map(el=>el.dataset.editorTabId)`;
     const close = (p,id) => p.read(`document.querySelector('[data-close-editor-tab="${id}"]').click()`);
-    const seed = async (p, tabs, fold) => {
+    const seed = async (p, tabs, fold, extra = {}, frame = rows.slice(0, tabs.length)) => {
       const settings = { selectedThreadId: a, openEditorTabs: tabs, activeTab: 'chat',
-        composerMode: 'reply', desktopWorkbenchBootV92: true, smartFoldGroups: fold };
-      const state = { generatedAt: Date.now(), rows: rows.slice(0, tabs.length), device: { id: 'pc160' },
+        composerMode: 'reply', desktopWorkbenchBootV92: true, smartFoldGroups: fold, ...extra };
+      const state = { generatedAt: Date.now(), rows: frame, device: { id: 'pc160' },
         groups: [], workspaces: [], approvals: [] };
       await p.read(`localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(${JSON.stringify(settings)}));
         localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: ${JSON.stringify(state)}, threads: {}, updatedAt: Date.now() }))`);
       await p.load(false);
     };
     try {
+      const late = await page(), writer = await page();
+      await seed(late, [a,b], true);
+      const local = "JSON.parse(sessionStorage.getItem('theo_window_closed_tabs_v1'))";
+      assert.strictEqual(await late.read(local + '.device'), '');
+      await writer.read(`localStorage.setItem('theo_remote_devid_v1', JSON.stringify('device160'))`);
+      await late.wait(local + ".device === 'device160'");
+      await writer.read(`sessionStorage.setItem('theo_window_closed_tabs_v1', JSON.stringify({
+        ids: [], device: 'device160', tabs: { openEditorTabs: ['${b}'], selectedThreadId: '${b}' }
+      }));
+      localStorage.setItem('theo_pwa_tabs_windows_v1', JSON.stringify({ other: { ids: ['${ids[2]}'], at: Date.now() } }))`);
+      await seed(writer, [a], true);
+      assert.deepStrictEqual(await writer.read(prefs + '.openEditorTabs'), [a], 'fresh navigation ignores clones and presence');
+      await late.load(true);
+      assert.deepStrictEqual(await late.read(prefs + '.openEditorTabs'), [a,b], 'device creation preserves the window');
+
       for (const fold of [true, false]) {
         const first = await page(), second = await page();
         await seed(first, [a,b], fold);
@@ -90,9 +106,41 @@ module.exports = {
       await close(fresh,b);
       await sibling.load(true);
       assert.deepStrictEqual(await sibling.read(strip), [a,b], 'explicit reopen survives stale close');
+      const split = await page(), linked = await page(), history = await page();
+      await seed(split, [b,a], true, { splitViewOpen: true, splitFocusedPane: 'right', splitLeftThreadId: b, splitRightThreadId: a });
+      const draft = { selectedThreadId: '__new__', composerMode: 'new-claude',
+        newSessionParentId: a, newSessionGroupId: 'g160', newSessionLinkedMode: 'chat' };
+      await seed(linked, [a,b], true, draft);
+      const archived = [rows[0], ...rows.slice(1,3).map(r => ({...r, status:'idle', archived:true}))];
+      await seed(history, [a,b,ids[2]], true, { historyTabs: [b] }, archived);
+      await seed(await page(), [a,b], true, {}, archived);
+      await history.load(true);
+      assert.deepStrictEqual(await history.read(prefs + '.openEditorTabs'), [a,b], 'only history can keep an archived tab');
+      await seed(await page(), [a,b], true);
+      await split.load(true);
+      assert.deepStrictEqual(await split.read(prefs + '.openEditorTabs'), [b,a], 'preserve order');
+      assert.deepStrictEqual(await split.read(`((p)=>[p.splitViewOpen,p.splitLeftThreadId,p.splitRightThreadId])(${prefs})`), [true,b,a]);
+      await linked.load(true);
+      for (const [key,value] of Object.entries(draft)) assert.strictEqual(await linked.read(prefs + '.' + key), value, key);
+
+      const quota = await page();
+      await seed(quota, [a,b], true);
+      await quota.read(`const write160 = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(key, value) {
+          if (this === sessionStorage && key === 'theo_window_closed_tabs_v1') throw new DOMException('full', 'QuotaExceededError');
+          return write160.call(this, key, value);
+        }; true`);
+      await close(quota,b);
+      assert.strictEqual(await quota.read(local), null, 'discard stale snapshot on write failure');
+      await quota.load(true);
+      assert.deepStrictEqual(await quota.read(strip), [a]);
+
       const large = await page();
       await seed(large, ids, true);
       assert.deepStrictEqual(await large.read(prefs + '.openEditorTabs'), ids, 'no startup truncation');
+      await seed(await page(), [a], true);
+      await large.load(true);
+      assert.deepStrictEqual(await large.read(prefs + '.openEditorTabs'), ids, 'all 205 slots survive a sibling save');
       console.log('[PASS] Adversarial #160: window tabs survive sibling saves, completion and reload with Smart Fold on and off');
     } finally {
       await cdp.send('Target.disposeBrowserContext', { browserContextId });
