@@ -36,6 +36,15 @@ module.exports = {
       deviceId: 'pc160', status: 'idle', unread: false, at: Date.now() - (i === 1 ? 6 * 86400000 : 0) }));
     const prefs = 'window.__theoTestWs.getModelRecommenderApi().getPrefs()';
     const strip = `[...document.querySelectorAll('#ide-editor-tabs [data-editor-tab-id]')].map(el=>el.dataset.editorTabId)`;
+    const reopen = async p => {
+      // Smart Fold hides a six-day-old idle row after its tab closes.
+      if (await p.read(prefs + '.smartFoldGroups')) await p.read("document.getElementById('ide-smart-fold-btn').click()");
+      const group = '.ide-tree-group-btn[data-group-id="recent:week"]';
+      await p.wait(`document.querySelector('${group}') !== null`);
+      await p.read(`if (!document.querySelector('[data-ide-open-session="${b}"]')) document.querySelector('${group}').click()`);
+      await p.wait(`document.querySelector('[data-ide-open-session="${b}"]') !== null`);
+      await p.read(`document.querySelector('[data-ide-open-session="${b}"]').click()`);
+    };
     const close = (p,id) => p.read(`document.querySelector('[data-close-editor-tab="${id}"]').click()`);
     const seed = async (p, tabs, fold, extra = {}, frame = rows.slice(0, tabs.length)) => {
       const settings = { selectedThreadId: a, openEditorTabs: tabs, activeTab: 'chat',
@@ -88,7 +97,7 @@ module.exports = {
         assert.strictEqual(await freshWindow.read(prefs + '.selectedThreadId'), a);
         await freshWindow.read("document.getElementById('btn-split-editor').click()");
         assert.strictEqual(await freshWindow.read(prefs + '.splitRightThreadId'), '__new__', 'split skips closed B');
-        await second.read(`document.querySelector('[data-ide-open-session="${b}"]').click()`);
+        await reopen(second);
         const reopened = await page();
         await reopened.load(false);
         assert.deepStrictEqual(await reopened.read(strip), [a,b], 'fresh window honors deliberate reopen');
@@ -107,7 +116,7 @@ module.exports = {
       await seed(early, [a], false, {}, rows.slice(0,2));
       await seed(closer, [a,b], false);
       await close(closer,b);
-      await early.read(`document.querySelector('[data-ide-open-session="${b}"]').click()`);
+      await reopen(early);
       const afterReopen = await page();
       await afterReopen.load(false);
       assert.deepStrictEqual(await afterReopen.read(strip), [a,b], 'open from a sibling without local close history');
@@ -130,7 +139,7 @@ module.exports = {
       await seed(fresh, [a,b], false);
       await sibling.load(true);
       assert.deepStrictEqual(await sibling.read(strip), [a], 'upgrade respects legacy close');
-      await sibling.read(`document.querySelector('[data-ide-open-session="${b}"]').click()`);
+      await reopen(sibling);
       await sleep(150);
       assert.deepStrictEqual(await sibling.read(strip), [a,b], 'explicit reopen');
       await close(fresh,b);
