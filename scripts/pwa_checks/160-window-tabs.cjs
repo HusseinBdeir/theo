@@ -103,6 +103,14 @@ module.exports = {
         assert.deepStrictEqual(await second.read(strip), ['__home__']);
         assert.strictEqual(await second.read(prefs + '.selectedThreadId'), '__home__');
       }
+      const early = await page(), closer = await page();
+      await seed(early, [a], false, {}, rows.slice(0,2));
+      await seed(closer, [a,b], false);
+      await close(closer,b);
+      await early.read(`document.querySelector('[data-ide-open-session="${b}"]').click()`);
+      const afterReopen = await page();
+      await afterReopen.load(false);
+      assert.deepStrictEqual(await afterReopen.read(strip), [a,b], 'open from a sibling without local close history');
       const upgraded = await page(), oldWriter = await page();
       await seed(upgraded, [a,b], false, {closedEditorTabIds: [b]});
       await oldWriter.read(`localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({

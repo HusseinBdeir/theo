@@ -617,6 +617,7 @@
   const tabDecisionPrefix = 'theo_tab_decision_v1:';
   function recordTabDecision(id, closed) {
     if (!id || id.startsWith('__') || id.startsWith('draft-new-')) return;
+    // The sign distinguishes a close from a deliberate reopen.
     saveJson(tabDecisionPrefix + id, closed ? Date.now() : -Date.now());
   }
   function restoreTabDecisions() {
@@ -653,7 +654,14 @@
       while (closedAtBoot.size > closeHistoryLimit) closedAtBoot.delete(closedAtBoot.values().next().value);
     } catch {}
   }
-  if (rawStoredPrefs && !hasWindowTabs) restoreTabDecisions();
+  if (!rawStoredPrefs) {
+    // Removing preferences also resets the profile's tab history.
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith(tabDecisionPrefix)) localStorage.removeItem(key);
+      }
+    } catch {}
+  } else if (!hasWindowTabs) restoreTabDecisions();
   // Previous builds saved only closes. Keep those until a full snapshot exists.
   if (windowHistory && !hasWindowTabs) {
     for (const id of cleanTabIdList(windowHistory.ids)) {
@@ -5443,7 +5451,7 @@
         recentResumeUntil = 0;
         S.clearChatSearchHighlight?.();
         S.clearHistoricalThreadWindow?.(sid);
-        S.ensureEditorTabOpen(sid);
+        S.ensureEditorTabOpen(sid, { explicit: true });
         recordFreqUsage('threads', sid);
         setPinnedNav({
           threadId: sid,
@@ -6470,7 +6478,7 @@
         recentResumeUntil = 0;
         S.clearChatSearchHighlight?.();
         S.clearHistoricalThreadWindow?.(sidCard);
-        S.ensureEditorTabOpen(sidCard);
+        S.ensureEditorTabOpen(sidCard, { explicit: true });
         recordFreqUsage('threads', sidCard);
         setPinnedNav({
           threadId: sidCard,

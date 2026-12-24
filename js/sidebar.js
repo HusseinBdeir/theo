@@ -102,7 +102,7 @@
   // when the owner closes it (its x, Close Others, Close Read Tabs) or its session is archived, as in VS Code. The strip
   // used to trim itself to 12 tabs on every redraw, so with more than 12 open, a session that had finished and been read
   // lost its tab as soon as another tab was selected. Many tabs scroll, and #btn-editor-tabs-overflow lists them all.
-  function ensureEditorTabOpen(tid) {
+  function ensureEditorTabOpen(tid, { explicit = false } = {}) {
     useHistoryRow(tid);
     const row = S.appState?.rows?.find(r => r.id === tid);
     if (row && (row.archived || (!row.group && !row.pinned && getRowLastWorkedMs(row) <= Date.now() - historyWeek))) S.prefs.historyTabs = [...new Set([...(S.prefs.historyTabs || []), tid])].slice(-100);
@@ -111,11 +111,11 @@
     syncClosedEditorTabIds();
     savedTabIds.add(clean);
     const wasClosed = closedEditorTabIds.delete(clean);
-    if (wasClosed) {
-      S.recordTabDecision(clean, false);
-      persistClosedEditorTabIds();
-    }
     if (!Array.isArray(S.prefs.openEditorTabs)) S.prefs.openEditorTabs = [];
+    // An older window may lack a close made elsewhere. Opening a missing
+    // tab from its sidebar counts as a reopen. Focusing a kept tab does not.
+    if (wasClosed || (explicit && !S.prefs.openEditorTabs.includes(clean))) S.recordTabDecision(clean, false);
+    if (wasClosed) persistClosedEditorTabIds();
     let changed = wasClosed;
     if (!S.prefs.openEditorTabs.includes(clean)) {
       S.prefs.openEditorTabs.push(clean);
