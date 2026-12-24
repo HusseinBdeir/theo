@@ -88,6 +88,11 @@ module.exports = {
         assert.strictEqual(await freshWindow.read(prefs + '.selectedThreadId'), a);
         await freshWindow.read("document.getElementById('btn-split-editor').click()");
         assert.strictEqual(await freshWindow.read(prefs + '.splitRightThreadId'), '__new__', 'split skips closed B');
+        await second.read(`document.querySelector('[data-ide-open-session="${b}"]').click()`);
+        const reopened = await page();
+        await reopened.load(false);
+        assert.deepStrictEqual(await reopened.read(strip), [a,b], 'fresh window honors deliberate reopen');
+        await close(second,b);
         await close(first,a);
         await second.load(true);
         assert.deepStrictEqual(await second.read(strip), [a], 'keep local close and ignore sibling selection');
@@ -98,6 +103,13 @@ module.exports = {
         assert.deepStrictEqual(await second.read(strip), ['__home__']);
         assert.strictEqual(await second.read(prefs + '.selectedThreadId'), '__home__');
       }
+      const upgraded = await page(), oldWriter = await page();
+      await seed(upgraded, [a,b], false, {closedEditorTabIds: [b]});
+      await oldWriter.read(`localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+        selectedThreadId: '${b}', openEditorTabs: ['${a}','${b}'], activeTab: 'chat', desktopWorkbenchBootV92: true
+      }))`);
+      await oldWriter.load(false);
+      assert.deepStrictEqual(await oldWriter.read(strip), [a], 'a legacy close survives an older client save');
       const original = await page(), sibling = await page();
       await seed(original, [a,b], true);
       await seed(sibling, [a], true);

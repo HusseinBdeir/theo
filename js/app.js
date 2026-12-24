@@ -621,6 +621,15 @@
   }
   function restoreTabDecisions() {
     try {
+      // Preserve closes saved before this build, even if an older window
+      // later overwrites preferences. A newer reopen always wins.
+      const legacyKey = tabDecisionPrefix + '__legacy__';
+      let legacy = loadJson(legacyKey, null);
+      if (!Array.isArray(legacy)) {
+        legacy = [...closedAtBoot];
+        saveJson(legacyKey, legacy);
+      }
+      for (const id of cleanTabIdList(legacy).slice(-closeHistoryLimit)) closedAtBoot.add(id);
       const decisions = [];
       for (const key of Object.keys(localStorage)) {
         if (!key.startsWith(tabDecisionPrefix)) continue;
@@ -629,6 +638,10 @@
         if (id && Number.isSafeInteger(stamp) && stamp) decisions.push({id, stamp});
       }
       decisions.sort((a, b) => Math.abs(a.stamp) - Math.abs(b.stamp));
+      if (decisions.length > closeHistoryLimit && legacy.length) {
+        const touched = new Set(decisions.map(({id}) => id));
+        saveJson(legacyKey, legacy.filter(id => !touched.has(id)));
+      }
       for (const {id, stamp} of decisions.slice(0, -closeHistoryLimit)) {
         const key = tabDecisionPrefix + id;
         if (loadJson(key, 0) === stamp) localStorage.removeItem(key);
@@ -640,7 +653,7 @@
       while (closedAtBoot.size > closeHistoryLimit) closedAtBoot.delete(closedAtBoot.values().next().value);
     } catch {}
   }
-  if (rawStoredPrefs && !Array.isArray(windowHistory?.tabs?.openEditorTabs)) restoreTabDecisions();
+  if (rawStoredPrefs && !hasWindowTabs) restoreTabDecisions();
   // Previous builds saved only closes. Keep those until a full snapshot exists.
   if (windowHistory && !hasWindowTabs) {
     for (const id of cleanTabIdList(windowHistory.ids)) {
