@@ -631,7 +631,6 @@
   function restoreTabDecisions() {
     try {
       const legacy = loadJson(legacyKey, []);
-      for (const id of cleanTabIdList(legacy).slice(-closeHistoryLimit)) closedAtBoot.add(id);
       const decisions = [];
       for (const key of Object.keys(localStorage)) {
         if (!key.startsWith(tabDecisionPrefix)) continue;
@@ -640,10 +639,12 @@
         if (id && Number.isSafeInteger(stamp) && stamp) decisions.push({id, stamp});
       }
       decisions.sort((a, b) => Math.abs(a.stamp) - Math.abs(b.stamp));
-      if (decisions.length > closeHistoryLimit && legacy.length) {
-        const touched = new Set(decisions.map(({id}) => id));
-        saveJson(legacyKey, legacy.filter(id => !touched.has(id)));
-      }
+      // A newer explicit decision supersedes a legacy close even on the
+      // boot where the decision itself ages out of the bounded history.
+      const touched = new Set(decisions.map(({id}) => id));
+      const remaining = cleanTabIdList(legacy).filter(id => !touched.has(id)).slice(-closeHistoryLimit);
+      if (remaining.length !== legacy.length) saveJson(legacyKey, remaining);
+      for (const id of remaining) closedAtBoot.add(id);
       for (const {id, stamp} of decisions.slice(0, -closeHistoryLimit)) {
         const key = tabDecisionPrefix + id;
         if (loadJson(key, 0) === stamp) localStorage.removeItem(key);

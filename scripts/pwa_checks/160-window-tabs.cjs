@@ -152,6 +152,15 @@ module.exports = {
       }))`);
       await oldWriter.load(false);
       assert.deepStrictEqual(await oldWriter.read(strip), [a], 'a legacy close survives an older client save');
+      const boundary = await page();
+      await boundary.read(`localStorage.setItem('theo_tab_decision_v1:${b}', '-1');
+        for (let i=0; i<1000; i++) localStorage.setItem('theo_tab_decision_v1:other-' + i, String(i+2));
+        localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+          selectedThreadId: '${b}', openEditorTabs: ['${a}','${b}'], desktopWorkbenchBootV92: true
+        }))`);
+      await boundary.load(false);
+      assert.deepStrictEqual(await boundary.read(strip), [a,b], 'pruning an old reopen cannot restore the legacy close');
+      assert.strictEqual(await boundary.read("localStorage.getItem('theo_tab_decision_v1:${b}')"), null);
       const original = await page(), sibling = await page();
       await seed(original, [a,b], true);
       await seed(sibling, [a], true);
