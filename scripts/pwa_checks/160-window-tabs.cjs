@@ -33,7 +33,7 @@ module.exports = {
     const ids = Array.from({ length: 205 }, (_, i) => '16000000-0000-4000-8000-' + String(i).padStart(12, '0'));
     const [a,b] = ids;
     const rows = ids.map((id, i) => ({ id, provider: 'codex', title: 'Window ' + i,
-      deviceId: 'pc160', status: i === 1 ? 'working' : 'idle', unread: false, at: Date.now() - (i === 1 ? 6 * 86400000 : 0) }));
+      deviceId: 'pc160', status: 'idle', unread: false, at: Date.now() - (i === 1 ? 6 * 86400000 : 0) }));
     const prefs = 'window.__theoTestWs.getModelRecommenderApi().getPrefs()';
     const strip = `[...document.querySelectorAll('#ide-editor-tabs [data-editor-tab-id]')].map(el=>el.dataset.editorTabId)`;
     const close = (p,id) => p.read(`document.querySelector('[data-close-editor-tab="${id}"]').click()`);
@@ -71,7 +71,7 @@ module.exports = {
         assert.deepStrictEqual(await first.read(strip), [a,b]);
         await close(second,b);
         assert.deepStrictEqual(await second.read(strip), [a]);
-        for (const frame of [[rows[0]], [rows[0], { ...rows[1], status: 'idle' }]]) {
+        for (const frame of [[rows[0]], [rows[0], { ...rows[1], status: 'working' }], rows.slice(0,2)]) {
           await first.read(`window.__theoTestWs.getState().rows = ${JSON.stringify(frame)}; window.__theoTestWs.renderAll()`);
           assert.deepStrictEqual(await first.read(prefs + '.openEditorTabs'), [a,b]);
         }
