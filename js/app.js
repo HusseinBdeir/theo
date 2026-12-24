@@ -123,7 +123,11 @@
     }
   }
 
+  let windowTabsReady = false;
   function saveJson(key, val) {
+    if (windowTabsReady && key === STORAGE_KEYS.PREFS && val === prefs) {
+      saveWindowCloses(prefs.closedEditorTabIds);
+    }
     try {
       localStorage.setItem(key, JSON.stringify(val));
     } catch {}
@@ -351,6 +355,26 @@
   } catch (err) {
     console.warn('[THEO] Cached model catalog ignored:', err?.message || err);
   }
+  // A sibling can overwrite shared preferences while this page sleeps.
+  // Restore one coherent strip before any preference migrations run. A
+  // fresh navigation (including one with cloned sessionStorage) starts
+  // from shared preferences, never the device-wide presence heartbeat.
+  const closeHistoryKey = 'theo_window_closed_tabs_v1';
+  const windowTabFields = [
+    'openEditorTabs', 'mruEditorTabIds', 'historyTabs', 'selectedThreadId',
+    'lastReplyThreadId', 'composerMode', 'newDraftTabProv', 'newDraftTabClosed',
+    'splitViewOpen', 'splitLeftThreadId', 'splitRightThreadId', 'splitFocusedPane',
+    'splitNewPaneMode', 'splitWatchOpen', 'splitWatchThreadId'
+  ];
+  function saveWindowCloses(ids) {
+    try {
+      const tabs = Object.fromEntries(windowTabFields.map(key => [key, prefs[key]]));
+      sessionStorage.setItem(closeHistoryKey, JSON.stringify({ device: loadJson(STORAGE_KEYS.DEVID, ''), ids, tabs }));
+    } catch {
+      // Never replay an obsolete snapshot after a failed write.
+      try { sessionStorage.removeItem(closeHistoryKey); } catch {}
+    }
+  }
   const rawStoredPrefs = loadJson(STORAGE_KEYS.PREFS, null);
   const prefs = Object.assign(
     {},
@@ -359,6 +383,19 @@
       ? rawStoredPrefs
       : {}
   );
+  let windowHistory = null;
+  try {
+    const local = JSON.parse(sessionStorage.getItem(closeHistoryKey));
+    if (rawStoredPrefs && local && local.device === loadJson(STORAGE_KEYS.DEVID, '') &&
+        ['reload', 'back_forward'].includes(performance.getEntriesByType('navigation')[0]?.type) &&
+        Array.isArray(local.ids)) {
+      windowHistory = local;
+      if (Array.isArray(local.tabs?.openEditorTabs)) {
+        for (const key of windowTabFields) prefs[key] = local.tabs[key] ?? DEFAULT_PREFS[key];
+        prefs.closedEditorTabIds = local.ids;
+      }
+    }
+  } catch {}
   if (!prefs.themeUserSet) {
     prefs.theme = 'dark';
   }
@@ -566,27 +603,16 @@
   const cleanTabIdList = (arr) => Array.isArray(arr) ? Array.from(new Set(arr.map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '')).filter((x) => x && x !== '__new__' && x !== '__home__'))) : [];
   // An explicit reopen removes the close record. A restored selection, split
   // or stale copy of the strip must never do that on the user's behalf.
-  // Preferences are shared by windows. Keep this window's close history
-  // across reloads even if a sibling saved its older strip in the meantime.
-  const closeHistoryKey = 'theo_window_closed_tabs_v1';
   const closeHistoryLimit = 1000;
-  function saveWindowCloses(ids) {
-    try {
-      sessionStorage.setItem(closeHistoryKey, JSON.stringify({device: loadJson(STORAGE_KEYS.DEVID, ''), ids}));
-    } catch {}
-  }
   const closedAtBoot = new Set(cleanTabIdList(prefs.closedEditorTabIds).slice(-closeHistoryLimit));
-  try {
-    const local = JSON.parse(sessionStorage.getItem(closeHistoryKey));
-    if (rawStoredPrefs && local && local.device === loadJson(STORAGE_KEYS.DEVID, '') &&
-        ['reload','back_forward'].includes(performance.getEntriesByType('navigation')[0]?.type)) {
-      for (const id of cleanTabIdList(local.ids)) {
-        closedAtBoot.delete(id);
-        closedAtBoot.add(id);
-      }
-      while (closedAtBoot.size > closeHistoryLimit) closedAtBoot.delete(closedAtBoot.values().next().value);
-    } else sessionStorage.removeItem(closeHistoryKey);
-  } catch {}
+  // Previous builds saved only closes. Keep those until a full snapshot exists.
+  if (windowHistory && !Array.isArray(windowHistory.tabs?.openEditorTabs)) {
+    for (const id of cleanTabIdList(windowHistory.ids)) {
+      closedAtBoot.delete(id);
+      closedAtBoot.add(id);
+    }
+    while (closedAtBoot.size > closeHistoryLimit) closedAtBoot.delete(closedAtBoot.values().next().value);
+  }
   const rawOpenEditorTabs = cleanTabIdList(prefs.openEditorTabs).filter(id => !closedAtBoot.has(id));
   if (closedAtBoot.has(prefs.selectedThreadId)) {
     prefs.selectedThreadId = rawOpenEditorTabs.at(-1) || '__home__';
@@ -601,7 +627,7 @@
   // pre-restart heartbeat. Its list is sorted by id, so use the original strip
   // positions without shipping any session ids. Never replay an older window
   // over a deliberate close, a reordered strip or tabs opened since the restart.
-  if (!prefs.repairedDec15Tabs && rawOpenEditorTabs.length) {
+  if (!windowHistory?.tabs && !prefs.repairedDec15Tabs && rawOpenEditorTabs.length) {
     const windows = loadJson('theo_pwa_tabs_windows_v1', {});
     const snapshot = Object.values(windows || {}).find((entry) => entry?.at === 1797340751501);
     const ids = cleanTabIdList(snapshot?.ids);
@@ -621,20 +647,9 @@
       }
     }
   }
-  const bootSelTid = typeof prefs.selectedThreadId === 'string' ? prefs.selectedThreadId.trim() : '';
-  // v155.38.4: tabs close only by the owner's hand, so this is a storage guard only (200): past it
-  // the leftmost tabs in the strip go first (strip order, which drag and drop sets) and the selected tab always stays.
-  const BOOT_TAB_STORE_CAP = 200;
-  if (rawOpenEditorTabs.length > BOOT_TAB_STORE_CAP) {
-    const keepSel = bootSelTid && rawOpenEditorTabs.includes(bootSelTid);
-    const rest = rawOpenEditorTabs.filter((id) => id !== bootSelTid);
-    const kept = new Set(rest.slice(-(BOOT_TAB_STORE_CAP - (keepSel ? 1 : 0))));
-    if (keepSel) kept.add(bootSelTid);
-    prefs.openEditorTabs = rawOpenEditorTabs.filter((id) => kept.has(id));
-  } else {
-    prefs.openEditorTabs = rawOpenEditorTabs;
-  }
+  prefs.openEditorTabs = rawOpenEditorTabs;
   prefs.closedEditorTabIds = [...closedAtBoot];
+  windowTabsReady = true;
   saveWindowCloses(prefs.closedEditorTabIds);
   prefs.mruEditorTabIds = Array.isArray(prefs.mruEditorTabIds)
     ? Array.from(new Set(prefs.mruEditorTabIds.map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '')).filter((x) => x && x !== '__new__'))).slice(0, 32)
@@ -8101,7 +8116,7 @@
   // files, each one loaded). Anything short of that (no answer, an older worker, a mixed or half-loaded page, a
   // cache with a hole, the controller changing again meanwhile) reloads once, as before.
   // The stamp below moves with every other ?v= (pwa-version.py), so this file knows the build it shipped in.
-  const THEO_SHELL_STAMP = 'js/app.js?v=155.170.0';
+  const THEO_SHELL_STAMP = 'js/app.js?v=155.170.1';
   const SHELL_PROOF_TIMEOUT_MS = 2000;
   const SHELL_LOAD_WAIT_MS = 4000;
 
@@ -8259,7 +8274,7 @@
       );
 
       navigator.serviceWorker
-        .register('sw.js?v=155.170.0', { updateViaCache: 'none' })
+        .register('sw.js?v=155.170.1', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {
