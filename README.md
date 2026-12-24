@@ -61,6 +61,8 @@ For a grouped session, open **⋯** and choose **Organize**. Choose **Remove fro
 
 Within each date or project, open tabs and running sessions appear together, newest activity first. Closed, idle sessions follow in the same order. Pins stay first. Linked sessions stay under their parent. New parent sessions start collapsed in the sidebar. Use the arrow beside the linked session count to show or hide the subsessions. A linked session can bring the family into Today, while the parent's own time sets its position in the list.
 
+A fresh THEO window respects tabs you closed, even if another window later saves an older tab list. Reloading an existing window keeps its own tabs. Split Editor skips closed sessions when choosing the other pane. Select a session in the sidebar or use Reopen Closed Tab to bring it back.
+
 ## Previous 7 days
 
 After you close a parent, a completed worker’s unread dot or a stale open flag no longer keeps the family in Smart Fold. You can still find the unread result with Smart Fold off. A separately kept idle child tab appears on its own. Active work, drafts and requests for input keep their parent visible. Finished unread workers remain available under a listed parent. Closing the parent tab folds its linked sessions unless you keep a child tab or a new linked draft open. On desktop, the parent shows status dots and a pencil for unsent drafts. Use the arrow to expand it again without reopening the tab. On phones, requests that need your input stay visible.

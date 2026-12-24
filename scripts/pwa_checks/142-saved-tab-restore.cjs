@@ -23,6 +23,7 @@ module.exports = {
         device: { id: 'pc142', name: 'PC142' }, groups: [], workspaces: [], approvals: [] };
       const windows = { old: { ids: ids.slice(0, 10), at: repair ? 1797340751501 : 1797340751500 } };
       const seed = [prefs, { state, threads, updatedAt: Date.now() }, windows];
+      await evalJs("Object.keys(localStorage).filter(k=>k.startsWith('theo_tab_decision_v1:')).forEach(k=>localStorage.removeItem(k));");
       await evalJs('(' + JSON.stringify(keys) + ').forEach((k,i)=>localStorage.setItem(k,JSON.stringify((' + JSON.stringify(seed) + ')[i])))');
       await navigate('/?nosse=1');
       for (let i = 0; i < 60; i++) {

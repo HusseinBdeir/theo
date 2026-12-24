@@ -111,7 +111,10 @@
     syncClosedEditorTabIds();
     savedTabIds.add(clean);
     const wasClosed = closedEditorTabIds.delete(clean);
-    if (wasClosed) persistClosedEditorTabIds();
+    if (wasClosed) {
+      S.recordTabDecision(clean, false);
+      persistClosedEditorTabIds();
+    }
     if (!Array.isArray(S.prefs.openEditorTabs)) S.prefs.openEditorTabs = [];
     let changed = wasClosed;
     if (!S.prefs.openEditorTabs.includes(clean)) {
@@ -146,6 +149,7 @@
     for (const id of rmSet) {
       closedEditorTabIds.delete(id);
       closedEditorTabIds.add(id);
+      S.recordTabDecision(id, true);
       lastRenderedSmartFoldSections.delete(id);
       lastContextParents.delete(id);
       if (id !== '__new__' && id !== '__home__' && id !== '__inbox__' && !id.startsWith('draft-new-')) {
@@ -1082,6 +1086,7 @@
     }
     syncClosedEditorTabIds();
     closedEditorTabIds.delete(targetId);
+    S.recordTabDecision(targetId, false);
     persistClosedEditorTabIds();
     if (!Array.isArray(S.prefs.openEditorTabs)) S.prefs.openEditorTabs = [];
     const cleanedList = S.prefs.openEditorTabs.filter((id) => id && id !== targetId);
@@ -10989,7 +10994,6 @@
             roots.find((r) => !closedEditorTabIds.has(r.id) && r.open) ||
             roots.find((r) => !closedEditorTabIds.has(r.id))
           )?.id ||
-          roots[0]?.id ||
           '');
 
     S.activeOpusRouteWorkload = '';
@@ -11154,6 +11158,7 @@
           S.prefs.splitRightThreadId === draftId)) removeEditorTabIds([draftId], true);
     } else if (draftTabClosedHere) {
       closedEditorTabIds.add(cleanReal);
+      S.recordTabDecision(cleanReal, true);
       persistClosedEditorTabIds();
     } else {
       ensureEditorTabOpen(cleanReal);

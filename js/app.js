@@ -611,6 +611,36 @@
   // or stale copy of the strip must never do that on the user's behalf.
   const closeHistoryLimit = 1000;
   const closedAtBoot = new Set(cleanTabIdList(prefs.closedEditorTabIds).slice(-closeHistoryLimit));
+  // A background window can persist its older strip long after a close.
+  // Only close/reopen actions write these profile-local decisions. Separate
+  // keys keep simultaneous closes in different windows independent.
+  const tabDecisionPrefix = 'theo_tab_decision_v1:';
+  function recordTabDecision(id, closed) {
+    if (!id || id.startsWith('__') || id.startsWith('draft-new-')) return;
+    saveJson(tabDecisionPrefix + id, closed ? Date.now() : -Date.now());
+  }
+  function restoreTabDecisions() {
+    try {
+      const decisions = [];
+      for (const key of Object.keys(localStorage)) {
+        if (!key.startsWith(tabDecisionPrefix)) continue;
+        const stamp = loadJson(key, 0);
+        const id = key.slice(tabDecisionPrefix.length);
+        if (id && Number.isSafeInteger(stamp) && stamp) decisions.push({id, stamp});
+      }
+      decisions.sort((a, b) => Math.abs(a.stamp) - Math.abs(b.stamp));
+      for (const {id, stamp} of decisions.slice(0, -closeHistoryLimit)) {
+        const key = tabDecisionPrefix + id;
+        if (loadJson(key, 0) === stamp) localStorage.removeItem(key);
+      }
+      for (const {id, stamp} of decisions.slice(-closeHistoryLimit)) {
+        closedAtBoot.delete(id);
+        if (stamp > 0) closedAtBoot.add(id);
+      }
+      while (closedAtBoot.size > closeHistoryLimit) closedAtBoot.delete(closedAtBoot.values().next().value);
+    } catch {}
+  }
+  if (rawStoredPrefs && !Array.isArray(windowHistory?.tabs?.openEditorTabs)) restoreTabDecisions();
   // Previous builds saved only closes. Keep those until a full snapshot exists.
   if (windowHistory && !hasWindowTabs) {
     for (const id of cleanTabIdList(windowHistory.ids)) {
@@ -639,7 +669,7 @@
     const ids = cleanTabIdList(snapshot?.ids);
     if (ids.length === 10) {
       const original = [2, 9, 1, 4, 5, 3, 6, 7, 0, 8].map((i) => ids[i]);
-      const closed = new Set(cleanTabIdList(prefs.closedEditorTabIds));
+      const closed = closedAtBoot;
       const missing = original.filter((id) => !closed.has(id) && !rawOpenEditorTabs.includes(id));
       if (original.some((id) => rawOpenEditorTabs.includes(id))) {
         for (const id of missing) {
@@ -8749,7 +8779,7 @@
     }
   }
 
-  Object.assign(S, { saveWindowCloses, closeHistoryLimit, isShellNavigationBlocked, isThirdPartyQuotaBar, openHomeTab, renderAll, switchTab });
+  Object.assign(S, { recordTabDecision, saveWindowCloses, closeHistoryLimit, isShellNavigationBlocked, isThirdPartyQuotaBar, openHomeTab, renderAll, switchTab });
   window.__theoTestWs = {
     ...((isHeadlessBrowser || (typeof window !== 'undefined' && window.__THEO_ALLOW_PROBE_MOCK_FETCH))
       ? {

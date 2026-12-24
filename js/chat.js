@@ -6632,11 +6632,12 @@
   }
 
   function pickDefaultSplitPeerThread(excludeId) {
+    const closed = new Set(S.prefs.closedEditorTabIds || []);
     const cleanEx = String(excludeId || '').trim();
     const rows = (S.appState?.rows || []).filter((r) => r && r.id && !r.draft && !r.archived);
     const isUsable = (id) => {
       const c = String(id || '').trim();
-      if (!c || c === cleanEx || c === '__new__' || c === '__home__') return false;
+      if (!c || closed.has(c) || c === cleanEx || c === '__new__' || c === '__home__') return false;
       const r = rows.find((x) => x && x.id === c);
       const row = r || S.threadsCache[c];
       return Boolean(row && (tabs.includes(c) || S.canAutoOpenTab(row)));
@@ -6646,8 +6647,8 @@
     const pick =
       mru.find(isUsable) ||
       tabs.find(isUsable) ||
-      rows.find((r) => r.id !== cleanEx && r.open && S.canAutoOpenTab(r))?.id ||
-      rows.find((r) => r.id !== cleanEx && S.canAutoOpenTab(r))?.id ||
+      rows.find((r) => r.id !== cleanEx && !closed.has(r.id) && r.open && S.canAutoOpenTab(r))?.id ||
+      rows.find((r) => r.id !== cleanEx && !closed.has(r.id) && S.canAutoOpenTab(r))?.id ||
       '__new__';
     return pick;
   }

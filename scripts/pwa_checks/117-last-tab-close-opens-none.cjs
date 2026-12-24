@@ -110,6 +110,7 @@ module.exports = {
         } else {
           sessionStorage.removeItem('__theo_test_keep_drafts');
         }
+        Object.keys(localStorage).filter(k=>k.startsWith('theo_tab_decision_v1:')).forEach(k=>localStorage.removeItem(k));
         localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefsIn));
         localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: s, snapshot: s, threads, updatedAt: Date.now() }));
         return true;

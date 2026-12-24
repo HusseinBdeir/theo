@@ -33,7 +33,7 @@ module.exports = {
     const ids = Array.from({ length: 205 }, (_, i) => '16000000-0000-4000-8000-' + String(i).padStart(12, '0'));
     const [a,b] = ids;
     const rows = ids.map((id, i) => ({ id, provider: 'codex', title: 'Window ' + i,
-      deviceId: 'pc160', status: i === 1 ? 'working' : 'idle', unread: false, at: Date.now() }));
+      deviceId: 'pc160', status: i === 1 ? 'working' : 'idle', unread: false, at: Date.now() - (i === 1 ? 6 * 86400000 : 0) }));
     const prefs = 'window.__theoTestWs.getModelRecommenderApi().getPrefs()';
     const strip = `[...document.querySelectorAll('#ide-editor-tabs [data-editor-tab-id]')].map(el=>el.dataset.editorTabId)`;
     const close = (p,id) => p.read(`document.querySelector('[data-close-editor-tab="${id}"]').click()`);
@@ -42,7 +42,8 @@ module.exports = {
         composerMode: 'reply', desktopWorkbenchBootV92: true, smartFoldGroups: fold, ...extra };
       const state = { generatedAt: Date.now(), rows: frame, device: { id: 'pc160' },
         groups: [], workspaces: [], approvals: [] };
-      await p.read(`localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(${JSON.stringify(settings)}));
+      await p.read(`Object.keys(localStorage).filter(k=>k.startsWith('theo_tab_decision_v1:')).forEach(k=>localStorage.removeItem(k));
+        localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(${JSON.stringify(settings)}));
         localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: ${JSON.stringify(state)}, threads: {}, updatedAt: Date.now() }))`);
       await p.load(false);
     };
@@ -78,6 +79,15 @@ module.exports = {
         assert.deepStrictEqual(await first.read(strip), [a,b], 'sibling close must not remove B on reload');
         await first.read(`window.__theoTestWs.getState().rows[1].status = 'idle'; window.__theoTestWs.renderAll()`);
         assert.deepStrictEqual(await first.read(strip), [a,b]);
+        // An older window saves its selection after another window closed B.
+        await first.read(`document.querySelector('[data-editor-tab-id="${b}"]').click()`);
+        assert.strictEqual(await first.read(prefs + '.selectedThreadId'), b);
+        const freshWindow = await page();
+        await freshWindow.load(false);
+        assert.deepStrictEqual(await freshWindow.read(strip), [a], 'fresh window ignores a stale sibling save');
+        assert.strictEqual(await freshWindow.read(prefs + '.selectedThreadId'), a);
+        await freshWindow.read("document.getElementById('btn-split-editor').click()");
+        assert.strictEqual(await freshWindow.read(prefs + '.splitRightThreadId'), '__new__', 'split skips closed B');
         await close(first,a);
         await second.load(true);
         assert.deepStrictEqual(await second.read(strip), [a], 'keep local close and ignore sibling selection');
