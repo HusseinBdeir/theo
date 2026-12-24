@@ -181,11 +181,24 @@ module.exports = {
       );
       assert.strictEqual((await prefs107()).selectedThreadId, NEW1, '#107 the open draft became the real session from the run list');
       assert.deepStrictEqual(await strays107(NEW1, `g107-plan:[${short(PLAN)},>${short(NEW1)},`), [], '#107 the new session was never drawn outside its plan family');
-      // 1c. The owner closes its tab before the send's answer: the answer (the same pair again) leaves it closed.
+      // 1c. Running work returns in the background. Once complete, a second
+      // close must stick even if the send acknowledgement arrives late.
       await evalJs(`(() => { const b = document.querySelector('[data-close-editor-tab="${NEW1}"]'); b && b.click(); return Boolean(b); })()`);
-      await waitCond107(`!(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').openEditorTabs || []).includes('${NEW1}')`, 'new session tab closed');
+      const restored = await prefs107();
+      assert.ok(restored.openEditorTabs.includes(NEW1), '#107 working linked session recovered');
+      assert.strictEqual(await evalJs(`localStorage.getItem('theo_tab_decision_v1:' + '${NEW1}')`), null,
+        '#107 recovery writes no close for other windows');
+      assert.notStrictEqual(restored.selectedThreadId, NEW1, '#107 recovery leaves the next tab active');
       assert.ok(await answer107(NEW1), '#107 the send was still waiting for its answer');
       await sleep(300);
+      assert.strictEqual((await prefs107()).selectedThreadId, restored.selectedThreadId, '#107 late acknowledgement preserves focus');
+      // Only a list snapshot arrives. The Hub's updatedAt is in seconds.
+      await frame107([...baseRows107, { ...new1Unlinked, at:Date.now(), updatedAt:Math.floor(Date.now()/1000)+2,
+        status:'completed', category:'completed', dot:'idle', turnComplete:true }], []);
+      await sleep(250);
+      await evalJs(`document.querySelector('[data-close-editor-tab="${NEW1}"]').click()`);
+      await waitCond107(`!(JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}').openEditorTabs || []).includes('${NEW1}')`, 'completed session tab closed');
+      await evalJs(`window.__theoComposerDrafts.bindDraftToReal('${sent1.draft}', '${NEW1}'); window.__theoTestWs.renderAll()`);
       assert.ok(!((await prefs107()).openEditorTabs || []).includes(NEW1), '#107 the late answer did not reopen the tab the owner closed');
       // The PC's own link time: now (never ahead of the next send, or the live order would rank this one first).
       const linkedRow1 = { ...new1Unlinked, group: 'g107-plan', parentId: PLAN, parentUpdatedAt: Date.now() };

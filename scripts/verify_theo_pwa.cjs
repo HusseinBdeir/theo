@@ -21903,7 +21903,13 @@ async function main() {
           delete rowA53.unread;
           t53.renderAll();
           await sleep(60);
+          streams53.set('p53-new-real', {status:'working',receivedAt:Date.now()});
           document.querySelector('#ide-editor-tabs [data-close-editor-tab="p53-new-real"]')?.click();
+          await sleep(60);
+          out.rowlessWorking = { ...rowlessTab(), bActive: Boolean(tab('p53-b')?.classList.contains('active')) };
+          streams53.set('p53-new-real', {status:'completed',receivedAt:Date.now()});
+          document.querySelector('#ide-editor-tabs [data-close-editor-tab="p53-new-real"]')?.click();
+          streams53.delete('p53-new-real');
           await sleep(60);
           out.rowlessClosed = { ...rowlessTab(), bActive: Boolean(tab('p53-b')?.classList.contains('active')) };
           // A sent session whose tab is closed before its real id arrives stays closed, also once its row arrives.
@@ -22027,6 +22033,11 @@ async function main() {
         assert.strictEqual(flow53.closedDraftStart, true, '#53 a second new-session send must open its draft tab');
         assert.deepStrictEqual(flow53.closedDraftBound, { shown: false, saved: false }, `#53 a sent session's tab closed before its id arrived must stay closed: ${JSON.stringify(flow53.closedDraftBound)}`);
         assert.deepStrictEqual(flow53.closedDraftRow, { shown: false, saved: false }, `#53 ...also once its row arrives: ${JSON.stringify(flow53.closedDraftRow)}`);
+        assert.deepStrictEqual(
+          flow53.rowlessWorking,
+          { present: true, active: false, bActive: true },
+          '#53 a streaming tab returns without changing focus before its row arrives'
+        );
         assert.deepStrictEqual(
           flow53.rowlessClosed,
           { present: false, active: false, bActive: true },
@@ -38322,6 +38333,8 @@ async function main() {
         await new Promise((r) => setTimeout(r, 100));
         await evalJs(`((s, threads, tabs, selected, store, edgeKey, devId) => {
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          // Store and link are separate fixtures. The store case closed these same session ids.
+          for (const id of Object.keys(threads)) localStorage.removeItem('theo_tab_decision_v1:' + id);
           localStorage.removeItem('theo_pwa_tabs_sent_v1');
           localStorage.removeItem('theo_pwa_tabs_windows_v1');
           localStorage.setItem('theo_remote_devid_v1', JSON.stringify(devId));

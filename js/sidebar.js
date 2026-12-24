@@ -136,18 +136,26 @@
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
   }
 
-  function removeEditorTabIds(idsToRemove, advanceIfActive = true) {
+  // A close still moves focus away, but unfinished work keeps its original
+  // slot. Never write an intermediate close to this window's reload history.
+  const recoveredTabs = S.recoveredTabs;
+  function removeEditorTabIds(idsToRemove, advanceIfActive = true, recover = new Set()) {
     const rmSet = new Set(
       (Array.isArray(idsToRemove) ? idsToRemove : [idsToRemove])
         .map((x) => String(x || '').trim())
         .filter(Boolean)
     );
     if (!rmSet.size) return;
-    if (Array.isArray(S.prefs.historyTabs)) S.prefs.historyTabs = S.prefs.historyTabs.filter(id => !rmSet.has(id));
+    if (Array.isArray(S.prefs.historyTabs)) S.prefs.historyTabs = S.prefs.historyTabs.filter(id => !rmSet.has(id) || recover.has(id));
     syncClosedEditorTabIds();
     const curList = Array.isArray(S.prefs.openEditorTabs) ? [...S.prefs.openEditorTabs] : [];
     for (const id of rmSet) {
       closedEditorTabIds.delete(id);
+      if (recover.has(id)) {
+        recoveredTabs.add(id);
+        continue;
+      }
+      recoveredTabs.delete(id);
       closedEditorTabIds.add(id);
       S.recordTabDecision(id, true);
       lastRenderedSmartFoldSections.delete(id);
@@ -172,7 +180,10 @@
     }
     const removedIdx = curList.indexOf(S.prefs.selectedThreadId);
     const nextList = curList.filter((id) => id && !rmSet.has(id));
-    S.prefs.openEditorTabs = nextList;
+    const focusable = nextList.filter(id => !recoveredTabs.has(id));
+    S.prefs.openEditorTabs = recover.size
+      ? curList.filter(id => !rmSet.has(id) || recover.has(id))
+      : nextList;
     S.handleSplitMemberRemoved?.(rmSet);
     const stillNeedsAdvance = Boolean(S.prefs.selectedThreadId && rmSet.has(S.prefs.selectedThreadId));
 
@@ -183,15 +194,15 @@
       // session never closed here used to be opened, so the last tab could never be closed and that session's card
       // turned Open Tab with the gray dot.
       const openFallbackRow = (S.appState?.rows || []).find(
-        (r) => r && r.id && r.open && canAutoOpenTab(r) && !r.draft && !r.archived && !rmSet.has(r.id) && !S.isTabClosedHere(r.id)
+        (r) => r && r.id && r.open && canAutoOpenTab(r) && !r.draft && !r.archived && !rmSet.has(r.id) && !recoveredTabs.has(r.id) && !S.isTabClosedHere(r.id)
       );
       const mruFallback = (Array.isArray(S.prefs.mruEditorTabIds) ? S.prefs.mruEditorTabIds : []).find((id) =>
-        nextList.includes(id)
+        focusable.includes(id)
       );
       const fallbackTabId =
         mruFallback ||
-        (nextList.length > 0
-          ? nextList[Math.max(0, Math.min(removedIdx, nextList.length - 1))]
+        (focusable.length > 0
+          ? focusable[Math.max(0, Math.min(removedIdx, focusable.length - 1))]
           : openFallbackRow?.id || '');
       if (fallbackTabId) {
         S.prefs.selectedThreadId = fallbackTabId;
@@ -370,6 +381,66 @@
     for (const id of parents) if (!kept.has(id)) setParentFold(id, true);
   }
 
+  function stoppedTab(id, row) {
+    return stoppedSessionsById.has(id) || ['stopped', 'cancelled', 'canceled'].includes(row?.status) ||
+      /^(stopped|cancelled|canceled)$/i.test(row?.statusLabel || '');
+  }
+
+  function tabNeedsAnswer(row, count) {
+    if (row.archived || stoppedTab(row.id, row) || S.isRowHostOffline(row)) return false;
+    const live = S.liveStreamsByThreadId?.get(row.id);
+    return row.status === 'waiting' || row.status === 'needs_input' || row.category === 'needs_input' ||
+      (count ?? getSessionPendingQuestionCount(row)) > 0 ||
+      (live?.status === 'working' && live.pendingPermissionCount > 0 && Date.now() - live.receivedAt < 45000);
+  }
+
+  function unfinishedTab(id, row) {
+    if (id.startsWith('__') || row?.archived || stoppedTab(id, row)) return false;
+    const stage = S.deliverySummary(id)?.stage;
+    // The local outbox remains authoritative even while the PC is offline.
+    if (stage === 'saved' || stage === 'saving') return true;
+    if (S.isRowHostOffline(row || S.threadsCache[id])) return false;
+    if (stage && stage !== 'attention') return true;
+    if (S.hasQueuedFollowUp(id) || row?.status === 'queued') return true;
+    const live = S.liveStreamsByThreadId?.get(id);
+    const runs = S.appState?.activeDirectRuns;
+    if (Array.isArray(runs) && runs.some(run => run &&
+        (run.draftId === id || run.threadId === id || run.id === id) &&
+        ['working', 'queued', 'starting', 'waiting'].includes(run.status))) return true;
+    // A recent cached message alone is not a confirmed start.
+    if (live?.status === 'working' && Date.now() - live.receivedAt < 45000) return true;
+    if (['failed', 'error'].includes(row?.status)) return false;
+    if (!stage && S.pendingStartCommand(id)) return true;
+    if (!row || row.draft) return false;
+    if (tabNeedsAnswer(row) || isLimitPausedRow(row) || row.scheduledWorkUntil > Date.now() / 1000) return true;
+    const bg = S.getSessionBackgroundTasks(row, S.threadsCache[id]);
+    if (bg.runningCount > bg.runningTasks.length || bg.runningTasks.some(task => !task.isDaemon)) return true;
+    // A stream updates status immediately. turnComplete can still describe
+    // the preceding run until the next full snapshot arrives.
+    if (['done', 'completed'].includes(row.status) || (row.turnComplete && row.status !== 'working')) return false;
+    if (['done', 'completed', 'failed', 'error', 'stopped', 'cancelled'].includes(live?.status) &&
+        Date.now() - live.receivedAt < 45000 &&
+        (toActivityMs(live.updatedAt) || live.receivedAt) >=
+          Math.max(toActivityMs(row.updatedAt), toActivityMs(row.lastWorkedAt), toActivityMs(row.at))) return false;
+    return isRunningSession(row);
+  }
+
+  function closeWithRecovery(ids, byId, advance) {
+    // Limit recovery to actual tabs in this window, never a linked session
+    // merely flagged as open by another client or an old close from history.
+    const open = new Set(S.prefs.openEditorTabs);
+    const recover = new Set(ids.filter(id => open.has(id) && unfinishedTab(id, byId.get(id))));
+    const closed = ids.filter(id => !recover.has(id));
+    markClosedTabSessionsRead(closed);
+    foldClosedParents(closed, byId);
+    removeEditorTabIds(ids, advance, recover);
+    if (recover.size) {
+      const prefix = closed.length ? `Closed ${closed.length}. ` : '';
+      S.showToast?.(`${prefix}Reopened ${recover.size} tab${recover.size === 1 ? '' : 's'} with unfinished work`);
+    }
+    return { closed: closed.length, recovered: recover.size };
+  }
+
   // Expand explicit closes before choosing the next tab. Filters and collapsed groups
   // can hide open children, so resolve links against the whole session list.
   function closeSessionTabs(ids) {
@@ -383,11 +454,7 @@
       if (!requested.has(row.id) && isSessionOpenTab(row)) linked.push(row.id);
     }
     // Keep the explicitly closed tab last in Reopen Closed Tab history.
-    const closing = [...linked, ...requested];
-    markClosedTabSessionsRead(closing);
-    foldClosedParents(closing, byId);
-    removeEditorTabIds(closing, true);
-    return closing.length;
+    return closeWithRecovery([...linked, ...requested], byId, true);
   }
 
   function closeEditorTab(tid) {
@@ -683,6 +750,11 @@
     // No tab-count cap here (v155.38.4, see ensureEditorTabOpen): a redraw never closes a tab.
     savedTabIds = new Set(list);
     S.prefs.openEditorTabs = list;
+    const recoveredCount = recoveredTabs.size;
+    for (const id of recoveredTabs) {
+      if (id === curTid || !savedTabIds.has(id)) recoveredTabs.delete(id);
+    }
+    if (recoveredCount !== recoveredTabs.size) S.saveWindowCloses(S.prefs.closedEditorTabIds);
     if (JSON.stringify(list) !== prevSerialized) {
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     }
@@ -714,10 +786,10 @@
       const isSplitPeer = isSplitPeerTab(id);
       const isRunningNow = isRunningSession(r);
       const qCnt = getSessionPendingQuestionCount(r);
-      const stCls = isRunningNow
-        ? 'working'
-        : r.status === 'waiting' || qCnt > 0
-          ? 'waiting'
+      const stCls = tabNeedsAnswer(r, qCnt)
+        ? 'waiting'
+        : isRunningNow
+          ? 'working'
           : r.unread
             ? 'unread'
             : '';
@@ -4097,9 +4169,7 @@
       S.showToast?.('No other open tabs to close');
       return;
     }
-    markClosedTabSessionsRead(victims);
-    foldClosedParents(victims);
-    removeEditorTabIds(victims, false);
+    closeWithRecovery(victims, buildAllRowsMap(), false);
     if (S.prefs.selectedThreadId !== cleanKeep) {
       S.flushComposerDraftSave?.();
       S.prefs.selectedThreadId = cleanKeep;
@@ -4121,6 +4191,7 @@
     const rowById = new Map((S.appState?.rows || []).filter((r) => r && r.id).map((r) => [r.id, r]));
     const victims = curTabs.filter((id) => {
       if (!id || id === '__new__' || id === curActive) return false;
+      if (unfinishedTab(id, rowById.get(id))) return false;
       // A just-sent session (still on its draft id, or not on the PC's list yet) is not an idle read tab.
       if (String(id).startsWith('draft-new-')) return !hasRecentCachedActivity(S.threadsCache[id]);
       const r = rowById.get(id);
@@ -7979,10 +8050,10 @@
   // A sidebar row's light: working, waiting, unread, open in a tab, or closed (no light). Session rows and the
   // "Mentioned in conversation" hits both read it here, so a hit shows the same light as its session's row.
   function ideRowDotClass(r, qCnt = getSessionPendingQuestionCount(r), isOpenTab = isSessionOpenTab(r)) {
-    return isRunningSession(r)
-      ? 'working'
-      : r.status === 'waiting' || qCnt > 0
-        ? 'waiting'
+    return tabNeedsAnswer(r, qCnt)
+      ? 'waiting'
+      : isRunningSession(r)
+        ? 'working'
         : r.limitWait && !r.archived
           ? 'limit'
           : hasUnresolvedCutOff(r) && !r.archived
@@ -11136,6 +11207,10 @@
         if (idx >= 0 && !realClosed) {
           S.prefs.openEditorTabs[idx] = cleanReal;
           S.prefs.openEditorTabs = Array.from(new Set(S.prefs.openEditorTabs));
+          if (recoveredTabs.delete(draftId)) {
+            recoveredTabs.add(cleanReal);
+            S.saveWindowCloses(S.prefs.closedEditorTabIds);
+          }
         }
       }
     }
@@ -12702,6 +12777,8 @@
     isUnreadConversation,
     isRowUnreadInGroup,
     isSessionOpenTab,
+    tabNeedsAnswer,
+    isRecoveredTab: id => recoveredTabs.has(String(id || '').trim()),
     isSmartFoldEnabled,
     noteGroupOrderOverride,
     recordCreatedGroupOrder,

@@ -18992,6 +18992,17 @@
     }
   }
 
+  // Host timestamps may be epoch seconds, milliseconds or ISO strings.
+  function promptRowTime(row) {
+    return Math.max(promptTimeMs(row?.updatedAt), promptTimeMs(row?.lastWorkedAt), promptTimeMs(row?.at));
+  }
+
+  function promptTimeMs(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return typeof value === 'string' ? Date.parse(value) || 0 : 0;
+    return n < 1e12 ? n * 1000 : n;
+  }
+
   function syncPromptWorkingEntry(tid, work) {
     if (!work) return { hasAssistantTurn: false, hasActivity: false, hasText: false, ended: true };
     if (
@@ -19013,7 +19024,7 @@
     if (row) {
       const st = String(row.status || '').toLowerCase();
       const lbl = String(row.statusLabel || '');
-      const rowAt = Number(row.updatedAt || row.lastWorkedAt || row.at || 0);
+      const rowAt = promptRowTime(row);
       if (st === 'working' || row.dot === 'running') {
         // The optimistic running dot reuses the previous host timestamp.
         if (rowAt > work.rowAtStart) work.workingRowAt = Math.max(work.workingRowAt, rowAt);
@@ -19124,7 +19135,7 @@
       liveReceivedAtBefore: Number(prevLive?.receivedAt || 0),
       liveRefBefore: prevLive || null,
       approvalIdsBefore: prevApprovals,
-      rowAtStart: Number(row?.updatedAt || row?.lastWorkedAt || row?.at || 0),
+      rowAtStart: promptRowTime(row),
       workingRowAt: 0,
       activityArrived: false,
       turnEnded: false,
@@ -19151,7 +19162,7 @@
       ...entry,
       assistantCountBefore: Math.min(entry.assistantCountBefore, countAssistantMessages(to)),
       liveReceivedAtBefore: entry.liveReceivedAtBefore || Number(prevLive?.receivedAt || 0),
-      rowAtStart: Number(row?.updatedAt || row?.lastWorkedAt || row?.at || 0),
+      rowAtStart: promptRowTime(row),
       workingRowAt: 0
     });
     schedulePromptWorkingTick();
@@ -23783,8 +23794,10 @@
     noteDeliveryProgress,
     noteTurnRealActivity,
     noteThreadResponse,
+    hasQueuedFollowUp: tid => Boolean(getQueuedFollowUpForSession(tid)),
     pendingStartCommand: tid => {
       const work = activePromptStarts.get(tid);
+      if (work && !work.stoppedTicking) syncPromptWorkingEntry(tid, work);
       return work && !work.stoppedTicking ? work.cmdId : '';
     },
     deliverySummary,

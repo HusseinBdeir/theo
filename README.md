@@ -55,6 +55,8 @@ Typing a draft leaves the chat box free of automatic model suggestions. In Antig
 
 ## Finding the active tab
 
+Closing a tab with running work, a queued message or a request for input reopens it in place in the background. A waiting dot marks a tab that needs your answer. If you close the last active tab, you can stay on Home. This also protects open linked tabs and applies to Close Others. Once work finishes or you stop it, close the tab normally. Archived sessions stay closed. Use **Alt+Shift+T** to restore a closed tab manually.
+
 Select a session tab on desktop to reveal its sidebar row, even if you already have that tab selected. THEO temporarily expands its date section or group and any folded parent. Switching tabs restores your saved folds. Search and filters still apply.
 
 For a grouped session, open **⋯** and choose **Organize**. Choose **Remove from group** to ungroup it or **Move to Group** to pick a different group.

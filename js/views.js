@@ -6817,7 +6817,7 @@
   // A Sessions card's status, read by its left border and its dot: '' while idle.
   function sessionCardStatusClass(r) {
     const rcDisplaces = isReleaseContinuityDisplacingRunning(r);
-    return r.status === 'waiting'
+    return S.tabNeedsAnswer(r)
       ? 'waiting'
       : !rcDisplaces && r.status === 'working'
         ? 'working'
@@ -11494,10 +11494,10 @@
         .filter((r) => !r.archived && S.isSessionOpenTab(r))
         .map((r) => r.id);
       if (!openIds.length) return true;
-      const count = S.closeSessionTabs(openIds);
+      const { closed: count, recovered } = S.closeSessionTabs(openIds);
       setSessionSelectMode(false, { skipRender: true });
       S.renderAll?.();
-      S.showToast(`Closed ${count} ${count === 1 ? 'tab' : 'tabs'}`);
+      if (!recovered) S.showToast(`Closed ${count} ${count === 1 ? 'tab' : 'tabs'}`);
       return true;
     }
     if (bulkAct === 'group') {

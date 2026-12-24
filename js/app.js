@@ -371,10 +371,11 @@
     'splitViewOpen', 'splitLeftThreadId', 'splitRightThreadId', 'splitFocusedPane',
     'splitNewPaneMode', 'splitWatchOpen', 'splitWatchThreadId'
   ];
+  const recoveredTabs = new Set();
   function saveWindowCloses(ids) {
     try {
       const tabs = Object.fromEntries(windowTabFields.map(key => [key, prefs[key]]));
-      sessionStorage.setItem(closeHistoryKey, JSON.stringify({ device: loadJson(STORAGE_KEYS.DEVID, ''), ids, tabs }));
+      sessionStorage.setItem(closeHistoryKey, JSON.stringify({ device: loadJson(STORAGE_KEYS.DEVID, ''), ids, tabs, recovered: [...recoveredTabs] }));
     } catch {
       // Never replay an obsolete snapshot after a failed write.
       try { sessionStorage.removeItem(closeHistoryKey); } catch {}
@@ -715,6 +716,10 @@
     }
   }
   prefs.openEditorTabs = rawOpenEditorTabs;
+  const restoredBackground = new Set(cleanTabIdList(hasWindowTabs ? windowHistory.recovered : []));
+  for (const id of rawOpenEditorTabs) {
+    if (id !== prefs.selectedThreadId && restoredBackground.has(id)) recoveredTabs.add(id);
+  }
   prefs.closedEditorTabIds = [...closedAtBoot];
   prefs.mruEditorTabIds = Array.isArray(prefs.mruEditorTabIds)
     ? Array.from(new Set(prefs.mruEditorTabIds.map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '')).filter((x) => x && x !== '__new__'))).slice(0, 32)
@@ -4091,6 +4096,7 @@
   if (appState?.pcSetup && typeof S.sanitizeFleetPcSetup === 'function') {
     appState.pcSetup = S.sanitizeFleetPcSetup(appState.pcSetup);
   }
+  S.recoveredTabs = recoveredTabs;
   factories.sidebar(S);
   factories.inspector(S);
   factories.outline(S);
@@ -7956,7 +7962,7 @@
   // A passive push can arrive while hidden or be replayed on resume. Keep the
   // alert available, but only a deliberate open may undo a tab close.
   function isClosedNotificationThread(threadId) {
-    return isTabClosedHere(String(threadId || '').trim());
+    return S.isRecoveredTab(threadId) || isTabClosedHere(String(threadId || '').trim());
   }
 
   // The service worker repeats a click across focus changes and the cache
@@ -8200,7 +8206,7 @@
   // files, each one loaded). Anything short of that (no answer, an older worker, a mixed or half-loaded page, a
   // cache with a hole, the controller changing again meanwhile) reloads once, as before.
   // The stamp below moves with every other ?v= (pwa-version.py), so this file knows the build it shipped in.
-  const THEO_SHELL_STAMP = 'js/app.js?v=155.172.1';
+  const THEO_SHELL_STAMP = 'js/app.js?v=155.173.0';
   const SHELL_PROOF_TIMEOUT_MS = 2000;
   const SHELL_LOAD_WAIT_MS = 4000;
 
@@ -8358,7 +8364,7 @@
       );
 
       navigator.serviceWorker
-        .register('sw.js?v=155.172.1', { updateViaCache: 'none' })
+        .register('sw.js?v=155.173.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

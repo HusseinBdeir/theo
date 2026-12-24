@@ -7,7 +7,7 @@ const {openGateBrowserSession, openIsolatedPageTarget} = require('../scripts/_ga
 test('Smart Fold shows older dates only for open THEO tabs', async t => {
   const browser = await openGateBrowserSession({label:'theo-smart-fold-dates'});
   t.after(()=>browser.close());
-  for (const mode of ['desktop','phone','refused on Home','refused on another tab']) await t.test(mode, async () => {
+  for (const mode of ['desktop','phone','refused on Home','refused on another tab','recovery desktop','recovery phone']) await t.test(mode, async () => {
     const page = await openIsolatedPageTarget(browser.cdp);
     const send = (method,params={})=>browser.cdp.send(method,params,page.sessionId);
     const js = async expression=>{
@@ -19,7 +19,7 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
       await send('Network.enable');
       await send('Network.setBlockedURLs',{urls:['http://*','https://*','ws://*','wss://*']});
       await send('Page.enable');
-      const phone=mode==='phone';
+      const phone=mode.endsWith('phone');
       await send('Emulation.setDeviceMetricsOverride',{width:phone?390:1366,height:820,mobile:phone,deviceScaleFactor:1});
       if(phone) await send('Emulation.setTouchEmulationEnabled',{enabled:true});
       await send('Page.addScriptToEvaluateOnNewDocument',{source:`
@@ -82,6 +82,158 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
         })()`);
         const parent=await js('ids[0]');
         assert.deepEqual(result,[home?'__home__':parent,'claude',parent,'claude-sonnet-5-6','high','claude:worker','Keep this route']);
+        return;
+      }
+      if (mode.startsWith('recovery')) {
+        const setup = (row, indices=[0,1], selected=0) => js(`(() => {
+          const w=window.__theoTestWs, p=w.getModelRecommenderApi().getPrefs();
+          window.tabPrefs=p;
+          window.target=w.getState().rows.find(r=>r.id===ids[1]);
+          for (const r of w.getState().rows) Object.assign(r,{open:false,unread:false,status:'completed'});
+          Object.assign(target,{queuedFollowUp:null,statusLabel:'',parentId:'',dot:null,turnComplete:false},${JSON.stringify(row)});
+          Object.assign(p,{selectedThreadId:ids[${selected}],openEditorTabs:${JSON.stringify(indices)}.map(i=>ids[i]),
+            closedEditorTabIds:[],composerMode:'reply',smartFoldGroups:false});
+          w.renderAll();
+        })()`);
+        const waitingLight = () => js(`!!document.querySelector('${phone
+          ? '#sessions-full-list .session-card[data-session-id="' : '#ide-sidebar-tree [data-ide-open-session="'}'+ids[1]+'"] ${phone ? '.sess-status-dot' : '.ide-dot'}.waiting')`);
+        const close = index => js(`(() => {
+          const id=ids[${index}];
+          ${phone ? `document.querySelector('#sessions-full-list [data-sess-ctx-menu="'+id+'"]').click();
+          document.querySelector('#ide-context-menu [data-ctx-menu-act="close-tab"]').click();` :
+          `document.querySelector('#ide-editor-tabs [data-editor-tab-id="'+id+'"] .ide-tab-close').click();`}
+        })()`);
+        const snapshot = () => js(`(() => {
+          const p=JSON.parse(localStorage.getItem('theo_remote_prefs_v1'));
+          return [p.openEditorTabs.map(id=>ids.indexOf(id)),p.selectedThreadId==='__home__'?'home':ids.indexOf(p.selectedThreadId),
+            p.closedEditorTabIds.includes(ids[1])];
+        })()`);
+        for (const row of [{status:'working'},{status:'working',turnComplete:true},{status:'waiting'},{status:'queued'},
+          {queuedFollowUp:{prompt:'Next'}},{status:'needs_input'}]) {
+          await setup(row);
+          if (row.status==='needs_input') assert.equal(await waitingLight(),true,'Waiting light');
+          await close(1);
+          assert.deepEqual(await snapshot(),[[0,1],0,false],JSON.stringify(row));
+          if (!phone && row.status==='waiting') assert.equal(await js(`!!document.querySelector(
+            '#ide-editor-tabs [data-editor-tab-id="'+ids[1]+'"] .ide-dot.waiting')`),true);
+          assert.equal(await js(`window.__theoTestWs.applyNotificationNav({
+            type:'theo-nav',threadId:ids[1],provider:target.provider,clicked:false})`),false);
+        }
+        await setup({status:'completed'});
+        await js(`window.__theoTestWs.getThreadsCache()[ids[1]]={id:ids[1],messages:[],
+          cloudSend:{cmdId:'test-delivery',stage:'saving',state:'sending'}}`);
+        await close(1);
+        assert.deepEqual(await snapshot(),[[0,1],0,false],'Saving a prompt');
+        await js("window.__theoTestWs.getThreadsCache()[ids[1]].cloudSend.state='cancelled'");
+        await close(1);
+        assert.deepEqual(await snapshot(),[[0],0,true],'Cancelled delivery');
+        await js("delete window.__theoTestWs.getThreadsCache()[ids[1]].cloudSend");
+        await setup({status:'working'},[0,1],1);
+        await js("window.__theoTestWs.getState().rows.find(r=>r.id===ids[0]).status='working'");
+        await close(1);
+        assert.deepEqual(await snapshot(),[[0,1],0,false]);
+        await close(0);
+        assert.deepEqual(await snapshot(),[[0,1],'home',false],'Repeated closes never bounce between recovered tabs');
+        await setup({status:'completed',turnComplete:true});
+        await js("window.__theoTestWs.getState().activeDirectRuns=[{status:'starting',threadId:ids[1]}]");
+        await close(1);
+        assert.deepEqual(await snapshot(),[[0,1],0,false],'A fresh direct run supersedes the old completed row');
+        await js("window.__theoTestWs.getState().activeDirectRuns=[]");
+        await close(1);
+        assert.deepEqual(await snapshot(),[[0],0,true]);
+        await setup({status:'completed'});
+        await js("window.__theoTestWs.getThreadsCache()[ids[1]]={id:ids[1],messages:[],queuedFollowUp:{prompt:'Local'}}");
+        await close(1);
+        assert.deepEqual(await snapshot(),[[0,1],0,false],'A follow-up can precede its row');
+        await js("delete window.__theoTestWs.getThreadsCache()[ids[1]].queuedFollowUp");
+        await close(1);
+        assert.deepEqual(await snapshot(),[[0],0,true]);
+        await setup({status:'completed',scheduledWorkUntil:Date.now()/1000+120});
+        await close(1);
+        assert.deepEqual(await snapshot(),[[0,1],0,false]);
+        await js("target.scheduledWorkUntil=0; target.bgRunningCount=1; target.bgTasks=[{id:'side',kind:'command',state:'running'}]");
+        await close(1);
+        assert.deepEqual(await snapshot(),[[0,1],0,false],'Running side command');
+        await js("target.bgTasks[0].isDaemon=true");
+        await close(1);
+        assert.deepEqual(await snapshot(),[[0],0,true],'Daemon alone can close');
+        await js("delete target.bgTasks; delete target.bgRunningCount");
+        await setup({status:'waiting',deviceId:'test-offline'});
+        await js(`window.__theoTestWs.getState().devices=[{id:'test-offline',online:false,local:false}];
+          window.__theoTestWs.setFleetDeviceOnline('test-offline',false); window.__theoTestWs.renderAll()`);
+        assert.equal(await waitingLight(),false,'Offline waiting state is stale');
+        await close(1);
+        assert.deepEqual(await snapshot(),[[0],0,true],'Stale offline requests can close');
+        await js("delete target.deviceId");
+        await setup({status:'completed',limitWait:{since:Date.now(),label:'Usage limit'}});
+        await close(1);
+        assert.deepEqual(await snapshot(),[[0,1],0,false],'Automatic resume pending');
+        await js("target.statusLabel='Stopped'; delete target.limitWait");
+        await close(1);
+        assert.deepEqual(await snapshot(),[[0],0,true],'Stop automatic resume');
+        await setup({status:'working'},[1],1);
+        await close(1);
+        assert.deepEqual(await snapshot(),[[1],'home',false]);
+        await js("target.status='completed'; window.__theoTestWs.renderAll()");
+        await close(1);
+        assert.deepEqual(await snapshot(),[[],'home',true]);
+        for (const row of [{status:'stopped'},{status:'cancelled'},{statusLabel:'Stopped',status:'working'},
+            {status:'completed',dot:'running'},{status:'failed'}]) {
+          await setup(row);
+          await close(1);
+          assert.deepEqual(await snapshot(),[[0],0,true],JSON.stringify(row));
+        }
+        await setup({status:'working'},[0,1,2],1);
+        await close(1);
+        const [order,focus,closed]=await snapshot();
+        assert.deepEqual(order,[0,1,2]);
+        assert.ok([0,2].includes(focus));
+        assert.equal(closed,false);
+        if (!phone) {
+          await setup({status:'working'},[0,1,2]);
+          await js(`Object.assign(tabPrefs,{splitViewOpen:true,splitLeftThreadId:ids[0],
+            splitRightThreadId:ids[1],splitFocusedPane:'left'}); window.__theoTestWs.renderAll()`);
+          await close(1);
+          assert.deepEqual(await snapshot(),[[0,1,2],0,false],'Split close keeps the other pane active');
+          await setup({queuedFollowUp:{prompt:'Keep this'}},[0,1,2]);
+          await js(`document.querySelector('#ide-editor-tabs [data-editor-tab-id="'+ids[0]+'"]')
+            .dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+            document.querySelector('#ide-context-menu [data-ctx-menu-act="close-read-tabs"]').click()`);
+          assert.deepEqual(await snapshot(),[[0,1],0,false],'Close Read excludes queued work');
+          await setup({status:'working'},[0,1,2]);
+          await js(`target.parentId=ids[0]; window.__theoTestWs.renderAll()`);
+          await close(0);
+          assert.deepEqual(await snapshot(),[[1,2],2,false]);
+          await setup({status:'waiting'},[0,1,2]);
+          await js(`document.querySelector('#ide-editor-tabs [data-editor-tab-id="'+ids[0]+'"]')
+            .dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+            document.querySelector('#ide-context-menu [data-ctx-menu-act="close-others"]').click()`);
+          assert.deepEqual(await snapshot(),[[0,1],0,false]);
+          await js("target.archived=true; window.__theoTestWs.renderAll()");
+          assert.deepEqual((await snapshot())[0],[0]);
+        }
+        if (phone) {
+          await setup({status:'working'});
+          await js(`{ const state=window.__theoTestWs.getState();
+            state.rows=state.rows.filter(r=>r.id!==ids[2]);
+            state.rows.forEach(r=>r.lastWorkedAt=Date.now());
+            window.__theoTestWs.renderAll();
+            document.querySelector('#btn-sess-select-toggle').click() }`);
+          await js("document.querySelector('#btn-sess-bulk-all').click()");
+          assert.equal(await js("document.querySelector('#sess-bulk-count').textContent"),'2 selected');
+          await js("document.querySelector('#btn-sess-bulk-close').click()");
+          assert.deepEqual(await snapshot(),[[1],'home',false],'Bulk close protects active work');
+        }
+        await js("target.archived=false");
+        await setup({status:'working'});
+        await close(1);
+        assert.equal(await js("JSON.parse(sessionStorage.getItem('theo_window_closed_tabs_v1')).recovered.includes(ids[1])"),true);
+        assert.deepEqual(await js('window.__theoTestWs.getBoundaryErrors()'),{});
+        await send('Page.reload');
+        for (let i=0;i<120 && !await js('!!window.__theoTestWs?.renderAll && performance.getEntriesByType("navigation")[0]?.type==="reload"').catch(()=>false);i++)
+          await new Promise(r=>setTimeout(r,50));
+        assert.equal(await js(`window.__theoTestWs.applyNotificationNav({type:'theo-nav',threadId:' '+ids[1]+' ',provider:'codex',clicked:false})`),false);
+        assert.deepEqual(await snapshot(),[[0,1],0,false],'Reload preserves background recovery');
         return;
       }
       const groups=async()=>js(`Array.from(document.querySelectorAll('${phone?
