@@ -183,7 +183,7 @@
       // session never closed here used to be opened, so the last tab could never be closed and that session's card
       // turned Open Tab with the gray dot.
       const openFallbackRow = (S.appState?.rows || []).find(
-        (r) => r && r.id && r.open && canAutoOpenTab(r) && !r.draft && !r.archived && !rmSet.has(r.id) && !closedEditorTabIds.has(r.id)
+        (r) => r && r.id && r.open && canAutoOpenTab(r) && !r.draft && !r.archived && !rmSet.has(r.id) && !S.isTabClosedHere(r.id)
       );
       const mruFallback = (Array.isArray(S.prefs.mruEditorTabIds) ? S.prefs.mruEditorTabIds : []).find((id) =>
         nextList.includes(id)
@@ -651,14 +651,14 @@
         .filter(
           (r) =>
             !r.archived &&
-            !closedEditorTabIds.has(r.id) &&
+            !S.isTabClosedHere(r.id) &&
             (litOnly ? Boolean(r.open) : r.open || r.status === 'working' || r.status === 'waiting')
         )
         .slice(0, 6);
       const seedRows = candidates.length > 0
         ? candidates
         : !smartFoldOn && closedEditorTabIds.size === 0
-          ? roots.filter((r) => !r.archived && !closedEditorTabIds.has(r.id)).slice(0, 4)
+          ? roots.filter((r) => !r.archived && !S.isTabClosedHere(r.id)).slice(0, 4)
           : [];
       list = seedRows.map((r) => r.id);
     }
@@ -1120,7 +1120,7 @@
     deactivateInbox();
     S.recentResumeUntil = 0;
     S.flushComposerDraftSave?.();
-    ensureEditorTabOpen(clean);
+    ensureEditorTabOpen(clean, { explicit: true });
     S.recordFreqUsage?.('threads', clean);
     S.setPinnedNav?.({ threadId: clean, provider: prov, durationMs: 45000 });
     Object.assign(S.prefs, {
@@ -1561,7 +1561,7 @@
     if (Array.isArray(S.prefs.openEditorTabs) && S.prefs.openEditorTabs.includes(sid)) {
       return true;
     }
-    return Boolean(r?.open && !closedEditorTabIds.has(sid));
+    return Boolean(r?.open && !S.isTabClosedHere(sid));
   }
 
   // Other windows affect visibility and order only. Tab actions still belong to this window.
@@ -10969,7 +10969,7 @@
     const isUsableReplyTarget = (id, respectClosed = true) => {
       const clean = String(id || '').trim();
       if (!clean || clean === '__new__') return false;
-      if (respectClosed && closedEditorTabIds.has(clean)) return false;
+      if (respectClosed && S.isTabClosedHere(clean)) return false;
       const row = rows.find((x) => x.id === clean);
       if (respectClosed && !openTabsNow.includes(clean) && !canAutoOpenTab(row || S.threadsCache[clean])) return false;
       if (row) return true;
@@ -10983,18 +10983,9 @@
       isUsableReplyTarget(id, true) && (openTabsNow.includes(id) || rows.some((x) => x.id === id && x.open));
     const candidateId =
       (explicitThreadId && isUsableReplyTarget(explicitThreadId, false) ? explicitThreadId : '') ||
-      (fromTabClose
-        ? [S.prefs.lastReplyThreadId, ...openTabsRev].find((id) => isOpenTabTarget(id)) ||
-          roots.find((r) => r.open && !closedEditorTabIds.has(r.id))?.id ||
-          ''
-        : (isUsableReplyTarget(S.prefs.lastReplyThreadId, true) ? S.prefs.lastReplyThreadId : '') ||
-          openTabsRev.find((id) => isUsableReplyTarget(id, true)) ||
-          (
-            roots.find((r) => !closedEditorTabIds.has(r.id) && r.active) ||
-            roots.find((r) => !closedEditorTabIds.has(r.id) && r.open) ||
-            roots.find((r) => !closedEditorTabIds.has(r.id))
-          )?.id ||
-          '');
+      [S.prefs.lastReplyThreadId, ...openTabsRev].find(isOpenTabTarget) ||
+      roots.find((r) => r.open && !S.isTabClosedHere(r.id))?.id ||
+      '';
 
     S.activeOpusRouteWorkload = '';
     S.newDraftModelOverride = null;
@@ -11014,7 +11005,7 @@
     }
 
     S.flushComposerDraftSave?.();
-    ensureEditorTabOpen(candidateId);
+    ensureEditorTabOpen(candidateId, { explicit: candidateId === explicitThreadId });
     S.prefs.composerMode = 'reply';
     S.prefs.selectedThreadId = candidateId;
     S.prefs.lastReplyThreadId = candidateId;
@@ -11428,7 +11419,7 @@
         .map((id) => rowById.get(id))
         .find(Boolean);
       const roots = rows.filter(canAutoOpenTab);
-      const openCandidates = roots.filter((r) => !closedEditorTabIds.has(r.id) && (r.active || r.open));
+      const openCandidates = roots.filter((r) => (r.active || r.open) && !S.isTabClosedHere(r.id));
       // A session whose tab is not open is never picked to fill the view once the session shown is gone (archived by the
       // owner elsewhere or by the PC, or off the PC's list) or a tab was closed here: showNoSessionTabInPlace, as with
       // Smart Fold (red-team rounds 1 and 2: it opened another session, even one closed here; the closed list can be
@@ -11439,7 +11430,7 @@
         existingTabRow ||
         openCandidates.find((r) => r.active) ||
         openCandidates.find((r) => r.open) ||
-        (openTabsOnly ? null : roots[0]);
+        (openTabsOnly ? null : roots.find(r => !S.isTabClosedHere(r.id)));
       if (openOrRecent) {
         S.prefs.selectedThreadId = openOrRecent.id;
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);

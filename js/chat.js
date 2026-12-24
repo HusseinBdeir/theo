@@ -6632,23 +6632,21 @@
   }
 
   function pickDefaultSplitPeerThread(excludeId) {
-    const closed = new Set(S.prefs.closedEditorTabIds || []);
     const cleanEx = String(excludeId || '').trim();
     const rows = (S.appState?.rows || []).filter((r) => r && r.id && !r.draft && !r.archived);
     const isUsable = (id) => {
       const c = String(id || '').trim();
-      if (!c || closed.has(c) || c === cleanEx || c === '__new__' || c === '__home__') return false;
+      if (!c || c === cleanEx || c === '__new__' || c === '__home__') return false;
       const r = rows.find((x) => x && x.id === c);
       const row = r || S.threadsCache[c];
-      return Boolean(row && (tabs.includes(c) || S.canAutoOpenTab(row)));
+      return Boolean(row && (tabs.includes(c) || (r?.open && S.canAutoOpenTab(r) && !S.isTabClosedHere(c))));
     };
     const mru = Array.isArray(S.prefs.mruEditorTabIds) ? S.prefs.mruEditorTabIds : [];
     const tabs = Array.isArray(S.prefs.openEditorTabs) ? S.prefs.openEditorTabs : [];
     const pick =
       mru.find(isUsable) ||
       tabs.find(isUsable) ||
-      rows.find((r) => r.id !== cleanEx && !closed.has(r.id) && r.open && S.canAutoOpenTab(r))?.id ||
-      rows.find((r) => r.id !== cleanEx && !closed.has(r.id) && S.canAutoOpenTab(r))?.id ||
+      rows.find((r) => r.id !== cleanEx && r.open && S.canAutoOpenTab(r) && !S.isTabClosedHere(r.id))?.id ||
       '__new__';
     return pick;
   }
@@ -6685,8 +6683,8 @@
     if (!leftId || leftId === rightId) {
       rightId = pickDefaultSplitPeerThread(leftId || rightId);
     }
-    if (leftId !== '__new__' && leftId !== '__home__') S.ensureEditorTabOpen?.(leftId);
-    if (rightId !== '__new__' && rightId !== '__home__') S.ensureEditorTabOpen?.(rightId);
+    if (leftId !== '__new__' && leftId !== '__home__') S.ensureEditorTabOpen?.(leftId, { explicit: leftId === opts.leftThreadId && !opts.automatic });
+    if (rightId !== '__new__' && rightId !== '__home__') S.ensureEditorTabOpen?.(rightId, { explicit: rightId === rawTarget && !opts.automatic });
     S.prefs.splitViewOpen = true;
     S.prefs.splitLeftThreadId = leftId;
     S.prefs.splitRightThreadId = rightId;
@@ -6757,7 +6755,7 @@
     }
     const curToken = currentActiveThreadToken();
     const peerId = pickDefaultSplitPeerThread(curToken);
-    return openSessionToSide(peerId, { leftThreadId: curToken });
+    return openSessionToSide(peerId, { leftThreadId: curToken, automatic: true });
   }
 
   // True for a session THEO only reads: a Codex session its PC cannot send to (one started in Codex's own folder, one
@@ -15913,7 +15911,7 @@
     S.prefs.splitWatchOpen = false;
     S.deactivateInbox?.();
     if (rootId && rootId !== '__new__' && rootId !== '__home__') {
-      S.ensureEditorTabOpen?.(rootId);
+      S.ensureEditorTabOpen?.(rootId, { explicit: true });
     }
     S.prefs.splitViewOpen = true;
     S.prefs.splitLeftThreadId = rootId || '__home__';
@@ -21831,7 +21829,7 @@
       scrollPending: true
     };
     flushComposerDraftSave();
-    S.ensureEditorTabOpen?.(sid);
+    S.ensureEditorTabOpen?.(sid, { explicit: true });
     S.setPinnedNav?.({ threadId: sid, provider, durationMs: 45000 });
     S.prefs.selectedThreadId = sid;
     S.prefs.lastReplyThreadId = sid;
@@ -21995,7 +21993,7 @@
       S.clearChatSearchHighlight?.();
       S.clearHistoricalThreadWindow?.(sid);
       flushComposerDraftSave();
-      S.ensureEditorTabOpen?.(sid);
+      S.ensureEditorTabOpen?.(sid, { explicit: true });
       S.recordFreqUsage?.('threads', sid);
       S.setPinnedNav?.({ threadId: sid, provider: prov, durationMs: 45000 });
       S.prefs.selectedThreadId = sid;
@@ -22168,7 +22166,7 @@
         S.prefs.selectedThreadId = targetId;
         S.prefs.lastReplyThreadId = targetId;
         S.prefs.composerMode = 'reply';
-        S.ensureEditorTabOpen?.(targetId);
+        S.ensureEditorTabOpen?.(targetId, { explicit: true });
         S.recordFreqUsage?.('threads', targetId);
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
         S.emitPrewarmHint?.(targetId, { source: 'split-watch-swap' });
@@ -23351,7 +23349,7 @@
       if (sid && sid !== prefs.selectedThreadId) {
         S.flushComposerDraftSave?.();
         S.recentResumeUntil = 0;
-        S.ensureEditorTabOpen(sid);
+        S.ensureEditorTabOpen(sid, { explicit: true });
         S.setPinnedNav({ threadId: sid, provider: prov, durationMs: 45000 });
         prefs.selectedThreadId = sid;
         prefs.lastReplyThreadId = sid;
@@ -23376,7 +23374,7 @@
       const convId = String(openConvEl.dataset.openConv || '').trim();
       if (convId) {
         S.recentResumeUntil = 0;
-        S.ensureEditorTabOpen(convId);
+        S.ensureEditorTabOpen(convId, { explicit: true });
         S.setPinnedNav({ threadId: convId, durationMs: 45000 });
         S.assignSelectedThreadPrefs(convId);
         S.saveJson(S.STORAGE_KEYS.PREFS, prefs);

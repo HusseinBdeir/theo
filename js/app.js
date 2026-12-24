@@ -620,16 +620,17 @@
     // The sign distinguishes a close from a deliberate reopen.
     saveJson(tabDecisionPrefix + id, closed ? Date.now() : -Date.now());
   }
+  const legacyKey = tabDecisionPrefix + '__legacy__';
+  const legacyCloses = new Set();
+  function isTabClosedHere(id) {
+    if (prefs.openEditorTabs.includes(id)) return false;
+    if (prefs.closedEditorTabIds.includes(id)) return true;
+    const decision = loadJson(tabDecisionPrefix + id, 0);
+    return decision ? decision > 0 : legacyCloses.has(id);
+  }
   function restoreTabDecisions() {
     try {
-      // Preserve closes saved before this build, even if an older window
-      // later overwrites preferences. A newer reopen always wins.
-      const legacyKey = tabDecisionPrefix + '__legacy__';
-      let legacy = loadJson(legacyKey, null);
-      if (!Array.isArray(legacy)) {
-        legacy = [...closedAtBoot];
-        saveJson(legacyKey, legacy);
-      }
+      const legacy = loadJson(legacyKey, []);
       for (const id of cleanTabIdList(legacy).slice(-closeHistoryLimit)) closedAtBoot.add(id);
       const decisions = [];
       for (const key of Object.keys(localStorage)) {
@@ -661,7 +662,15 @@
         if (key.startsWith(tabDecisionPrefix)) localStorage.removeItem(key);
       }
     } catch {}
-  } else if (!hasWindowTabs) restoreTabDecisions();
+  } else {
+    // Upgrade reloads can publish an older window's strip before a fresh
+    // navigation. Preserve the original shared closes even on these reloads.
+    if (!Array.isArray(loadJson(legacyKey, null))) {
+      saveJson(legacyKey, cleanTabIdList(rawStoredPrefs.closedEditorTabIds).slice(-closeHistoryLimit));
+    }
+    if (!hasWindowTabs) restoreTabDecisions();
+    else for (const id of cleanTabIdList(loadJson(legacyKey, [])).slice(-closeHistoryLimit)) legacyCloses.add(id);
+  }
   // Previous builds saved only closes. Keep those until a full snapshot exists.
   if (windowHistory && !hasWindowTabs) {
     for (const id of cleanTabIdList(windowHistory.ids)) {
@@ -4255,7 +4264,7 @@
 
   function openChatSession(id, provider) {
     clearPinnedNav();
-    S.ensureEditorTabOpen(id);
+    S.ensureEditorTabOpen(id, { explicit: true });
     assignSelectedThreadPrefs(id);
     saveJson(STORAGE_KEYS.PREFS, prefs);
     markNotificationsCheckedForSession(prefs.selectedThreadId);
@@ -5050,7 +5059,7 @@
         }
         if (cAct === 'open' || cAct === 'inspect-outline') {
           recentResumeUntil = 0;
-          S.ensureEditorTabOpen(sid);
+          S.ensureEditorTabOpen(sid, { explicit: true });
           recordFreqUsage('threads', sid);
           setPinnedNav({ threadId: sid, provider: prov, durationMs: 45000 });
           assignSelectedThreadPrefs(sid);
@@ -5274,7 +5283,7 @@
             const targetRow = (appState?.rows || []).find((r) => r && r.id === sid);
             if (prefs.selectedThreadId !== sid || S.isNewSessionMode()) {
               recentResumeUntil = 0;
-              S.ensureEditorTabOpen(sid);
+              S.ensureEditorTabOpen(sid, { explicit: true });
               setPinnedNav({ threadId: sid, provider: targetRow?.provider || '', durationMs: 45000 });
               assignSelectedThreadPrefs(sid);
               saveJson(STORAGE_KEYS.PREFS, prefs);
@@ -5965,7 +5974,7 @@
         const targetProv = openBgBtn.dataset.sessionProv || '';
         const focusTask = openBgBtn.dataset.focusTask || '';
         recentResumeUntil = 0;
-        S.ensureEditorTabOpen(targetSid);
+        S.ensureEditorTabOpen(targetSid, { explicit: true });
         setPinnedNav({ threadId: targetSid, provider: targetProv, durationMs: 45000 });
         assignSelectedThreadPrefs(targetSid);
         saveJson(STORAGE_KEYS.PREFS, prefs);
@@ -6409,7 +6418,7 @@
                 pinnedAt: 0,
                 pinUpdatedAt: unarcTs
               });
-              S.ensureEditorTabOpen(id);
+              S.ensureEditorTabOpen(id, { explicit: true });
             }
           }
           if (action === 'unread') {
@@ -7031,7 +7040,7 @@
         if (tid) {
           S.clearChatSearchHighlight?.();
           S.clearHistoricalThreadWindow?.(tid);
-          S.ensureEditorTabOpen(tid);
+          S.ensureEditorTabOpen(tid, { explicit: true });
           setPinnedNav({ threadId: tid, durationMs: 45000 });
           assignSelectedThreadPrefs(tid);
           const effPidCmd = S.getEffectiveParentId?.(tid);
@@ -7946,7 +7955,7 @@
   // A passive push can arrive while hidden or be replayed on resume. Keep the
   // alert available, but only a deliberate open may undo a tab close.
   function isClosedNotificationThread(threadId) {
-    return prefs.closedEditorTabIds.includes(String(threadId || '').trim());
+    return isTabClosedHere(String(threadId || '').trim());
   }
 
   // The service worker repeats a click across focus changes and the cache
@@ -8052,7 +8061,7 @@
 
     if (threadId) {
       S.flushComposerDraftSave?.();
-      S.ensureEditorTabOpen(threadId);
+      S.ensureEditorTabOpen(threadId, { explicit: Boolean(nav.clicked) });
       prefs.selectedThreadId = threadId;
       prefs.lastReplyThreadId = threadId;
       prefs.composerMode = 'reply';
@@ -8800,7 +8809,7 @@
     }
   }
 
-  Object.assign(S, { recordTabDecision, saveWindowCloses, closeHistoryLimit, isShellNavigationBlocked, isThirdPartyQuotaBar, openHomeTab, renderAll, switchTab });
+  Object.assign(S, { isTabClosedHere, recordTabDecision, saveWindowCloses, closeHistoryLimit, isShellNavigationBlocked, isThirdPartyQuotaBar, openHomeTab, renderAll, switchTab });
   window.__theoTestWs = {
     ...((isHeadlessBrowser || (typeof window !== 'undefined' && window.__THEO_ALLOW_PROBE_MOCK_FETCH))
       ? {

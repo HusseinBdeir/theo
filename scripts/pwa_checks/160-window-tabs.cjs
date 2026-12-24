@@ -112,6 +112,25 @@ module.exports = {
         assert.deepStrictEqual(await second.read(strip), ['__home__']);
         assert.strictEqual(await second.read(prefs + '.selectedThreadId'), '__home__');
       }
+      const stale = await page(), active = await page(), notice = await page();
+      await seed(stale, [a], false, {mruEditorTabIds:[b]}, rows.slice(0,2));
+      await stale.read("document.getElementById('btn-split-editor').click()");
+      assert.strictEqual(await stale.read(prefs + '.splitRightThreadId'), '__new__', 'idle MRU is not an open peer');
+      const hostOpen = [rows[0], {...rows[1],open:true}];
+      await seed(active, [a], false, {}, hostOpen);
+      await seed(notice, [a], false, {}, hostOpen);
+      const owner = await page();
+      await seed(owner, [a,b], false);
+      await close(owner,b);
+      await active.read("document.getElementById('btn-split-editor').click()");
+      assert.strictEqual(await active.read(prefs + '.splitRightThreadId'), '__new__', 'live cross-window close beats stale host');
+      const nav = clicked => notice.read(`window.__theoTestWs.applyNotificationNav({threadId:'${b}',provider:'codex',clicked:${clicked}})`);
+      assert.strictEqual(await nav(false), false, 'passive notification cannot undo the close');
+      assert.strictEqual(await nav(true), true, 'deliberate notification click reopens');
+      const confirmed = await page();
+      await confirmed.load(false);
+      assert.deepStrictEqual(await confirmed.read(strip), [a,b], 'notification reopen survives fresh navigation');
+
       const early = await page(), closer = await page();
       await seed(early, [a], false, {}, rows.slice(0,2));
       await seed(closer, [a,b], false);
@@ -121,7 +140,13 @@ module.exports = {
       await afterReopen.load(false);
       assert.deepStrictEqual(await afterReopen.read(strip), [a,b], 'open from a sibling without local close history');
       const upgraded = await page(), oldWriter = await page();
-      await seed(upgraded, [a,b], false, {closedEditorTabIds: [b]});
+      await seed(upgraded, [a,b], false);
+      await oldWriter.read(`localStorage.removeItem('theo_tab_decision_v1:__legacy__');
+        localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
+          selectedThreadId: '${a}', openEditorTabs: ['${a}'], closedEditorTabIds:['${b}']
+        }))`);
+      await upgraded.load(true);
+      assert.deepStrictEqual(await upgraded.read(strip), [a,b], 'upgrade retains established local strip');
       await oldWriter.read(`localStorage.setItem('theo_remote_prefs_v1', JSON.stringify({
         selectedThreadId: '${b}', openEditorTabs: ['${a}','${b}'], activeTab: 'chat', desktopWorkbenchBootV92: true
       }))`);

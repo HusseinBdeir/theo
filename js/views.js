@@ -3687,7 +3687,7 @@
     S.closeStatusPopovers?.();
     S.deactivateInbox?.();
     S.flushComposerDraftSave?.();
-    S.ensureEditorTabOpen?.(sid);
+    S.ensureEditorTabOpen?.(sid, { explicit: true });
     S.setPinnedNav?.({ threadId: sid, provider: prov, durationMs: 45000 });
     S.prefs.selectedThreadId = sid;
     S.prefs.lastReplyThreadId = sid;
@@ -11546,7 +11546,7 @@
             pinnedAt: 0,
             pinUpdatedAt: unarcTs
           });
-          S.ensureEditorTabOpen(r.id);
+          S.ensureEditorTabOpen(r.id, { explicit: true });
         }
       }
       const pcBuckets = bucketRowsByPc(targetRows);
