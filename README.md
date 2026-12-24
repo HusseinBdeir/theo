@@ -61,7 +61,7 @@ Select a session tab on desktop to reveal its sidebar row, even if you already h
 
 For a grouped session, open **⋯** and choose **Organize**. Choose **Remove from group** to ungroup it or **Move to Group** to pick a different group.
 
-Within each date or project, open tabs and running sessions appear together, newest activity first. Closed, idle sessions follow in the same order. Pins stay first. Linked sessions stay under their parent. New parent sessions start collapsed in the sidebar. Use the arrow beside the linked session count to show or hide the subsessions. A linked session can bring the family into Today, while the parent's own time sets its position in the list.
+Within each date or project, open tabs and running sessions appear together, newest activity first. Closed, idle sessions follow in the same order. Pins stay first. Linked sessions stay under their parent. New parent sessions start collapsed in the sidebar, even when the Hub starts them before you open THEO. An older session also starts collapsed when it gets its first worker. Opening a linked draft temporarily shows the family. Sending it preserves your choice. Use the arrow beside the linked session count to show or hide the subsessions. A linked session can bring the family into Today, while the parent's own time sets its position in the list.
 
 A fresh THEO window respects tabs you closed, even if another window later saves an older tab list. Reloading an existing window keeps its own tabs. Split Editor skips closed sessions when choosing the other pane. Select a session in the sidebar or use Reopen Closed Tab to bring it back.
 

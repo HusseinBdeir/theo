@@ -608,10 +608,7 @@
         lastRenderedSmartFoldCollapsed.delete(gKey);
       }
       if (pid) {
-        if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
-          S.prefs.collapsedParentSessions = {};
-        }
-        S.prefs.collapsedParentSessions[pid] = false;
+        draftRevealParent = pid;
       }
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
       if (S.prefs.activeTab !== 'chat') S.switchTab('chat');
@@ -4639,20 +4636,36 @@
     return true;
   }
 
-  // A parent started by another window or the Hub has no local draft.
-  // Use creation time, never last activity, so an older family stays as it was.
-  if (!(Number.isFinite(S.prefs.foldNewParentsSince) && S.prefs.foldNewParentsSince > 0)) {
-    S.prefs.foldNewParentsSince = Date.now();
+  // Use the original folded-parent rollout, not the time this browser first
+  // loaded it. A Hub session can already be running when the window opens.
+  const parentFoldRollout = Date.parse('2026-12-23T11:29:47Z');
+  if (S.prefs.foldNewParentsSince !== parentFoldRollout) {
+    S.prefs.foldNewParentsSince = parentFoldRollout;
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
   }
+  let draftRevealParent = '';
 
-  function isParentSubSessionsCollapsed(parentId, row) {
+  function recentFamilyRow(row) {
+    const created = toActivityMs(row?.createdAt);
+    if (created) return created >= parentFoldRollout;
+    // A launch can stream before the transcript supplies creation time.
+    // Only use launch evidence on stand-ins, never an idle row's activity.
+    if (row?.directStreaming) {
+      return toActivityMs(row.parentUpdatedAt || row.runStartedAt || row.at) >= parentFoldRollout;
+    }
+    return toActivityMs(row?.linkedLaunchAt) >= parentFoldRollout;
+  }
+
+  function isParentSubSessionsCollapsed(parentId, row, olderFamilies) {
     const pid = String(parentId || '').trim();
     if (!pid) return false;
     const choice = S.prefs.collapsedParentSessions?.[pid];
     if (choice != null) return Boolean(choice);
     const parent = row || S.appState?.rows?.find(r => r?.id === pid);
-    return normalizeActivityEvidenceMs(parent?.createdAt) >= S.prefs.foldNewParentsSince;
+    if (recentFamilyRow(parent)) return true;
+    if (olderFamilies) return !olderFamilies.has(pid);
+    const kids = getLinkedChildrenForParent(pid);
+    return kids.length > 0 && kids.every(recentFamilyRow);
   }
 
   function setParentFold(pid, collapsed) {
@@ -4665,6 +4678,7 @@
   function toggleParentSubSessions(parentId, force = null) {
     const pid = String(parentId || '').trim();
     if (!pid) return false;
+    if (draftRevealParent === pid) draftRevealParent = '';
     const next = force === null ? !isParentSubSessionsCollapsed(pid) : Boolean(force);
     setParentFold(pid, next);
     S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
@@ -4777,6 +4791,14 @@
     const roots = [];
     const childrenByRoot = new Map();
     const missingParents = new Set();
+    // Smart Fold may hide all the older children. Classify the whole family
+    // before applying section visibility, in one pass over the snapshot.
+    const olderFamilies = new Set();
+    for (const child of rowById.values()) {
+      if (child.parentId && !child.archived && !recentFamilyRow(child)) {
+        olderFamilies.add(resolveRowCanonicalParentId(child, rowById));
+      }
+    }
 
     for (const r of list) {
       const pid = resolveRowCanonicalParentId(r, rowById);
@@ -4935,7 +4957,9 @@
       const reveal = opts.tabReveal;
       const showChild = reveal && !reveal.parentFolded && kids.some(k => k.id === reveal.id);
       if (showChild) reveal.parent = root.id;
-      const collapsed = kids.length > 0 && !opts.forceExpand && !showChild && isParentSubSessionsCollapsed(root.id, root);
+      const showDraft = hasLinkedDraftForRoot && draftRevealParent === root.id;
+      const collapsed = kids.length > 0 && !opts.forceExpand && !showChild && !showDraft &&
+        isParentSubSessionsCollapsed(root.id, root, olderFamilies);
       let subWorking = 0;
       let subInput = 0;
       let subUnread = 0;
@@ -6875,7 +6899,7 @@
       const pid = subToggleBtn.dataset.subToggle;
       const revealed = tabReveal?.parent === pid && !tabReveal.parentFolded && subToggleBtn.closest('#ide-sidebar-tree');
       if (revealed) tabReveal.parentFolded = true;
-      toggleParentSubSessions(pid, revealed ? true : null);
+      toggleParentSubSessions(pid, subToggleBtn.getAttribute('aria-expanded') === 'true');
       return true;
     }
     if (e.target.closest('#link-parent-close') || e.target === S.$('link-parent-modal')) {
@@ -6964,10 +6988,7 @@
         S.prefs.collapsedSessionGroups[gKey] = false;
         smartFoldOverrides.delete(gKey);
         lastRenderedSmartFoldCollapsed.delete(gKey);
-        if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
-          S.prefs.collapsedParentSessions = {};
-        }
-        S.prefs.collapsedParentSessions[rootId] = false;
+        draftRevealParent = rootId;
         S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
         S.flushComposerDraftSave?.();
         S.renderChatView?.(true);
@@ -10916,12 +10937,7 @@
       smartFoldOverrides.delete(gKey);
       lastRenderedSmartFoldCollapsed.delete(gKey);
     }
-    if (nextParentId) {
-      if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
-        S.prefs.collapsedParentSessions = {};
-      }
-      S.prefs.collapsedParentSessions[nextParentId] = false;
-    }
+    draftRevealParent = nextParentId;
     if (opts.repoPrefix !== undefined) {
       S.prefs.composerRepoPrefix = opts.repoPrefix;
       S.syncSavedNewDraftRepoPrefix?.();
@@ -11291,10 +11307,6 @@
         existingRealRow.parentId = boundParentId;
         existingRealRow.parentUpdatedAt = parentUpd;
       }
-      if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
-        S.prefs.collapsedParentSessions = {};
-      }
-      if (!realClosed && !draftTabClosedHere) S.prefs.collapsedParentSessions[boundParentId] = false;
       S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
     } else if (draftId && draftId !== cleanReal && !pendingRowOverrides.get(cleanReal)?.parentId) {
       // Start a new root folded before its first worker arrives. A late receipt

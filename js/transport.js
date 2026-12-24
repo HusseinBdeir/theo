@@ -4094,6 +4094,8 @@
           group: (pendingSays('group') ? pending.group : known?.group) || '',
           parentId: placement?.parentId || '',
           parentUpdatedAt: Number(placement?.parentUpdatedAt || 0),
+          ...(known?.createdAt ? { createdAt: known.createdAt } : {}),
+          ...(placement && placement === launchParent ? { linkedLaunchAt: launchParent.parentUpdatedAt } : {}),
           ...(keptPin || {}),
           ...(known?.open ? { open: true } : {}),
           deviceId: delta.deviceId || known?.deviceId || '',

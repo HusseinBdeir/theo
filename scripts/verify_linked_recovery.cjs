@@ -4,7 +4,7 @@ const path = require('path');
 const { openGateBrowserSession, openIsolatedPageTarget } = require('./_gate_browser.cjs');
 const { buildWorkbenchFixture, startStaticServer } = require('./verify_experience.cjs');
 
-function exercise(mobile) {
+async function exercise(mobile) {
   const api = window.__theoTestWs;
   const prefs = api.getModelRecommenderApi().getPrefs();
   Object.assign(prefs, { activeTab: mobile ? 'sessions' : 'chat', sidebarFilter: 'all', sessFilter: 'all',
@@ -25,6 +25,39 @@ function exercise(mobile) {
   const check = (ok, why) => {
     if (!ok) throw new Error(why + ' ' + JSON.stringify({ mobile, count: count(), heading: heading()?.outerHTML, tab: prefs.activeTab }));
   };
+  // A fresh browser can first see a Hub-created family several minutes after launch.
+  const hub = { ...root, id: 'hub-family', title: 'Hub Error Resolution', createdAt: Date.now() - 300000 };
+  const first = { ...waves[0], parentId: hub.id, createdAt: Date.now() - 120000 };
+  const second = { ...waves[1], parentId: hub.id, createdAt: Date.now() };
+  const button = () => document.querySelector((mobile ? '#view-sessions ' : '#ide-sidebar-tree ') +
+    '[data-sub-toggle="hub-family"]');
+  const live = { ...first, createdAt: undefined, directStreaming: true, parentUpdatedAt: Date.now() };
+  draw([{ ...hub, createdAt: undefined, directStreaming: true }, live]);
+  check(count() === 0, 'before first transcript scan');
+  draw([{ ...hub, createdAt: new Date().toISOString() }, { ...first, createdAt: undefined }]);
+  check(count() === 0, 'ISO creation time');
+  draw([hub, first]);
+  check(count() === 0 && button()?.getAttribute('aria-expanded') === 'false', 'initial Hub fold');
+  draw([hub, first, second]);
+  check(count() === 0 && button()?.textContent.includes('2'), 'count grows without opening');
+  button().click();
+  draw([second, hub, first]);
+  check(count() === 2 && button()?.getAttribute('aria-expanded') === 'true', 'manual expansion survives updates');
+  delete prefs.collapsedParentSessions[hub.id];
+  const old = { ...hub, createdAt: 1000000000000 };
+  draw([old, { ...live, directStreaming: false, linkedLaunchAt: Date.now() }]);
+  check(count() === 0, 'worker streaming before its first listing');
+  prefs.smartFoldGroups = true;
+  draw([old, { ...first, createdAt: old.createdAt, open: false }, { ...second, status: 'working' }]);
+  check(count() === 1 && button()?.getAttribute('aria-expanded') === 'true', 'hidden older worker preserves layout');
+  prefs.smartFoldGroups = false;
+  draw([old, first]);
+  check(count() === 0, 'first new worker on an older session');
+  button().click();
+  check(count() === 1, 'first click expands new family');
+  delete prefs.collapsedParentSessions[hub.id];
+  draw([old, { ...first, createdAt: old.createdAt }, second]);
+  check(count() === 2, 'older family keeps existing layout');
   draw(waves);
   check(count() === 37 && heading()?.textContent.includes('Linked sessions'), 'cold snapshot');
   draw([root, ...waves]);
@@ -55,6 +88,46 @@ function exercise(mobile) {
   check(!heading() && count() === 0, 'archive');
   draw(waves.map(r => ({ ...r, parentId: '' })));
   check(!heading() && count() === 0, 'remove all links');
+  const startLinked = id => {
+    const action = document.createElement('button');
+    action.dataset.sessAct = 'new-linked';
+    action.dataset.id = id;
+    document.body.appendChild(action);
+    action.click();
+    action.remove();
+  };
+  prefs.collapsedParentSessions[hub.id] = true;
+  draw([hub, first]);
+  startLinked(hub.id);
+  if (mobile) {
+    prefs.activeTab = 'sessions';
+    api.renderAll();
+  }
+  check(count() === 2 && prefs.collapsedParentSessions[hub.id] === true, 'draft only reveals temporarily');
+  button().click();
+  check(count() === 0 && prefs.collapsedParentSessions[hub.id] === true, 'can fold during draft');
+
+  // The headless command quarantine supplies the receipt, never a real Hub.
+  const standalone = { ...old, provider: 'claude', deviceId: 'pc-fold', id: 'fold-plan' };
+  const real = 'f1070001-0000-4000-8000-00000000000f';
+  draw([standalone]);
+  startLinked(standalone.id);
+  let draft;
+  window.__THEO_TEST_QUARANTINE_RES = cmd => {
+    if (cmd.type !== 'send') return { ok: true, mode: 'quarantined' };
+    draft = cmd.draftThreadId;
+    return { ok: true, mode: 'edge_ws', out: { ok: true, id: real, threadId: real, draftId: draft, streaming: true } };
+  };
+  const input = document.getElementById('composer-input');
+  input.value = 'Synthetic fold check';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  document.getElementById('composer-send-btn').click();
+  for (let i = 0; i < 60 && prefs.selectedThreadId !== real; i++) await new Promise(r => setTimeout(r, 50));
+  check(draft && prefs.selectedThreadId === real, 'linked send bound ' + prefs.selectedThreadId + ' ' + draft);
+  check(prefs.collapsedParentSessions[standalone.id] === true, 'first send stays collapsed');
+  prefs.collapsedParentSessions[standalone.id] = false;
+  window.__theoComposerDrafts.bindDraftToReal(draft, real);
+  check(prefs.collapsedParentSessions[standalone.id] === false, 'late receipt preserves manual expansion');
   return true;
 }
 
@@ -77,7 +150,7 @@ async function main() {
         await new Promise(resolve => setTimeout(resolve, 150));
         if ((await send('Runtime.evaluate', { expression: '!!window.__theoTestWs?.renderAll' })).result.value) break;
       }
-      const res = await send('Runtime.evaluate', { expression: '(' + exercise + ')(' + mobile + ')', returnByValue: true });
+      const res = await send('Runtime.evaluate', { expression: '(' + exercise + ')(' + mobile + ')', awaitPromise: true, returnByValue: true });
       if (!res.result.value) throw new Error(res.exceptionDetails?.exception?.description || JSON.stringify(res));
       console.log('PASS', url, mobile ? 'mobile' : 'desktop', '37 linked rows, recovery, collapse, unlink, archive');
       await page.close();
