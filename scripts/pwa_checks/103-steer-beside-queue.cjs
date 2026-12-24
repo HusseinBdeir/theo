@@ -218,12 +218,19 @@ module.exports = {
       await type103('Second queued');
       await evalJs(`(() => { document.getElementById('composer-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return true; })()`);
       await waitCond103(`(document.querySelector('#composer-queued-strip:not([hidden]) .composer-queued-text')?.textContent || '') === 'Second queued'`, 'second message queued');
+      // A PC that refuses the Steer still holds the message: the app shows that copy from its next sync on.
+      const held103 = srv.mockStatePayload.rows.find((r) => r.id === 'st103-claude');
+      assert.ok(held103, '#103 the running session is in the PC\'s list');
+      held103.queuedFollowUp = { prompt: 'Second queued', provider: 'claude', paused: false, updatedAt: Date.now() };
       await reply103({ fail: 'Simulated strip steer failure' });
       await clearCmds103();
       await evalJs(`(() => { document.querySelector('#composer-queued-strip [data-queued-act="steer"]').click(); return true; })()`);
       await waitCond103(`(window.__st103Cmds || []).length >= 1`, 'failed strip steer dispatched');
       await waitCond103(`(document.querySelector('#composer-queued-strip:not([hidden]) .composer-queued-text')?.textContent || '') === 'Second queued'`, 'strip back after a failed steer');
       assert.strictEqual(await evalJs(userBubbleHas103('Second queued')), false, '#103 a failed strip steer leaves no bubble');
+      await sleep103(250);
+      assert.strictEqual(await evalJs(`(document.querySelector('#composer-queued-strip:not([hidden]) .composer-queued-text')?.textContent || '')`), 'Second queued', '#103 and the strip stays');
+      delete held103.queuedFollowUp;
       // 5c. The PC had already sent it as the next turn: nothing more, no bubble, the strip goes
       await reply103(null);
       await type103('Third queued');

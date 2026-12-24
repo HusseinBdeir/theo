@@ -2890,6 +2890,10 @@ async function runExperienceGate(opts = {}) {
     const { sessionId } = pageTarget;
     await cdp.send('Page.enable', {}, sessionId);
     await cdp.send('Runtime.enable', {}, sessionId);
+    // The list groups sessions by day, and the fixture's are up to 40 minutes old: in the first minutes of a day some fell
+    // into Yesterday, which adds a heading and moves rows. The page gets a time zone where it is noon now.
+    const noonOffset = 12 - new Date().getUTCHours();
+    await cdp.send('Emulation.setTimezoneOverride', { timezoneId: `Etc/GMT${noonOffset ? `${noonOffset > 0 ? '-' : '+'}${Math.abs(noonOffset)}` : ''}` }, sessionId);
     await cdp.send(
       'Page.addScriptToEvaluateOnNewDocument',
       { source: 'window.__THEO_HEADLESS_TEST = true;' },
