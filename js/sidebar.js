@@ -4975,7 +4975,7 @@
         missingParent: missingParents.has(root.id),
         subCount: sortedKids.length,
         subCollapsed: collapsed,
-        subDraft: collapsed && sortedKids.some(k => hasSessionDraft(k.id)),
+        subDraft: collapsed && (hasLinkedDraftForRoot || sortedKids.some(k => hasSessionDraft(k.id))),
         forceVisible: Boolean(opts.keepVisible && opts.forceExpand),
         subWorking,
         subInput,

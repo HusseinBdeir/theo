@@ -20964,7 +20964,7 @@
         // A linked draft reveals its parent temporarily. Sending the first
         // worker starts a folded family unless the owner already chose.
         if (targetParentId && S.prefs.collapsedParentSessions?.[targetParentId] == null &&
-            !S.appState?.rows?.some(r => r?.parentId === targetParentId && !r.archived && r.id !== draftId)) {
+            !S.getLinkedChildrenForParent(targetParentId).some(r => r.id !== draftId)) {
           if (!S.prefs.collapsedParentSessions || typeof S.prefs.collapsedParentSessions !== 'object') {
             S.prefs.collapsedParentSessions = {};
           }

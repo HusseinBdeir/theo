@@ -107,6 +107,8 @@ async function exercise(mobile) {
   button().click();
   check(count() === 0 && prefs.collapsedParentSessions[hub.id] === true, 'can fold during draft');
 
+  if (!mobile) check(button()?.querySelector('.ide-draft-mark'), 'folded draft remains discoverable');
+
   // The headless command quarantine supplies the receipt, never a real Hub.
   const standalone = { ...old, provider: 'claude', deviceId: 'pc-fold', id: 'fold-plan' };
   const real = 'f1070001-0000-4000-8000-00000000000f';
