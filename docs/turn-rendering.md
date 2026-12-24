@@ -44,4 +44,6 @@ Deploy through `node scripts/deploy_cf.mjs` from a clean release branch. The sta
 
 A regular click, tap or Enter on a THEO chat URL in a message uses the session list's navigation within the current window. Keep the link address available for copying and explicit new-tab actions. Accept the current origin or the official THEO origin, a single session UUID and an optional supported provider. Other sites and unrelated routes retain ordinary web-link behavior. Native conversation links still open through the session chip.
 
+In replies, link the session title with `[Session title](conversation://full-session-uuid)`. THEO also turns known full UUIDs into clickable titles in chat. For older replies and new ones that abbreviate IDs, an eight-character prefix after "session", "sessions" or @ works when it identifies a single session in the loaded list. This includes inline code and lists such as `Codex sessions 01a28693 and 01a28a87`. Unknown or ambiguous prefixes stay as written. These substitutions are for display only.
+
 Run `node --test test/session-navigation.test.cjs` to check rendering and navigation.

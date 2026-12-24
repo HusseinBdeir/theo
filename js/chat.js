@@ -9151,15 +9151,39 @@
   // Only an entire inline code span or a standalone ID can become a mention.
   function linkSessionReferences(src, pushChip) {
     const rows = S.appState?.rows;
-    if (!rows?.length || !/[a-f0-9]{8}-[a-f0-9]{4}-/i.test(src)) return src;
+    if (!rows?.length || !/[a-f0-9]{8}/i.test(src)) return src;
+    // Eight hex digits can also be a commit. Require a session cue or
+    // a continuation of the same list, and never guess between matches.
+    let listEnd = -1;
+    let byPrefix;
     return src.replace(
-      /\[[^[\]\n]*\]\([^\s)[]+\)|`([^`\n]+)`|(^|[\s("'“‘])@?([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})(?=$|[\s,;:!?)"'”’]|\.(?!\w))/gi,
-      (full, code, prefix, bare) => {
+      /\[[^[\]\n]*\]\([^\s)[]+\)|`([^`\n]+)`|(^|[\s("'“‘])(@?)([a-f0-9]{8}(?:-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})?)(?=$|[\s,;:!?)"'”’]|\.(?!\w))/gi,
+      (full, code, prefix, at, bare, offset) => {
         const id = (code || bare || '').toLowerCase();
-        if (id.length !== 36) return full;
-        const row = rows.find(r => r?.id === id);
+        let row;
+        if (/^[a-f0-9]{8}$/.test(id)) {
+          const start = offset + (prefix || '').length;
+          const cue = /\bsessions?(?:\s+ids?)?\s*[:#]?\s*[("\u201c\u2018']?$/i.test(src.slice(Math.max(0, start - 40), start));
+          const continued = listEnd >= 0 && start - listEnd < 24 &&
+            /^\s*(?:,\s*(?:and|or)?|and|or|&)\s*$/i.test(src.slice(listEnd, start));
+          if (!at && !cue && !continued) return full;
+          listEnd = offset + full.length;
+          if (!byPrefix) {
+            byPrefix = new Map();
+            for (const candidate of rows) {
+              if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(candidate?.id)) continue;
+              const key = candidate.id.slice(0, 8).toLowerCase();
+              byPrefix.set(key, byPrefix.has(key) ? null : candidate);
+            }
+          }
+          row = byPrefix.get(id);
+        } else if (id.length === 36) {
+          row = rows.find(r => r?.id === id);
+          if (row) listEnd = offset + full.length;
+        }
         if (!row) return full;
-        const title = String(row.title || '').replace(/\s+/g, ' ').trim().slice(0, 64) || 'Session';
+        const title = S.getCanonicalSessionTitle?.(row, 'Session') ||
+          String(row.title || '').replace(/\s+/g, ' ').trim().slice(0, 64) || 'Session';
         return (prefix || '') + pushChip(`@${title}`, `conversation://${row.id}`);
       }
     );
