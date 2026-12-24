@@ -1640,6 +1640,8 @@ async function main() {
       sessionId
     );
 
+    // When a fixture installs a different workspace in shared preferences, remove
+    // theo_window_closed_tabs_v1 before reload. Real reload checks keep it.
     const evalJs = async (expression) => {
       const res = await cdp.send(
         'Runtime.evaluate',
@@ -3499,6 +3501,7 @@ async function main() {
       prefs.edgeAccessKey = '9'.repeat(64);
       localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
       localStorage.setItem('theo_remote_cache_v3', JSON.stringify(cache));
+      sessionStorage.removeItem('theo_window_closed_tabs_v1');
       location.reload();
       return true;
     })()`);
@@ -3772,6 +3775,7 @@ async function main() {
       prefs.selectedThreadId = targetId;
       prefs.composerMode = 'reply';
       localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
+      sessionStorage.removeItem('theo_window_closed_tabs_v1');
       location.reload();
       return true;
     })()`);
@@ -10966,6 +10970,7 @@ async function main() {
             threads,
             updatedAt: Date.now()
           }));
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })(${JSON.stringify(JSON.stringify(srv.mockStatePayload))}, ${JSON.stringify(JSON.stringify(threads31))})`);
@@ -11250,6 +11255,7 @@ async function main() {
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })(${JSON.stringify(JSON.stringify(state32))}, ${JSON.stringify(JSON.stringify(threads32))})`);
@@ -11785,6 +11791,7 @@ async function main() {
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
           window.__p9OldPage = true;
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })(${JSON.stringify(JSON.stringify(p33Payload))}, ${JSON.stringify(JSON.stringify(threads33))}, ${JSON.stringify(baseUrl)})`);
@@ -12154,6 +12161,7 @@ async function main() {
           localStorage.setItem('theo_remote_notifications_v1', notifsJson);
           localStorage.removeItem('theo_remote_checked_notifs_v1');
           window.__p34OldPage = true;
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })(${JSON.stringify(JSON.stringify(p34Payload))}, ${JSON.stringify(JSON.stringify(threads34))}, ${JSON.stringify(JSON.stringify(staleNotifs34))}, ${JSON.stringify(baseUrl)})`);
@@ -12541,6 +12549,7 @@ async function main() {
             localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
             localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
             window.__p35OldPage = true;
+            sessionStorage.removeItem('theo_window_closed_tabs_v1');
             location.reload();
             return true;
           })(${JSON.stringify(JSON.stringify(p35Payload))}, ${JSON.stringify(baseUrl)})`);
@@ -13041,6 +13050,7 @@ async function main() {
           prefs.closedEditorTabIds = [];
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
           window.__p35v123EvictOld = true;
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })(${JSON.stringify(JSON.stringify(v123EvictPayload))}, ${JSON.stringify(v123IdleIds)})`);
@@ -13066,8 +13076,7 @@ async function main() {
         assert.strictEqual(v123EvictRes.firstIdleKept, true, 'v155.38.4: the oldest idle tab must stay open too; only the owner closes a tab');
         assert.strictEqual(v123EvictRes.livePill, 'Live', 'v123: kept Live tab continues showing Live pill');
 
-        // v155.38.4 boot storage guard (js/app.js, red-team round 2): past 200 saved tabs the leftmost go first, in
-        // order, and the selected tab stays even at the far left; with a selected id that is not open, the right-most 200 in strip order.
+        // Crossing the former 200-tab limit must preserve every slot, even with a stale selection.
         const v38LiveId = '0000aaaa-aaaa-bbbb-cccc-dddddddddddd';
         const v38Ids = Array.from({ length: 200 }, (_, idx) => `2222${String(idx + 1).padStart(4, '0')}-aaaa-bbbb-cccc-dddddddddddd`);
         const v38Payload = withHostReleaseMarks({
@@ -13101,6 +13110,7 @@ async function main() {
             localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
             sessionStorage.removeItem('theo_pinned_nav_v1');
             window.__p35v38Boot = true;
+            sessionStorage.removeItem('theo_window_closed_tabs_v1');
             location.reload();
             return true;
           })(${JSON.stringify(JSON.stringify(v38Payload))}, ${JSON.stringify(v38LiveId)}, ${JSON.stringify(v38Ids)}, ${JSON.stringify(selectedId)})`);
@@ -13113,24 +13123,12 @@ async function main() {
           return evalJs(`(() => { const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}'); return Array.isArray(p.openEditorTabs) ? p.openEditorTabs : []; })()`);
         };
         const v38SelTabs = await v38BootTabs(v38LiveId);
-        assert.strictEqual(v38SelTabs.length, 200, `v155.38.4: 201 saved tabs keep 200 at boot (got ${v38SelTabs.length})`);
-        assert.strictEqual(v38SelTabs[0], v38LiveId, 'v155.38.4: the selected tab stays at boot even as the leftmost of 201');
-        assert.strictEqual(v38SelTabs.includes(v38Ids[0]), false, 'v155.38.4: the leftmost unselected tab is the one dropped');
-        assert.strictEqual(
-          JSON.stringify(v38SelTabs),
-          JSON.stringify([v38LiveId, ...v38Ids.slice(1)]),
-          'v155.38.4: the boot guard keeps strip order'
-        );
-        // A fallback tab the app may open for the unknown selection is added at the end, so only the seeded ids are
-        // compared, and the leftmost slot shows the dropped tab is gone from where it stood.
+        const seededTabs = [v38LiveId, ...v38Ids];
+        assert.deepStrictEqual(v38SelTabs, seededTabs, 'All 201 tabs stay in order with the first selected');
         const v38NoSelRaw = await v38BootTabs('9999zzzz-aaaa-bbbb-cccc-dddddddddddd');
-        assert.strictEqual(v38NoSelRaw[0], v38Ids[0], `v155.38.4: with no open selected tab, the leftmost seeded tab is the one dropped (first ${v38NoSelRaw[0]})`);
-        const v38NoSelTabs = v38NoSelRaw.filter((id) => v38Ids.includes(id));
-        assert.strictEqual(
-          JSON.stringify(v38NoSelTabs),
-          JSON.stringify(v38Ids),
-          `v155.38.4: with a selected id that is not open, the boot guard keeps the right-most 200 in strip order (got ${v38NoSelTabs.length}, first ${v38NoSelTabs[0]})`
-        );
+        // An unknown selection can add a fallback after the seeded tabs.
+        assert.deepStrictEqual(v38NoSelRaw.slice(0, seededTabs.length), seededTabs,
+          'A stale selection cannot displace any of the 201 tabs');
 
         // Step B: restore v109Payload (where 0000aaaa has host r.open=true), close 0000aaaa in PWA, reload, and verify Live stays hidden
         srv.mockStatePayload = v109Payload;
@@ -13139,6 +13137,7 @@ async function main() {
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
           if (rawPrefsBefore) localStorage.setItem('theo_remote_prefs_v1', rawPrefsBefore);
           window.__p35v123CloseBootOld = true;
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })(${JSON.stringify(JSON.stringify(v109Payload))}, ${JSON.stringify(savedBeforeV123Prefs)})`);
@@ -14400,6 +14399,7 @@ async function main() {
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
           window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
           window.__p36OldPage = true;
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })(${JSON.stringify(JSON.stringify(p36Payload))}, ${JSON.stringify(JSON.stringify(threads36))}, ${JSON.stringify(baseUrl)})`);
@@ -15031,6 +15031,7 @@ async function main() {
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
           window.__THEO_ALLOW_PROBE_MOCK_FETCH = true;
           window.__p37Old = true;
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })(${JSON.stringify(JSON.stringify(p37Payload))}, ${JSON.stringify(JSON.stringify(threads37Tail))}, ${JSON.stringify(baseUrl)})`);
@@ -15520,6 +15521,7 @@ async function main() {
             sidebarFilter: 'all',
             collapsedSessionGroups: { 'grp-w38-a': false, ungrouped: false, archived: true }
           }));
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })()`);
@@ -15806,6 +15808,7 @@ async function main() {
             activeTab: 'chat',
             collapsedSessionGroups: { ungrouped: true }
           }));
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })()`);
@@ -16394,6 +16397,7 @@ async function main() {
             sidebarFilter: 'all',
             collapsedSessionGroups: { 'grp-u40-a': false, ungrouped: false, archived: true }
           }));
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })()`);
@@ -16648,6 +16652,7 @@ async function main() {
             activeTab: 'chat',
             collapsedSessionGroups: { ungrouped: true }
           }));
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })()`);
@@ -16872,6 +16877,7 @@ async function main() {
             sessStatus: 'all',
             collapsedSessionGroups: { 'grp-40-a': false, 'grp-40-b': false, 'grp-40-c': false, ungrouped: false, archived: true }
           }));
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })()`);
@@ -17082,6 +17088,7 @@ async function main() {
             groupOrder: [],
             groupOrderUpdatedAt: 0
           }));
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })()`);
@@ -17150,6 +17157,7 @@ async function main() {
             groupOrder: ['grp-40-a', 'grp-40-b', 'grp-40-c'],
             groupOrderUpdatedAt: 1000
           }));
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })()`);
@@ -17503,6 +17511,7 @@ async function main() {
               archived: true
             }
           }));
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })()`);
@@ -17906,6 +17915,7 @@ async function main() {
             smartFoldGroups: true,
             smartFoldGroupsUpdatedAt: 1000
           }));
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })()`);
@@ -18290,6 +18300,7 @@ async function main() {
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads, updatedAt: Date.now() }));
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
           window.__p44OldPage = true;
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })(${JSON.stringify(JSON.stringify(snap44))}, ${JSON.stringify(JSON.stringify(threads44))}, ${JSON.stringify(baseUrl)})`);
@@ -18585,6 +18596,7 @@ async function main() {
           localStorage.setItem('theo_remote_prefs_v1', JSON.stringify(prefs));
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
           window.__p45OldPage = true;
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })(${JSON.stringify(JSON.stringify(snap45A))}, ${JSON.stringify(baseUrl)})`);
@@ -21211,6 +21223,7 @@ async function main() {
             cloudUrl: ${JSON.stringify(baseUrl)} + '/mock-store-49',
             cloudKey: 'mock-cloud-key-49'
           }));
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })()`);
@@ -22887,6 +22900,7 @@ async function main() {
                 composerRouteExpanded: false
               }));
               window.__p53OldPage = true;
+              sessionStorage.removeItem('theo_window_closed_tabs_v1');
               location.reload();
               return true;
             })(${JSON.stringify(JSON.stringify(snap53))}, ${JSON.stringify(scenario)}, ${JSON.stringify(vp.theme)})`);
@@ -31182,6 +31196,7 @@ async function main() {
           localStorage.setItem('theo_remote_cache_v3', JSON.stringify({ state: snap, snapshot: snap, threads: {}, updatedAt: Date.now() }));
           try { sessionStorage.removeItem('theo_pinned_nav_v1'); } catch {}
           window.__p74OldPage = true;
+          sessionStorage.removeItem('theo_window_closed_tabs_v1');
           location.reload();
           return true;
         })(${JSON.stringify(JSON.stringify(payload74))}, ${JSON.stringify(baseUrl)})`);
