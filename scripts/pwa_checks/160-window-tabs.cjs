@@ -98,6 +98,9 @@ module.exports = {
         await freshWindow.read("document.getElementById('btn-split-editor').click()");
         assert.strictEqual(await freshWindow.read(prefs + '.splitRightThreadId'), '__new__', 'split skips closed B');
         await reopen(second);
+        // Wait for the initiating window to finish opening B before starting
+        // a fresh navigation that reads the shared preferences.
+        await second.wait(`${strip}.includes("${b}") && JSON.parse(localStorage.getItem('theo_remote_prefs_v1')).openEditorTabs.includes("${b}")`);
         const reopened = await page();
         await reopened.load(false);
         assert.deepStrictEqual(await reopened.read(strip), [a,b], 'fresh window honors deliberate reopen');
