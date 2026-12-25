@@ -82,7 +82,7 @@ module.exports = {
       approvals: [],
       rows
     };
-    const openTabs = [1, 9].map(id);
+    const openTabs = [1, 9, 16, 17].map(id);
     const cardSel = (n) => `#sessions-full-list .session-card[data-session-id="${id(n)}"]`;
 
     try {
@@ -238,7 +238,7 @@ module.exports = {
       await cdp.send('Page.navigate', { url: `${baseUrl}/manifest.json` }, sessionId);
       await sleep(100);
       const prefs = {
-        activeTab:'chat', composerMode:'reply', selectedThreadId:id(1), openEditorTabs:[1,11,14,15].map(id),
+        activeTab:'chat', composerMode:'reply', selectedThreadId:id(1), openEditorTabs:[1,11,14,15,16,17,18].map(id),
         collapsedSessionGroups:{'recent:week':true,grp133:true}, collapsedParentSessions:{[id(13)]:true},
         smartFoldGroups:false, sidebarFilter:'all', sidebarCollapsed:false
       };

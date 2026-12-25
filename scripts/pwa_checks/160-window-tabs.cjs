@@ -210,6 +210,7 @@ module.exports = {
 
       const large = await page();
       await seed(large, ids, true);
+      await large.wait(`!!document.querySelector('#ide-sidebar-tree [data-ide-open-session="${ids.at(-1)}"]')`);
       assert.deepStrictEqual(await large.read(prefs + '.openEditorTabs'), ids, 'no startup truncation');
       await seed(await page(), [a], true);
       await large.load(true);

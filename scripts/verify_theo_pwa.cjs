@@ -17228,7 +17228,7 @@ async function main() {
       }
     }
 
-    // ---- Adversarial #42: Smart Fold sidebar mode (open-tab-only chats, empty-group hide, auto-expand open groups, Hide Desktop co-visibility, manual header peek, hover-freeze rowPatch, immediate close-tab, zero-open empty state + no tab fabrication, flat/search/archived bypass, Cmd+K, mobile 390/320px dark/light, v126+ SW & reload) ----
+    // ---- Adversarial #42: Smart Fold sidebar mode (open-tab-only chats, empty-group hide, auto-expand open groups, Hide Desktop co-visibility, manual header peek, host-only rowPatch while hovered, immediate close-tab, zero-open empty state + no tab fabrication, flat/search/archived bypass, Cmd+K, mobile 390/320px dark/light, v126+ SW & reload) ----
     {
       const swSrc42 = fs.readFileSync(path.join(REPO_ROOT, 'sw.js'), 'utf8');
       const swVerMatch42 = swSrc42.match(/const CACHE_NAME = 'theo-remote-v(\d+(?:\.\d+)*)'/);
@@ -17971,7 +17971,7 @@ async function main() {
           return true;
         })()`);
 
-        console.log('[PASS] Adversarial #42: Smart Fold sidebar mode (open-tab-only, empty-group hide, auto-expand open groups, Hide Desktop co-visibility, header toggle, hover-freeze, explicit close-tab, zero-open empty state + no tab fabrication, flat/search/archived bypass, Cmd+K, mobile 390/320px dark/light, Cloud Relay LWW, v126 continuity) verified');
+        console.log('[PASS] Adversarial #42: Smart Fold sidebar mode (open-tab-only, empty-group hide, auto-expand open groups, Hide Desktop co-visibility, header toggle, host-only update during hover, explicit close-tab, zero-open empty state + no tab fabrication, flat/search/archived bypass, Cmd+K, mobile 390/320px dark/light, Cloud Relay LWW, v126 continuity) verified');
       } finally {
         try { await evalJs('window.__theoTestWs?.disconnectAll?.()'); } catch {}
         for (const s of wsSockets42) { try { s.destroy(); } catch {} }
@@ -24090,7 +24090,7 @@ async function main() {
     }
 
     // Adversarial #57: v149 Drafts out of sight. A collapsed group header counts the unsent drafts it hides (the open
-    // chat's own draft does not count, so typing a prompt never flashes it), Smart Fold keeps a drafted chat in view
+    // chat's own draft does not count, so typing a prompt never flashes it), Smart Fold requires a local tab
     // after its tab is closed, and the SESSIONS header Drafts pill (phone: Drafts · N) lists just the drafted chats,
     // whatever the fold, and turns itself off with the last draft.
     {
@@ -24504,7 +24504,7 @@ async function main() {
             activeTab: 'chat',
             composerMode: 'reply',
             selectedThreadId: 'p57-c',
-            openEditorTabs: ['p57-c'],
+            openEditorTabs: ['p57-c', 'p57-b'],
             collapsedSessionGroups: { g57: true },
             smartFoldGroups: false,
             sidebarFilter: 'drafts',
@@ -24683,7 +24683,7 @@ async function main() {
           { button: true, draftedSkipped: true, fillerTaken: true, openSkipped: true, sameAsCounted: true, draftKept: true },
           `#57 Archive closed skips drafted chats and archives what it counted: ${JSON.stringify(arch57)}`
         );
-        console.log('[PASS] Adversarial #57: v149 Drafts out of sight (folded group count without the open chat, Smart Fold keeps drafted chats, SESSIONS Drafts pill and filter that ends with the last draft, phone Drafts · N, Active gives way)');
+        console.log('[PASS] Adversarial #57: v149 Drafts out of sight (folded group count without the open chat, Smart Fold hides closed drafts, SESSIONS Drafts pill and filter that ends with the last draft, phone Drafts · N, Active gives way)');
       } finally {
         srv.mockStatePayload = null;
         srv.mockThreadHandler = null;
@@ -37813,6 +37813,13 @@ async function main() {
           assert.strictEqual(await tabX90(5), 'ok', '#90 tab 5 has its x');
           await settle90();
           assert.deepStrictEqual(await presence90(), [false, true, false], '#90 local close clears grey dot while peer remains');
+          await evalJs("document.getElementById('ide-smart-fold-btn').click()");
+          await settle90();
+          assert.equal(await evalJs(`!!document.querySelector('#ide-sidebar-tree [data-ide-open-session="${id90(5)}"]')`), false,
+            '#90 Smart Fold hides a peer-only tab');
+          await evalJs("document.getElementById('ide-smart-fold-btn').click()");
+          await settle90();
+          assert.deepStrictEqual(await presence90(), [false, true, false], '#90 peer tab returns with Smart Fold off');
         } finally {
           await peer90(false);
         }

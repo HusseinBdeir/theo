@@ -50,6 +50,12 @@ async function exercise(mobile) {
     ? '#sessions-full-list .session-card[data-session-id]' : '#ide-sidebar-tree .ide-tree-row[data-ide-open-session]').length;
   for (const smartFold of [true, false]) {
     prefs.smartFoldGroups = smartFold;
+    prefs.openEditorTabs = [hub.id];
+    if (smartFold) {
+      draw([grouped, ...workers], groups);
+      check(visibleRows() === 1 && count() === 0, 'closed workers stay hidden');
+      prefs.openEditorTabs.push(first.id, second.id);
+    }
     prefs.collapsedParentSessions[hub.id] = true;
     draw([grouped, ...workers], groups);
     check(visibleRows() === 1 && button()?.textContent.includes('2'), 'no workers loose in Today');
@@ -63,6 +69,7 @@ async function exercise(mobile) {
   const old = { ...hub, createdAt: 1000000000000 };
   draw([old, { ...live, directStreaming: false, linkedLaunchAt: Date.now() }]);
   check(count() === 0, 'worker streaming before its first listing');
+  prefs.openEditorTabs = [hub.id, second.id];
   prefs.smartFoldGroups = true;
   draw([old, { ...first, createdAt: old.createdAt, open: false }, { ...second, status: 'working' }]);
   check(count() === 1 && button()?.getAttribute('aria-expanded') === 'true', 'hidden older worker preserves layout');

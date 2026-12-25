@@ -8852,7 +8852,8 @@
         S.prefs.sessStatus !== 'archived' &&
         filtered.some((r) => r && r.id === linkedDraftBase.parentId)
     );
-    const linkedDraftRow = linkedDraftParentVisible || linkedDraftAllowOrphan ? linkedDraftBase : null;
+    const linkedDraftRow = (linkedDraftParentVisible || linkedDraftAllowOrphan) &&
+      (!smartFoldActive || linkedDraftBase?.hasLocalTab) ? linkedDraftBase : null;
 
     if (S.isFocusInsideContainerInputs(container)) return;
     if (sessSelectMode && sessSelectedIds.size > 0) {

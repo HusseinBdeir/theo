@@ -361,7 +361,7 @@
     if (id && shownSessionForRead.id === String(id)) shownSessionForRead.keepUnread = Boolean(keep);
   }
 
-  // A waiting worker can be visible without a tab. Fold it on an explicit
+  // Remember the family fold for other views after an explicit
   // parent close, unless the user is keeping a child tab or a linked draft.
   function foldClosedParents(ids, rowsById) {
     if (!isSmartFoldEnabled()) return;
@@ -568,6 +568,7 @@
     return {
       id: '__new__',
       isLinkedDraft: true,
+      hasLocalTab: !isParked || Boolean(getParkedNewDraftProv()),
       title: linkedNewDraftTitle(),
       provider: prov,
       group: parentRow.group || '',
@@ -10352,7 +10353,9 @@
         S.prefs.sidebarFilter !== 'archived' &&
         filtered.some((r) => r && r.id === linkedDraftAny.parentId)
     );
-    const linkedDraftRow = linkedDraftParentVisible || linkedDraftAllowOrphan ? linkedDraftAny : null;
+    // Home shares the saved draft, but the strip has no separate New tab there.
+    const linkedDraftRow = (linkedDraftParentVisible || linkedDraftAllowOrphan) &&
+      (!smartFoldActive || linkedDraftAny?.hasLocalTab) ? linkedDraftAny : null;
     const showContentSearch = q.length >= 3;
     const contentHits = showContentSearch
       ? getFilteredTranscriptHits({

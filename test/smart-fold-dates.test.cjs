@@ -72,6 +72,11 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
         else await js("window.__theoTestWs.applyNotificationNav({clicked:true,threadId:ids[0],provider:'claude'})");
         await js('refuse()');
         await new Promise(r=>setTimeout(r,200));
+        if (home) {
+          assert.deepEqual(await js(`[!!document.querySelector('#ide-editor-tabs [data-editor-tab-id="__new__"]'),
+            !!document.querySelector('#ide-sidebar-tree [data-ide-open-session="__new__"]')]`),[false,false],
+            'Home preserves the draft without inventing a New tab or row');
+        }
         const result=await js(`(() => {
           const w=window.__theoTestWs, api=w.getModelRecommenderApi(), p=api.getPrefs();
           const selected=p.selectedThreadId, provider=p.newDraftTabProv;
