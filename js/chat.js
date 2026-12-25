@@ -2619,9 +2619,9 @@
     };
   }
 
-  // The live status line: the last line of a working turn, under its reply and its steps. Spinner, what it is doing
+  // The live status line: under the working reply, before its steps. Spinner, what it is doing
   // now, then time and counts on the right ("1m 57s · 34 steps · 5 commands"). Clicking it opens the full step log
-  // above it (or the thought, before any step). countsHtml comes from buildWorkCountsParts, so the line and the
+  // below it (or the thought, before any step). countsHtml comes from buildWorkCountsParts, so the line and the
   // finished turn's "Worked for" line count the same way.
   function renderLiveActivityBarHtml(liveAct, turnIdKey, isExpanded = false, countsHtml = '') {
     if (!liveAct) return '';
@@ -5838,7 +5838,7 @@
   }
 
   // Where a finished turn's history fold sits: above the answer ("Worked for 2m 22s · 16 steps", then the reply).
-  // A working turn keeps it under the text either way, with the live status line last.
+  // A working turn keeps it under the text either way, below the live status line.
   const TURN_ACTIVITY_ABOVE_ANSWER = true;
 
   // The fold's line for a turn with public updates and no steps.
@@ -6035,7 +6035,7 @@
       const desiredToolsHtml = `<details class="${work.cls}" data-dp-key="turn-tools" data-turn-activity="1" data-chat-detail-key="${S.esc(toolsKey)}" data-rendered-open="${work.open ? '1' : '0'}"${work.open ? ' open' : ''}><summary>${summaryLabelHtml}</summary>${keptProgressHtml}${stackHtml}</details>`;
       if (!toolsEl) {
         toolsEl = S.domPatch.elementFromHtml(desiredToolsHtml);
-        insertTurnWorkEl(turnEl, toolsEl, existingActRow);
+        insertTurnWorkEl(turnEl, toolsEl);
       } else {
         toolsEl = S.domPatch.setOuterHtml(toolsEl, desiredToolsHtml);
       }
@@ -6063,7 +6063,7 @@
       if (existingActRow) {
         S.domPatch.setOuterHtml(existingActRow, actHtml);
       } else {
-        insertTurnWorkEl(turnEl, S.domPatch.elementFromHtml(actHtml), null);
+        insertTurnWorkEl(turnEl, S.domPatch.elementFromHtml(actHtml), turnEl.querySelector(':scope > details.tools-details'));
       }
     } else if (existingActRow) {
       existingActRow.remove();
@@ -6071,8 +6071,8 @@
     return true;
   }
 
-  // The agent-work zone of a reply (steps, then the live status line) sits under the reply text, above a question
-  // card and the foot: what happens now is always the last line of the turn.
+  // Keep the same order as a full render even when the status line and first step arrive in different frames.
+  // Both precede questions and the footer.
   function insertTurnWorkEl(turnEl, el, beforeEl) {
     const anchor =
       beforeEl && beforeEl.parentNode === turnEl
@@ -6082,7 +6082,7 @@
     else turnEl.appendChild(el);
   }
 
-  // A working turn's step log is always rendered open: its own summary is hidden (the live status line under it
+  // A working turn's step log is always rendered open: its own summary is hidden (the live status line above it
   // stands in), and unless the reader asked for every step ("is-tail") only the latest three show. A finished turn
   // shows the "Worked for" summary and stays closed unless the reader opened it.
   function resolveTurnWorkLogState(isLive, savedOpenMap, toolsKey) {
@@ -8131,7 +8131,7 @@
 
         const isLiveStreamingTurn = Boolean(isLastTurn && m.isStreaming);
         const toolsKey = `${turnIdKey}:tools`;
-        // The turn is live while its session works: the live status line is its last line and the step log above it
+        // The turn is live while its session works: the step log below the live status line
         // shows the latest steps (resolveTurnWorkLogState).
         const isLiveWorkTurn = Boolean(isLastTurn && isTurnWorkLive);
         const liveAct = deriveClientLiveActivity(m, stepToolCalls, threadDetail, isLiveWorkTurn);
@@ -8196,7 +8196,7 @@
         }
 
         // The turn's one history fold: the public updates in order, then the steps. A finished turn has it above the
-        // answer, closed; a working turn keeps it under the text with the live status line last.
+        // answer, closed; a working turn keeps it under the text below the live status line.
         const activityAboveAnswer = TURN_ACTIVITY_ABOVE_ANSWER && !liveAct && !isLiveStreamingTurn;
         const progressListHtml = renderPublicProgressListHtml(progressSegments);
         const activityHtml =
@@ -8256,7 +8256,7 @@
             })
           : '';
 
-        // No "Live Stream" header: the live status line at the foot of the turn, the tab and the sidebar dot already say it.
+        // No "Live Stream" header: the live status line, the tab and the sidebar dot already say it.
         const liveFocusBanner = renderLiveFocusBannerHtml(
           isLiveStreamingTurn ? m.focusText : '',
           Boolean(isLiveStreamingTurn || (isLastTurn && isThreadActivelyWorking))
@@ -8317,8 +8317,8 @@
             ${artifactsHtml}
             ${subagentsHtml}
             ${stepToolCalls.length ? changeSetStripHtml : ''}
-            ${activityAboveAnswer ? '' : activityHtml}
             ${liveActivityHtml}
+            ${activityAboveAnswer ? '' : activityHtml}
             ${questionCardHtml}
             ${showTurnFoot ? `<div class="turn-foot turn-foot-assistant tabular" data-dp-key="turn-foot">${copyBtnHtml}${timeLabel ? `<span class="turn-foot-time"${assistantTsAttr}>${S.esc(timeLabel)}</span>` : ''}</div>` : ''}
           </div>
@@ -23595,11 +23595,11 @@
       e.stopPropagation();
       const turnBubble = liveTraceBtn.closest('.turn-bubble.assistant');
       if (turnBubble) {
-        // The live status line opens what sits above it: every step of the log (it shows the latest three at rest),
+        // The live status line opens every step below it (it shows the latest three at rest),
         // or, before the first step, the thought it is quoting.
         const thinkEl = turnBubble.querySelector(':scope > details.vs-thought-card');
         const toolsEl = turnBubble.querySelector(':scope > details.tools-details');
-        // Nothing above the line yet (the run's first frame, before any thought or step): nothing to open.
+        // Nothing to show yet (the run's first frame, before any thought or step): nothing to open.
         if (!thinkEl && !toolsEl) return true;
         const expand = !liveTraceBtn.classList.contains('is-expanded');
         const paneTid = getSplitPaneThreadId(paneSideForTarget(t)) || prefs.selectedThreadId;

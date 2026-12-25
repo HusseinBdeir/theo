@@ -26826,8 +26826,7 @@ summary,
 
 /* END UPGRADE PLAN PHASE 7 UNIT 2 */
 
-/* TURN FLOW (owner 2026-12-10: "worked for ... is supposed to be in the bottom not the top"): a reply reads top to
-   bottom (thought, reply text, steps) and its last line says what is happening now (live) or what it took (finished).
+/* The live status line heads both the preview and the full step list below the reply.
    The thought line, the live status line and the "Worked for" line are one family: icon, label, muted detail,
    chevron. js/chat.js: renderLiveActivityBarHtml, buildAssistantToolsSummaryHtml, resolveTurnWorkLogState. */
 #view-chat .turn-bubble.assistant > .vs-live-activity-row {
@@ -26955,7 +26954,14 @@ summary,
   transition: transform 120ms ease;
 }
 
-#view-chat .vs-live-activity-bar.is-expanded .vs-thought-chev,
+#view-chat .vs-live-activity-bar .vs-thought-chev {
+  transform: rotate(90deg);
+}
+
+#view-chat .vs-live-activity-bar.is-expanded .vs-thought-chev {
+  transform: rotate(-90deg);
+}
+
 #view-chat .tools-details[open] > summary .tools-summary-chevron {
   transform: rotate(90deg);
 }
@@ -27056,7 +27062,7 @@ summary,
   margin-top: 0;
 }
 
-/* Working turn: the log has no summary of its own (the live status line under it stands in) and shows the latest
+/* Working turn: the log has no summary of its own (the live status line above it stands in) and shows the latest
    three steps until the reader opens it in full from that line. */
 #view-chat .turn-bubble.assistant > .tools-details.is-live-work {
   margin: 8px 0 0;

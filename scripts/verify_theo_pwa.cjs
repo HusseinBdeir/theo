@@ -3810,7 +3810,7 @@ async function main() {
       const thoughtRichStrong = Boolean(document.querySelector('#chat-stream .vs-thought-step-text.md-rich strong'));
       const thoughtRichCode = Boolean(document.querySelector('#chat-stream .vs-thought-step-text.md-rich code'));
 
-      // Clicking the live status line opens every step of the log above it (it shows the latest three at rest) and
+      // Clicking the live status line opens every step of the log below it (it shows the latest three at rest) and
       // sets .is-expanded (turn flow, #94).
       const toolsCard = document.querySelector('#chat-stream details.tools-details');
       const tailBeforeClick = Boolean(toolsCard?.open && toolsCard.classList.contains('is-tail'));
@@ -38673,11 +38673,9 @@ async function main() {
     }
 
     // -------------------------------------------------------------------------
-    // Adversarial Check #94: turn flow (owner 2026-12-10, "worked for ... is supposed to be in the bottom not the
-    // top ... make me feel like there is an upgrade"). A reply reads top to bottom: thought, reply text, steps, and
-    // its last line says what is happening now or what it took.
+    // Adversarial Check #94: the live status line opens the step log beneath it.
     //   Working: no "Live Stream" header, no bare tool chip, no step rail, no caret; the step log sits under the text
-    //   with no summary of its own and shows the latest three steps; the live status line is the turn's last line
+    //   with no summary of its own and shows the latest three steps; the live status line heads the log
     //   ("Reading x · time · N steps · N commands"). It opens every step and closes back to three; a new step from
     //   the stream shows as the last row.
     //   Finished: "Worked for 55m 1s · 6 steps · ..." with a done mark sits above the reply text, closed; it opens
@@ -38805,6 +38803,8 @@ async function main() {
             lastRowText: (rows[rows.length - 1]?.textContent || '').replace(/\\s+/g, ' ').trim(),
             barText: (bar?.textContent || '').replace(/\\s+/g, ' ').trim(),
             barExpanded: Boolean(bar?.classList.contains('is-expanded')),
+            aboveSteps: Boolean(bar && det && r(bar).bottom <= r(det).top),
+            arrowY: bar ? new DOMMatrix(getComputedStyle(bar.querySelector('.vs-thought-chev')).transform).b : 0,
             barRight: Math.round(r(bar)?.right || 0),
             barLeft: Math.round(r(bar)?.left || 0),
             countsText: (t.querySelector('.vs-live-counts')?.innerText || '').replace(/\\s+/g, ' ').trim(),
@@ -38823,8 +38823,9 @@ async function main() {
         // Working turn.
         await load94(1, desk94);
         const live94 = await look94();
+        assert.ok(live94.aboveSteps && live94.arrowY > 0, '#94 live94 step order and arrow direction');
         assert.ok(live94.found, `#94 the working turn renders: ${JSON.stringify(live94)}`);
-        assert.deepStrictEqual(live94.kids, ['thought', 'text', 'steps', 'live'], `#94 a working turn reads thought, text, steps, live line (last): ${JSON.stringify(live94)}`);
+        assert.deepStrictEqual(live94.kids, ['thought', 'text', 'live', 'steps'], `#94 a working turn reads thought, text, live line, steps: ${JSON.stringify(live94)}`);
         assert.strictEqual(live94.hasLiveHead, false, '#94 no "Live Stream" header');
         assert.strictEqual(live94.toolChipShown, false, '#94 no bare tool chip above the live line');
         assert.strictEqual(live94.railDots, 0, '#94 no decorative step rail');
@@ -38838,10 +38839,10 @@ async function main() {
         assert.strictEqual(live94.stepsScrolls, false, '#94 the step log never scrolls inside the reply');
 
         await click94('#chat-stream .vs-live-activity-bar[data-toggle-live-trace]');
-        await new Promise((r) => setTimeout(r, 60));
+        await new Promise((r) => setTimeout(r, 180));
         const open94 = await look94();
+        assert.ok(open94.aboveSteps && open94.arrowY < 0, '#94 open94 step order and arrow direction');
         assert.ok(open94.barExpanded && !/\bis-tail\b/.test(open94.stepsCls) && open94.rowCount === 6 && open94.toolbarShown, `#94 the live line opens every step: ${JSON.stringify(open94)}`);
-        assert.strictEqual(open94.kids[open94.kids.length - 1], 'live', '#94 the live line stays last with every step open');
         // A step arriving from the stream keeps the full view and shows as the last row.
         const streamed94 = await evalJs(`(async () => {
           const steps = ${JSON.stringify(tools94(7))};
@@ -38853,13 +38854,14 @@ async function main() {
         })()`);
         assert.ok(streamed94);
         const grown94 = await look94();
+        assert.ok(grown94.aboveSteps && grown94.arrowY < 0, '#94 grown94 step order and arrow direction');
         assert.ok(grown94.rowCount === 7 && /outline\.js/.test(grown94.lastRowText) && grown94.barExpanded, `#94 a streamed step joins the open log as its last row: ${JSON.stringify(grown94)}`);
-        assert.strictEqual(grown94.kids[grown94.kids.length - 1], 'live', `#94 the live line stays last after a stream patch: ${JSON.stringify(grown94.kids)}`);
         // Only the total when the frame holds just the latest steps (their commands or files would undercount).
         assert.ok(/·\s*40 steps$/.test(grown94.barText), `#94 the live line counts every step the PC reports (toolStepCount), not the 12 a frame carries, and only that total: ${grown94.barText}`);
         await click94('#chat-stream .vs-live-activity-bar[data-toggle-live-trace]');
-        await new Promise((r) => setTimeout(r, 60));
+        await new Promise((r) => setTimeout(r, 180));
         const back94 = await look94();
+        assert.ok(back94.aboveSteps && back94.arrowY > 0, '#94 back94 step order and arrow direction');
         assert.ok(!back94.barExpanded && /\bis-tail\b/.test(back94.stepsCls) && back94.rowCount === 3 && /outline\.js/.test(back94.lastRowText), `#94 closing goes back to the latest three: ${JSON.stringify(back94)}`);
         // The reader's "latest three" sticks when a redraw opens the log again (its toggle records nothing): close the
         // log as an old page state would, let its toggle run, then two stream steps: the first morphs it open again
@@ -38911,7 +38913,7 @@ async function main() {
         assert.ok(/^Worked for 55m 1s · 6 steps · 1 command$/.test(done94.summaryText), `#94 Worked for line text: ${done94.summaryText}`);
         assert.ok(done94.summaryBottom <= done94.textTop, `#94 the Worked for line sits above the reply text (${done94.summaryBottom} <= ${done94.textTop})`);
         await click94('#chat-stream .turn-bubble.assistant details.tools-details > summary');
-        await new Promise((r) => setTimeout(r, 60));
+        await new Promise((r) => setTimeout(r, 180));
         const doneOpen94 = await look94();
         assert.ok(doneOpen94.stepsOpen && doneOpen94.rowCount === 6 && doneOpen94.summaryBottom <= doneOpen94.textTop, `#94 the Worked for line opens the steps under it: ${JSON.stringify(doneOpen94)}`);
 
@@ -38921,16 +38923,29 @@ async function main() {
         assert.deepStrictEqual(think94.kids, ['live'], `#94 thinking before any step is one line: ${JSON.stringify(think94)}`);
         assert.ok(/^Thinking… Weighing where the live line should sit\./.test(think94.barText), `#94 the line says Thinking with the thought's last line: ${think94.barText}`);
         await click94('#chat-stream .vs-live-activity-bar[data-toggle-live-trace]');
-        await new Promise((r) => setTimeout(r, 60));
+        await new Promise((r) => setTimeout(r, 180));
         const thinkOpen94 = await look94();
         assert.ok(thinkOpen94.thoughtShown && thinkOpen94.thoughtOpen && thinkOpen94.barExpanded, `#94 the line opens the thought: ${JSON.stringify(thinkOpen94)}`);
 
         // Phone.
         await load94(1, { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
         const phone94 = await look94();
+        assert.ok(phone94.arrowY > 0 && !phone94.barExpanded, '#94 collapsed phone arrow points down');
+        await click94('#chat-stream .vs-live-activity-bar[data-toggle-live-trace]');
+        await new Promise((r) => setTimeout(r, 180));
+        const phoneOpen94 = await look94();
+        assert.ok(phoneOpen94.aboveSteps && phoneOpen94.arrowY < 0 && phoneOpen94.rowCount === 6, '#94 phone expands below the up arrow');
         assert.ok(phone94.barLeft >= 11 && phone94.barRight <= phone94.vw - 11 && phone94.docOverflowX === 0, `#94 phone live line inside 12..378 px: ${JSON.stringify(phone94)}`);
         assert.strictEqual(phone94.countsText, '6 steps', `#94 phone live line shows time and step count only: ${phone94.countsText}`);
-        console.log('[PASS] Adversarial #94: turn flow (working: thought, text, latest three steps, live line last with time and counts, opens every step and back, stream patch keeps it last; finished: Worked for line with a done mark above the reply, closed, opens under it; thinking only: one line that opens the thought; phone line inside 12..378 px)');
+        // Make the chat scroll even with this short fixture, then check the actual on-screen order.
+        const scrolled94 = await evalJs(`(() => {
+          const stream = document.getElementById('chat-stream');
+          stream.style.maxHeight = '180px';
+          stream.scrollTop = 50;
+          return stream.scrollTop;
+        })()`);
+        assert.ok(scrolled94 > 0 && (await look94()).aboveSteps, '#94 scrolling keeps the steps below the live line');
+        console.log('[PASS] Adversarial #94: turn flow (working: thought, text, live line above latest three steps, down to expand and up to collapse, stream patch keeps steps below; finished: Worked for line with a done mark above the reply, closed, opens under it; thinking only: one line that opens the thought; phone line inside 12..378 px)');
       } finally {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId).catch(() => {});
         await evalJs(`(() => {

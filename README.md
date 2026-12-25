@@ -107,6 +107,8 @@ Checks #147 and #149 exercise the phone controls, rapid taps, switching drafts, 
 
 Send once. **Sending** appears directly under the message. On a live socket, THEO automatically checks the same prompt with the selected PC if the first receipt is late. This check never resends the prompt. If the PC has yet to confirm after three seconds, **Check status** looks up the same prompt. An offline copy remains on this device until it can be sent. **Received by PC** means the PC saved the prompt. **Queued** can include the reason for waiting. **Starting** means the PC is launching the turn.
 
+While a task runs, select **Running** or the current activity to see its steps below the status line. The down arrow opens the full list. The up arrow returns to the latest three steps on desktop or hides the list on a phone.
+
 After a confirmed start, **Working** shows elapsed time until activity appears. Tap the status to see available timing details. Cancel a waiting prompt or use Stop for a running turn. If delivery is uncertain, check the original session before sending again.
 
 A receipt can update the status line without rebuilding the chat history. If an answer arrives before start confirmation, Working stays off that answer. An older idle snapshot cannot end a newer wait. The browser records activity and the first response body separately, including on a full redraw after reconnect. Labelled progress counts as activity. An unlabelled live message can appear as the first text before the saved transcript identifies it as progress. Paint times describe a browser frame opportunity. A matching Hub receipt can also supply elapsed time from engine acceptance to text and from text to forwarding. Missing intervals stay unknown. Compare intervals within each clock.
