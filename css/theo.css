@@ -16697,6 +16697,30 @@ html.composer-kb-open:not(.composer-kb-extras) #view-chat .composer-routing-row 
   color: var(--text-heading);
 }
 
+.ide-search-shortcut {
+  flex: none;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--tint-1);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.ide-search-shortcut kbd {
+  font-size: var(--fs-xs);
+  font-family: var(--font-ui);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ide-search-shortcut:is(:hover, :focus-visible) {
+  color: var(--text-heading);
+  border-color: var(--border-strong);
+  background: var(--tint-2);
+}
+
 .ide-search-wrap.has-query .ide-search-clear {
   display: inline-flex;
 }
@@ -21123,6 +21147,7 @@ html[data-theme="dark"]:not([data-palette="velvet"]):not([data-palette="espresso
 }
 
 .ide-search-row > .ide-search-wrap {
+  container: session-search / inline-size;
   margin: 0;
   flex: 1 1 0;
   min-width: 0;
@@ -31017,6 +31042,12 @@ html.compact-session-rows .session-card .sess-title,
   background: transparent;
   border-color: transparent;
   font-size: var(--fs-xs);
+}
+
+@container session-search (width < 250px) {
+  .ide-compact-rows-label {
+    display: none;
+  }
 }
 
 .ide-search-wrap.has-query .ide-compact-rows-label {

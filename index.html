@@ -9,14 +9,14 @@
   <meta name="apple-mobile-web-app-title" content="THEO">
   <meta name="description" content="THEO workbench for Google Antigravity and Claude Code.">
   <title>THEO</title>
-  <link rel="manifest" href="manifest.json?v=155.173.4">
-  <link rel="icon" type="image/svg+xml" href="icon.svg?v=155.173.4">
-  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=155.173.4">
-  <link rel="apple-touch-icon" href="icon-180.png?v=155.173.4">
-  <link rel="stylesheet" href="css/theo.css?v=155.173.4">
-  <link rel="stylesheet" href="css/orchestration-panel.css?v=155.173.4">
-  <link rel="stylesheet" href="css/orchestration-controls.css?v=155.173.4">
-  <link rel="stylesheet" href="css/orchestration-fleet.css?v=155.173.4">
+  <link rel="manifest" href="manifest.json?v=155.173.6">
+  <link rel="icon" type="image/svg+xml" href="icon.svg?v=155.173.6">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=155.173.6">
+  <link rel="apple-touch-icon" href="icon-180.png?v=155.173.6">
+  <link rel="stylesheet" href="css/theo.css?v=155.173.6">
+  <link rel="stylesheet" href="css/orchestration-panel.css?v=155.173.6">
+  <link rel="stylesheet" href="css/orchestration-controls.css?v=155.173.6">
+  <link rel="stylesheet" href="css/orchestration-fleet.css?v=155.173.6">
   <script id="pre">
     (() => {
       try {
@@ -89,7 +89,7 @@
   <div id="pin-overlay" class="pin-overlay" hidden>
     <div class="pin-card">
       <div class="pin-brand">
-        <img src="icon.svg?v=155.173.4" alt="THEO" class="pin-logo">
+        <img src="icon.svg?v=155.173.6" alt="THEO" class="pin-logo">
         <div class="pin-title">THEO</div>
         <div class="brass-double-rule"></div>
       </div>
@@ -118,7 +118,7 @@
   <div id="auth-first-gate" class="pin-overlay auth-first-gate" role="dialog" aria-modal="true" aria-labelledby="auth-first-gate-title" hidden>
     <div class="pin-card auth-first-gate-card">
       <div class="pin-brand">
-        <img src="icon.svg?v=155.173.4" alt="THEO" class="pin-logo">
+        <img src="icon.svg?v=155.173.6" alt="THEO" class="pin-logo">
         <div class="pin-title" id="auth-first-gate-title">Verify THEO</div>
         <div class="brass-double-rule"></div>
       </div>
@@ -166,7 +166,7 @@
   <div class="app-shell" id="app-shell">
     <!-- Title bar of the installed desktop app; shown only when the window controls overlay is on -->
     <header class="wco-titlebar" id="wco-titlebar" aria-label="THEO window title bar">
-      <img src="icon.svg?v=155.173.4" alt="" class="wco-titlebar-icon">
+      <img src="icon.svg?v=155.173.6" alt="" class="wco-titlebar-icon">
       <div class="wco-titlebar-status" id="wco-titlebar-status">
         <button type="button" class="wco-status-pill is-running tabular" id="wco-status-running" data-wco-act="running" data-micro-tip="Running sessions" aria-label="Running sessions" hidden>
           <span class="ide-dot working" aria-hidden="true"></span>
@@ -189,7 +189,7 @@
       <div class="ide-explorer-sidebar" id="ide-explorer-sidebar">
         <div class="ide-sidebar-top">
           <button type="button" class="ide-brand-home-btn" id="btn-sidebar-brand" data-tab="chat" data-micro-tip="Workbench" aria-label="Open THEO Workbench">
-            <img src="icon.svg?v=155.173.4" alt="" class="ide-brand-icon">
+            <img src="icon.svg?v=155.173.6" alt="" class="ide-brand-icon">
             <span class="ide-sidebar-heading">THEO</span>
           </button>
           <div class="ide-sidebar-top-actions">
@@ -299,6 +299,7 @@
               <svg class="ide-search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.8 13.8"/></svg>
               <input type="search" id="ide-sidebar-search" placeholder="Search all sessions" autocomplete="off" aria-label="Filter sidebar sessions">
               <button type="button" class="ide-search-clear" id="ide-sidebar-search-clear" aria-label="Clear session search"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+              <button type="button" class="ide-search-shortcut" id="open-cmd-palette" data-micro-tip="Search and commands (⌘K)" aria-label="Open command palette (⌘K)" aria-haspopup="dialog" aria-controls="cmd-modal"><kbd>⌘K</kbd></button>
             </div>
           </div>
 
@@ -347,9 +348,6 @@
             <button type="button" class="icon-btn ide-foot-btn ide-status-icon" id="rail-fleet-btn" data-open-conn-modal="1" data-micro-tip="Fleet and pairing" aria-label="Fleet and Device Pairing">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="10" height="7.5" rx="1.4"/><path d="M5 14.5h5"/><rect x="13.5" y="7" width="4.2" height="8.5" rx="1"/></svg>
             </button>
-            <button type="button" class="icon-btn ide-foot-btn ide-status-icon" id="open-cmd-palette" data-micro-tip="Search and commands (⌘K)" aria-label="Open Command Palette">
-              <svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M12.5 12.5L16.5 16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-            </button>
             <button type="button" class="icon-btn ide-foot-btn ide-status-icon" id="rail-settings-btn" data-sidebar-nav="analytics" data-micro-tip="Settings, theme and usage" aria-label="Open Settings">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.4"/><path d="M10 2.8v2M10 15.2v2M2.8 10h2M15.2 10h2M4.9 4.9l1.4 1.4M13.7 13.7l1.4 1.4M4.9 15.1l1.4-1.4M13.7 6.3l1.4-1.4"/></svg>
             </button>
@@ -366,14 +364,14 @@
       <header class="mobile-topbar">
         <button type="button" class="phone-only phone-back" data-phone-back aria-label="Back">&#8249;</button>
         <div class="phone-only" id="phone-heading-wrap">
-          <img src="icon.svg?v=155.173.4" alt="" width="30" height="30">
+          <img src="icon.svg?v=155.173.6" alt="" width="30" height="30">
           <strong id="phone-heading">Sessions</strong>
           <button type="button" id="phone-jump" aria-haspopup="dialog" aria-label="Sessions, jump to group">
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           </button>
         </div>
         <div class="mobile-brand">
-          <img src="icon.svg?v=155.173.4" alt="THEO" class="mobile-badge">
+          <img src="icon.svg?v=155.173.6" alt="THEO" class="mobile-badge">
           <div class="mobile-brand-copy">
             <div class="mobile-title-row">
               <div class="mobile-wordmark-stack">
@@ -1335,7 +1333,7 @@
             </summary>
             <div class="pairing-grid" id="pairing-grid"></div>
           </details>
-          <p class="meta-timestamp tabular" id="settings-version">THEO <span dir="ltr" data-product-build="155.173.4">v3.48.3</span></p>
+          <p class="meta-timestamp tabular" id="settings-version">THEO <span dir="ltr" data-product-build="155.173.6">v3.48.4</span></p>
         </section>
       </main>
 
@@ -1672,20 +1670,20 @@
   <!-- Toast Stack -->
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="js/endpoints.js?v=155.173.4"></script>
-  <script src="js/models.js?v=155.173.4"></script>
-  <script src="js/dom-patch.js?v=155.173.4"></script>
-  <script src="js/highlight.js?v=155.173.4"></script>
-  <script src="js/transport.js?v=155.173.4"></script>
-  <script src="js/sidebar.js?v=155.173.4"></script>
-  <script src="js/inspector.js?v=155.173.4"></script>
-  <script src="js/outline.js?v=155.173.4"></script>
-  <script src="js/chat.js?v=155.173.4"></script>
-  <script src="js/views.js?v=155.173.4"></script>
-  <script src="js/orchestration-panel.js?v=155.173.4"></script>
-  <script src="js/orchestration-controls.js?v=155.173.4"></script>
-  <script src="js/orchestration-outcome.js?v=155.173.4"></script>
-  <script src="js/orchestration-fleet.js?v=155.173.4"></script>
-  <script src="js/app.js?v=155.173.4"></script>
+  <script src="js/endpoints.js?v=155.173.6"></script>
+  <script src="js/models.js?v=155.173.6"></script>
+  <script src="js/dom-patch.js?v=155.173.6"></script>
+  <script src="js/highlight.js?v=155.173.6"></script>
+  <script src="js/transport.js?v=155.173.6"></script>
+  <script src="js/sidebar.js?v=155.173.6"></script>
+  <script src="js/inspector.js?v=155.173.6"></script>
+  <script src="js/outline.js?v=155.173.6"></script>
+  <script src="js/chat.js?v=155.173.6"></script>
+  <script src="js/views.js?v=155.173.6"></script>
+  <script src="js/orchestration-panel.js?v=155.173.6"></script>
+  <script src="js/orchestration-controls.js?v=155.173.6"></script>
+  <script src="js/orchestration-outcome.js?v=155.173.6"></script>
+  <script src="js/orchestration-fleet.js?v=155.173.6"></script>
+  <script src="js/app.js?v=155.173.6"></script>
 </body>
 </html>

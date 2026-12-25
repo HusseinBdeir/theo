@@ -9864,7 +9864,7 @@ async function main() {
         const swHasV93 = swSrc.includes("'theo-remote-v${expectedVer}'");
         const actBarGone = document.querySelector('.ide-activity-bar') === null;
         const brandTxt = document.getElementById('btn-sidebar-brand')?.textContent?.trim() || '';
-        const footerIds = ['rail-vault-btn', 'rail-workspaces-btn', 'rail-fleet-btn', 'rail-push-btn', 'open-cmd-palette', 'btn-palette-picker'];
+        const footerIds = ['rail-vault-btn', 'rail-workspaces-btn', 'rail-fleet-btn', 'rail-push-btn', 'rail-settings-btn'];
         const footerVisibleCount = footerIds.filter((id) => {
           const el = document.getElementById(id);
           return el && !el.hidden && getComputedStyle(el).display !== 'none';
@@ -10072,7 +10072,7 @@ async function main() {
       assert.strictEqual(shellAndRename.swHasV93, true, 'Phase 4 sw.js must serve theo-remote-v93');
       assert.strictEqual(shellAndRename.actBarGone, true, '.ide-activity-bar must not exist in Phase 3');
       assert.strictEqual(shellAndRename.brandTxt, 'THEO', 'Sidebar brand button must read "THEO"');
-      assert.strictEqual(shellAndRename.footerVisibleCount, 6, 'Sidebar footer must display all 6 actions');
+      assert.strictEqual(shellAndRename.footerVisibleCount, 5, 'Sidebar footer must display all 5 actions');
       assert.strictEqual(shellAndRename.wsOpened && shellAndRename.toggledBackToChat, true, '#rail-workspaces-btn must toggle Workspaces <-> Workbench');
       assert.strictEqual(shellAndRename.inlineExpandVisibleOnWs, true, 'Collapsing sidebar on Workspaces must reveal inline expand button');
       assert.strictEqual(shellAndRename.connOpened && shellAndRename.connClosedAfterGoto && shellAndRename.analyticsOpened, true, '#rail-fleet-btn -> #conn-modal -> [data-goto-tab="analytics"] must close modal and switch view');
@@ -11390,6 +11390,7 @@ async function main() {
                 primaryColour: colourOf('var(--text-primary)'),
                 connHeight: Math.round(rect(document.getElementById('rail-conn-btn')).height),
                 quickSwitch: document.getElementById('btn-chat-quick-switch')?.dataset.microTip,
+                sidebarKey: document.querySelector('.ide-search-wrap #open-cmd-palette kbd')?.textContent,
                 sidebarSearch: document.getElementById('open-cmd-palette')?.dataset.microTip,
                 appleKeyboard: /Mac|iPhone|iPad|iPod/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '') || matchMedia('(pointer: coarse)').matches,
                 task
@@ -11638,6 +11639,7 @@ async function main() {
         assert.ok(p32.sessionsHeight >= 450, `Session list must keep at least half of a 900px window (got ${p32.sessionsHeight})`);
         const searchKey = p8.appleKeyboard ? '⌘K' : 'Ctrl+K';
         assert.strictEqual(p8.quickSwitch, `Search THEO (${searchKey})`, 'Collapsed search must name the platform shortcut');
+        assert.strictEqual(p8.sidebarKey, searchKey, 'Sidebar search box must contain the platform command shortcut');
         assert.strictEqual(p8.sidebarSearch, `Search and commands (${searchKey})`, 'Sidebar search must name the same shortcut');
 
         // (m) A sidebar section the viewer collapses is remembered, and forgotten again once reopened
@@ -11876,8 +11878,8 @@ async function main() {
         assert.strictEqual(r33.deskRestoredOnReversal, true, 'Clicking #ide-hide-desktop-chip again must restore Desktop sessions');
         assert.deepStrictEqual(
           r33.footLabels.map((f) => f.id),
-          ['rail-push-btn', 'rail-vault-btn', 'rail-workspaces-btn', 'rail-fleet-btn', 'open-cmd-palette', 'rail-settings-btn'],
-          'Status bar icons: Alerts, Vault, Repos, Fleet, Search, Settings (Theme moved to Settings and Ctrl+K)'
+          ['rail-push-btn', 'rail-vault-btn', 'rail-workspaces-btn', 'rail-fleet-btn', 'rail-settings-btn'],
+          'Status bar icons: Alerts, Vault, Repos, Fleet, Settings (Theme moved to Settings and Ctrl+K)'
         );
         assert.ok(r33.footLabels.every((f) => f.shown && f.label === '' && f.tip && f.title === null), `Status bar buttons must be icons with a hover card and no [title] (got ${JSON.stringify(r33.footLabels)})`);
         assert.ok(r33.footHeight > 0 && r33.footHeight <= 27, `Sidebar status bar must be 26 px tall (got ${r33.footHeight})`);
