@@ -2110,9 +2110,10 @@
       return timing(a.ms) + usual;
     }
 
+    const disruptionLabels = { reload: 'Unexpected reload', lost_state: 'Lost state', failed_action: 'Action failed' };
     function measurement(a) {
-      const kind = { reload: 'Unexpected reload', lost_state: 'Lost state', failed_action: 'Action failed' }[a.kind];
-      const lost = a.lostMs > 0 ? ' · ' + timing(a.lostMs) + ' lost' : '';
+      const kind = disruptionLabels[a.kind];
+      const lost = a.lostMs > 0 ? ' · ' + timing(a.lostMs) + (a.kind === 'slow' ? ' over the limit' : ' lost') : '';
       return `<div>${esc(a.label || a.id)} · ${esc(a.profile)} · ${kind || measuredTime(a) + lost}</div>`;
     }
 
@@ -2278,6 +2279,34 @@
       </div>`;
     }
 
+    // The Hub sends timing and disruption as separate findings for the same trial.
+    function issueRow(row) {
+      const findings = row.problems || [];
+      const first = findings[0];
+      const action = first && (first.label || first.id);
+      const byAction = new Map();
+      for (const f of findings) {
+        const name = f.label || f.id || action;
+        if (!byAction.has(name)) byAction.set(name, []);
+        byAction.get(name).push(f);
+      }
+      const lines = [];
+      for (const [name, group] of byAction) {
+        if (name !== action) lines.push('<strong>' + esc(name) + '</strong>');
+        for (const [kind, label] of Object.entries(disruptionLabels)) {
+          const matches = group.filter(f => f.kind === kind);
+          const profiles = new Set(matches.map(f => f.profile).filter(Boolean));
+          if (matches.length) lines.push(esc([label, ...profiles].join(' · ')));
+        }
+        const sample = group[0];
+        if (Number.isFinite(sample.ms)) lines.push(esc(sample.profile) + ' · ' + measuredTime(sample));
+      }
+      const delay = first?.lostMs > 0 ? timing(first.lostMs) + (first.kind === 'slow' ? ' over the limit' : ' slower') : '';
+      return `<button type="button" class="speed-row" data-speed="detail" data-app="${esc(row.app)}"
+        data-dp-key="issue-${esc(row.app)}"><strong>${esc([row.label, action, delay].filter(Boolean).join(' · '))}</strong>
+        <span>${lines.join('<br>') || 'View details'}</span><span aria-hidden="true">›</span></button>`;
+    }
+
     function summary(rows) {
       // Only count comparisons from the latest batch, even when older
       // problems still need the owner's attention.
@@ -2297,13 +2326,14 @@
       const stats = last ? ['Last check', counts, at].filter(Boolean).join(' · ') : '';
       const follow = retry ? `<p>${esc(retry.label)} retries ${date(retry.retryAt)}</p>` : '';
       if (problem) {
-        const p = problem.problems?.[0];
-        const title = blocked(problem) ? `${problem.label} needs attention` : p?.lostMs > 0 ?
-          `${problem.label} · ${p.label || p.id} ${timing(p.lostMs)} slower` : `${problem.label} slowed down`;
-        const evidence = !blocked(problem) && p?.lostMs > 0
-          ? `<div>${esc(p.profile)} · ${measuredTime(p)}</div>` : p ? measurement(p) : '';
+        const title = blocked(problem) ? `${problem.label} needs attention` : 'Open speed issues';
+        const affected = rows.filter(slow);
+        const evidence = affected.map(issueRow).join('');
+        const blockedFirst = blocked(problem);
+        const state = blockedAddition(problem) ? '' : investigationState(problem);
+        const scope = affected.some(r => r.investigation?.id !== problem.investigation?.id) ? problem.label + ' · ' : '';
         return { title, info: `<div data-dp-key="issues">${esc(blockerSummary(problem.blocker))}
-          ${evidence}${blockedAddition(problem) ? '' : '<p>' + esc(investigationState(problem)) + '</p>'}</div>`, problem, stats, follow };
+          ${blockedFirst ? '' : evidence}${state ? '<p>' + esc(scope + state) + '</p>' : ''}</div>`, problem, stats, follow, afterAction: blockedFirst ? evidence : '' };
       }
       if (audit.run) {
         const ready = audit.run.waiting && !audit.run.done && prepared(audit.run);
@@ -2354,7 +2384,7 @@
         ${setup ? batchText(audit.enablePreview) : !off && !run ? `<p class="speed-next">${s.paused ? 'Saved time ' + esc(s.time) + ' Beirut' : next(s, audit.counts)}</p>` : ''}
         ${draft?.time ? `<p>Unsaved time · ${esc(draft.time)} Beirut</p>` : ''}
         ${off && !v2() && !run ? '<p>Choose a daily time to schedule checks. You can also check once.</p>' : ''}
-        ${primary}
+        ${primary}${result.afterAction || ''}
         </section><section class="speed-links">
         ${!chooseTime ? btn('settings', setup ? 'Change time' : 'Settings') : ''}
         ${!run ? btn('manual', 'Check once') : ''}
@@ -2367,7 +2397,7 @@
     function appStatus(r, showInvestigation = true) {
       if (r.archived) return 'Archived';
       const p = r.problems?.[0];
-      const status = blocked(r) ? 'Needs attention' : slow(r) ? p?.lostMs ? `${p.label || p.id} slower` : 'Slowdown' :
+      const status = blocked(r) ? 'Needs attention' : slow(r) ? p?.lostMs ? `${p.label || p.id} ${p.kind === 'slow' ? 'over the limit' : 'slower'}` : 'Slowdown' :
         r.retryAt ? 'Retry planned' : gap(r) ? 'Incomplete' : audit.run?.current === r.app ? 'Checking' :
         baseline(r) ? 'Baseline recorded' : r.last?.result === 'healthy' ? 'Checked' : 'First check pending';
       return [r.mode === 'disabled' && 'Disabled', status, showInvestigation && investigationState(r)].filter(Boolean).join(' · ');

@@ -203,7 +203,16 @@ async function exercise(cdp, phone, automatic = false) {
       audit.apps[1].problems=[{label:'First open', profile:'phone', ms:3100, usualMs:900, lostMs:2200}]; pushAudit()`);
     assert.match(await js(`$q('[data-dp-key="issues"]').innerText`), /phone · 3\.1 s, usually 900 ms/);
     assert.equal(await js(`$q('#speed-body [data-ide-open-session]').innerText`), 'View investigation');
-    await js(`act('apps'); $q('[data-app="Planner"]').click()`);
+    await js(`audit.rev++; audit.apps[1].problems.push(
+      {kind:'reload',profile:'phone'}, {kind:'reload',profile:'desktop'}, {kind:'reload',profile:'phone'});
+      audit.apps[0].problems=[{label:'Update while open',kind:'failed_action',profile:'desktop'}]; pushAudit()`);
+    assert.match(await js(`$q('[data-dp-key="issue-Planner"]').innerText`), /Unexpected reload · phone · desktop(?! · phone)/);
+    assert.match(await js(`$q('[data-dp-key="issue-THEO"]').innerText`), /Action failed · desktop/);
+    await js(`audit.rev++; audit.apps[0].problems=[]; pushAudit()`);
+    assert.equal(await js(`$q('[data-dp-key="issue-THEO"]')`), null);
+    await js(`$q('[data-dp-key="issue-Planner"]').click()`);
+    assert.match(await js(`$q('#speed-body').innerText`), /Unexpected reload/);
+    await js(`act('back'); act('apps'); $q('[data-app="Planner"]').click()`);
     assert.match(await js(`$q('#speed-body').innerText`), /First open.*2\.2 s lost/);
     await js(`change('[data-mode="Planner"]','monthly')`);
     assert.match(await js(`$q('.speed-edit').innerText`), /Update deferred to 2027-01-15/);
@@ -346,6 +355,18 @@ async function exerciseAutomatic({ js, send, phone }) {
     audit.dueNow=['command','fitness'];pushAudit()`);
   assert.match(await body(), /1 passed · 1 slow · 1 incomplete[\s\S]*fitness retries/);
   assert.match(await body(), /View details/);
+  await js(`audit.rev++; window.savedRows=structuredClone(audit.apps);
+    for(const r of audit.apps) r.problems=[
+      {label:'Opening',profile:'phone',kind:'slow',ms:3400,usualMs:3100,lostMs:400},
+      {label:'Update while open',profile:'desktop',kind:'reload',ms:549,usualMs:29}];
+    audit.apps[0].investigation={id:'first',status:'sent',threadId:'one'};
+    audit.apps[8].problems=[]; audit.apps[8].last={result:'slow'}; pushAudit()`);
+  await layout();
+  assert.match(await body(), /theo · Investigation sent/);
+  assert.match(await js(`$q('[data-dp-key="issue-theo"]').innerText`),
+    /Opening · 400 ms over the limit[\s\S]*Update while open[\s\S]*Unexpected reload · desktop/);
+  assert.match(await js(`$q('[data-dp-key="issue-center"]').innerText`), /View details/);
+  await js(`audit.rev++; audit.apps=savedRows; pushAudit()`);
   await js(`act('settings')`);
   assert.match(await body(), /Skip next also cancels scheduled retries/);
   if (phone) assert.ok(await js(`parseFloat(getComputedStyle($q('#speed-time')).fontSize)>=16`));

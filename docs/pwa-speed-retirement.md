@@ -2,6 +2,8 @@
 
 On a phone, open **Menu → Settings & devices → Diagnostics → PWA Speed**. On desktop, press **Ctrl+K** and choose **PWA Speed**. The designated PC runs the checks. Turning on automatic checks includes a first check and saves the daily time in Beirut. A one-time check leaves the schedule unchanged. Pausing keeps the schedule, history and open problems.
 
+**Open speed issues** lists each affected app. Each action shows a sample timing and any reloads, lost state or failed actions by device profile. “Usually” comes from the control or a previous healthy check. “Over the limit” refers to the check’s time limit. Select an app for all measurements. **View investigation** opens the linked conversation, which can cover earlier checks. **Investigation sent** confirms delivery only.
+
 **Queued** means the Hub has saved the request and is waiting to measure the apps. Release tests or Quiet Host can hold the queue. The wait can last longer than the refresh interval. Leave the PC awake and choose **Continue in background** to close the panel. The queued check can start as soon as the PC is available, without waiting for the next daily check.
 
 While the progress screen is open and connected, it requests status every 15 seconds. **Refresh now** reads the same request. Neither action starts a second scan. **Availability checked at** comes from the scheduler. **Status received at** only confirms a status read. If the availability time stops advancing, check that the designated Hub is online and has finished any update. Completed app counts appear once measurement starts. **Cancel check** stops the current batch.
