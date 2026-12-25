@@ -110,9 +110,9 @@ test('signed-in recovery checks identity, destination and a receipt before any r
   t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
   fs.writeFileSync(path.join(dir,'theo-browser-mcp.mjs'), [
     'export const MANAGED_THEO_CHECK=true;',
-    'export function withTheoCheck(urls,inspect,{signal,requireSeat,waitMs}) {',
+    'export function withTheoCheck(urls,inspect,{signal,requireSeat,waitMs,onStatus}) {',
     "  if (!requireSeat) throw Error('Seat not required');",
-    '  return inspect(urls.map(url=>({waitMs,url:()=>url.endsWith("/login") ? "https://other.invalid/" : url})),signal,(write,category)=>{if(write!==true || category!=="form") throw Error("Missing write category")});',
+    '  return inspect(urls.map(url=>({waitMs,url:()=>url.endsWith("/login") ? "https://other.invalid/" : url})),signal,(write,category)=>{if(write!==true || category!=="form") throw Error("Missing write category"); onStatus?.({state:"Working"})});',
     '}'
   ].join('\n'));
   const mock=t.mock.method(os,'homedir',()=>home);
@@ -147,6 +147,16 @@ test('signed-in recovery checks identity, destination and a receipt before any r
   await assert.rejects(helper.runBrowserTask({...req,accountKey:'other'},handlers),/sign-in/);
   await assert.rejects(helper.runBrowserTask({...req,urls:['https://fixture.invalid/login']},handlers),/Destination/);
   await assert.rejects(helper.runBrowserTask(req,{...handlers,receipt:async()=>null}),/unconfirmed/);
+  const markerTime=t.mock.method(Date,'now',()=>req.deadlineAt-500);
+  try {
+    await assert.rejects(helper.runBrowserTask(req,handlers,{
+      onStatus:()=>markerTime.mock.mockImplementation(()=>req.deadlineAt)
+    }),/deadline/);
+  } finally { markerTime.mock.restore(); }
+  const stop=new AbortController();
+  await assert.rejects(helper.runBrowserTask(req,handlers,{
+    signal:stop.signal,onStatus:()=>stop.abort()
+  }),{name:'AbortError'});
   assert.equal(submitted,0);
   assert.equal((await helper.runBrowserTask(req,handlers)).status,'confirmed');
   assert.equal((await helper.runBrowserTask(req,handlers)).status,'confirmed');

@@ -172,6 +172,8 @@ export async function runBrowserTask(request, handlers={}, options={}) {
     // Only fixed categories can appear on a paired device.
     live();
     beginWrite(true,['payment','form','save'].includes(request.actionType) ? request.actionType : 'submit');
+    // Persisting the write marker may have waited for a receipt reader.
+    live();
     try { await handlers.perform(pages,abort,recordKey); } catch { abort.throwIfAborted(); }
     await check();
     const result=await handlers.receipt(pages,recordKey,abort);
