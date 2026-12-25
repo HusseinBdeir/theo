@@ -13,8 +13,8 @@ async function exercise(mobile) {
     status: 'completed', at: Date.now(), dot: 'idle' };
   const waves = Array.from({ length: 37 }, (_, i) => ({ ...root, id: 'wave-' + i,
     provider: ['codex', 'claude', 'antigravity'][i % 3], title: 'Wave ' + i, parentId: root.id }));
-  const draw = rows => {
-    api.setAppStateForTest({ rows, groups: [], workspaces: [], approvals: [], generatedAt: Date.now() });
+  const draw = (rows, groups = []) => {
+    api.setAppStateForTest({ rows, groups, workspaces: [], approvals: [], generatedAt: Date.now() });
     api.renderAll();
     api.renderSidebar();
   };
@@ -43,6 +43,22 @@ async function exercise(mobile) {
   button().click();
   draw([second, hub, first]);
   check(count() === 2 && button()?.getAttribute('aria-expanded') === 'true', 'manual expansion survives updates');
+  const grouped = { ...hub, group: 'launch', status: 'working' };
+  const groups = [{ id: 'launch', name: 'Launch' }];
+  const workers = [{ ...first, provider: 'claude' }, { ...second, provider: 'antigravity' }];
+  const visibleRows = () => document.querySelectorAll(mobile
+    ? '#sessions-full-list .session-card[data-session-id]' : '#ide-sidebar-tree .ide-tree-row[data-ide-open-session]').length;
+  for (const smartFold of [true, false]) {
+    prefs.smartFoldGroups = smartFold;
+    prefs.collapsedParentSessions[hub.id] = true;
+    draw([grouped, ...workers], groups);
+    check(visibleRows() === 1 && button()?.textContent.includes('2'), 'no workers loose in Today');
+    prefs.collapsedParentSessions[hub.id] = false;
+    draw([...workers, grouped], groups);
+    check(visibleRows() === 3 && count() === 2, 'two linked workers before group sync');
+    draw([grouped, ...workers.map(w => ({ ...w, group: grouped.group }))], groups);
+    check(visibleRows() === 3 && count() === 2, 'no duplicate after group sync');
+  }
   delete prefs.collapsedParentSessions[hub.id];
   const old = { ...hub, createdAt: 1000000000000 };
   draw([old, { ...live, directStreaming: false, linkedLaunchAt: Date.now() }]);

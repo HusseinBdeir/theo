@@ -291,9 +291,21 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
       assert.deepEqual(await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().openEditorTabs'),await js('[ids[0]]'));
       assert.deepEqual(await family(`
         ws.getState().groups=[{id:'elsewhere',name:'Elsewhere'}]; parent.group='elsewhere';
-      `),[[0,false]]);
+      `),nested,'An ungrouped child follows its grouped parent');
       assert.deepEqual(await family(`
-        ws.getState().groups=[]; parent.group=''; parent.deviceId='pc2'; child.deviceId='pc1';
+        sibling.provider='antigravity'; sibling.unread=true; parent.status='working';
+        prefs.collapsedParentSessions[parent.id]=true;
+      `),[[1,false]],'Both workers stay inside the folded group');
+      assert.deepEqual(await family(`
+        prefs.collapsedParentSessions[parent.id]=false;
+      `).then(rows=>rows.sort()),[[0,true],[1,false],[2,true]],'Expand both workers exactly once');
+      assert.equal(await js("window.__theoTestWs.getState().rows.some(r=>r.parentId && r.group)"),false);
+      assert.deepEqual(await family(`
+        sibling.unread=false; parent.status='completed';
+        ws.getState().groups.push({id:'other',name:'Other'}); child.group='other';
+      `),[[0,false]],'A separate explicit group stays separate');
+      assert.deepEqual(await family(`
+        ws.getState().groups=[]; child.group=parent.group=''; parent.deviceId='pc2'; child.deviceId='pc1';
         prefs.selectedDeviceFilter='pc1';
       `),[[0,false]]);
       assert.deepEqual(await family("prefs.selectedDeviceFilter='all'; child.deviceId=parent.deviceId=''"),nested);

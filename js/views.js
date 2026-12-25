@@ -8526,11 +8526,11 @@
       if (!jobs.hidden) S.$('phone-job-count').textContent = S.$('pulse-bgtasks-count-pill').textContent;
     }
     const seen = phone ? new Set() : null;
-    const available = S.historySource(true, historyQuery).filter(r => {
+    const available = S.withLinkedGroups(S.historySource(true, historyQuery).filter(r => {
       if (!r.id || (hideDesktop && S.isClaudeDesktopRow(r)) || seen?.has(r.id)) return false;
       seen?.add(r.id);
       return true;
-    });
+    }));
     const focus = phone && phoneFocus;
     if (phone) {
       const folders = Array.from(new Set(available.map(r => r.folder).filter(Boolean))).sort();

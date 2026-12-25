@@ -1666,6 +1666,19 @@
   document.addEventListener('visibilitychange', refreshCalendar);
   setInterval(refreshCalendar, 30000);
 
+  // A worker link can arrive before its group. Use the root's section for
+  // this render only, before date bucketing and Smart Fold split the rows.
+  function withLinkedGroups(rows) {
+    const groups = new Set((S.appState?.groups || []).map(g => g.id));
+    if (!groups.size) return rows;
+    const byId = buildAllRowsMap(rows);
+    return rows.map(row => {
+      if (!row.parentId || row.archived || groups.has(row.group)) return row;
+      const parent = byId.get(resolveRowCanonicalParentId(row, byId));
+      return parent && groups.has(parent.group) ? { ...row, group: parent.group } : row;
+    });
+  }
+
   function recentSections(rows, now = Date.now(), keepVisible = null) {
     const today = new Date(now);
     today.setHours(0,0,0,0);
@@ -10121,7 +10134,7 @@
         : 'Smart Fold: hide chats not open in a tab';
     }
     syncCompactSidebarButton();
-    const visibleHostRows = hideDesktop ? rawHostRows.filter((r) => !S.isClaudeDesktopRow(r)) : rawHostRows;
+    const visibleHostRows = withLinkedGroups(hideDesktop ? rawHostRows.filter((r) => !S.isClaudeDesktopRow(r)) : rawHostRows);
     const dates = recentSections(visibleHostRows);
     const allRows = visibleHostRows.filter(r => !r.archived && (S.prefs.sidebarFilter !== 'all' || dates.get(r.id) !== 'archived'));
     const archivedRows = visibleHostRows.filter(r => dates.get(r.id) === 'archived').map(r => r.archived ? r : { ...r, archived: true });
@@ -12745,7 +12758,7 @@
     getLinkedNewDraftRow,
     openLinkedNewDraftRow,
     getOpenEditorTabSpecs: () => (Array.isArray(S._lastEditorTabSpecs) ? S._lastEditorTabSpecs : []),
-    getRowLastWorkedMs, recentSections, dateGroups, smartFoldRows, needsAttention, historySource, useHistoryRow, isRecentSection,
+    getRowLastWorkedMs, withLinkedGroups, recentSections, dateGroups, smartFoldRows, needsAttention, historySource, useHistoryRow, isRecentSection,
     getRawSessionReleaseMark,
     getSessionReleaseMark,
     getSessionLimitMark,
