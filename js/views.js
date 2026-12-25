@@ -11374,103 +11374,99 @@
     return Array.from(byPc.values());
   }
 
+  // A cloud enqueue or a local outbox entry is not a Hub acknowledgement.
+  // Keep the last confirmed placement until the owning PC accepts the change.
+  const groupingInFlight = new Set();
+  async function changeSessionGroups(rows, group, name = '') {
+    const action = name ? 'groupCreate' : group ? 'groupAdd' : 'groupRemove';
+    const ids = rows.map(r => r.id);
+    if (ids.some(id => groupingInFlight.has(id))) {
+      S.showToast('Still waiting for the previous group change');
+      return;
+    }
+    const buckets = rows.length ? bucketRowsByPc(rows) : [{ ids: [], pc: '' }];
+    const label = name || S.appState?.groups?.find(g => g.id === group)?.name;
+    const confirmed = new Set();
+    let queued = 0;
+    let failed = 0;
+    ids.forEach(id => groupingInFlight.add(id));
+    try {
+      for (const b of buckets) {
+        let reply, timer;
+        try {
+          const pending = S.dispatchRemoteCommand({
+            type: 'sessionAction', action, subAction: action,
+            ...(b.ids.length ? { id: b.ids[0], ids: b.ids } : {}),
+            ...(b.pc ? { targetDeviceId: b.pc } : {}),
+            ...(group ? { group } : {}),
+            ...(name ? { name } : {})
+          });
+          reply = await Promise.race([pending, new Promise(resolve => {
+            timer = setTimeout(() => resolve(null), 45000);
+          })]);
+        } catch { /* The outcome is unknown. Do not replay. */ }
+        finally { clearTimeout(timer); }
+        const pc = S.readDirectPcReply(reply);
+        const count = b.ids.length || 1;
+        if (!reply?.ok || reply.out?.ok === false || pc.reply.ok === false) failed += count;
+        else if (pc.mode === 'cloud' || pc.mode === 'queued' || pc.queuedOnAnotherPc) queued += count;
+        else if (pc.mode === 'quarantined' ||
+          (pc.answered && pc.reply.ok === true && pc.reply.subAction === action)) confirmed.add(b);
+        else failed += count;
+      }
+      const state = S.appState;
+      if (confirmed.size && state) {
+        if (name && !state.groups?.some(g => g.id === group)) {
+          S.noteGroupOverride(group, { op: 'create', name });
+          state.groups = [...(state.groups || []), { id: group, name, collapsed: false }];
+          S.recordCreatedGroupOrder(group);
+        }
+        if (group && S.prefs.collapsedSessionGroups) {
+          S.prefs.collapsedSessionGroups[group] = false;
+          S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
+        }
+        for (const b of confirmed) {
+          for (const id of b.ids) {
+            const row = state.rows?.find(r => r.id === id);
+            if (!row || row.archived || (b.pc && b.pc !== row.deviceId)) continue;
+            row.group = group;
+            S.noteRowOverride(id, { group });
+            S.alignLinkedChildrenGroup?.(id, group, b.pc);
+          }
+        }
+        S.persistCache();
+        S.renderAll?.();
+      }
+      if (failed || queued) {
+        const parts = [];
+        const saved = (ids.length || 1) - failed - queued;
+        if (saved) parts.push(`${saved} saved`);
+        if (queued) parts.push(`${queued} queued`);
+        if (failed) parts.push(`${failed} unconfirmed`);
+        S.showToast(`Group change - ${parts.join(', ')}`);
+      } else if (!ids.length) S.showToast(`Created group "${name}"`);
+      else if (!group) S.showToast(ids.length === 1 ? 'Removed session from group' : `Removed ${ids.length} sessions from group`);
+      else S.showToast(ids.length === 1 ? `Moved to "${label}"` : `Moved ${ids.length} sessions to "${label}"`);
+    } finally {
+      ids.forEach(id => groupingInFlight.delete(id));
+    }
+  }
+
   async function applyBulkGroupChoice(choiceId) {
     const pick = String(choiceId || '').trim();
     if (!pick) return;
-    const allRows = Array.isArray(S.appState?.rows) ? S.appState.rows : [];
-    const selectedSet = new Set(getSelectedSessionIds());
-    const targetRows = allRows.filter(
-      (r) => r && r.id && !r.archived && selectedSet.has(r.id)
-    );
-    if (!targetRows.length) return;
-    const targetIds = targetRows.map((r) => r.id);
-    const pcBuckets = bucketRowsByPc(targetRows);
-    const groups = Array.isArray(S.appState?.groups) ? S.appState.groups : [];
-
-    if (pick === '__ungrouped__') {
-      for (const r of targetRows) {
-        r.group = '';
-        S.noteRowOverride(r.id, { group: '' });
-        S.alignLinkedChildrenGroup?.(r.id, '');
-      }
-      S.persistCache();
-      setSessionSelectMode(false, { skipRender: true });
-      S.renderAll?.();
-      for (const b of pcBuckets) {
-        await S.dispatchRemoteCommand({
-          type: 'sessionAction',
-          action: 'groupRemove',
-          subAction: 'groupRemove',
-          id: b.ids[0],
-          ids: b.ids,
-          ...(b.pc ? { targetDeviceId: b.pc } : {})
-        });
-      }
-      S.showToast(`Removed ${targetIds.length} ${targetIds.length === 1 ? 'session' : 'sessions'} from group`);
-      return;
-    }
-
+    const selected = new Set(getSelectedSessionIds());
+    const rows = (S.appState?.rows || []).filter(r => r?.id && !r.archived && selected.has(r.id));
+    if (!rows.length) return;
+    let group = pick === '__ungrouped__' ? '' : pick;
+    let name = '';
     if (pick === '__new__') {
-      const rawName = prompt(`Enter a new group name for ${targetIds.length} ${targetIds.length === 1 ? 'session' : 'sessions'}:`, '');
-      if (rawName === null) return;
-      const clean = rawName.trim();
-      if (!clean) return;
-      const newId = `grp-${Date.now().toString(36)}`;
-      S.noteGroupOverride(newId, { op: 'create', name: clean });
-      if (S.appState) {
-        S.appState.groups = [...groups, { id: newId, name: clean, collapsed: false }];
-      }
-      S.recordCreatedGroupOrder(newId);
-      for (const r of targetRows) {
-        r.group = newId;
-        S.noteRowOverride(r.id, { group: newId });
-        S.alignLinkedChildrenGroup?.(r.id, newId);
-      }
-      S.persistCache();
-      setSessionSelectMode(false, { skipRender: true });
-      S.renderAll?.();
-      for (const b of pcBuckets) {
-        await S.dispatchRemoteCommand({
-          type: 'sessionAction',
-          action: 'groupCreate',
-          subAction: 'groupCreate',
-          id: b.ids[0],
-          ids: b.ids,
-          ...(b.pc ? { targetDeviceId: b.pc } : {}),
-          group: newId,
-          name: clean
-        });
-      }
-      S.showToast(`Created "${clean}" & moved ${targetIds.length} ${targetIds.length === 1 ? 'session' : 'sessions'}`);
-      return;
-    }
-
-    const matchedGrp = groups.find((g) => g && g.id === pick);
-    if (!matchedGrp) return;
-    for (const r of targetRows) {
-      r.group = matchedGrp.id;
-      S.noteRowOverride(r.id, { group: matchedGrp.id });
-      S.alignLinkedChildrenGroup?.(r.id, matchedGrp.id);
-    }
-    if (S.prefs.collapsedSessionGroups && typeof S.prefs.collapsedSessionGroups === 'object') {
-      S.prefs.collapsedSessionGroups[matchedGrp.id] = false;
-      S.saveJson(S.STORAGE_KEYS.PREFS, S.prefs);
-    }
-    S.persistCache();
-    setSessionSelectMode(false, { skipRender: true });
-    S.renderAll?.();
-    for (const b of pcBuckets) {
-      await S.dispatchRemoteCommand({
-        type: 'sessionAction',
-        action: 'groupAdd',
-        subAction: 'groupAdd',
-        id: b.ids[0],
-        ids: b.ids,
-        ...(b.pc ? { targetDeviceId: b.pc } : {}),
-        group: matchedGrp.id
-      });
-    }
-    S.showToast(`Moved ${targetIds.length} ${targetIds.length === 1 ? 'session' : 'sessions'} to "${matchedGrp.name}"`);
+      name = prompt(`Enter a new group name for ${rows.length} ${rows.length === 1 ? 'session' : 'sessions'}:`, '')?.trim();
+      if (!name) return;
+      group = `grp-${Date.now().toString(36)}`;
+    } else if (group && !S.appState.groups?.some(g => g.id === group)) return;
+    setSessionSelectMode(false);
+    await changeSessionGroups(rows, group, name);
   }
 
   async function handleSessionsBulkClick(e, targetEl = null) {
@@ -11712,6 +11708,7 @@
     isReleaseContinuityDisplacingRunning,
     silentAgeHtml,
     handleMfgTopupAction,
+    changeSessionGroups,
     handleSessionsBulkClick,
     handleSessionsToolbarClick,
     hasSignedInProviderRemote,

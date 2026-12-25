@@ -887,6 +887,8 @@ async function main() {
     // stand-in links and inspect actual command identities on the wire.
     require('node:child_process').execFileSync(process.execPath,
       [path.join(__dirname,'verify_delivery_transport.cjs')], {stdio:'inherit'});
+    require('node:child_process').execFileSync(process.execPath,
+      [path.join(__dirname,'verify_group_changes.cjs')], {stdio:'inherit'});
     console.log('[PASS] Static: no PC named in the app, and all 3 direct command paths carry the command id');
   }
 

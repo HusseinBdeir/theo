@@ -6127,24 +6127,7 @@
           if (!name || !name.trim()) return;
           const cleanName = name.trim();
           const newId = `grp-${Date.now().toString(36)}`;
-          S.noteGroupOverride(newId, { op: 'create', name: cleanName });
-          if (appState) {
-            appState.groups = [...(appState.groups || []), { id: newId, name: cleanName, collapsed: false }];
-            S.recordCreatedGroupOrder(newId);
-            S.persistCache();
-            S.renderSessionsView();
-            S.renderIdeSidebar();
-          } else {
-            S.recordCreatedGroupOrder(newId);
-          }
-          await S.dispatchRemoteCommand({
-            type: 'sessionAction',
-            action: 'groupCreate',
-            subAction: 'groupCreate',
-            group: newId,
-            name: cleanName
-          });
-          showToast(`Created group "${cleanName}"`);
+          await S.changeSessionGroups([], newId, cleanName);
           return;
         }
         if (act === 'rename' && gId) {
@@ -6319,79 +6302,23 @@
           return;
         }
         if (action === 'group-remove' && targetRow) {
-          const prevGrp = targetRow.group || '';
-          targetRow.group = '';
-          S.noteRowOverride(id, { group: '' });
-          S.alignLinkedChildrenGroup?.(id, '');
-          S.persistCache();
-          renderAll();
-          await S.dispatchRemoteCommand({
-            type: 'sessionAction',
-            action: 'groupRemove',
-            subAction: 'groupRemove',
-            id,
-            ids: [id],
-            group: prevGrp
-          });
-          showToast('Removed session from group');
+          await S.changeSessionGroups([targetRow], '');
           return;
         }
         if (action === 'group' && targetRow) {
-          const groups = Array.isArray(appState?.groups) ? appState.groups : [];
           if (targetRow.archived) return;
           const groupId = sessAct.dataset.targetGroup;
           const clean = groupId ? '' : prompt('New group name')?.trim();
           if (!groupId && !clean) return;
-          const matchedGrp = groupId
-            ? groups.find((g) => g?.id === groupId)
-            : groups.find((g) => String(g?.name || '').toLowerCase() === clean.toLowerCase());
-          if (groupId && !matchedGrp) {
+          const matched = (appState?.groups || []).find(g => groupId
+            ? g?.id === groupId
+            : String(g?.name || '').toLowerCase() === clean.toLowerCase());
+          if (groupId && !matched) {
             showToast('That group is no longer available');
             return;
           }
-          if (matchedGrp && matchedGrp.id === targetRow.group) return;
-          if (matchedGrp) {
-            targetRow.group = matchedGrp.id;
-            S.noteRowOverride(id, { group: matchedGrp.id });
-            S.alignLinkedChildrenGroup?.(id, matchedGrp.id);
-            if (prefs.collapsedSessionGroups) {
-              prefs.collapsedSessionGroups[matchedGrp.id] = false;
-              saveJson(STORAGE_KEYS.PREFS, prefs);
-            }
-            S.persistCache();
-            renderAll();
-            await S.dispatchRemoteCommand({
-              type: 'sessionAction',
-              action: 'groupAdd',
-              subAction: 'groupAdd',
-              id,
-              ids: [id],
-              group: matchedGrp.id
-            });
-            showToast(`Moved to "${matchedGrp.name}"`);
-          } else {
-            const newId = `grp-${Date.now().toString(36)}`;
-            S.noteGroupOverride(newId, { op: 'create', name: clean });
-            S.noteRowOverride(id, { group: newId });
-            if (appState) {
-              appState.groups = [...groups, { id: newId, name: clean, collapsed: false }];
-            }
-            S.recordCreatedGroupOrder(newId);
-            targetRow.group = newId;
-            S.alignLinkedChildrenGroup?.(id, newId);
-            S.persistCache();
-            renderAll();
-            await S.dispatchRemoteCommand({
-              type: 'sessionAction',
-              action: 'groupCreate',
-              subAction: 'groupCreate',
-              id,
-              ids: [id],
-              group: newId,
-              name: clean
-            });
-            showToast(`Created "${clean}" & moved session`);
-          }
+          if (matched && matched.id === targetRow.group) return;
+          await S.changeSessionGroups([targetRow], matched?.id || `grp-${Date.now().toString(36)}`, matched ? '' : clean);
           return;
         }
         if (targetRow) {
@@ -8206,7 +8133,7 @@
   // files, each one loaded). Anything short of that (no answer, an older worker, a mixed or half-loaded page, a
   // cache with a hole, the controller changing again meanwhile) reloads once, as before.
   // The stamp below moves with every other ?v= (pwa-version.py), so this file knows the build it shipped in.
-  const THEO_SHELL_STAMP = 'js/app.js?v=155.174.1';
+  const THEO_SHELL_STAMP = 'js/app.js?v=155.175.1';
   const SHELL_PROOF_TIMEOUT_MS = 2000;
   const SHELL_LOAD_WAIT_MS = 4000;
 
@@ -8364,7 +8291,7 @@
       );
 
       navigator.serviceWorker
-        .register('sw.js?v=155.174.1', { updateViaCache: 'none' })
+        .register('sw.js?v=155.175.1', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

@@ -6897,8 +6897,9 @@
     return true;
   }
 
-  function alignLinkedChildrenGroup(parentId, groupId) {
+  function alignLinkedChildrenGroup(parentId, groupId, owner) {
     for (const kid of getLinkedChildrenForParent(parentId)) {
+      if (owner !== undefined && (kid.deviceId || '') !== owner) continue;
       kid.group = groupId || '';
       noteRowOverride(kid.id, { group: groupId || '' });
     }

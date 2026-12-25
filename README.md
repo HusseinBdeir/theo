@@ -59,7 +59,7 @@ Closing a tab with running work, a queued message or a request for input reopens
 
 Select a session tab on desktop to reveal its sidebar row, even if you already have that tab selected. THEO temporarily expands its date section or group and any folded parent. Switching tabs restores your saved folds. Search and filters still apply.
 
-For a grouped session, open **⋯** and choose **Organize**. Choose **Remove from group** to ungroup it or **Move to Group** to pick a different group.
+For a grouped session, open **⋯** and choose **Organize**. Choose **Remove from group** to ungroup it or **Move to Group** to pick a different group. A move appears after the owning PC confirms it. Queued changes wait for sync. If a change is unconfirmed, check the session after reconnecting before trying again.
 
 Within each date or project, open tabs and running sessions appear together, newest activity first. Closed, idle sessions follow in the same order. Pins stay first. Linked sessions stay under their parent. New parent sessions start collapsed in the sidebar, even when the Hub starts them before you open THEO. An older session also starts collapsed when it gets its first worker. Opening a linked draft temporarily shows the family. Sending it preserves your choice. Use the arrow beside the linked session count to show or hide the subsessions. A linked session can bring the family into Today, while the parent's own time sets its position in the list.
 

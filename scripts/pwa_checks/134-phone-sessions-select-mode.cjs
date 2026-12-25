@@ -339,6 +339,35 @@ module.exports = {
       assert.strictEqual(afterClose.c3Open || afterClose.c4Open, false, `#134 3 and 4 closed in one pass: ${JSON.stringify(afterClose)}`);
       assert.ok(!afterClose.tabs.includes(id(3)) && !afterClose.tabs.includes(id(4)), `#134 3 and 4 removed from openEditorTabs: ${JSON.stringify(afterClose.tabs)}`);
 
+      // A rejection and a bridge queue receipt both leave the row in place.
+      for (const bulk of [false, true]) {
+        for (const reply of [{ ok: false }, { ok: true, mode: 'local', out: { ok: true, queued: true } }]) {
+          const result = await evalJs(`(async () => {
+            const previous = window.__THEO_TEST_QUARANTINE_RES;
+            window.__THEO_TEST_QUARANTINE_RES = ${JSON.stringify(reply)};
+            window.__theoLastQuarantinedCmd = null;
+            try {
+              const card = () => document.querySelector(${JSON.stringify(cardSel(1))});
+              const menu = document.getElementById('ide-context-menu');
+              if (${bulk}) {
+                ${select134}
+                card().click();
+                document.getElementById('btn-sess-bulk-group').click();
+                menu.querySelector('[data-bulk-group-pick="grp134b"]').click();
+              } else {
+                card().querySelector('[data-sess-ctx-menu]').click();
+                menu.querySelector('[data-menu-page="organize"]').click();
+                menu.querySelector('[data-menu-page="groups"]').click();
+                menu.querySelector('[data-target-group="grp134b"]').click();
+              }
+              await new Promise(done => setTimeout(done, 120));
+              return [window.__theoLastQuarantinedCmd?.action, window.__theoTestWs.getState().rows.find(r => r.id === ${JSON.stringify(id(1))}).group || ''];
+            } finally { window.__THEO_TEST_QUARANTINE_RES = previous; }
+          })()`);
+          assert.deepStrictEqual(result, ['groupAdd', ''], '#134 only a confirmed move changes the group');
+        }
+      }
+
       // 6. Bulk Group: move 1 and 2 into grp134b via phone sheet, then move 5 to Ungrouped, then + New Group.
       await evalJs(`(() => {
         window.__theoSentCmds134 = [];
