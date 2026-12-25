@@ -891,7 +891,7 @@
       const renewal = accounts.find(acct => acct.label === 'Codex · Use quota before reset');
       if (renewal) {
         accountMetaEl.textContent = selectedAcct === renewal
-          ? 'Use quota before reset favors eligible accounts with more quota renewing soon. Weekly balances come first. Short windows break close ties.' + (renewal.detail ? ' ' + renewal.detail : '')
+          ? 'Use quota before reset starts with the eligible account whose weekly quota renews first. The last 10% stays for work already running.' + (renewal.detail ? ' ' + renewal.detail : '')
           : accountMetaEl.textContent + ' Choose “Use quota before reset” to factor in reset times.';
       }
 

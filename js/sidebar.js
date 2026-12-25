@@ -11233,7 +11233,8 @@
         S.showToast?.('Auto started with ' + pct + '% of ' + kind + ' quota left. This task may reach the limit.' + reset);
         return;
       }
-      const why = decision.reason === 'weekly_priority' ? 'weekly balance and time to reset'
+      const why = decision.reason === 'weekly_priority' ? 'weekly quota that renews sooner'
+        : decision.reason === 'weekly_overflow' ? 'available quota. The account that renews first keeps its last balance for running work'
         : decision.reason === 'short_priority' ? 'short-window balance and time to reset'
         : decision.reason === 'load' ? 'fewer active starts' : 'available quota';
       S.showToast?.('Account selected by ' + why);

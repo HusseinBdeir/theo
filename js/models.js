@@ -5847,7 +5847,11 @@
       const changing = run && mark?.exact && mark.accountId && mark.accountId !== actual;
       mode = changing ? 'Switching…' : !name ? (tid.startsWith('draft-') ? 'Selecting…' : 'Account unconfirmed') :
         !actual ? 'At start' : selection === 'pinned' ? 'Pinned' : selection === 'auto' ? 'Auto' : 'Session';
-      tip = actual ? 'Open account options and quota for this session.' :
+      // Say why a chat is not on the account Auto would pick for a new one now.
+      const stays = selection === 'pinned' ? '' : mark?.follows === true
+        ? ' Auto may move it between turns to an account whose weekly quota renews sooner.'
+        : ' It keeps its account while quota lasts. Auto chooses for new sessions.';
+      tip = actual ? 'Open account options and quota for this session.' + stays :
         name ? 'Last known starting account. Current account unconfirmed.' : 'Waiting for the host to confirm the account.';
     }
     const pending = pendingMoves.get(tid);
@@ -5882,7 +5886,7 @@
     if (events.dataset.thread !== tid) { events.open = false; events.dataset.thread = tid; }
     const lines = changes.reverse().map(e => {
       const when = new Date(e.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
-      return (e.linked ? 'Linked manually' : e.manual ? 'Manual switch' : e.seen ? 'Account change detected' : 'Auto · quota switch') + ' · ' +
+      return (e.linked ? 'Linked manually' : e.manual ? 'Manual switch' : e.seen ? 'Account change detected' : e.renewal ? 'Auto · renews sooner' : 'Auto · quota switch') + ' · ' +
         (label(e.from) || 'Previous account') + ' → ' + (label(e.to) || 'Other account') + ' · ' + when;
     });
     events.querySelector('summary').textContent = lines[0] || '';
@@ -5891,7 +5895,7 @@
 
   function renderAutoAccountButton(provider, pinnedId, accounts) {
     const tip = accounts.some(a => a.hasRenewalWindow)
-      ? 'Keep this model and choose an eligible account by remaining quota and time to reset, when known.'
+      ? 'Keep this model and use an eligible account with room left, starting with the weekly quota that renews first.'
       : 'Automatically choose an eligible account based on remaining quota';
     return `<button type="button" class="vs-model-acct-reset-btn${!pinnedId ? ' active' : ''}" data-picker-clear-account="${provider}" aria-pressed="${!pinnedId}" data-micro-tip="${tip}">Auto</button>`;
   }
@@ -7666,8 +7670,8 @@
       const timing = bar.resetMs > nowMs ? bar.resetText : 'Reset time unknown';
       const timed = bar.resetMs > nowMs && Number.isSafeInteger(bar.raw.durationMs) && bar.raw.durationMs > 0;
       const priority = !timed || state !== 'fresh' ? ''
-        : bar.raw.windowKind === 'weekly' ? ' · Auto compares weekly first'
-        : ' · Auto uses this if weekly scores are close or unavailable';
+        : bar.raw.windowKind === 'weekly' ? ' · Auto favors the earliest weekly reset'
+        : ' · Auto also needs room here';
       bar.renewalText = `${bar.windowLabel} · ${100 - bar.pct}% left · ${timing}${priority}`;
     }
     return {

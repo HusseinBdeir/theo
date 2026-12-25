@@ -191,6 +191,10 @@ On a phone, open **Menu → Accounts & usage** to compare limits and see which c
 
 Open **•••** for **Details** and **Sort by quota**. Sorting is available when a provider has multiple accounts. Turn it off to restore manual order. Compact rows show usage and running sessions. Check **Auto preview** in the composer to see which account THEO expects to use. THEO checks eligibility and quota again when you send.
 
+**Auto** spends the weekly quota that expires first. Among accounts that can run the model and have at least 10% left, it starts with the earliest weekly reset. New work moves to the next account when the first one drops below that. Accounts with a Short limit need room there as well. If every account has a Short limit, Auto weighs balance and time to reset together. New accounts, plan changes and new limits count from the next message. A pinned account is never replaced.
+
+A session normally keeps its account. A Codex session that Auto started can move between turns to an account whose weekly quota renews at least a day sooner. The change appears above the message box. Claude Code and Antigravity sessions stay where they started.
+
 In **Details**, compare accounts by provider. Bars show the percentage used and when it resets. Where short and weekly windows are listed separately, each has its own bar. A combined pool shows its most used window. **Refresh usage** requests new readings. **Computers** shows connection status and setup for each computer. Choose **Quiet** there to reduce browser concurrency for two hours. Open an Antigravity account in the sidebar to hide or show its Claude and GPT quota bars.
 
 ## Windows setup and checks

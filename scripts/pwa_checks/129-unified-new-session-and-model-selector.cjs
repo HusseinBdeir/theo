@@ -429,11 +429,14 @@ module.exports = {
       await boot129(reply);
       assert.match(await evalJs("document.querySelector('#session-account-events summary').textContent"), /Account change detected.*→/);
       snap129.rows[1].accountMark = { accountId: standby.id, label: 'Standby129', exact: true,
-        switches: [{ from: main.id, to: standby.id, at: now129 }] };
+        follows: true, switches: [{ from: main.id, to: standby.id, at: now129 },
+          { from: main.id, to: standby.id, at: now129, renewal: true }] };
       await boot129({ width: 390, height: 844, mobile: true, selectedThreadId: 'sess-129-existing', composerMode: 'reply' });
       assert.match(await status(), /standby.*Session/i);
       assert.ok(await evalJs("document.querySelector('#phone-auto').offsetWidth > 0"));
-      assert.match(await evalJs("document.querySelector('#session-account-events summary').textContent"), /quota switch.*→/);
+      assert.match(await evalJs("document.querySelector('#session-account-events summary').textContent"), /renews sooner.*→/);
+      assert.match(await evalJs("document.querySelector('#session-account-events div').textContent"), /quota switch.*→/);
+      assert.match(await evalJs("document.querySelector('#composer-account-btn').getAttribute('aria-label')"), /move it between turns/);
       await evalJs("document.querySelector('#phone-auto').click()");
       await sleep(100);
       assert.ok(await evalJs("document.querySelector('#phone-setup-account')?.offsetWidth > 0"));

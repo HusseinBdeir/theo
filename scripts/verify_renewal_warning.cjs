@@ -16,6 +16,10 @@ S.showRenewalDecision({id:'c',quotaDecision:{policy:'renewal',reason:'load'}});
 assert.match(toasts[2],/fewer active starts/);
 S.showRenewalDecision({id:'d'});
 assert.equal(toasts.length,3);
+for (const [reason,text] of [['weekly_priority',/renews sooner/],['weekly_overflow',/keeps its last balance/],['new_code',/available quota$/]]) {
+  S.showRenewalDecision({id:reason,renewalReason:reason});
+  assert.match(toasts.pop(),text);
+}
 const evidence=text.slice(text.indexOf('  function renderCapacityEvidence'),text.indexOf('  function renderAccountDetailsModal'));
 S.esc=s=>String(s).replaceAll('<','&lt;');
 const render=vm.runInNewContext(evidence+';renderCapacityEvidence',{S});
