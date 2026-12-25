@@ -18141,6 +18141,11 @@ html[data-theme="dark"] .btn-approve {
     height: 11px;
   }
 
+  .ide-side-summary .ide-link-pill[data-group-act="create"] .ui-icon {
+    width: 14px;
+    height: 14px;
+  }
+
   .ide-side-summary .ide-link-pill.ide-hide-desktop-chip.active,
   .ide-side-summary .ide-link-pill.ide-smart-fold-chip.active,
   .ide-side-summary .ide-link-pill.ide-drafts-chip.active {
