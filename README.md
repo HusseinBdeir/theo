@@ -69,9 +69,7 @@ A fresh THEO window respects tabs you closed, even if another window later saves
 
 A linked session without a group appears under its parent's group on desktop and phone, even before the worker's group arrives. A separate group you choose stays separate.
 
-After you close a parent, a completed worker’s unread dot or a stale open flag no longer keeps the family in Smart Fold. You can still find the unread result with Smart Fold off. A separately kept idle child tab appears on its own. Active work, drafts and requests for input keep their parent visible. Finished unread workers remain available under a listed parent. Closing the parent tab folds its linked sessions unless you keep a child tab or a new linked draft open. On desktop, the parent shows status dots and a pencil for unsent drafts. Use the arrow to expand it again without reopening the tab. On phones, requests that need your input stay visible.
-
-With Smart Fold on, Yesterday and Previous 7 days appear only when the date contains an open THEO tab. When its last tab closes, drafts and chats that still need attention stay visible under Needs attention. A Pushed badge stays on the chat but does not put it in Needs attention on its own. Turn off Smart Fold to browse all dates.
+Smart Fold limits the All list to this window's open tabs, including tabs behind the +N menu. A tab in another window, a pin, a draft, unread activity or a running task alone won't keep a session in the list. An open linked session appears on its own when its parent has no tab here. Folding never deletes a draft or stops work. Search, History and explicit status filters still let you find other sessions. Turn off Smart Fold to browse all dates.
 
 Desktop and phone show the rest of the rolling seven days after Today and Yesterday. When the live update fills up, THEO automatically loads the remaining sessions from the connected PC in pages of 50. An offline copy can be incomplete. Use History for older or archived sessions. Run `node --test test/recent-tail.test.cjs` to check paging and live updates.
 

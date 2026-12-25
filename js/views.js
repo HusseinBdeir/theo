@@ -8820,7 +8820,6 @@
     // Keep transcript matches inside the same explicit phone filters as title matches.
     const searchScope = phone && q && (project.value || S.prefs.sessStatus !== 'all' ||
       S.prefs.sessActiveOnly || S.prefs.sessDraftsOnly) ? new Set() : null;
-    const contextParents = new Set();
     let rawFiltered = provRows.filter((r) => {
       if (S.prefs.sessStatus === 'archived') {
         if (!r.archived) return false;
@@ -8843,10 +8842,7 @@
       }
       return true;
     });
-    if (smartFoldActive) {
-      rawFiltered = S.smartFoldRows(rawFiltered, dates, linkedDraftAllowOrphan ? linkedDraftParentId : '',
-        groupIds, { contextParents, keep: phone ? keepPhoneRow : null, skipDates: project?.value || hasDeviceFilter });
-    }
+    if (smartFoldActive) rawFiltered = S.smartFoldRows(rawFiltered);
     const priorityIds = q ? null : getSessionCardPriorityIds();
     const filtered = q ? rawFiltered : rawFiltered.sort(S.makeSessionListComparator(priorityIds));
     if (historyMode && !q) filtered.sort((a,b) => S.getRowLastWorkedMs(b) - S.getRowLastWorkedMs(a));
@@ -9090,7 +9086,7 @@
         const { key, name, items, linked, collapsed } = section;
         const html = renderSessionGroupSectionHtml({
           id: key, name, items, titleHints, color:'brass', isCollapsed:collapsed,
-          archivableIds:S.filterArchivableUngroupedRows(items).filter(id => !contextParents.has(id)),
+          archivableIds:S.filterArchivableUngroupedRows(items),
           forceExpandSubs:sessFilterActive, linkedDraftRow:linked,
           includeOrphanLinkedDraft:Boolean(linked && linkedDraftAllowOrphan)
         });

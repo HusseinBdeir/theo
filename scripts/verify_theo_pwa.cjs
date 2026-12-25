@@ -17582,7 +17582,7 @@ async function main() {
           const mixCnt = (document.querySelector('#ide-sidebar-tree [data-ide-group="grp-sf-mix"] .ide-group-pill')?.textContent || '').trim();
           return {
             quietGrpExists: hasGrp('grp-sf-quiet'),
-            quietShown: !hasRow('sf-quiet-1') && hasRow('sf-quiet-unread'),
+            quietShown: hasRow('sf-quiet-1') || hasRow('sf-quiet-unread'),
             runOpen: isExp('grp-sf-run'),
             runShown: hasRow('sf-run-1'),
             mixOpen: isExp('grp-sf-mix'),
@@ -17597,14 +17597,14 @@ async function main() {
             arcExists: hasGrp('archived')
           };
         })()`);
-        assert.strictEqual(onCheck42.quietGrpExists, true, 'Smart Fold keeps groups with unread work');
-        assert.strictEqual(onCheck42.quietShown, true, 'Only unread work remains in Quiet');
-        assert.strictEqual(onCheck42.runOpen, true, 'Smart Fold ON must expand running open-tab group');
-        assert.strictEqual(onCheck42.runShown, true, 'Smart Fold ON must show open running row');
+        assert.strictEqual(onCheck42.quietGrpExists, false, 'Hide groups with only closed rows');
+        assert.strictEqual(onCheck42.quietShown, false, 'Unread alone is not a local tab');
+        assert.strictEqual(onCheck42.runOpen, false, 'Host-only running group has no local tab');
+        assert.strictEqual(onCheck42.runShown, false, 'Running on the host is insufficient');
         assert.strictEqual(onCheck42.mixOpen, true, 'Smart Fold ON must expand mixed open-tab group');
         assert.strictEqual(onCheck42.mixOpenShown, true, 'Smart Fold ON must show open row inside mixed group');
-        assert.strictEqual(onCheck42.mixClosedShown, true, 'Keep waiting rows reachable without tabs');
-        assert.strictEqual(onCheck42.mixCnt, '2', 'Smart Fold counts visible sessions');
+        assert.strictEqual(onCheck42.mixClosedShown, false, 'Hide waiting rows without local tabs');
+        assert.strictEqual(onCheck42.mixCnt, '1', 'Smart Fold counts only local tabs');
         assert.strictEqual(onCheck42.selOpen, true, 'Smart Fold ON must expand active selected-row group');
         assert.strictEqual(onCheck42.selShown, true, 'Smart Fold ON must show active open tab row');
         assert.strictEqual(onCheck42.ugOpen, true, 'Smart Fold ON must show Ungrouped when it has open tabs');
@@ -17655,12 +17655,12 @@ async function main() {
         const frozenWhileHovered = await evalJs(
           `Boolean(document.querySelector('#ide-sidebar-tree [data-ide-open-session="sf-run-1"]'))`
         );
-        assert.strictEqual(frozenWhileHovered, true, 'Hover-freeze must hold background-closed row while pointer is inside tree');
+        assert.strictEqual(frozenWhileHovered, false, 'Hover cannot introduce a host-only tab');
         // Clicking Close Tab explicitly removes sf-mix-open IMMEDIATELY even while hovered
         await evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-open-session="sf-mix-open"] [data-close-editor-tab]')?.click()`);
         await waitCond42(
-          () => evalJs(`!document.querySelector('#ide-sidebar-tree [data-ide-open-session="sf-mix-open"]') && !!document.querySelector('#ide-sidebar-tree [data-ide-open-session="sf-mix-closed"]')`),
-          'Close hides the quiet row and keeps the waiting row'
+          () => evalJs(`!document.querySelector('#ide-sidebar-tree [data-ide-open-session="sf-mix-open"]') && !document.querySelector('#ide-sidebar-tree [data-ide-open-session="sf-mix-closed"]')`),
+          'Closing the last local tab hides both rows in the group'
         );
         // Leave pointer so background-closed sf-run-1 clears cleanly
         await evalJs(`document.getElementById('ide-sidebar-tree')?.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }))`);
@@ -17802,7 +17802,7 @@ async function main() {
         })()`);
         assert.strictEqual(mob42.btnVisible, true, 'Mobile #btn-sess-smart-fold must be visible');
         assert.strictEqual(mob42.pressedOn, true, 'Mobile #btn-sess-smart-fold must reflect Smart Fold ON');
-        assert.strictEqual(mob42.quietHiddenMob, false, 'Mobile Sessions keeps groups with unread work');
+        assert.strictEqual(mob42.quietHiddenMob, true, 'Mobile hides groups with only unread work');
         assert.strictEqual(mob42.closedHiddenMob, true, 'Mobile Sessions Smart Fold must hide closed chats');
         assert.strictEqual(mob42.openShownMob, true, 'Mobile Sessions Smart Fold must show open-tab chats');
         assert.strictEqual(mob42.closeBtnShownMob, true, 'Mobile Sessions open cards must render Close Tab button');
@@ -17825,8 +17825,8 @@ async function main() {
           return true;
         })()`);
         await waitCond42(
-          () => evalJs(`Boolean(document.querySelector('#sessions-full-list [data-session-id="sf-mix-closed"]'))`),
-          'Mobile waiting session stays reachable with zero open tabs'
+          () => evalJs(`!Boolean(document.querySelector('#sessions-full-list [data-session-id="sf-mix-closed"]'))`),
+          'Mobile hides waiting sessions with zero open tabs'
         );
         const noFabCheck42 = await evalJs(`(() => {
           const p = JSON.parse(localStorage.getItem('theo_remote_prefs_v1') || '{}');
@@ -24249,10 +24249,10 @@ async function main() {
             titles: document.querySelectorAll('#ide-drafts-chip[title], .ide-group-draft-badge[title]').length
           };
 
-          // 6. Smart Fold: Beta (no tab) stays in view for its draft, Delta (no tab, no draft) is folded away, and
-          //    closing Alpha's tab keeps Alpha in view while it holds a draft
+          // 6. Closed drafts stay saved but disappear from the folded list.
+
           document.getElementById('ide-smart-fold-btn')?.click();
-          await waitFor(() => !row('p57-d') && row('p57-b'));
+          await waitFor(() => !row('p57-d') && !row('p57-b'));
           out.smartFold = { ids: rowIds(), b: Boolean(row('p57-b')), d: Boolean(row('p57-d')) };
           tab('p57-a')?.querySelector('[data-close-editor-tab]')?.click();
           await waitFor(() => !tab('p57-a'));
@@ -24315,8 +24315,8 @@ async function main() {
           { hideDeskShown: true, pillInside: true, oneLine: true, noSpill: true, titleWhole: true, lblHidden: true, cnt: '3', titles: 0 },
           `#57 SESSIONS header layout: ${JSON.stringify(flow57.header)}`
         );
-        assert.deepStrictEqual(flow57.smartFold, { ids: ['p57-a', 'p57-b', 'p57-c'], b: true, d: false }, `#57 Smart Fold keeps drafted chats in view: ${JSON.stringify(flow57.smartFold)}`);
-        assert.deepStrictEqual(flow57.closedAlpha, { tab: false, row: true, mark: true }, `#57 closing a drafted chat's tab under Smart Fold keeps its row: ${JSON.stringify(flow57.closedAlpha)}`);
+        assert.deepStrictEqual(flow57.smartFold, { ids: ['p57-a', 'p57-c'], b: false, d: false }, `#57 Smart Fold hides closed drafts: ${JSON.stringify(flow57.smartFold)}`);
+        assert.deepStrictEqual(flow57.closedAlpha, { tab: false, row: false, mark: false }, `#57 closing a drafted tab removes its row: ${JSON.stringify(flow57.closedAlpha)}`);
         assert.deepStrictEqual(
           flow57.filtered,
           { ids: ['p57-a', 'p57-b'], pressed: 'true', active: true, tip: 'Show all chats', groupOpen: true, pref: 'drafts' },

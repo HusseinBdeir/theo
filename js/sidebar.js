@@ -158,8 +158,6 @@
       recoveredTabs.delete(id);
       closedEditorTabIds.add(id);
       S.recordTabDecision(id, true);
-      lastRenderedSmartFoldSections.delete(id);
-      lastContextParents.delete(id);
       if (id !== '__new__' && id !== '__home__' && id !== '__inbox__' && !id.startsWith('draft-new-')) {
         const prevIdx = curList.indexOf(id);
         const dupIdx = closedTabHistory.findIndex((h) => h.id === id);
@@ -375,7 +373,6 @@
       const parent = resolveRowCanonicalParentId(row, byId);
       if (!parent || !closing.has(parent)) continue;
       parents.add(parent);
-      lastRenderedSmartFoldSections.delete(row.id);
       if (!closing.has(row.id) && isSessionOpenTab(row)) kept.add(parent);
     }
     for (const id of parents) if (!kept.has(id)) setParentFold(id, true);
@@ -1705,88 +1702,11 @@
     return result;
   }
 
-  // A host's open flag can outlive the editor tab. Only tabs in THEO keep
-  // older date headings. Keep protected rows together in Needs attention
-  // when their date disappears. Both maps and rows are local to this render.
-  function smartFoldDates(rows, dates, linkedParentId, keep = null, freeze = false) {
+  // The strip includes overflow tabs. Host flags, peer windows, activity and
+  // linked relatives are not evidence of a tab in this window.
+  function smartFoldRows(candidates) {
     const tabs = new Set(S.prefs.openEditorTabs || []);
-    const older = new Set(['recent:yesterday', 'recent:week']);
-    const closed = new Set(older);
-    for (const row of rows) {
-      const key = dates.get(row.id);
-      if (closed.has(key) && (tabs.has(row.id) || isRowSelectedInSmartFold(row) || S.isOpenInOtherWindow?.(row.id))) {
-        closed.delete(key);
-      }
-    }
-    return rows.filter(row => {
-      const key = dates.get(row.id);
-      // Keep a drawn row under the pointer until it leaves. Explicit closes
-      // remove the tab from the remembered sections immediately.
-      const previous = freeze && lastRenderedSmartFoldSections.get(row.id);
-      if (older.has(key) && (older.has(previous) || previous === 'recent:attention')) {
-        dates.set(row.id, previous);
-        ideDeferredTreeOrderChanged = true;
-        return true;
-      }
-      if (!closed.has(key)) return true;
-      if (!needsAttention(row) && !keep?.(row) && row.id !== linkedParentId &&
-          !(activeIdeRename?.kind === 'session' && activeIdeRename.id === row.id)) return false;
-      dates.set(row.id, 'recent:attention');
-      return true;
-    });
-  }
-
-  // Fold only within the user's explicit filters. A closed parent follows a
-  // visible child even when an older date folds into Needs attention.
-  function smartFoldRows(candidates, dates, linkedParentId, groupIds, opts) {
-    const { keep, desktop, freeze, skipDates, contextParents } = opts;
-    const byId = buildAllRowsMap(candidates);
-    const closed = syncClosedEditorTabIds();
-    const tabs = new Set(S.prefs.openEditorTabs || []);
-    const independentlyVisible = r => r.pinned || needsAttention(r) || keep?.(r) ||
-      (desktop && S.isOpenInOtherWindow?.(r.id)) ||
-      isRowOpenInSmartFold(r, { allowHoverFreeze: desktop, linkedDraftParentId: linkedParentId });
-    const hiddenUnread = [];
-    const visible = candidates.filter(r => {
-      // An unread worker result or a stale host open flag is not a reason
-      // to restore a family the user closed. Preserve the actual unread bit.
-      const parent = r.parentId && resolveRowCanonicalParentId(r, byId);
-      if (!parent || !closed.has(parent) || !['completed','idle'].includes(r.status) ||
-          (byId.has(parent) && independentlyVisible(byId.get(parent)))) return independentlyVisible(r);
-      const show = r.pinned || needsAttention(r, false) || keep?.(r) ||
-        (desktop && S.isOpenInOtherWindow?.(r.id)) ||
-        isRowOpenInSmartFold(r, { allowHoverFreeze: desktop,
-          ignoreHostOpen: !tabs.has(r.id), linkedDraftParentId: linkedParentId });
-      if (!show && r.unread) hiddenUnread.push({parent, row: r});
-      return show;
-    });
-    const rows = skipDates ? visible : smartFoldDates(visible, dates, linkedParentId, keep, freeze);
-    const listed = new Set(rows.map(r => r.id));
-    const group = r => groupIds.has(r.group) ? r.group : '';
-    rows.forEach(child => {
-      if (!child.parentId) return;
-      const id = resolveRowCanonicalParentId(child, byId);
-      if (!id || listed.has(id)) return;
-      // An independently kept idle tab remains directly accessible.
-      // A hover may hold a context row already drawn, never introduce one.
-      if (!(freeze && lastContextParents.has(id)) && closed.has(id) && !needsAttention(child, false) && !keep?.(child) &&
-          (child.status === 'completed' || child.status === 'idle')) return;
-      const parent = byId.get(id);
-      if (!parent || parent.archived || group(parent) !== group(child)) return;
-      if (!group(parent)) dates.set(id, dates.get(child.id));
-      // Context alone never keeps a row under the pointer or expands a bulk action.
-      contextParents.add(id);
-      listed.add(id);
-      rows.push(parent);
-    });
-    // An active sibling may have restored a context parent. Include its
-    // unread workers in the toggle without bringing back a family by itself.
-    for (const {parent, row} of hiddenUnread) {
-      if (!listed.has(parent) || group(byId.get(parent)) !== group(row)) continue;
-      if (!group(row)) dates.set(row.id, dates.get(parent));
-      rows.push(row);
-    }
-    return rows;
+    return candidates.filter(row => !row.archived && tabs.has(row.id));
   }
 
   function dateGroups(rows, dates, draft, filtered) {
@@ -3141,8 +3061,6 @@
   let pendingSmartFold = null;
   const smartFoldOverrides = new Map();
   const lastRenderedSmartFoldCollapsed = new Map();
-  const lastRenderedSmartFoldSections = new Map();
-  let lastContextParents = new Set();
   // Rows the Drafts filter drew last time (v149), kept while the pointer is in the tree (see renderIdeSidebar).
   const lastRenderedDraftsFilterIds = new Set();
   const sessionCreatedGroupIds = new Set();
@@ -3237,46 +3155,7 @@
   function clearSmartFoldOverrides() {
     smartFoldOverrides.clear();
     lastRenderedSmartFoldCollapsed.clear();
-    lastRenderedSmartFoldSections.clear();
-    lastContextParents.clear();
     sessionCreatedGroupIds.clear();
-  }
-
-  function isRowSelectedInSmartFold(r) {
-    if (!r || !r.id || isNewSessionMode()) return false;
-    const curSelected = String(S.prefs.selectedThreadId || '').trim();
-    return Boolean(curSelected && r.id === curSelected);
-  }
-
-  function isRowOpenInSmartFold(r, opts = {}) {
-    if (!r || !r.id || r.archived) return false;
-    const isRenamingThisSession = Boolean(
-      activeIdeRename && activeIdeRename.kind === 'session' && activeIdeRename.id === r.id
-    );
-    const linkedPid =
-      opts.linkedDraftParentId !== undefined
-        ? opts.linkedDraftParentId
-        : getLinkedNewDraftRow()?.parentId || '';
-    // A chat holding an unsent draft stays in view (v149): Smart Fold would otherwise hide it once its tab is
-    // closed, and the draft's pencil with it.
-    if (
-      (!opts.ignoreHostOpen && isSessionOpenTab(r)) ||
-      isRowSelectedInSmartFold(r) ||
-      isRenamingThisSession ||
-      hasSessionDraft(r.id) ||
-      Boolean(linkedPid && r.id === linkedPid)
-    ) {
-      return true;
-    }
-    if (
-      opts.allowHoverFreeze &&
-      isIdeTreeFrozen() &&
-      lastRenderedSmartFoldSections.has(r.id)
-    ) {
-      ideDeferredTreeOrderChanged = true;
-      return true;
-    }
-    return false;
   }
 
   function isSessionCreatedGroup(gId) {
@@ -10429,14 +10308,8 @@
           (S.prefs.selectedDeviceFilter && S.prefs.selectedDeviceFilter !== 'all')
       )
     );
-    const freezeSmartFold = Boolean(smartFoldActive && isIdeTreeFrozen());
-    if (!smartFoldActive) {
-      lastRenderedSmartFoldSections.clear();
-      lastContextParents.clear();
-    }
     const nextDraftsFilterIds = new Set();
 
-    const contextParents = new Set();
     let rawFiltered = filterSourceRows.filter((r) => {
       if (!S.rowInProviderScope(r, provScope)) return false;
       if (S.prefs.sidebarFilter === 'working' && !isRunningSession(r)) return false;
@@ -10444,7 +10317,7 @@
       if (S.prefs.sidebarFilter === 'unread' && !isUnreadConversation(r)) return false;
       if (S.prefs.sidebarFilter === 'open' && !isSidebarTab(r) && !(linkedDraftAllowOrphan && r.id === linkedDraftParentId)) return false;
       if (draftsFilterOn) {
-        // Like Smart Fold's hover freeze: a row drawn last time stays while the pointer is in the tree, so a
+        // A row drawn last time stays while the pointer is in the tree, so a
         // draft cleared by a press's blur never pulls a row out from under that press.
         if (hasSessionDraft(r.id)) {
           nextDraftsFilterIds.add(r.id);
@@ -10463,17 +10336,7 @@
       }
       return true;
     });
-    if (smartFoldActive) {
-      rawFiltered = smartFoldRows(rawFiltered, dates, linkedDraftAllowOrphan ? linkedDraftParentId : '',
-        groupIds, { contextParents, desktop: true, freeze: freezeSmartFold });
-    }
-    if (smartFoldActive && !freezeSmartFold) {
-      lastContextParents = contextParents;
-      lastRenderedSmartFoldSections.clear();
-      for (const row of rawFiltered) {
-        if (!contextParents.has(row.id)) lastRenderedSmartFoldSections.set(row.id, dates.get(row.id));
-      }
-    }
+    if (smartFoldActive) rawFiltered = smartFoldRows(rawFiltered);
     if (!draftsFilterOn) {
       lastRenderedDraftsFilterIds.clear();
     } else if (!draftsFreeze || q) {
@@ -10670,7 +10533,7 @@
           linkedDraftRow: linked, includeOrphanLinkedDraft: Boolean(linked && linkedDraftAllowOrphan)
         });
         if (!isIdeTreeFrozen()) ideFrozenOrderByGroup.set(key, org.fullOrderIds);
-        const ids = filterArchivableUngroupedRows(items).filter(id => !contextParents.has(id));
+        const ids = filterArchivableUngroupedRows(items);
         const spec = { key, name, collapsed, items, displayItems: org.rows, metaById: org.metaById,
           alwaysShowActions: false, actionsHtml: ids.length ?
             '<button type="button" class="ide-group-act-btn" data-group-act="archive-closed" data-archive-ids="' +
@@ -12778,7 +12641,6 @@
     handleSubSessionClick,
     handleSubSessionSessAct,
     isParentSubSessionsCollapsed,
-    isRowOpenInSmartFold,
     isSessionCreatedGroup,
     isLeftBehindDraft,
     toggleSidebarDraftsFilter,

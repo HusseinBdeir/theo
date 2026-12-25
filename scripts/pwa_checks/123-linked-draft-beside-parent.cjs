@@ -777,7 +777,7 @@ module.exports = {
         'boot Smart Fold test'
       );
 
-      // 8a. Smart Fold ON: linking __new__ under closed fence-123 retains fence-123 and nests >__new__ beneath it;
+      // 8a. Smart Fold keeps the open draft on its own when the parent has no local tab.
       //     setSessionParent into a Smart-Fold-collapsed group clears smartFoldOverrides and expands the group.
       await evalJs(`(() => {
         const st = window.__theoTestWs.getState();
@@ -791,11 +791,12 @@ module.exports = {
         window.__theoTestWs.openNewLinkedSession('fence-123', 'claude');
         return true;
       })()`);
-      await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-group="g123-plan"] .ide-tree-row[data-ide-open-session="fence-123"]'))`, 'Smart Fold keeps closed fence-123 when linked draft targets it');
+      await waitCond(`Boolean(document.querySelector('#ide-sidebar-tree [data-ide-open-session="__new__"]'))`, 'Open linked draft visible');
+      assert.strictEqual(await evalJs(`!!document.querySelector('#ide-sidebar-tree [data-ide-open-session="fence-123"]')`), false, 'Closed parent remains hidden');
       assert.deepStrictEqual(
         await groupIds('g123-plan'),
-        [PLAN, OTHER, 'fence-123', '>__new__'],
-        '#123 Smart Fold ON retains closed parent fence-123 with >__new__ nested beneath it'
+        ['__new__', PLAN, OTHER],
+        '#123 Smart Fold shows the linked draft as a standalone row'
       );
       // Fold g123-plan under Smart Fold, then link SOLO_PLAN under PLAN -> g123-plan expands immediately
       await evalJs(`document.querySelector('#ide-sidebar-tree [data-ide-group="g123-plan"] [data-group-act="toggle"]')?.click()`);

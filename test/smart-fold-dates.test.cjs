@@ -244,7 +244,7 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
           window.__theoTestWs.renderAll()`);
         return groups();
       };
-      assert.deepEqual(await groups(),['recent:attention']);
+      assert.deepEqual(await groups(),[]);
       const release = async (text, unread) => {
         await js(`Object.assign(window.__theoTestWs.getState().rows.find(r=>r.id===ids[1]), {
           unread:${unread}, releaseMark:{cls:'rel-later', text:${JSON.stringify(text)}, glyph:'queue'}
@@ -253,25 +253,25 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
       };
       assert.deepEqual(await release('Pushed',false),[]);
       // Queued releases use the same class as Pushed.
-      assert.deepEqual(await release('#4',false),['recent:attention']);
-      assert.deepEqual(await release('Pushed',true),['recent:attention']);
+      assert.deepEqual(await release('#4',false),[]);
+      assert.deepEqual(await release('Pushed',true),[]);
       const pills = () => js(`Array.from(document.querySelectorAll('${phone?'#sessions-full-list':'#ide-sidebar-tree'} .rel-pill'), el=>el.textContent.trim())`);
-      assert.ok((await pills()).includes('Pushed'));
+      assert.ok(!(await pills()).includes('Pushed'));
       if (!phone) {
         const pointer = event => js(`document.querySelector('#ide-sidebar-tree').dispatchEvent(new PointerEvent('${event}',{pointerType:'mouse'}))`);
         const unread = value => js(`window.__theoTestWs.getState().rows.find(r=>r.id===ids[1]).unread=${value};
           window.__theoTestWs.renderSidebar()`);
         await pointer('pointerenter');
         await unread(false);
-        assert.deepEqual(await groups(),['recent:attention']);
+        assert.deepEqual(await groups(),[]);
         await pointer('pointerleave');
         assert.deepEqual(await groups(),[]);
         await unread(true);
       }
       assert.deepEqual(await tabs(2),['recent:yesterday']);
       assert.deepEqual(await tabs(3),['recent:week','recent:yesterday']);
-      assert.deepEqual(await tabs(1),['recent:attention']);
-      // A selected linked tab keeps its closed parent in the list, even across providers.
+      assert.deepEqual(await tabs(1),[]);
+      // Only this window's tabs count, even across providers.
       const family = async (update='') => js(`(() => {
         const ws=window.__theoTestWs, prefs=ws.getModelRecommenderApi().getPrefs();
         const [child,parent,sibling]=ids.map(id=>ws.getState().rows.find(r=>r.id===id));
@@ -282,155 +282,53 @@ test('Smart Fold shows older dates only for open THEO tabs', async t => {
         return cards.map(el=>[ids.indexOf(el.dataset.sessionId || el.dataset.ideOpenSession),
           el.classList.contains('${phone?'is-sub-card':'is-sub-row'}')]);
       })()`);
-      const nested=[[1,false],[0,true]];
+      const nested=[[1,false],[0,true]], alone=[[0,false]];
       assert.deepEqual(await family(`
         parent.provider='claude'; parent.unread=false; parent.releaseMark=null;
-        child.parentId=sibling.parentId=parent.id; sibling.open=false;
+        child.parentId=sibling.parentId=parent.id; sibling.open=true;
         prefs.collapsedParentSessions={[parent.id]:false};
-      `),nested);
-      assert.deepEqual(await js('window.__theoTestWs.getModelRecommenderApi().getPrefs().openEditorTabs'),await js('[ids[0]]'));
+      `),alone,'Neither a closed parent nor a host-open sibling is a local tab');
       assert.deepEqual(await family(`
         ws.getState().groups=[{id:'elsewhere',name:'Elsewhere'}]; parent.group='elsewhere';
-      `),nested,'An ungrouped child follows its grouped parent');
-      assert.deepEqual(await family(`
         sibling.provider='antigravity'; sibling.unread=true; parent.status='working';
         prefs.collapsedParentSessions[parent.id]=true;
-      `),[[1,false]],'Both workers stay inside the folded group');
+      `),alone,'A collapsed, running parent cannot hide a local tab');
       assert.deepEqual(await family(`
         prefs.collapsedParentSessions[parent.id]=false;
-      `).then(rows=>rows.sort()),[[0,true],[1,false],[2,true]],'Expand both workers exactly once');
+        prefs.openEditorTabs=[child.id,parent.id];
+      `),nested,'Two local tabs still nest, without the unread sibling');
       assert.equal(await js("window.__theoTestWs.getState().rows.some(r=>r.parentId && r.group)"),false);
-      assert.deepEqual(await family(`
-        sibling.unread=false; parent.status='completed';
-        ws.getState().groups.push({id:'other',name:'Other'}); child.group='other';
-      `),[[0,false]],'A separate explicit group stays separate');
       assert.deepEqual(await family(`
         ws.getState().groups=[]; child.group=parent.group=''; parent.deviceId='pc2'; child.deviceId='pc1';
         prefs.selectedDeviceFilter='pc1';
-      `),[[0,false]]);
+      `),alone);
       assert.deepEqual(await family("prefs.selectedDeviceFilter='all'; child.deviceId=parent.deviceId=''"),nested);
       if (phone) {
-        assert.deepEqual(await family("child.folder='client'; parent.folder='server'; prefs.phoneProject='client'"),[[0,false]]);
+        assert.deepEqual(await family("child.folder='client'; parent.folder='server'; prefs.phoneProject='client'"),alone);
         assert.deepEqual(await family("prefs.phoneProject=''"),nested);
       }
-      assert.deepEqual(await family('prefs.collapsedParentSessions[parent.id]=true'),[[1,false]]);
-      assert.deepEqual(await family('prefs.collapsedParentSessions[parent.id]=false; prefs.openEditorTabs=ids.slice(0,2)'),nested);
-      assert.deepEqual(await family(`prefs.openEditorTabs=[child.id]; prefs.${phone?'sessProvider':'sidebarProvider'}='codex'`),[[0,false]]);
-      assert.deepEqual(await family(`prefs.${phone?'sessProvider':'sidebarProvider'}='all'; parent.archived=true`),[[0,false]]);
+      assert.deepEqual(await family(`prefs.${phone?'sessProvider':'sidebarProvider'}='codex'`),alone);
+      const hover = event => js(`document.querySelector('#ide-sidebar-tree').dispatchEvent(new PointerEvent('${event}',{pointerType:'mouse'}))`);
+      if (!phone) await hover('pointerenter');
       assert.deepEqual(await family(`
-        parent.archived=false; child.lastWorkedAt=parent.lastWorkedAt; child.unread=true;
-        prefs.openEditorTabs=[]; prefs.selectedThreadId='__new__';
-      `),nested);
-      assert.deepEqual(await groups(),['recent:attention']);
-      assert.deepEqual(await family('child.unread=false'),[]);
+        prefs.${phone?'sessProvider':'sidebarProvider'}='all';
+        child.status='waiting'; sibling.draft='Unsent'; parent.pinned=true;
+        prefs.openEditorTabs=[]; prefs.selectedThreadId='__home__';
+      `),[],'Zero tabs hides waiting, running, pinned, drafted and unread rows immediately');
+      if (!phone) await hover('pointerleave');
+      assert.deepEqual(await groups(),[]);
+      assert.deepEqual(await family(`
+        child.status=parent.status='completed'; sibling.unread=parent.pinned=false; delete sibling.draft;
+        prefs.openEditorTabs=[parent.id]; prefs.selectedThreadId=parent.id;
+      `),[[1,false]]);
       if (!phone) {
-        // A worker waiting for input may never have had a tab in this window.
-        assert.deepEqual(await family(`
-          child.lastWorkedAt=Date.now(); child.status='waiting';
-          prefs.openEditorTabs=[parent.id]; prefs.selectedThreadId=parent.id;
-        `),nested);
-        const click = selector => js(`document.querySelector('${selector}').click()`);
-        const parentId = await js('ids[1]');
-        const toggle = '#ide-sidebar-tree [data-sub-toggle="'+parentId+'"]';
-        await click(toggle);
-        assert.deepEqual(await family(),[[1,false]]);
-        await click(toggle);
-        assert.deepEqual(await family(),nested);
-        await click('#ide-editor-tabs [data-editor-tab-id="'+parentId+'"] .ide-tab-close');
-        assert.deepEqual(await family(),[[1,false]],'Closing the parent folds a waiting worker');
-        assert.equal(await js(`document.querySelector('${toggle} .ide-sub-dot.waiting')!=null`),true);
-        assert.deepEqual(await js(`(() => {
-          const saved=JSON.parse(localStorage.getItem('theo_remote_prefs_v1'));
-          return [saved.openEditorTabs.includes(ids[1]),saved.collapsedParentSessions[ids[1]]];
-        })()`),[false,true]);
-        assert.deepEqual(await family("child.status='completed'; child.unread=true; child.open=true"),[],
-          'A finished worker alone cannot restore the closed parent');
-        assert.equal(await js('window.__theoTestWs.getState().rows.find(r=>r.id===ids[0]).unread'),true);
-        assert.deepEqual(await family("child.open=false; parent.status='working'"),[[1,false]]);
-        assert.equal(await js(`document.querySelector('${toggle} .ide-sub-dot.unread')!=null`),true);
-        assert.deepEqual(await family("parent.status='completed'; prefs.openEditorTabs=[child.id]"),[[0,false]],
-          'An independently opened idle child remains accessible on its own');
-        const hover = event => js(`document.querySelector('#ide-sidebar-tree').dispatchEvent(new PointerEvent('${event}',{pointerType:'mouse'}))`);
-        for (const folded of [true,false]) {
-          await family(`prefs.collapsedParentSessions[parent.id]=${folded}`);
-          await hover('pointerenter');
-          assert.deepEqual(await family(),[[0,false]],'Hover cannot reintroduce a closed parent');
-          await hover('pointerleave');
-        }
-        assert.deepEqual(await family("child.status='working'; child.unread=false; prefs.openEditorTabs=[]"),nested);
-        await hover('pointerenter');
-        assert.deepEqual(await family("child.status='completed'"),nested,'A visible family stays under the pointer');
-        await hover('pointerleave');
-        assert.deepEqual(await family(),[]);
-        assert.deepEqual(await family('prefs.collapsedParentSessions[parent.id]=true; child.unread=true; prefs.openEditorTabs=[parent.id]'),[[1,false]]);
-        assert.equal(await js(`document.querySelector('${toggle} .ide-sub-dot.unread')!=null`),true);
-        await click(toggle);
-        assert.deepEqual(await family(),nested,'Explicit expansion still works');
-        assert.deepEqual(await family('child.unread=false; prefs.openEditorTabs=[]'),[]);
-        const menu = (keep, action) => js(`(() => {
-          const tab=document.querySelector('#ide-editor-tabs [data-editor-tab-id="'+ids[${keep}]+'"]');
-          tab.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
-          document.querySelector('#ide-context-menu [data-ctx-menu-act="${action}"]').click();
-        })()`);
-        for (const action of ['close-others','close-read-tabs']) {
-          await family(`
-            sibling.parentId=''; child.status='waiting';
-            prefs.openEditorTabs=[parent.id,sibling.id]; prefs.selectedThreadId=sibling.id;
-            prefs.collapsedParentSessions[parent.id]=false;
-          `);
-          await menu(2,action);
-          assert.deepEqual((await family()).filter(([id])=>id!==2),[[1,false]],action);
-          assert.deepEqual(await js(`(() => {
-            const p=JSON.parse(localStorage.getItem('theo_remote_prefs_v1'));
-            return [p.openEditorTabs,p.collapsedParentSessions[ids[1]]];
-          })()`),[await js('[ids[2]]'),true]);
-        }
-        await family(`
-          prefs.openEditorTabs=ids.slice(0,2); prefs.selectedThreadId=child.id;
-          prefs.collapsedParentSessions[parent.id]=false;
-        `);
-        await menu(0,'close-others');
-        assert.deepEqual(await family(),nested,'Keeping the child tab leaves it visible');
-        await family(`
-          child.status='completed';
-          const input=document.getElementById('composer-input');
-          input.value='Keep this worker draft';
-          input.dispatchEvent(new Event('input',{bubbles:true}));
-        `);
-        await family("prefs.openEditorTabs=[child.id,parent.id]; prefs.selectedThreadId=parent.id");
-        const closeParent = () => click('#ide-editor-tabs [data-editor-tab-id="'+parentId+'"] .ide-tab-close');
-        await closeParent();
-        assert.deepEqual(await family(),[[1,false]]);
-        assert.equal(await js(`!!document.querySelector('${toggle} .ide-draft-mark')`),true,'Folded draft pencil');
-        await family(`
-          prefs.openEditorTabs=[parent.id]; prefs.selectedThreadId='__new__';
-          prefs.composerMode='new-claude'; prefs.newSessionParentId=parent.id;
-          prefs.collapsedParentSessions[parent.id]=false;
-        `);
-        await closeParent();
-        assert.equal(await js(`!!document.querySelector('#ide-sidebar-tree .is-sub-row[data-ide-open-session="__new__"]')`),true);
-        assert.equal(await js("JSON.parse(localStorage.getItem('theo_remote_prefs_v1')).collapsedParentSessions[ids[1]]"),false);
-        await family("prefs.composerMode='reply'; prefs.newSessionParentId=''; prefs.selectedThreadId=child.id");
+        await js(`document.querySelector('#ide-editor-tabs [data-editor-tab-id="'+ids[1]+'"] .ide-tab-close').click()`);
       } else {
-        await family(`
-          child.lastWorkedAt=Date.now(); child.status='waiting'; sibling.unread=true;
-          prefs.openEditorTabs=[parent.id]; prefs.selectedThreadId=parent.id;
-        `);
         await js(`document.querySelector('#sessions-full-list [data-sess-ctx-menu="'+ids[1]+'"]').click();
           document.querySelector('#ide-context-menu [data-ctx-menu-act="close-tab"]').click()`);
-        assert.deepEqual(await family(),nested,'Phone keeps only the waiting child visible');
-        assert.equal(await js("JSON.parse(localStorage.getItem('theo_remote_prefs_v1')).collapsedParentSessions[ids[1]]"),true);
-        assert.deepEqual(await family("child.status='completed'; child.unread=true; child.open=true"),[]);
-        assert.deepEqual(await family("parent.status='working'; sibling.unread=false"),[[1,false]]);
-        assert.equal(await js(`!!document.querySelector('#sessions-full-list [data-sub-toggle="'+ids[1]+'"]')`),true);
-        await family("parent.status='completed'; child.open=false; child.unread=sibling.unread=false; prefs.collapsedParentSessions[parent.id]=false");
       }
-      if (phone) {
-        assert.deepEqual(await family("child.status='failed'; child.lastWorkedAt=Date.now()"),nested);
-        assert.equal(await js(`Array.from(document.querySelectorAll('#sessions-full-list [data-archive-ids]'))
-          .some(el => el.dataset.archiveIds.split(',').includes(ids[1]))`),false,'Context parent stays out of bulk history');
-        await family("child.status='completed'");
-      }
+      assert.deepEqual(await family(),[],'Closing the last tab leaves no family behind');
+      assert.equal(await js("JSON.parse(localStorage.getItem('theo_remote_prefs_v1')).collapsedParentSessions[ids[1]]"),true);
       await family(`
         child.parentId=sibling.parentId=''; child.lastWorkedAt=Date.now(); sibling.open=true;
         prefs.openEditorTabs=[child.id]; prefs.selectedThreadId=child.id;
