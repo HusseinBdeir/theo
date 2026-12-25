@@ -1705,9 +1705,13 @@
 
   // The strip includes overflow tabs. Host flags, peer windows, activity and
   // linked relatives are not evidence of a tab in this window.
+  function isRowOpenInSmartFold(row, { tabs = new Set(S.prefs.openEditorTabs || []) } = {}) {
+    return Boolean(row?.id && !row.archived && tabs.has(row.id));
+  }
+
   function smartFoldRows(candidates) {
     const tabs = new Set(S.prefs.openEditorTabs || []);
-    return candidates.filter(row => !row.archived && tabs.has(row.id));
+    return candidates.filter(row => isRowOpenInSmartFold(row, { tabs }));
   }
 
   function dateGroups(rows, dates, draft, filtered) {
@@ -12661,6 +12665,7 @@
     handleGroupMoveAct,
     handleSidebarGroupMoveKeydown,
     handleSidebarTreeKeydown,
+    isRowOpenInSmartFold,
     isNewSessionMode,
     isRunningSession,
     isRowActivelyWorkedOn,

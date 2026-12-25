@@ -24089,10 +24089,9 @@ async function main() {
       }
     }
 
-    // Adversarial #57: v149 Drafts out of sight. A collapsed group header counts the unsent drafts it hides (the open
-    // chat's own draft does not count, so typing a prompt never flashes it), Smart Fold requires a local tab
-    // after its tab is closed, and the SESSIONS header Drafts pill (phone: Drafts · N) lists just the drafted chats,
-    // whatever the fold, and turns itself off with the last draft.
+    // Adversarial #57: Folded groups count drafts except the current chat's.
+    // Smart Fold lists only local tabs. The Drafts filter reveals saved drafts
+    // and clears itself when the last draft is gone.
     {
       const now57 = Date.now();
       const thr57 = (id, title, provider = 'antigravity') => ({
