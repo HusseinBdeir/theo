@@ -23727,6 +23727,7 @@
     openUserTurnEdit,
     refreshVisibleTurnTimestamps,
     renderChatView,
+    writeClipboardText,
     renderNewSessionLaunchpadHtml,
     renderComposerAttachments,
     renderInteractiveQuestionCardHtml,

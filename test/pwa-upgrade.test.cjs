@@ -132,8 +132,8 @@ test('the worker answers with its own cache, its shell list, and whether the cac
 test('the real shell: this index.html under its own worker is proven the same build', async () => {
   const page = makePage();
   const facts = page.facts();
-  assert.equal(facts.assets.filter((a) => a.kind === 'script').length, 15);
-  assert.equal(facts.assets.filter((a) => a.kind === 'style').length, 4);
+  assert.equal(facts.assets.filter((a) => a.kind === 'script').length, 16);
+  assert.equal(facts.assets.filter((a) => a.kind === 'style').length, 5);
   assert.ok(facts.assets.every((a) => a.loaded && a.rel.endsWith(`?v=${BUILD}`)));
   const proof = await page.askShellProof(makeWorker(), 100, Channel);
   assert.equal(page.shellProofVerdict(BUILD, facts, proof), '');

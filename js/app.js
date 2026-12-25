@@ -4232,6 +4232,7 @@
       if (typeof S.fetchFleetTotpStatus === 'function' && !S.fleetTotpStatus?.loaded && !S.fleetTotpStatus?.loading) {
         S.fetchFleetTotpStatus().catch(() => {});
       }
+      S.openGoogleConnection();
     }
     S.renderIdeSidebar();
     S.syncSessionSelectUi?.();
@@ -4480,6 +4481,8 @@
               );
             }
           }
+          // Start-up opens no view behind the lock, so Settings gets its Google section only now.
+          if (prefs.activeTab === 'analytics') S.openGoogleConnection();
         } else {
           entered = '';
           updateDots();
@@ -8133,7 +8136,7 @@
   // files, each one loaded). Anything short of that (no answer, an older worker, a mixed or half-loaded page, a
   // cache with a hole, the controller changing again meanwhile) reloads once, as before.
   // The stamp below moves with every other ?v= (pwa-version.py), so this file knows the build it shipped in.
-  const THEO_SHELL_STAMP = 'js/app.js?v=155.176.1';
+  const THEO_SHELL_STAMP = 'js/app.js?v=155.177.0';
   const SHELL_PROOF_TIMEOUT_MS = 2000;
   const SHELL_LOAD_WAIT_MS = 4000;
 
@@ -8291,7 +8294,7 @@
       );
 
       navigator.serviceWorker
-        .register('sw.js?v=155.176.1', { updateViaCache: 'none' })
+        .register('sw.js?v=155.177.0', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
           if (reg.waiting) {

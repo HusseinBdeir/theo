@@ -1316,8 +1316,12 @@
     refreshCloudConfig();
     if (connMode === 'edge' || connMode === 'cloud') connMode = S.appState ? 'offline' : 'offline';
     updateConnectionBanner();
+    // What the section shows belongs to the sign-in that just ended.
+    googleConnection?.destroy();
+    googleConnection = null;
     S.syncAuthFirstGateUi?.();
     S.renderAll();
+    if (S.prefs.activeTab === 'analytics') openGoogleConnection();
     const now = Date.now();
     if (hadAnyCreds || now - browserRevokeNoticeAt > 3000) {
       browserRevokeNoticeAt = now;
@@ -9143,6 +9147,7 @@
     updateConnectionBanner();
     S.syncAuthFirstGateUi?.();
     S.renderAll();
+    if (S.prefs.activeTab === 'analytics') openGoogleConnection();
     S.showToast('✓ Device paired & connected to THEO Fleet');
     return true;
   }
@@ -9824,6 +9829,70 @@
       S.renderAnalyticsView();
     }
     return fleetTotpStatus;
+  }
+
+  // ---------- Google connection (js/google-connection.js; relay contract: theo-hub docs/google-relay-contract.md) ----------
+  const GOOGLE_APP_ORIGIN = 'https://theo.husseinbdeir.workers.dev';
+  let googleConnection = null;
+
+  function googleSession() {
+    refreshCloudConfig();
+    const key = String(cloudCfg.edgeAccessKey || '').trim();
+    return {
+      kind: !key ? 'none' : key.startsWith('bt1.') ? 'browser' : 'fleet',
+      online: navigator.onLine !== false,
+      locked: S.isPinLocked()
+    };
+  }
+
+  // One request, one answer. Nothing here is retried, queued for later or kept.
+  async function googleRequest(action, body = {}) {
+    const refuse = (status, code) => ({ status, data: { ok: false, contract: 1, code } });
+    // A test page asks only when its own check has put a stand-in for these paths in place.
+    const standIn = Boolean(window.__THEO_GOOGLE_STAND_IN);
+    if (S.isHeadlessBrowser && !standIn) return { status: 0, data: null };
+    if (window.location.origin !== GOOGLE_APP_ORIGIN && !standIn) {
+      return refuse(403, 'forbidden_origin');
+    }
+    refreshCloudConfig();
+    const token = getEdgeStoreKeyHex(cloudCfg.edgeAccessKey);
+    const base = getEdgeHttpBaseUrl();
+    if (!token || !base) return refuse(401, 'unauthorized');
+    const ctrl = new AbortController();
+    // The relay gives Google 15 seconds for each call, and publishing the logo makes several.
+    const timer = setTimeout(() => ctrl.abort(), action === 'publish' ? 150000 : 75000);
+    try {
+      const res = await fetch(`${base}/google/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+        signal: ctrl.signal
+      });
+      const data = await res.json().catch(() => null);
+      if (res.status === 401) await maybeHandleEdgeHttpAuthError(res, data || {});
+      return { status: res.status, data };
+    } catch {
+      return { status: 0, data: null };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function openGoogleConnection() {
+    const root = S.$('settings-google');
+    if (!root || !window.TheoGoogleConnection) return;
+    googleConnection ??= window.TheoGoogleConnection.mount(root, {
+      request: googleRequest,
+      session: googleSession,
+      copyText: (text) => S.writeClipboardText(text),
+      toast: (text) => S.showToast(text),
+      now: () => Date.now(),
+      logoUrl: 'brand/isabi-google-logo.png'
+    });
+    googleConnection.refresh();
   }
 
   async function enrollFleetAuthenticatorQr() {
@@ -11145,6 +11214,7 @@
     encryptTheoFleetQrUri,
     enrollFleetAuthenticatorQr,
     fetchFleetTotpStatus,
+    openGoogleConnection,
     handleBrowserTrustRevoked,
     revokeFleetTrustedBrowsers,
     fetchInlineImagePreview,

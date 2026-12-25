@@ -1,0 +1,158 @@
+{
+  "contract": 1,
+  "note": "One example of every relay answer. All people, ids and addresses are made up. Shared byte for byte by theo-hub and theo.",
+  "relay": "https://theo-edge-relay.husseinbdeir.workers.dev",
+  "logo": {
+    "path": "brand/isabi-google-logo.png",
+    "sha256": "f97006a1810c05435b9ee2e339a7efa90f0daad54dc6df06d6cbf095f9b0b3b4",
+    "bytes": 13655,
+    "width": 1000,
+    "height": 1000
+  },
+  "status": {
+    "fleet": { "ok": true, "contract": 1, "configured": true, "browserSession": false, "connected": true },
+    "notConfigured": {
+      "ok": true, "contract": 1, "configured": false, "browserSession": true, "connected": false,
+      "capabilities": { "search": { "offered": false, "granted": false }, "business": { "offered": false, "granted": false } },
+      "account": null, "needsReconnect": false, "flow": null, "publish": null, "revocation": "none", "serverTime": 1798200000000
+    },
+    "ready": {
+      "ok": true, "contract": 1, "configured": true, "browserSession": true, "connected": false,
+      "capabilities": { "search": { "offered": true, "granted": false }, "business": { "offered": false, "granted": false } },
+      "account": null, "needsReconnect": false, "flow": null, "publish": null, "revocation": "none", "serverTime": 1798200000000
+    },
+    "waiting": {
+      "ok": true, "contract": 1, "configured": true, "browserSession": true, "connected": false,
+      "capabilities": { "search": { "offered": true, "granted": false }, "business": { "offered": false, "granted": false } },
+      "account": null, "needsReconnect": false,
+      "flow": { "flowId": "5d0c1f7e-3f0a-4c2b-9a55-1e6f0c9b7a21", "capability": "search", "state": "waiting", "expiresAt": 1798200600000 },
+      "publish": null, "revocation": "none", "serverTime": 1798200000000
+    },
+    "connected": {
+      "ok": true, "contract": 1, "configured": true, "browserSession": true, "connected": true,
+      "capabilities": { "search": { "offered": true, "granted": true }, "business": { "offered": true, "granted": true } },
+      "account": { "email": "owner@example.com", "connectedAt": 1798190000000 },
+      "needsReconnect": false, "flow": null,
+      "publish": {
+        "publishId": "0b6b2f0e-8a4d-4a57-8f7e-2f6f4c1f9d10", "status": "accepted", "reason": "", "submittedAt": 1798199000000, "checkedAt": 1798199060000
+      },
+      "revocation": "none", "serverTime": 1798200000000
+    },
+    "reconnect": {
+      "ok": true, "contract": 1, "configured": true, "browserSession": true, "connected": false,
+      "capabilities": { "search": { "offered": true, "granted": false }, "business": { "offered": true, "granted": false } },
+      "account": { "email": "owner@example.com", "connectedAt": 1798190000000 },
+      "needsReconnect": true, "flow": null, "publish": null, "revocation": "none", "serverTime": 1798200000000
+    },
+    "disconnectedRevokePending": {
+      "ok": true, "contract": 1, "configured": true, "browserSession": true, "connected": false,
+      "capabilities": { "search": { "offered": true, "granted": false }, "business": { "offered": true, "granted": false } },
+      "account": null, "needsReconnect": false, "flow": null, "publish": null, "revocation": "pending", "serverTime": 1798200000000
+    }
+  },
+  "start": {
+    "ok": true, "contract": 1,
+    "flowId": "5d0c1f7e-3f0a-4c2b-9a55-1e6f0c9b7a21",
+    "authUrl": "https://accounts.google.com/o/oauth2/v2/auth?client_id=example.apps.googleusercontent.com&state=EXAMPLE",
+    "expiresAt": 1798200600000
+  },
+  "finish": {
+    "waiting": { "ok": true, "contract": 1, "state": "waiting", "expiresAt": 1798200600000 },
+    "confirm": {
+      "ok": true, "contract": 1, "state": "confirm", "expiresAt": 1798200600000,
+      "accountTag": "c1f0a9d2e7b84c55", "account": { "email": "owner@example.com" }, "capability": "search", "scopeGranted": true
+    },
+    "confirmPartial": {
+      "ok": true, "contract": 1, "state": "confirm", "expiresAt": 1798200600000,
+      "accountTag": "c1f0a9d2e7b84c55", "account": { "email": "owner@example.com" }, "capability": "business", "scopeGranted": false
+    },
+    "done": { "ok": true, "contract": 1, "state": "done" },
+    "declined": { "ok": true, "contract": 1, "state": "declined" }
+  },
+  "inspect": {
+    "homepage": {
+      "ok": true, "contract": 1, "what": "homepage", "url": "https://isabisystems.com/",
+      "property": "sc-domain:isabisystems.com", "permission": "siteOwner", "canRequestIndexing": true,
+      "verdict": "PASS", "coverage": "Submitted and indexed", "lastCrawlTime": "2026-12-20T09:14:03Z",
+      "googleCanonical": "https://isabisystems.com/", "pageFetch": "SUCCESSFUL", "robots": "ALLOWED",
+      "resultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:isabisystems.com",
+      "checkedAt": 1798200000000
+    },
+    "homepageUnknown": {
+      "ok": true, "contract": 1, "what": "homepage", "url": "https://isabisystems.com/",
+      "property": "https://isabisystems.com/", "permission": "siteRestrictedUser", "canRequestIndexing": false,
+      "verdict": "NEUTRAL", "coverage": "URL is unknown to Google", "lastCrawlTime": "",
+      "googleCanonical": "", "pageFetch": "", "robots": "", "resultLink": "", "checkedAt": 1798200000000
+    },
+    "location": {
+      "ok": true, "contract": 1, "what": "location",
+      "location": { "title": "ISABI Systems", "website": "https://isabisystems.com/", "verified": true, "pendingEdits": false },
+      "checkedAt": 1798200000000
+    },
+    "publishAccepted": {
+      "ok": true, "contract": 1, "what": "publish",
+      "publish": { "publishId": "0b6b2f0e-8a4d-4a57-8f7e-2f6f4c1f9d10", "status": "accepted", "reason": "", "submittedAt": 1798199000000, "checkedAt": 1798200000000 },
+      "current": { "present": true, "imageSha256": "1111111111111111111111111111111111111111111111111111111111111111", "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" }
+    },
+    "publishChanged": {
+      "ok": true, "contract": 1, "what": "publish",
+      "publish": { "publishId": "0b6b2f0e-8a4d-4a57-8f7e-2f6f4c1f9d10", "status": "changed", "reason": "", "submittedAt": 1798199000000, "checkedAt": 1798200000000 },
+      "current": { "present": true, "imageSha256": "2222222222222222222222222222222222222222222222222222222222222222", "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }
+    },
+    "publishVisible": {
+      "ok": true, "contract": 1, "what": "publish",
+      "publish": { "publishId": "0b6b2f0e-8a4d-4a57-8f7e-2f6f4c1f9d10", "status": "visible", "reason": "", "submittedAt": 1798199000000, "checkedAt": 1798200000000 },
+      "current": { "present": true, "imageSha256": "2222222222222222222222222222222222222222222222222222222222222222", "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }
+    }
+  },
+  "preview": {
+    "ok": true, "contract": 1,
+    "previewId": "7c1a5f3e-2b0d-4c7e-9f11-6d2a8e4b5c90",
+    "bindDigest": "3333333333333333333333333333333333333333333333333333333333333333",
+    "expiresAt": 1798200600000,
+    "location": { "title": "ISABI Systems", "website": "https://isabisystems.com/", "verified": true, "pendingEdits": false },
+    "account": { "email": "owner@example.com" },
+    "logoSha256": "f97006a1810c05435b9ee2e339a7efa90f0daad54dc6df06d6cbf095f9b0b3b4",
+    "current": { "present": true, "imageSha256": "1111111111111111111111111111111111111111111111111111111111111111", "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" }
+  },
+  "previewNoPhoto": {
+    "ok": true, "contract": 1,
+    "previewId": "7c1a5f3e-2b0d-4c7e-9f11-6d2a8e4b5c90",
+    "bindDigest": "3333333333333333333333333333333333333333333333333333333333333333",
+    "expiresAt": 1798200600000,
+    "location": { "title": "ISABI Systems", "website": "https://isabisystems.com/", "verified": true, "pendingEdits": false },
+    "account": { "email": "owner@example.com" },
+    "logoSha256": "f97006a1810c05435b9ee2e339a7efa90f0daad54dc6df06d6cbf095f9b0b3b4",
+    "current": { "present": false, "imageSha256": "", "dataUrl": "" }
+  },
+  "publish": {
+    "accepted": {
+      "ok": true, "contract": 1,
+      "publish": { "publishId": "0b6b2f0e-8a4d-4a57-8f7e-2f6f4c1f9d10", "status": "accepted", "reason": "", "submittedAt": 1798200000000, "checkedAt": 1798200000000 }
+    },
+    "uncertain": {
+      "ok": true, "contract": 1,
+      "publish": { "publishId": "0b6b2f0e-8a4d-4a57-8f7e-2f6f4c1f9d10", "status": "uncertain", "reason": "google_unavailable", "submittedAt": 1798200000000, "checkedAt": 1798200000000 }
+    },
+    "rejected": {
+      "ok": true, "contract": 1,
+      "publish": { "publishId": "0b6b2f0e-8a4d-4a57-8f7e-2f6f4c1f9d10", "status": "rejected", "reason": "google_denied", "submittedAt": 1798200000000, "checkedAt": 1798200000000 }
+    }
+  },
+  "disconnect": { "ok": true, "contract": 1, "connected": false, "revocation": "done" },
+  "errors": {
+    "locked": { "http": 429, "body": { "ok": false, "contract": 1, "code": "stepup_locked", "retryAfterSec": 840 } },
+    "invalidCode": { "http": 403, "body": { "ok": false, "contract": 1, "code": "stepup_invalid" } },
+    "ambiguous": { "http": 409, "body": { "ok": false, "contract": 1, "code": "location_ambiguous", "titles": ["ISABI Systems", "ISABI Systems SAL"] } },
+    "accessPending": { "http": 409, "body": { "ok": false, "contract": 1, "code": "google_access_pending" } },
+    "quota": { "http": 429, "body": { "ok": false, "contract": 1, "code": "google_quota", "retryAfterSec": 60 } },
+    "alreadyPublished": {
+      "http": 409,
+      "body": {
+        "ok": false, "contract": 1, "code": "already_published",
+        "publish": { "publishId": "0b6b2f0e-8a4d-4a57-8f7e-2f6f4c1f9d10", "status": "accepted", "reason": "", "submittedAt": 1798199000000, "checkedAt": 1798199060000 }
+      }
+    },
+    "revoked": { "http": 401, "body": { "ok": false, "contract": 1, "code": "browser_trust_revoked" } }
+  }
+}

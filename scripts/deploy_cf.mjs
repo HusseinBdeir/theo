@@ -49,6 +49,7 @@ const EXPECTED_JS_ORDER = [
   'orchestration-controls.js',
   'orchestration-outcome.js',
   'orchestration-fleet.js',
+  'google-connection.js',
   'app.js',
 ];
 
